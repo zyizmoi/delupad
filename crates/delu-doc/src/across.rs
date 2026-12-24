@@ -2275,6 +2275,8 @@ mod tests {
             let (la, lb) = (Lib::new("made-a"), Lib::new("made-b"));
             put_file(&la, "甲.md", "from a\n");
             let (mut a, mut b) = (la.open(), lb.open());
+            let pinned = entry_at(&mut a, "甲.md");
+            a.set_pinned(&pinned, true).unwrap();
             let was = entry_at(&mut a, "甲.md");
             let _ = b.list();
             let target = lb.0.join("甲.md");
@@ -2287,6 +2289,10 @@ mod tests {
             assert_eq!(lb.read("甲.md"), "theirs\n");
             assert_eq!(la.read("甲.md"), "from a\n");
             assert_eq!(entry_at(&mut a, "甲.md"), was);
+            // Its file does not get the pin that was written for the note on its way.
+            let mut fresh = lb.open();
+            let theirs = entry_at(&mut fresh, "甲.md");
+            assert!(!entry(&mut fresh, &theirs).unwrap().meta.pinned, "{other}");
         }
     }
 
@@ -2511,6 +2517,190 @@ mod tests {
                 format!("Moved, except “甲”: it changed while it was moving and is still in {top}.")
             };
             assert_eq!(said, expected);
+        }
+    }
+
+    /// Runs `run` up to the `n`th step it takes (from 0), where the process dies. False: it got
+    /// through every step.
+    fn dies_at(n: usize, run: impl FnOnce()) -> bool {
+        let mut at = 0;
+        let _stop = Meanwhile::new(move |step| {
+            assert!(at != n, "stopped before {step}");
+            at += 1;
+        });
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).is_err()
+    }
+
+    /// Every file a person can see in `dir`, by path, with its text.
+    fn seen(dir: &Path) -> std::collections::BTreeMap<PathBuf, String> {
+        let mut out = std::collections::BTreeMap::new();
+        for e in crate::vfs::read_dir(dir).into_iter().flatten().flatten() {
+            if e.file_name().to_string_lossy().starts_with('.') {
+                continue;
+            }
+            if e.path().fs_is_dir() {
+                out.extend(seen(&e.path()));
+            } else {
+                out.insert(e.path(), crate::vfs::read_to_string(e.path()).unwrap());
+            }
+        }
+        out
+    }
+
+    /// The plain links of the pages in `dir` that lead to no file.
+    fn dead_links(dir: &Path) -> Vec<String> {
+        let mut dead = vec![];
+        for (page, text) in seen(dir) {
+            for link in text.split("](").skip(1) {
+                let link = link.split(')').next().unwrap_or_default();
+                let to = crate::paths::resolve(link, page.parent().unwrap());
+                if !to.fs_exists() {
+                    dead.push(format!("{}: {link}", page.display()));
+                }
+            }
+        }
+        dead
+    }
+
+    /// Recovery takes another program's file at the name the move picked for the note that never
+    /// got there.
+    #[test]
+    fn a_stranger_at_the_free_name_never_takes_the_versions() {
+        for other in [false, true] {
+            let (la, lb) = (Lib::new("stranger-a"), Lib::new("stranger-b"));
+            put_file(&la, "甲.md", "mine\n");
+            let (mut a, mut b) = (la.open(), lb.open());
+            let p = entry_at(&mut a, "甲.md");
+            a.keep_version(&p, "earlier words\n", true, true);
+            a.set_pinned(&p, true).unwrap();
+            let _ = b.list();
+            {
+                let _stop = Meanwhile::at("arrive", || panic!("stopped"));
+                let died = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    over(&mut a, &mut b, &p, other)
+                }));
+                OTHER_DISK.with(|o| o.set(false));
+                assert!(died.is_err());
+            }
+            drop((a, b));
+            put_file(&lb, "甲.md", "a stranger\n");
+            for _ in 0..2 {
+                let (mut a, mut b) = (la.open(), lb.open());
+                assert_eq!(la.read("甲.md"), "mine\n", "other disk {other}");
+                assert_eq!(lb.read("甲.md"), "a stranger\n", "other disk {other}");
+                // The stranger does not take the note's pin or History (its id may be the same:
+                // ids of files found on disk come from their paths).
+                let theirs = entry_at(&mut b, "甲.md");
+                let theirs = entry(&mut b, &theirs).unwrap();
+                assert!(!theirs.meta.pinned, "other disk {other}: {theirs:?}");
+                assert!(b.versions(&theirs.id).is_empty(), "other disk {other}");
+                let mine = entry_at(&mut a, "甲.md");
+                let mine = entry(&mut a, &mine).unwrap();
+                assert!(mine.id == p && mine.meta.pinned, "other disk {other}");
+                assert_eq!(a.versions(&p).len(), 1, "other disk {other}");
+            }
+        }
+    }
+
+    /// The process dies before any step of a move between folders: opened again, the note is whole
+    /// in one of them with its History, no link is dead, and opening once more changes nothing.
+    #[test]
+    fn a_move_stopped_at_any_step_is_finished_or_taken_back() {
+        for (other, folder) in [(false, false), (false, true), (true, false), (true, true)] {
+            for n in 0.. {
+                let case = format!("other disk {other}, folder {folder}, step {n}");
+                let (la, lb) = (Lib::new("stop-a"), Lib::new("stop-b"));
+                let rel = if folder { "日/甲.md" } else { "甲.md" };
+                let up = if folder { "../" } else { "" };
+                let text = format!("words of 甲\n\n[留]({up}留.md)\n");
+                put_file(&la, rel, &text);
+                put_file(&la, "留.md", &format!("[甲]({rel})\n"));
+                put_file(
+                    &lb,
+                    "看.md",
+                    &format!("[甲]({})\n", written(&la.0.join(rel), &lb.0)),
+                );
+                let (mut a, mut b) = (la.open(), lb.open());
+                let note = entry_at(&mut a, rel);
+                a.keep_version(&note, "earlier words\n", true, true);
+                let was = entry_at(&mut a, if folder { "日" } else { rel });
+                let _ = b.list();
+                let died = dies_at(n, || {
+                    let _ = over(&mut a, &mut b, &was, other);
+                });
+                OTHER_DISK.with(|o| o.set(false));
+                if !died {
+                    assert!(n > 6, "the move names its steps: {n}");
+                    break;
+                }
+                drop((a, b));
+                let mut first = None;
+                for _ in 0..2 {
+                    let (mut a, mut b) = (la.open(), lb.open());
+                    let went = lb.0.join(rel).fs_exists() && !la.0.join(rel).fs_exists();
+                    let (lib, store) = if went { (&lb, &mut b) } else { (&la, &mut a) };
+                    assert!(lib.read(rel).starts_with("words of 甲\n"), "{case}");
+                    let note = entry_at(store, rel);
+                    assert!(!store.versions(&note).is_empty(), "{case}: History");
+                    let _ = (a.list(), b.list());
+                    assert_eq!(dead_links(&la.0), Vec::<String>::new(), "{case}");
+                    assert_eq!(dead_links(&lb.0), Vec::<String>::new(), "{case}");
+                    let now = (seen(&la.0), seen(&lb.0));
+                    assert_eq!(*first.get_or_insert_with(|| now.clone()), now, "{case}");
+                }
+            }
+        }
+    }
+
+    /// The same for a rename inside a folder: a note, a folder, and a folder's own page, which
+    /// moves twice. What is linked stays linked.
+    #[test]
+    fn a_rename_stopped_at_any_step_is_finished_or_taken_back() {
+        for what in ["note", "folder", "folder page"] {
+            for n in 0.. {
+                let case = format!("{what}, step {n}");
+                let lib = Lib::new("stop-rename");
+                crate::vfs::create_dir_all(&lib.0).unwrap();
+                let mut s = lib.open();
+                let id = match what {
+                    "note" => {
+                        put_file(&lib, "Plan.md", "words\n\n[out](Out.md)\n");
+                        put_file(&lib, "Out.md", "[plan](Plan.md)\n");
+                        entry_at(&mut s, "Plan.md")
+                    }
+                    "folder" => {
+                        put_file(&lib, "Plan/Child.md", "words\n\n[out](../Out.md)\n");
+                        put_file(&lib, "Out.md", "[c](Plan/Child.md)\n");
+                        entry_at(&mut s, "Plan")
+                    }
+                    _ => {
+                        let plan = s.create_from(&doc("Plan")).unwrap();
+                        s.create_child(&plan, &doc("Child"), true).unwrap();
+                        put_file(&lib, "Plan/Child.md", "words\n\n[out](../Out.md)\n");
+                        put_file(&lib, "Out.md", "[c](Plan/Child.md) [p](Plan/Plan.xml)\n");
+                        let _ = s.list();
+                        plan
+                    }
+                };
+                let _ = s.list();
+                let died = dies_at(n, || {
+                    s.rename(&id, "Road").unwrap();
+                });
+                if !died {
+                    assert!(n > 2, "the rename names its steps: {n}");
+                    break;
+                }
+                drop(s);
+                let mut first = None;
+                for _ in 0..2 {
+                    let mut s = lib.open();
+                    let _ = s.list();
+                    assert!(says(&lib.0, "words"), "{case}");
+                    assert_eq!(dead_links(&lib.0), Vec::<String>::new(), "{case}");
+                    let now = seen(&lib.0);
+                    assert_eq!(*first.get_or_insert_with(|| now.clone()), now, "{case}");
+                }
+            }
         }
     }
 
