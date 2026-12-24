@@ -130,9 +130,10 @@ impl World {
     }
 
     /// The other app wrote over `old`: what was nowhere else is gone by its hand.
+    /// With no file there now, what it writes may still stand where one was deleted.
     fn they_wrote_over(&mut self, old: Option<File>) {
-        let Some(old) = old else { return };
         self.overwrote = true;
+        let Some(old) = old else { return };
         let present = self.present();
         let gone = old.words.iter().filter(|w| !present.contains(w));
         self.gone_by_them.extend(gone);
