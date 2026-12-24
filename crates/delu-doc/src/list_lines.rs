@@ -699,8 +699,9 @@ mod tests {
 
     #[test]
     fn a_file_whose_lines_do_not_pair_is_written_new() {
-        let src = "- a\n- b<br>\n  c\n";
-        let edit = |c: &mut Core| type_after(c, "a");
+        // (the writer says the first item on two lines)
+        let src = "- <br>one\n- two\n";
+        let edit = |c: &mut Core| type_after(c, "two");
         assert_eq!(saved(src, edit), as_before(src, edit));
     }
 
