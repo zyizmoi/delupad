@@ -601,14 +601,11 @@ impl Workspace {
         )
     }
 
-    /// The folder shown when no page is picked (`View::Default`): the documents folder, else the first top-level folder.
+    /// The folder shown when no page is picked (`View::Default`): the library in front.
     pub(crate) fn default_folder(&self) -> Option<String> {
-        let tops = self.store.shown_tops();
-        let docs = crate::store::Store::legacy_dir();
-        tops.iter()
-            .find(|r| r.2 == docs)
-            .or(tops.first())
-            .map(|r| crate::shared_store::top_row(&r.0))
+        self.store
+            .active_top()
+            .map(|k| crate::shared_store::top_row(&k))
     }
 
     /// Put the keys on an empty folder page's "New note" button next frame (see
