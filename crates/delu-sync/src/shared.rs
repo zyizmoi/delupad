@@ -358,20 +358,10 @@ pub fn rescan(
             // The mirror as it was scanned is what is recorded: a save that lands while the
             // file is being sent is still a change.
             Action::Push(rel) => match local.get(&rel) {
-                Some(before) => match phone.send(&rel, remote.get(&rel).copied()) {
-                    Sent::Landed(shared) => {
-                        rep.pushed += 1;
-                        manifest.set(rel.as_str(), shared, *before);
-                    }
-                    Sent::Kept => {
-                        rep.kept += 1;
-                        all_landed = false;
-                    }
-                    Sent::Failed => {
-                        rep.failed += 1;
-                        all_landed = false;
-                    }
-                },
+                Some(before) => {
+                    let over = remote.get(&rel).copied();
+                    all_landed &= send_and_record(phone, manifest, &mut rep, &rel, over, *before);
+                }
                 None => rep.failed += 1,
             },
             Action::DeleteLocal(rel) => {
@@ -417,18 +407,27 @@ pub fn rescan(
                     manifest.set(rel, *shared, *mine);
                     continue;
                 }
-                // Ours is not sent at a conflict.
-                all_landed = false;
+                // Only where the record shows ours changed: at a first sync it may be old text
+                // nobody typed, which must not go back over theirs.
+                let ours_changed = manifest
+                    .get(&rel)
+                    .is_some_and(|(_, was)| was != *mine || manifest.unsent.contains(&rel));
                 let copy = unused_copy(phone, remote, local, &rel, date);
-                if phone.place(&theirs, &copy, None) {
-                    // Both versions are now local; the shared note is left as it is until
-                    // the user keeps one.
-                    rep.conflicts += 1;
-                    manifest.set_unsent(rel, *shared, *mine);
-                } else {
+                if !phone.place(&theirs, &copy, None) {
                     phone.discard(&theirs);
                     rep.failed += 1;
+                    all_landed = false;
+                    continue;
                 }
+                rep.conflicts += 1;
+                manifest.set_unsent(rel.as_str(), *shared, *mine);
+                // Theirs is in the folder under the copy's name before ours takes its place. A
+                // kill on the way leaves a record that already does not call ours agreed on.
+                all_landed &= ours_changed
+                    && phone.stamp(&copy).is_some_and(|kept| {
+                        send_and_record(phone, manifest, &mut rep, &copy, None, kept)
+                    })
+                    && send_and_record(phone, manifest, &mut rep, &rel, Some(*shared), *mine);
             }
         }
     }
@@ -437,6 +436,28 @@ pub fn rescan(
     } else {
         Err(RescanError::Record)
     }
+}
+
+/// Sends the mirror's `rel`, as it looked at `before`, over the shared file `over`, and records it.
+/// False when it did not land.
+fn send_and_record(
+    phone: &mut impl Phone,
+    manifest: &mut Manifest,
+    rep: &mut Report,
+    rel: &str,
+    over: Option<Stamp>,
+    before: Stamp,
+) -> bool {
+    match phone.send(rel, over) {
+        Sent::Landed(shared) => {
+            rep.pushed += 1;
+            manifest.set(rel, shared, before);
+            return true;
+        }
+        Sent::Kept => rep.kept += 1,
+        Sent::Failed => rep.failed += 1,
+    }
+    false
 }
 
 /// Where the shared file `rel` arrives before it takes a name: a file [`is_temp`] knows, so it
@@ -477,6 +498,7 @@ pub enum Action {
     /// The mirror's file was removed and the shared copy is unchanged: remove it from the shared folder.
     DeleteRemote(String),
     /// Both sides changed: keep the mirror's file and save the shared one beside it as a copy.
+    /// Where the record shows the mirror's file changed, it is then sent over the shared one.
     Conflict(String),
 }
 
