@@ -1071,8 +1071,8 @@ pub(crate) fn creation_secret_key(server: &str) -> String {
     format!("delu-creation-secret:{server}")
 }
 
-/// The stored creation secret for `origin`'s server, when one was entered under
-/// Advanced. Read through the caller's secret store; never logged.
+/// The stored setup password (creation secret) for `origin`'s server, when one
+/// was typed for it. Read through the caller's secret store; never logged.
 pub(crate) async fn creation_secret_for(
     secrets: &(dyn SecretStore + Send + Sync),
     origin: &str,
@@ -1086,35 +1086,88 @@ pub(crate) async fn creation_secret_for(
         .filter(|s| !s.is_empty())
 }
 
+/// What a server said when asked whether it would make a new copy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CreationCheck {
+    /// It would, or it is older than the question, which creating then finds
+    /// out. The only answer that lets set-up go on.
+    Open,
+    /// It does not take what this device has for it.
+    Refused,
+    /// It makes no new copies, whoever asks.
+    Closed,
+    /// It asks for a pause.
+    Busy,
+    /// A sync server that could not answer, with the status it gave.
+    Failing(u16),
+    /// No sync server answers there.
+    Unreachable,
+    /// The address is not one the setup password may be sent to.
+    NotHttps,
+}
+
 /// Asks the server, before a recovery key is made, whether it would let a new
-/// copy be made with what this device has for it: the sentence to show when it
-/// would not. `None` when it would, and also when it cannot be asked (out of
-/// reach, or older than the question), which creating then finds out. The
-/// secret goes only where a sync client would send it: `https`, or this
+/// copy be made with the setup password `typed`, or else the one saved for it.
+/// The password goes only where a sync client would send it: `https`, or this
 /// computer.
-pub(crate) async fn creation_refusal(
+pub(crate) async fn creation_check(
     ports: &Ports,
     secrets: &(dyn SecretStore + Send + Sync),
     origin: &str,
-) -> Option<String> {
+    typed: Option<&str>,
+) -> CreationCheck {
     let origin = origin.trim_end_matches('/');
-    delu_sync::qr::validate_server_origin(origin).ok()?;
-    let secret = creation_secret_for(secrets, origin).await;
+    if delu_sync::qr::validate_server_origin(origin).is_err() {
+        // Something after the host is a wrong address, not a missing "s".
+        return if origin.starts_with("https://") {
+            CreationCheck::Unreachable
+        } else {
+            CreationCheck::NotHttps
+        };
+    }
+    let secret = match typed {
+        Some(typed) => Some(typed.to_owned()),
+        None => creation_secret_for(secrets, origin).await,
+    };
     let mut request = HttpRequest::new(HttpMethod::Get, format!("{origin}/v1/creation"));
     if let Some(secret) = &secret {
         request = request.header("X-Delu-Creation-Secret", b64_encode(secret.as_bytes()));
     }
-    let response = ports.http.send(request).await.ok()?;
-    if response.status != 403 || server_code(&response.body).as_deref() != Some("creation_closed") {
-        return None;
+    let Ok(response) = ports.http.send(request).await else {
+        return CreationCheck::Unreachable;
+    };
+    match (response.status, server_code(&response.body).as_deref()) {
+        (204, _) => CreationCheck::Open,
+        (403, Some("creation_closed")) => CreationCheck::Refused,
+        (403, Some("creation_off")) => CreationCheck::Closed,
+        // A server from before the question.
+        (404, Some("not_found")) => CreationCheck::Open,
+        (429, Some(_)) => CreationCheck::Busy,
+        (status, Some(_)) => CreationCheck::Failing(status),
+        // A web page or a proxy's error: no sync server.
+        _ => CreationCheck::Unreachable,
     }
-    let server = prefs::server_name(origin)?;
-    Some(if secret.is_some() {
-        format!("{server} did not accept the creation secret. Check it under Advanced.")
-    } else {
-        DeluFailure::Gated.sentence(&server)
-    })
 }
+
+impl CreationCheck {
+    /// Why set-up cannot go on, where no password would change it.
+    pub(crate) fn failure(self) -> Option<DeluFailure> {
+        match self {
+            Self::Open | Self::Refused => None,
+            Self::Closed => Some(DeluFailure::Other(CREATION_OFF.to_owned())),
+            Self::Busy => Some(DeluFailure::RateLimited {
+                retry_after_secs: None,
+            }),
+            Self::Failing(status) => Some(DeluFailure::Other(format!(
+                "The server could not answer (error {status}). Try again later, or ask whoever runs it."
+            ))),
+            Self::Unreachable => Some(DeluFailure::Unreachable),
+            Self::NotHttps => Some(DeluFailure::Other(super::setup_ui::NOT_HTTPS.to_owned())),
+        }
+    }
+}
+
+const CREATION_OFF: &str = "This server does not take new copies.";
 
 // ---------------------------------------------------------------------------
 // Failures, in the mockup's plain sentences
@@ -1244,18 +1297,16 @@ impl DeluFailure {
     pub(crate) fn sentence(&self, host: &str) -> String {
         match self {
             Self::Gated => format!(
-                "{host} asks for a creation secret. Add it under Advanced, then turn Delu Sync on again."
+                "{host} asks for a setup password."
             ),
             Self::WrongRecoveryKey => {
                 "That recovery key doesn't open this copy. Check the key belongs to this vault, then try again. Nothing was changed.".to_owned()
             }
             Self::WrongCode => {
-                "That code doesn't work. Check it, or make a new one on the other device."
-                    .to_owned()
+                "Those digits don\u{2019}t match. Check them on the other device.".to_owned()
             }
             Self::Expired => {
-                "That code has expired. Make a new one on the other device, then try again."
-                    .to_owned()
+                "That invite has run out. Press Add on the other device again.".to_owned()
             }
             Self::Revoked => format!(
                 "This device was removed from Delu Sync on {host}. It can no longer sync. Files already on this device are unchanged."
@@ -1377,6 +1428,7 @@ pub(crate) fn failure_of_client(
             ..
         } => match code.as_str() {
             "creation_closed" => DeluFailure::Gated,
+            "creation_off" => DeluFailure::Other(CREATION_OFF.to_owned()),
             "revoked" => DeluFailure::Revoked,
             "gone" => DeluFailure::Expired,
             "vault_not_found" => DeluFailure::VaultGone,
@@ -2058,21 +2110,58 @@ pub(crate) fn approver_head(session: &VaultSession) -> Option<BlobId> {
     session.head_manifest_id
 }
 
-/// Parses a typed vault id (Crockford text, dashes and case tolerated by the
-/// id parser).
+/// An ID as it was typed, without the spaces and hyphens it is read in.
+fn bare_id(text: &str) -> String {
+    text.chars()
+        .filter(|c| !c.is_whitespace() && *c != '-')
+        .collect()
+}
+
+/// Parses a typed vault id (Crockford text in either case; spaces and hyphens
+/// are dropped).
 pub(crate) fn parse_vault_id(text: &str) -> Result<VaultId, DeluFailure> {
-    let cleaned: String = text.chars().filter(|c| !c.is_whitespace()).collect();
-    cleaned
+    bare_id(text)
         .parse::<VaultId>()
         .map_err(|_| DeluFailure::Other("That vault id doesn't look right. Copy it again.".into()))
 }
 
 /// Parses a pairing id the same way.
 pub(crate) fn parse_pairing_id(text: &str) -> Result<delu_crypt::PairingId, DeluFailure> {
-    let cleaned: String = text.chars().filter(|c| !c.is_whitespace()).collect();
-    cleaned.parse::<delu_crypt::PairingId>().map_err(|_| {
+    bare_id(text).parse::<delu_crypt::PairingId>().map_err(|_| {
         DeluFailure::Other("That pairing id doesn't look right. Copy it again.".into())
     })
+}
+
+/// What is wrong with an ID typed by hand, for the line under its box. One
+/// that is short is not wrong while it is being `typing`.
+pub(crate) fn id_says(text: &str, typing: bool) -> Option<String> {
+    const LENGTH: usize = 26;
+    let id = bare_id(text);
+    if id.is_empty() {
+        return None;
+    }
+    if id
+        .chars()
+        .any(|c| matches!(c.to_ascii_uppercase(), 'I' | 'L' | 'O' | 'U'))
+    {
+        return Some("IDs never have I, L, O or U.".to_owned());
+    }
+    let length = id.chars().count();
+    if length > LENGTH {
+        let over = length - LENGTH;
+        let characters = if over == 1 { "character" } else { "characters" };
+        return Some(format!("{over} {characters} too many. It has {LENGTH}."));
+    }
+    if length < LENGTH {
+        return (!typing).then(|| match LENGTH - length {
+            1 => format!("One character is missing. It has {LENGTH}."),
+            short => format!("{short} characters are missing. It has {LENGTH}."),
+        });
+    }
+    // The right length: only what no ID can hold is left.
+    id.parse::<VaultId>()
+        .is_err()
+        .then(|| "That is not an ID. Copy it again.".to_owned())
 }
 
 /// The first word of the line a device that is already in copies for one that
@@ -2164,6 +2253,56 @@ mod tests {
             let plain = line.replace("https://", "http://");
             proptest::prop_assert_eq!(parse_pairing_text(&plain), None);
         }
+    }
+
+    proptest::proptest! {
+        /// Slice 5: an ID shown in fours reads back with spaces, hyphens and
+        /// small letters, and says nothing is wrong with it.
+        #[test]
+        fn an_id_shown_in_fours_is_read_back_as_typed(
+            bytes: [u8; 16],
+            between in "[ -]{0,2}",
+            small: bool,
+        ) {
+            let id = VaultId::from_bytes(bytes);
+            let text = id.to_string();
+            let typed: String = text
+                .chars()
+                .enumerate()
+                .flat_map(|(i, c)| {
+                    let gap = (i > 0 && i % 4 == 0).then_some(between.as_str());
+                    let c = if small { c.to_ascii_lowercase() } else { c };
+                    gap.unwrap_or("").chars().chain([c])
+                })
+                .collect();
+            proptest::prop_assert_eq!(parse_vault_id(&typed).ok(), Some(id));
+            proptest::prop_assert_eq!(id_says(&typed, false), None);
+        }
+    }
+
+    #[test]
+    fn an_id_typed_by_hand_says_what_is_wrong_with_it() {
+        let whole = "7K2Q 4M9X 8T3A 6BPD K5R9 2W7C 9H";
+        assert_eq!(id_says("", false), None);
+        assert_eq!(id_says(whole, false), None);
+        let short = &whole[..whole.len() - 1];
+        assert_eq!(
+            id_says(short, false).as_deref(),
+            Some("One character is missing. It has 26.")
+        );
+        assert_eq!(id_says(short, true), None, "still being typed");
+        assert_eq!(
+            id_says(&whole[..whole.len() - 2], false).as_deref(),
+            Some("2 characters are missing. It has 26.")
+        );
+        assert_eq!(
+            id_says(&format!("{whole}7"), true).as_deref(),
+            Some("1 character too many. It has 26.")
+        );
+        assert_eq!(
+            id_says("7K2O", true).as_deref(),
+            Some("IDs never have I, L, O or U.")
+        );
     }
 
     #[test]
@@ -2557,7 +2696,7 @@ mod tests {
     fn failure_sentences_are_plain() {
         assert_eq!(
             DeluFailure::Gated.sentence("h"),
-            "h asks for a creation secret. Add it under Advanced, then turn Delu Sync on again."
+            "h asks for a setup password."
         );
         assert!(
             DeluFailure::Unreachable
@@ -2567,7 +2706,7 @@ mod tests {
         assert!(
             DeluFailure::WrongCode
                 .sentence("h")
-                .contains("doesn't work")
+                .contains("digits don\u{2019}t match")
         );
     }
 
@@ -2812,6 +2951,12 @@ pub(crate) mod test_server {
         /// The first request with this method and path ending takes the network down. With
         /// the last `true` the server still does it, and only the answer is lost.
         pub(crate) cut_at: Option<(&'static str, &'static str, bool)>,
+        /// Every request that arrived, as "METHOD /path".
+        pub(crate) asked: Vec<String>,
+        /// The server is one from before `GET /v1/creation`.
+        pub(crate) no_creation_route: bool,
+        /// Every request is answered with this status and error code.
+        pub(crate) refuse: Option<(u16, &'static str)>,
     }
 
     #[derive(Clone)]
@@ -2851,6 +2996,22 @@ pub(crate) mod test_server {
                 let lost = || delu_ports::PortError::Io("offline".into());
                 if net.offline {
                     return Err(lost());
+                }
+                net.asked.push(format!("{method} {path}"));
+                if net.no_creation_route && path == "/v1/creation" {
+                    return Ok(HttpResponse {
+                        status: 404,
+                        headers: vec![],
+                        body: br#"{"error":{"code":"not_found","message":"no"}}"#.to_vec(),
+                    });
+                }
+                if let Some((status, code)) = net.refuse {
+                    return Ok(HttpResponse {
+                        status,
+                        headers: vec![],
+                        body: format!(r#"{{"error":{{"code":"{code}","message":"no"}}}}"#)
+                            .into_bytes(),
+                    });
                 }
                 let mut answer_lost = false;
                 if let Some((cut, ending, reaches)) = net.cut_at
@@ -3644,7 +3805,7 @@ mod flow_tests {
                 .expect_err("gated create must fail")
         };
         assert_eq!(failure_of_client(&err, false), DeluFailure::Gated);
-        // With the secret (Advanced) creation succeeds.
+        // With the setup password creation succeeds.
         let vault_id = prepared.session.vault_id;
         {
             let mut client = a.client(&h, &mut rng, Some("test-secret".into()), "alpha");

@@ -46,6 +46,7 @@ use crate::adapter_support::{
     is_creation_check, known_route, parse_cors_origins, signature_shape_ok, signed_route,
     source_key, unauth_class, vault_segment,
 };
+use crate::handler::creation_refusal;
 use crate::sql_store::{SqlExec, SqlExecError, SqlStore, SqlValue};
 use crate::{
     CreationGate, Limits, SERVER_VERSION, ServerConfig, Store, VERSION_HEADER, VaultState,
@@ -454,11 +455,8 @@ async fn creation_check(
     if creation_allowed(gate, presented.as_deref()) {
         return Ok(Response::empty()?.with_status(204));
     }
-    Ok(json_response(
-        403,
-        "creation_closed",
-        "Vault creation is closed on this server.",
-    ))
+    let (code, message) = creation_refusal(&config.creation_gate);
+    Ok(json_response(403, code, message))
 }
 
 /// Forwards the (measured) request to the vault object named by the

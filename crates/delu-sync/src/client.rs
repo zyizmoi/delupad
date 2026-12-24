@@ -87,6 +87,9 @@ pub enum ClientError {
     /// The other side has not answered yet; poll again later.
     #[error("pairing is still waiting")]
     Pending,
+    /// One side ended the invite. Only its two sides are told.
+    #[error("the invite was ended")]
+    Ended(InviteEnd),
     /// The session is not in the state this step needs.
     #[error("unexpected session state: {0}")]
     WrongState(&'static str),
@@ -115,6 +118,29 @@ pub struct ListedDevice {
     pub fingerprint: String,
     /// Display name, empty where the server knows none.
     pub name: String,
+}
+
+/// Why an invite was ended. It chooses a sentence and nothing else: the
+/// server could answer any of them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum InviteEnd {
+    /// The adding device could not open what was sent: the digits typed on the
+    /// new device did not match.
+    Digits,
+    /// The person on the adding device did not add the new one.
+    Refused,
+    /// The new device stopped.
+    Stopped,
+}
+
+/// The reason in a pairing reply that says the invite was ended.
+fn invite_end(json: &serde_json::Value) -> Option<InviteEnd> {
+    (json["status"].as_str() == Some("ended")).then(|| match json["reason"].as_str() {
+        Some("digits") => InviteEnd::Digits,
+        Some("refused") => InviteEnd::Refused,
+        _ => InviteEnd::Stopped,
+    })
 }
 
 /// Client configuration: where the server is and who this device is.
@@ -502,6 +528,9 @@ pub struct ManualJoinProgress {
     pub ephemeral_secret: StaticSecret,
     /// The PAKE session key both sides derived.
     pub pake_key: Zeroizing<[u8; 32]>,
+    /// This device's PAKE message, as posted: what proves to the server that
+    /// it is the new side of the invite.
+    pub msg_a: Vec<u8>,
     /// The joiner's Ed25519 public key.
     pub joiner_ed_public: [u8; 32],
     /// The joiner's static X25519 public key.
@@ -1637,8 +1666,9 @@ impl<'a, R: RandomSource + Send> Client<'a, R> {
     /// The approver polls the session for the joiner's PAKE initiator message.
     ///
     /// # Errors
-    /// [`ClientError::WrongState`] before the initiator message lands; other
-    /// variants as [`Client::prepare_vault`].
+    /// [`ClientError::WrongState`] before the initiator message lands,
+    /// [`ClientError::Ended`] once the new device stopped; other variants as
+    /// [`Client::prepare_vault`].
     pub async fn poll_manual_msg_a(
         &mut self,
         session: &VaultSession,
@@ -1648,6 +1678,9 @@ impl<'a, R: RandomSource + Send> Client<'a, R> {
         let json = self
             .call_json(HttpMethod::Get, &path, b"", Some(&session.identity), false)
             .await?;
+        if let Some(why) = invite_end(&json) {
+            return Err(ClientError::Ended(why));
+        }
         match json["pake_msg_a"].as_str() {
             Some(text) => Ok(b64_decode(text)?),
             None => Err(ClientError::WrongState("no PAKE initiator message yet")),
@@ -1658,7 +1691,9 @@ impl<'a, R: RandomSource + Send> Client<'a, R> {
     /// (PAKE-derived) pair key.
     ///
     /// # Errors
-    /// [`ClientError::WrongState`] before the manual join lands; other
+    /// [`ClientError::WrongState`] before the manual join lands,
+    /// [`ClientError::Ended`] once the new device stopped,
+    /// [`ClientError::Crypto`] when it was sealed with other digits; other
     /// variants as [`Client::prepare_vault`].
     pub async fn poll_manual_join(
         &mut self,
@@ -1670,6 +1705,9 @@ impl<'a, R: RandomSource + Send> Client<'a, R> {
         let json = self
             .call_json(HttpMethod::Get, &path, b"", Some(&session.identity), false)
             .await?;
+        if let Some(why) = invite_end(&json) {
+            return Err(ClientError::Ended(why));
+        }
         if json["status"].as_str() != Some("joined") {
             return Err(ClientError::WrongState("manual join has not arrived"));
         }
@@ -1734,6 +1772,74 @@ impl<'a, R: RandomSource + Send> Client<'a, R> {
         Ok(())
     }
 
+    /// Ends an invite from the adding side because what the new device sent
+    /// does not open: the digits typed there did not match.
+    ///
+    /// # Errors
+    /// [`ClientError`] on transport failure or a server refusal, as from a
+    /// server without the route, where the invite runs out by itself.
+    pub async fn end_wrong_digits(
+        &mut self,
+        session: &VaultSession,
+        ctx: PairContext,
+    ) -> Result<(), ClientError> {
+        self.end_invite(session, ctx, "digits").await
+    }
+
+    /// Ends an invite from the adding side because the person did not add the
+    /// new device. No key was sent, and none can be after this.
+    ///
+    /// # Errors
+    /// As [`Client::end_wrong_digits`].
+    pub async fn refuse_invite(
+        &mut self,
+        session: &VaultSession,
+        ctx: PairContext,
+    ) -> Result<(), ClientError> {
+        self.end_invite(session, ctx, "refused").await
+    }
+
+    async fn end_invite(
+        &mut self,
+        session: &VaultSession,
+        ctx: PairContext,
+        reason: &str,
+    ) -> Result<(), ClientError> {
+        let path = format!(
+            "/v1/vaults/{}/pairings/{}/end",
+            ctx.vault_id, ctx.pairing_id
+        );
+        let body = serde_json::json!({ "reason": reason })
+            .to_string()
+            .into_bytes();
+        self.call(
+            HttpMethod::Post,
+            &path,
+            &body,
+            Some(&session.identity),
+            false,
+        )
+        .await?;
+        Ok(())
+    }
+
+    /// Ends an invite from the new device's side.
+    ///
+    /// # Errors
+    /// As [`Client::end_wrong_digits`].
+    pub async fn leave_invite(&mut self, progress: &ManualJoinProgress) -> Result<(), ClientError> {
+        let path = format!(
+            "/v1/vaults/{}/pairings/{}/join/end",
+            progress.ctx.vault_id, progress.ctx.pairing_id
+        );
+        let body = serde_json::json!({ "proof": b64_encode(&progress.msg_a) })
+            .to_string()
+            .into_bytes();
+        self.call(HttpMethod::Post, &path, &body, None, false)
+            .await?;
+        Ok(())
+    }
+
     /// The joiner side of manual pairing: fetches the hello once, runs the
     /// PAKE initiator side over the typed code, posts its initiator message,
     /// then posts the join sealed under the early pair key.
@@ -1791,6 +1897,7 @@ impl<'a, R: RandomSource + Send> Client<'a, R> {
             hello,
             ephemeral_secret,
             pake_key,
+            msg_a,
             joiner_ed_public: identity.ed_pub(),
             joiner_x25519_public: identity.x_pub(),
         })
@@ -1800,20 +1907,27 @@ impl<'a, R: RandomSource + Send> Client<'a, R> {
     /// hello head equality). `Pending` while no wrap is ready.
     ///
     /// # Errors
-    /// [`ClientError::Pending`] while no wrap is ready; other variants as
+    /// [`ClientError::Pending`] while no wrap is ready, [`ClientError::Ended`]
+    /// once the adding device ended the invite; other variants as
     /// [`Client::prepare_vault`].
     pub async fn collect_manual(
         &mut self,
         progress: &ManualJoinProgress,
         identity: &DeviceIdentity,
     ) -> Result<VaultSession, ClientError> {
+        // A server from before ended invites does not read the proof.
         let path = format!(
-            "/v1/vaults/{}/pairings/{}/join-status",
-            progress.ctx.vault_id, progress.ctx.pairing_id
+            "/v1/vaults/{}/pairings/{}/join-status?proof={}",
+            progress.ctx.vault_id,
+            progress.ctx.pairing_id,
+            b64_encode(&progress.msg_a)
         );
         let json = self
             .call_json(HttpMethod::Get, &path, b"", None, false)
             .await?;
+        if let Some(why) = invite_end(&json) {
+            return Err(ClientError::Ended(why));
+        }
         if json["status"].as_str() != Some("ready") {
             return Err(ClientError::Pending);
         }

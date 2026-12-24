@@ -25,7 +25,7 @@ pub enum ButtonVariant {
     Ghost,
     /// `destructive` text on `destructive/10`.
     Destructive,
-    /// `primary` text, underlined under the pointer.
+    /// `primary` text, underlined, flush with the text around it: no side padding.
     Link,
 }
 
@@ -312,7 +312,14 @@ impl RenderOnce for Button {
                 .text_color(fg)
                 .whitespace_nowrap()
                 .when(square, |d| d.w(px(sz.h())))
-                .when(!square, |d| {
+                // a link is text, not a box; on touch it is still a thumb wide
+                .when(v == ButtonVariant::Link, |d| {
+                    d.justify_start()
+                        .when(matches!(sz, ButtonSize::Touch | ButtonSize::SmTouch), |d| {
+                            d.min_w(px(sz.h()))
+                        })
+                })
+                .when(!square && v != ButtonVariant::Link, |d| {
                     d.pl(px(if icon_l.is_some() {
                         sz.px_icon()
                     } else {
@@ -364,7 +371,7 @@ impl RenderOnce for Button {
                 ButtonVariant::Destructive => d
                     .bg(color::destructive_soft())
                     .when(!disabled, |d| d.hover(|s| s.bg(color::destructive_hover()))),
-                ButtonVariant::Link => d.when(!disabled, |d| d.hover(|s| s.underline())),
+                ButtonVariant::Link => d.underline(),
             };
             // `active:not-aria-[haspopup]:translate-y-px` (shadcn style-vega's .cn-button): a menu's trigger never sinks,
             // open or not; `selected` only paints

@@ -500,10 +500,8 @@ fn prose(id: SharedString, p: &Prose<'static>, cx: &mut Context<Workspace>) -> D
                 })
                 // a label, not a child: a button with neither label nor glyph is drawn as a square
                 .label(link.label)
-                .px(px(0.))
                 .max_w_full()
                 .whitespace_normal()
-                .underline()
                 .debug_selector(|| "whats-new-link".into())
                 .on_click(cx.listener(move |_, _, _, cx| {
                     crate::editor::link::open(cx, link.url);

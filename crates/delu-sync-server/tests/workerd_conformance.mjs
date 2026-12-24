@@ -748,6 +748,11 @@ const device2 = new Client();
   const added = await open();
   await join(added);
   const body = Buffer.from(JSON.stringify({ reason: "digits" }));
+  // From a source of its own: the flood of unsigned requests above has used
+  // up this one's budget, and would answer 429 before the signature is asked.
+  const fresh = { "CF-Connecting-IP": "198.51.100.7" };
+  const bare = await call("POST", vpath(`/pairings/${added}/end`), { headers: fresh, body });
+  check("unsigned end 401", bare.status === 401, `${bare.status}`);
   const headers = creator.signed("POST", vpath(`/pairings/${added}/end`), body);
   const ended = await call("POST", vpath(`/pairings/${added}/end`), { headers, body });
   check("adding device ends a pairing", ended.status === 200 && ended.json?.reason === "digits", JSON.stringify(ended.json));

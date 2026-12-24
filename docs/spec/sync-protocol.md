@@ -317,7 +317,7 @@ Every authenticated call carries `X-Delu-Device` (a fingerprint), `X-Delu-Timest
 | Call | Meaning |
 |---|---|
 | `POST /v1/vaults` | Create a vault (the creator signs; a server may require an operator's creation secret or be closed) |
-| `GET /v1/creation` | Would `POST /v1/vaults` be let in with the secret presented (`X-Delu-Creation-Secret`, as on creation)? 204, or 403 `creation_closed`. No signature, nothing read or written. It spends the same per-source budget and the same constant-time comparison as creation, so it is no easier a way to guess the secret. A client asks when the address or the secret is set and before showing a new recovery key; a server without the route answers 404 and the client goes on as before |
+| `GET /v1/creation` | Would `POST /v1/vaults` be let in with the secret presented (`X-Delu-Creation-Secret`, as on creation)? 204, or 403 `creation_closed` (another secret is needed) or `creation_off` (the server takes no new vault from anyone). No signature, nothing read or written. It spends the same per-source budget and the same constant-time comparison as creation, so it is no easier a way to guess the secret. A client asks when the address or the secret is set and before showing a new recovery key; a server without the route answers 404 and the client goes on as before. Any other answer stops set-up before a key is shown |
 | `GET /v1/vaults/{id}/slot` | The recovery slot, `enrol_pub` and `recovery_pub`, public to a `vault_id` holder and useless without the recovery key |
 | `GET …/recovery-challenge`, `POST …/devices/recovery` | Enrol with the recovery key |
 | `GET`, `POST …/devices` | List and enrol devices. A 33rd device is refused (`too_many_devices`), here and at `approve`; recovery is not |

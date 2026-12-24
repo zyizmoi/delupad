@@ -2128,6 +2128,7 @@ pub(crate) fn test_secret_legacy_service() -> &'static str {
 /// files, so the substitute is the web build's session-only [`MemorySecretStore`]. Release,
 /// beta and `personal` builds keep the keychain. `cargo xtask guard no-keychain-dev` holds
 /// every native open behind this gate.
+#[cfg(not(target_family = "wasm"))]
 pub(crate) const SESSION_ONLY_DEV: bool = cfg!(all(debug_assertions, not(feature = "personal")));
 
 /// The environment switch that forces session-only secrets in any build profile.

@@ -454,7 +454,7 @@ fn create_vault_gate_and_duplicate_impl<S: TestServer>() {
     let resp = closed.create(&mut creator);
     assert_eq!(
         (resp.status, error_code(&resp).as_str()),
-        (403, "creation_closed")
+        (403, "creation_off")
     );
     assert!(closed.peek(|s, v| s.vault(&v)).is_none());
 
@@ -497,7 +497,7 @@ fn create_vault_gate_and_duplicate_impl<S: TestServer>() {
     let resp = empty.call(&req);
     assert_eq!(
         (resp.status, error_code(&resp).as_str()),
-        (403, "creation_closed")
+        (403, "creation_off")
     );
     assert!(empty.peek(|s, v| s.vault(&v)).is_none());
 
@@ -505,7 +505,7 @@ fn create_vault_gate_and_duplicate_impl<S: TestServer>() {
     // with no signature, and writes nothing.
     for (gate, secret, want) in [
         (CreationGate::Open, None, (204, "")),
-        (CreationGate::Closed, None, (403, "creation_closed")),
+        (CreationGate::Closed, None, (403, "creation_off")),
         (
             CreationGate::Secret("s3cret".into()),
             None,
@@ -524,7 +524,7 @@ fn create_vault_gate_and_duplicate_impl<S: TestServer>() {
         (
             CreationGate::Secret(String::new()),
             Some(""),
-            (403, "creation_closed"),
+            (403, "creation_off"),
         ),
     ] {
         let mut server = Harness::<S>::new(gate);

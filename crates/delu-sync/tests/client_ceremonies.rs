@@ -13,11 +13,15 @@ use delu_ports::{
     MemorySyncStateStore, MemoryVault, PortFuture, RandomSource, SecretStore, SequenceRandomSource,
     Vault, VaultPath,
 };
-use delu_sync::client::{Client, ClientConfig, DeviceIdentity};
+use delu_sync::client::{
+    Client, ClientConfig, ClientError, DeviceIdentity, InviteEnd, ManualApprover,
+    ManualJoinProgress, VaultSession,
+};
 use delu_sync::engine::{NoopHistory, SyncEngine};
 use delu_sync::manifest::SnapshotManifest;
 use delu_sync::qr::PairingInvite;
 use delu_sync_server::{CreationGate, Limits, MemoryStore, ServerConfig, Store, handle};
+use futures::executor::block_on;
 
 const ORIGIN: &str = "https://sync.example";
 const NOW: i64 = 1_700_000_000_000;
@@ -535,6 +539,87 @@ fn manual_pairing_over_http_and_wrong_code_fails() {
         "approver must refuse a join sealed under the wrong code's key"
     );
     let _ = progress2;
+}
+
+/// A manual invite both sides have reached: the adding device's session and
+/// its half of the digit exchange, and what the new device holds.
+fn manual_invite<R: RandomSource + Send>(
+    a: &mut Client<'_, R>,
+    b: &mut Client<'_, R>,
+    session: &VaultSession,
+    identity_b: &DeviceIdentity,
+    typed: &str,
+) -> (ManualJoinProgress, ManualApprover) {
+    let head = session.head_manifest_id.expect("head");
+    let invite = block_on(a.open_pairing(session)).expect("open");
+    let (_, approver) =
+        block_on(a.start_manual_approver(session, invite.pairing_id, head, "00000007"))
+            .expect("hello");
+    let progress = block_on(b.join_manual(
+        session.vault_id,
+        invite.pairing_id,
+        typed,
+        identity_b,
+        "Phone",
+    ))
+    .expect("join");
+    (progress, approver)
+}
+
+/// Ending an invite from either side is told to the other, and no key follows.
+#[test]
+fn an_ended_invite_is_told_to_the_other_side_and_gives_no_key() {
+    let (h, secrets_a, secrets_b, mut rng_a, mut rng_b) = setup();
+    let mut a = h.client(&secrets_a, &mut rng_a, "Laptop");
+    let mut created = create_sync(&mut a);
+    let vault_id = created.session.vault_id;
+    let head = created.session.head_manifest_id.expect("head");
+    let identity_b = block_on(DeviceIdentity::load_or_create(
+        &secrets_b, &mut rng_b, vault_id,
+    ))
+    .expect("identity b");
+    let mut b = h.client(&secrets_b, &mut rng_b, "Phone");
+    let ended = |result: Result<VaultSession, ClientError>| match result {
+        Err(ClientError::Ended(why)) => Some(why),
+        _ => None,
+    };
+
+    // Wrong digits, then "They differ": the new device is told which.
+    for (typed, why) in [
+        ("99999999", InviteEnd::Digits),
+        ("00000007", InviteEnd::Refused),
+    ] {
+        let (progress, approver) =
+            manual_invite(&mut a, &mut b, &created.session, &identity_b, typed);
+        let ctx = progress.ctx;
+        let msg_a = block_on(a.poll_manual_msg_a(&created.session, ctx)).expect("msg a");
+        let key = approver.finish(&msg_a).expect("finish");
+        let joined = block_on(a.poll_manual_join(&created.session, ctx, &key));
+        if why == InviteEnd::Digits {
+            assert!(matches!(joined, Err(ClientError::Crypto(_))));
+            block_on(a.end_wrong_digits(&created.session, ctx)).expect("end");
+        } else {
+            let payload = joined.expect("join");
+            block_on(a.refuse_invite(&created.session, ctx)).expect("refuse");
+            assert!(
+                block_on(a.approve_manual(&mut created.session, ctx, &key, &payload, head))
+                    .is_err(),
+                "an ended invite took a key"
+            );
+        }
+        assert_eq!(
+            ended(block_on(b.collect_manual(&progress, &identity_b))),
+            Some(why)
+        );
+    }
+
+    // The new device stops: the adding one is told.
+    let (progress, _) = manual_invite(&mut a, &mut b, &created.session, &identity_b, "00000007");
+    block_on(b.leave_invite(&progress)).expect("leave");
+    assert!(matches!(
+        block_on(a.poll_manual_msg_a(&created.session, progress.ctx)),
+        Err(ClientError::Ended(InviteEnd::Stopped))
+    ));
 }
 
 #[test]
