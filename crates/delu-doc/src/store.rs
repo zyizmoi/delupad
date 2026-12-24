@@ -583,6 +583,9 @@ impl EntryKey {
 pub struct Store {
     file_changes: Vec<std::sync::Weak<std::sync::Mutex<Vec<FileDelta>>>>,
     loaded: std::cell::RefCell<HashMap<String, String>>,
+    /// Each note's text as its editor opened it. A save takes from it the spacing of two
+    /// blocks the file no longer has side by side (cut, saved, then brought back by Undo).
+    opened: std::cell::RefCell<HashMap<String, String>>,
     /// Where each `loaded` text came from, when not read as the editor opened: `true` this
     /// library wrote it (a save), `false` taken in from outside (`refresh_external`). A save
     /// over any text but its own keeps it as a version whatever the interval, and so does
@@ -3116,6 +3119,7 @@ impl Store {
             flat,
             warnings,
             loaded: Default::default(),
+            opened: Default::default(),
             written: Default::default(),
             titled: Default::default(),
             copied: Default::default(),
@@ -4488,6 +4492,7 @@ impl Store {
             Leaves::Beside { stem, .. } => Some((*stem).to_string()),
         };
         let copied = self.copied.borrow();
+        let opened = self.opened.borrow();
         let wiki = original
             .filter(|d| d.contains("![["))
             .and_then(|_| self.wiki_dirs(id));
@@ -4517,6 +4522,10 @@ impl Store {
                 name: name.as_deref(),
                 copied: copied.get(id).filter(|_| matches!(to, Leaves::Same)),
                 original,
+                opened: opened
+                    .get(id)
+                    .filter(|_| matches!(to, Leaves::Same))
+                    .map(String::as_str),
                 wiki: wiki.as_ref().map(|(d, v)| (d.as_path(), Some(v.as_path()))),
                 dir,
                 mentions,
@@ -6648,6 +6657,7 @@ impl Store {
         let xml = self.read_doc_text(id)?;
         let doc = self.parse_doc(id, &xml)?;
         if !shared {
+            self.opened.borrow_mut().insert(id.to_string(), xml.clone());
             self.loaded.borrow_mut().insert(id.to_string(), xml);
             self.written.borrow_mut().remove(id);
         }
@@ -6679,6 +6689,7 @@ impl Store {
         // file cut short, would otherwise be all there is (#488). Another program saving as it
         // is typed in (a Markdown editor) adds one every five minutes, as a sitting here does.
         let taken = self.written.borrow_mut().insert(id.into(), false) == Some(false);
+        self.opened.borrow_mut().insert(id.into(), disk.clone());
         if let Some(base) = self.loaded.borrow_mut().insert(id.into(), disk) {
             self.keep_version(id, &base, !taken, true);
         }
@@ -6704,6 +6715,7 @@ impl Store {
     pub fn forget_loaded(&self, id: &str) {
         self.relinked.take(id);
         let base = self.loaded.borrow_mut().remove(id);
+        self.opened.borrow_mut().remove(id);
         if self.written.borrow_mut().remove(id) == Some(true)
             && let Some(t) = base
         {
@@ -17053,6 +17065,7 @@ mod tests {
             trash: serde_json::from_slice(&index).unwrap(),
             warnings: vec![],
             loaded: Default::default(),
+            opened: Default::default(),
             written: Default::default(),
             titled: Default::default(),
             copied: Default::default(),

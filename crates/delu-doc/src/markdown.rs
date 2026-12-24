@@ -29,6 +29,9 @@ pub struct Options<'a> {
     /// The file as it is on disk: blocks that did not change are written
     /// back exactly as they are there (with the blank lines between them).
     pub original: Option<&'a str>,
+    /// The file as the note's editor opened it: the spacing of two blocks `original` no
+    /// longer has side by side (one was taken out, saved and then brought back by Undo).
+    pub opened: Option<&'a str>,
     /// With `in_place` and no `base`: local sources as absolute paths (复制为 Markdown).
     pub absolute: bool,
     /// The file's folder and its vault, when its `![[picture.png]]` embeds are
@@ -2354,6 +2357,7 @@ pub(crate) fn write_file_with_layout(
         name: opts.name,
         copied: opts.copied,
         original: opts.original,
+        opened: opts.opened,
         absolute: opts.absolute,
         wiki: opts.wiki,
         dir: opts.dir,
@@ -2674,6 +2678,8 @@ fn preserve(
         .iter()
         .copied()
         .find(|e| !e.is_empty())
+        // (a file cut down to one line has none left: as it was opened)
+        .or_else(|| opts.opened.filter(|t| t.contains("\r\n")).map(|_| "\r\n"))
         .unwrap_or(front_eol(layout));
     let eol_before = |k: usize| -> &str {
         if k > 0 {
@@ -2713,6 +2719,38 @@ fn preserve(
     // Obsidian writes lines: a paragraph edited or added there is too (#463).
     let tight_at = |k: usize| {
         k > 0 && k < old.len() && old[k - 1].2 && old[k].2 && old[k].1.0 == old[k - 1].1.1
+    };
+    // The file as the note was opened, read once and only when asked: the line breaks it had
+    // between a block ending in `above`'s last line and one starting with `below`'s first.
+    let opened = std::cell::OnceCell::new();
+    let opened_gap = |above: &str, below: &str| -> Option<String> {
+        let (blocks, norm) = opened
+            .get_or_init(|| {
+                let text = opts.opened.filter(|t| opts.original != Some(*t))?;
+                let layout = delu_md::locate(text);
+                let norm = body_of(&layout).replace("\r\n", "\n").replace('\r', "\n");
+                Some((file_blocks(&norm, opts)?, norm))
+            })
+            .as_ref()?;
+        let pair = blocks.windows(2).find_map(|w| match w {
+            [a, b]
+                if a.0.lines().next_back() == above.lines().next_back()
+                    && b.0.lines().next() == below.lines().next() =>
+            {
+                Some((a.1.1, b.1.0))
+            }
+            _ => None,
+        })?;
+        let between = norm.split('\n').take(pair.1).skip(pair.0);
+        // (a line with words that are no block is not spacing)
+        let mut breaks = String::from("\n");
+        for line in between {
+            if !line.trim().is_empty() {
+                return None;
+            }
+            breaks.push('\n');
+        }
+        Some(breaks)
     };
     let mut matched = match_pieces(
         &old.iter().map(|o| o.0.as_str()).collect::<Vec<_>>(),
@@ -2812,13 +2850,13 @@ fn preserve(
             .and_then(crate::paste::underline)
             .is_some();
         match (j, at[j]) {
-            (0, Some(0)) => {
-                for i in 0..old[0].1.0 {
+            // Blank lines above the file's first block stay, whichever block is first now.
+            (0, _) => {
+                for i in 0..old.first().map_or(0, |o| o.1.0) {
                     out.push_str(lines.get(i).copied().unwrap_or(""));
                     out.push_str(eols.get(i).copied().unwrap_or(""));
                 }
             }
-            (0, _) => {}
             (_, Some(k)) if k > 0 && at[j - 1] == Some(k - 1) => {
                 // The file's spacing, when it means the same: tight (one
                 // line break) where the written form is tight, loose (a blank
@@ -2849,7 +2887,26 @@ fn preserve(
                 };
                 out.push_str(if keep { &g } else { &sep_written });
             }
-            _ => out.push_str(&sep_written),
+            // Two blocks the file does not have side by side: as it had them when opened; else
+            // words put between two of its blocks leave the space above the lower one.
+            (_, k) => match pieces
+                .get(j.wrapping_sub(1))
+                .filter(|_| !loose)
+                .and_then(|above| opened_gap(&above.text, &p.text))
+            {
+                Some(breaks) => out.push_str(&breaks.replace('\n', written_eol)),
+                None => match k.filter(|&k| {
+                    !loose
+                        && k > 0
+                        && at[j - 1].is_none()
+                        && at[..j].contains(&Some(k - 1))
+                        // (lines one break apart are the tight rule's, above)
+                        && old[k].1.0 > old[k - 1].1.1
+                }) {
+                    Some(k) => out.push_str(&gap(old[k - 1].1.1, old[k].1.0)),
+                    None => out.push_str(&sep_written),
+                },
+            },
         }
         match m {
             Some(k) if !is_fresh(j) => {
@@ -2892,9 +2949,13 @@ fn preserve(
             None => out.push_str(&p.text.replace('\n', written_eol)),
         }
     }
-    // The file's own ending when its last block is still last.
-    match (at.last().copied().flatten(), old.last()) {
-        (Some(k), Some((_, (_, end), _, _))) if k + 1 == old.len() => {
+    // The file's own ending (its blank lines too), whichever block is last now.
+    match old.last() {
+        Some((_, (_, end), _, _)) if !pieces.is_empty() => {
+            let n = out.trim_end_matches(['\n', '\r']).len();
+            if at.last().copied().flatten() != Some(old.len() - 1) {
+                out.truncate(n);
+            }
             // (an unclosed code fence runs to the file's last byte: its ending is written)
             if *end > 0 && *end < lines.len() {
                 out.push_str(eol_before(*end));
