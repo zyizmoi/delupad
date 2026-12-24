@@ -254,3 +254,138 @@ fn a_line_that_comes_back_between_two_others_stands_once() {
     w.round(1).expect("sent");
     ends_with_each_once(&mut w, &["one", "two", "three", "four"]);
 }
+
+/// Device 2's merge of "one" with device 0's "two" is about to be sent.
+fn about_to_merge() -> World {
+    let mut w = World::new(3);
+    add_line(&w, 2, "one");
+    add_line(&w, 0, "two");
+    w.round(0).expect("sent");
+    w
+}
+
+/// Device 2's round, whose first manifest the server refuses and does not
+/// store.
+fn refused_round(w: &mut World) -> Result<(), EngineError> {
+    w.h.arm_manifest_failure();
+    let result = w.round(2);
+    w.h.disarm_manifest_failure();
+    result
+}
+
+/// Device 2's merge is refused twice. The second round takes in "four" from
+/// device 0 all the same, and the waiting merge was made without it.
+fn a_merge_waits_behind_a_newer_line() -> World {
+    let mut w = about_to_merge();
+    assert!(refused_round(&mut w).is_err());
+    add_line(&w, 2, "three");
+    add_line(&w, 0, "four");
+    w.round(0).expect("sent");
+    refused_round(&mut w).expect("a refused resend still pulls");
+    assert!(w.read(2, NOTE).contains("four"));
+    add_line(&w, 0, "five");
+    w
+}
+
+/// Every device has each of `lines`, and exactly once when `once`. None was
+/// taken for a stranger: every device is still listed and no change is left
+/// out.
+fn all_there(w: &World, lines: &[&str], once: bool) {
+    for d in 0..w.devices.len() {
+        let text = w.read(d, NOTE);
+        for line in lines {
+            let n = text.lines().filter(|l| l == line).count();
+            assert!(
+                n == 1 || (n > 1 && !once),
+                "{d}: {line} is there {n} times: {text}"
+            );
+        }
+        let state = w.saved_state(d);
+        assert_eq!(state["roster"].as_array().map(Vec::len), Some(3), "{d}");
+        assert_eq!(state["skipped"].as_array().map_or(0, Vec::len), 0, "{d}");
+    }
+}
+
+/// Sent later as it is, the waiting merge would put the base back to before the
+/// newer line, and the line would come in a second time.
+#[test]
+fn a_line_taken_in_while_a_merge_waits_stands_once() {
+    let mut w = a_merge_waits_behind_a_newer_line();
+    w.settle(&[0, 1, 2]).expect("settled");
+    all_there(&w, &["one", "two", "three", "four", "five"], true);
+}
+
+/// The server stored the merge and the device did not hear so. The same one is
+/// sent again, and no second one is made for it.
+fn stored_unheard(fault: impl Fn(&mut FakeServer)) {
+    let mut w = about_to_merge();
+    fault(&mut w.h.server.lock().unwrap());
+    assert!(w.round(2).is_err());
+    let rows = w.rows_after(0);
+    w.round(2).expect("sent again");
+    assert_eq!(w.rows_after(0), rows, "nothing new for the same merge");
+    add_line(&w, 2, "three");
+    add_line(&w, 0, "four");
+    w.settle(&[0, 2, 1]).expect("settled");
+    all_there(&w, &["one", "two", "three", "four"], true);
+}
+
+#[test]
+fn a_merge_whose_reply_was_lost_is_not_made_again() {
+    stored_unheard(|server| server.lose_manifest_reply = true);
+}
+
+#[test]
+fn a_merge_stored_before_a_server_error_is_not_made_again() {
+    stored_unheard(|server| server.fail_stored_manifest = true);
+}
+
+/// The device cannot read whether the server has the waiting merge: the same
+/// one goes out again, as it was.
+#[test]
+fn a_waiting_merge_is_sent_as_it_was_when_the_feed_cannot_be_read() {
+    let mut w = a_merge_waits_behind_a_newer_line();
+    let before = w.rows_after(0).len();
+    w.h.server.lock().unwrap().fail_feed_read = true;
+    w.round(2).expect("sent again");
+    assert!(
+        !w.h.server.lock().unwrap().fail_feed_read,
+        "the feed was asked"
+    );
+    // Its parent is what the device had read before "four": a side branch.
+    let first = w.rows_after(0)[before].1;
+    let state = w.saved_state(2);
+    assert!(
+        state["manifest_ids"]
+            .as_array()
+            .expect("ids")
+            .iter()
+            .any(|id| *id == first.to_string().as_str()),
+        "{state}"
+    );
+    w.settle(&[0, 1, 2]).expect("settled");
+    all_there(&w, &["one", "two", "three", "four", "five"], false);
+}
+
+/// A dishonest server stores the merge, says it did not and hides it, so the
+/// device makes another. Shown later, the first one is a change like any other.
+#[test]
+fn a_merge_the_server_hid_and_shows_later_loses_nothing() {
+    let mut w = about_to_merge();
+    w.h.server.lock().unwrap().fail_stored_manifest = true;
+    assert!(w.round(2).is_err());
+    let hidden = w.rows_after(0).last().expect("stored").1;
+    w.h.server.lock().unwrap().hidden_rows.push(hidden);
+    add_line(&w, 2, "three");
+    add_line(&w, 0, "four");
+    w.round(0).expect("sent");
+    refused_round(&mut w).expect("a refused resend still pulls");
+    w.round(2).expect("another one is made");
+    let last = w.rows_after(0).last().expect("stored").1;
+    assert_ne!(last, hidden);
+    w.round(0).expect("read");
+    add_line(&w, 0, "five");
+    w.h.server.lock().unwrap().hidden_rows.clear();
+    w.settle(&[0, 1, 2]).expect("settled");
+    all_there(&w, &["one", "two", "three", "four", "five"], false);
+}

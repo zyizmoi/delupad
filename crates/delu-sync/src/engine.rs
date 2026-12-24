@@ -1345,6 +1345,37 @@ impl<'a, V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'a,
         }
     }
 
+    /// Whether the server has `waiting`, a manifest whose PUT was not
+    /// acknowledged: the change feed is read from `cursor` to its end, and
+    /// every row up to there was compared with it when it was read. `None` is
+    /// not known, after any reply that is not a whole feed.
+    async fn feed_has(&mut self, waiting: &str, cursor: &str) -> Option<bool> {
+        let mut since = cursor.parse::<u64>().ok()?;
+        loop {
+            let path = format!(
+                "/v1/vaults/{}/changes?since={since}&limit=500",
+                self.session.vault_id
+            );
+            let body = self.signed_get(&path).await.ok()?;
+            let page: serde_json::Value = serde_json::from_slice(&body).ok()?;
+            let rows = page["changes"].as_array()?;
+            if rows
+                .iter()
+                .any(|row| row["blob_id"].as_str() == Some(waiting))
+            {
+                return Some(true);
+            }
+            if !page["has_more"].as_bool()? {
+                return Some(false);
+            }
+            let next = page["next_cursor"].as_str()?.parse::<u64>().ok()?;
+            if next <= since {
+                return None;
+            }
+            since = next;
+        }
+    }
+
     /// Fetches, decrypts and returns one blob's plaintext (cached per round).
     async fn fetch_blob_plain(
         &mut self,
@@ -4129,8 +4160,21 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                 !parse_header(bytes).is_ok_and(|header| header.epoch < state.history)
             });
             if let Some((bytes, blob_id)) = sealed {
-                if let Ok(node) = self.decode_manifest(blob_id, &bytes) {
-                    let mut resend_graph = self.load_graph(&state).await?.unwrap_or_default();
+                let mut resend_graph = self.load_graph(&state).await?.unwrap_or_default();
+                let node = self.decode_manifest(blob_id, &bytes).ok();
+                // Since it was refused, this device may have taken in changes
+                // it does not build on. Sent now, it would put the base back
+                // to before them, and a later merge would add them again. So
+                // one the server never took is dropped. Its changes were never
+                // recorded as synced: this round sends them from the files, on
+                // top of what was taken in, under a new id.
+                let outdated = node.as_ref().is_some_and(|node| {
+                    let behind = reachable_from(&resend_graph, &node.parents);
+                    !state.synced.iter().all(|(id, _)| behind.contains(id))
+                });
+                let drop_it =
+                    outdated && self.feed_has(&existing, &state.cursor).await == Some(false);
+                if let Some(node) = node.filter(|_| !drop_it) {
                     resend_graph.insert(existing.clone(), node.clone());
                     // Refetch loop (design A, P4): parents fetched by id
                     // recompute the delta and fold; a 404 keeps the
