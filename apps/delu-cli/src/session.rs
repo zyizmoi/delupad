@@ -648,6 +648,32 @@ impl Session {
         self.entries.iter().find(|e| e.id == id)
     }
 
+    /// `e`'s id, for a command that was given `e`. Every command looks the id up again and finds the
+    /// first top-level folder's, so one that another folder holds before `e`'s is refused.
+    pub(crate) fn id_of(&self, e: &Entry) -> R<String> {
+        match self.entry_by_id(&e.id) {
+            Some(first) if first.top != e.top => Err(self.two_folders(&e.id)),
+            _ => Ok(e.id.clone()),
+        }
+    }
+
+    fn two_folders(&self, id: &str) -> crate::fail::Fail {
+        let list = self
+            .entries
+            .iter()
+            .filter(|e| e.id == id)
+            .map(|e| self.label(e))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let f = fail("ambiguous", format!("this name is in two folders: {list}"));
+        // An agent over MCP cannot choose the folder.
+        if self.agent {
+            f
+        } else {
+            f.hint("pass --library <folder> to work on one of them")
+        }
+    }
+
     /// A document by path (`Work/Weekly.xml`, with or without the extension) or title.
     pub(crate) fn find_entry(&self, spec: &str) -> R<String> {
         // A path copied on Windows (Copy relative path there writes backslashes).
@@ -655,6 +681,10 @@ impl Session {
         let s = spec.trim().trim_start_matches("./").trim_start_matches('/');
         // An id finds its document in whichever top-level folder it is (W14).
         if let Some(e) = self.docs_list().find(|e| e.id == s) {
+            // An id says no folder.
+            if self.docs_list().any(|o| o.id == s && o.top != e.top) {
+                return Err(self.two_folders(s));
+            }
             return Ok(e.id.clone());
         }
         // A full path: in that top-level folder.
@@ -666,13 +696,13 @@ impl Session {
                 );
             }
             match match_docs(self.docs_list().filter(|e| e.top == k), &rest) {
-                Ok(Some(e)) => return Ok(e.id.clone()),
+                Ok(Some(e)) => return self.id_of(e),
                 Err(many) => return Err(self.ambiguous("documents", s, &many)),
                 Ok(None) => {}
             }
         }
         match match_docs(self.docs_list(), s) {
-            Ok(Some(e)) => return Ok(e.id.clone()),
+            Ok(Some(e)) => return self.id_of(e),
             Err(many) => return Err(self.ambiguous("documents", s, &many)),
             Ok(None) => {}
         }
