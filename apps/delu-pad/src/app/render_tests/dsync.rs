@@ -167,7 +167,7 @@ fn every_sheet_says_what_it_is_and_what_it_offers(cx: &mut TestAppContext) {
                 "Start syncing on this device?",
                 "12 notes here are in the synced copy too.",
                 "are the same and stay as they are",
-                "differ: both versions are kept inside the note, and you choose",
+                "differ: where both changed, both versions stay in the note and you choose",
                 "Sent",
                 "It never gets",
                 "Not now",
@@ -1165,7 +1165,7 @@ mod restored_server {
             "2",
             "are the same and stay as they are",
             "1",
-            "differs: both versions are kept inside the note, and you choose",
+            "differs: where both changed, both versions stay in the note and you choose",
         ];
         let names: Vec<String> = said(app.cx).into_iter().map(|node| node.name).collect();
         assert!(

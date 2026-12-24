@@ -270,8 +270,8 @@ pub(crate) fn removed_too_sentence(names: &[&str]) -> Option<String> {
 
 /// How a merge at join ends. A note changed on one side only takes that change, so it does not
 /// promise two versions of every note that differs.
-const DIFFERS: &str = "differs: both versions are kept inside the note, and you choose";
-const DIFFER: &str = "differ: both versions are kept inside the note, and you choose";
+const DIFFERS: &str = "differs: where both changed, both versions stay in the note and you choose";
+const DIFFER: &str = "differ: where both changed, both versions stay in the note and you choose";
 
 /// What the last step says about the notes a new device shares with the synced
 /// copy, before its first sync: the line over the counts, then each count with
