@@ -831,7 +831,7 @@ impl Writer<'_> {
                     link_target(src)
                 ),
             },
-            BlockKind::Table(t) => table(t, self.opts.file, &mut |k| self.object_link(k)),
+            BlockKind::Table(t) => self.table(t),
             // BRIEF §4.1: `> [!columns]` holding `> > [!column]` per column; ratios have no file form.
             BlockKind::Grid => {
                 let mut cols: Vec<String> = Vec::with_capacity(b.children.len());
@@ -888,6 +888,123 @@ impl Writer<'_> {
             | BlockKind::Ordered { .. }
             | BlockKind::Todo { .. } => s,
             _ => format!("{s}\n\n^{id}"),
+        }
+    }
+
+    fn table(&mut self, t: &Table) -> String {
+        let cols = t.rows.iter().map(|r| r.len()).max().unwrap_or(0).max(1);
+        let mut row = |r: &Vec<TableCell>| {
+            let mut cells: Vec<String> = r.iter().map(|c| self.cell(c)).collect();
+            cells.resize(cols, String::new());
+            format!("| {} |", cells.join(" | "))
+        };
+        // A column's alignment is its cells' most common one (ties go to the
+        // header's), so a row added since keeps the column as it was.
+        // (pictures have their own way of standing: they decide only for a column of nothing else)
+        let words = |b: &Block| !matches!(b.kind, BlockKind::Image { .. });
+        let sep = |c: usize| {
+            let worded = t
+                .rows
+                .iter()
+                .any(|r| r.get(c).is_some_and(|x| x.blocks.iter().any(words)));
+            let of = |r: &Vec<TableCell>| {
+                r.get(c)
+                    .and_then(|x| x.blocks.iter().find(|b| !worded || words(b)))
+                    .map(|b| b.align)
+            };
+            let n = |a| t.rows.iter().filter(|r| of(r) == Some(a)).count();
+            let head = t.rows.first().and_then(of).unwrap_or_default();
+            let a = [Align::Left, Align::Center, Align::Right]
+                .into_iter()
+                .fold(head, |best, a| if n(a) > n(best) { a } else { best });
+            match a {
+                Align::Left => " --- |",
+                Align::Center => " :---: |",
+                Align::Right => " ---: |",
+            }
+        };
+        let mut lines = vec![];
+        let mut rows = t.rows.iter();
+        match rows.next() {
+            Some(r) => lines.push(row(r)),
+            None => lines.push(row(&vec![])),
+        }
+        lines.push(format!("|{}", (0..cols).map(sep).collect::<String>()));
+        lines.extend(rows.map(row));
+        let body = lines.join("\n");
+        // 表注: Markdown has no caption slot of its own; a plain line above the
+        // table, then a blank line, keeps the text (and its `$…$` source) beside
+        // the table without claiming a new syntax.
+        // Its words are escaped as a paragraph's are, reading back as one (its `$…$` as they are).
+        match t
+            .caption
+            .as_deref()
+            .map(str::trim)
+            .filter(|c| !c.is_empty())
+        {
+            Some(c) => {
+                static MATH: std::sync::LazyLock<regex::Regex> =
+                    std::sync::LazyLock::new(|| regex::Regex::new(r"\$[^$\r\n]+\$").unwrap());
+                let (mut out, mut end) = (String::new(), 0);
+                for m in MATH.find_iter(c) {
+                    out.push_str(&escape(&c[end..m.start()]));
+                    out.push_str(m.as_str());
+                    end = m.end();
+                }
+                out.push_str(&escape(&c[end..]));
+                format!("{}\n\n{body}", hold_start(out))
+            }
+            None => body,
+        }
+    }
+
+    /// A cell's one line: every block under it gives its words in turn, and a picture or a file
+    /// is written as on a line of its own. (Only words and links can be typed in a cell; a
+    /// picture or a quote gets there by paste, and none of it may be lost.)
+    fn cell(&mut self, c: &TableCell) -> String {
+        fn held<'a>(blocks: &'a [Block], out: &mut Vec<&'a Block>) {
+            for b in blocks {
+                out.push(b);
+                held(&b.children, out);
+                if let BlockKind::Table(t) = &b.kind {
+                    for c in t.rows.iter().flatten() {
+                        held(&c.blocks, out);
+                    }
+                }
+            }
+        }
+        let mut all = vec![];
+        held(&c.blocks, &mut all);
+        // Paragraphs one after the other are lines of one (`<br>` between), as read back: written
+        // as one, escaped alike.
+        let (mut lines, mut text) = (vec![], RichText::default());
+        for b in all {
+            if matches!(b.kind, BlockKind::Image { .. } | BlockKind::File(_)) {
+                self.cell_words(&mut text, &mut lines);
+                // (a `^id` on a line after it would end the table)
+                lines.extend(self.block(b, 0).lines().next().map(str::to_string));
+            } else if !inline(&b.text, "<br>", &mut |k| self.object_link(k)).is_empty() {
+                if !text.is_empty() {
+                    text.push("\n", Marks::default())
+                }
+                text.append(&b.text);
+            }
+        }
+        self.cell_words(&mut text, &mut lines);
+        // A reader drops the spaces around a cell's words: a file holds them (`&#32;`).
+        let s = lines.join("<br>").replace('|', "\\|");
+        if self.opts.file {
+            hold_end(hold_lead(s, true))
+        } else {
+            s
+        }
+    }
+
+    /// The words gathered for a cell, written and added to its lines.
+    fn cell_words(&mut self, text: &mut RichText, lines: &mut Vec<String>) {
+        if !text.is_empty() {
+            let words = std::mem::take(text);
+            lines.push(inline(&words, "<br>", &mut |k| self.object_link(k)));
         }
     }
 
@@ -3506,84 +3623,6 @@ fn match_pieces(old: &[&str], new: &[&str]) -> Vec<Option<usize>> {
     out
 }
 
-fn table(t: &Table, file: bool, files: &mut impl FnMut(&InlineKind) -> Option<String>) -> String {
-    let cols = t.rows.iter().map(|r| r.len()).max().unwrap_or(0).max(1);
-    let mut cell = |c: &TableCell| {
-        // Its paragraphs are lines of one (`<br>` between), as read back: written as one, escaped alike.
-        let mut text = RichText::default();
-        for b in c
-            .blocks
-            .iter()
-            .filter(|b| !inline(&b.text, "<br>", files).is_empty())
-        {
-            if !text.is_empty() {
-                text.push("\n", Marks::default())
-            }
-            text.append(&b.text);
-        }
-        // A reader drops the spaces around a cell's words: a file holds them (`&#32;`).
-        let s = inline(&text, "<br>", files).replace('|', "\\|");
-        if file {
-            hold_end(hold_lead(s, true))
-        } else {
-            s
-        }
-    };
-    let mut row = |r: &Vec<TableCell>| {
-        let mut cells: Vec<String> = r.iter().map(&mut cell).collect();
-        cells.resize(cols, String::new());
-        format!("| {} |", cells.join(" | "))
-    };
-    // A column's alignment is its cells' most common one (ties go to the
-    // header's), so a row added since keeps the column as it was.
-    let sep = |c: usize| {
-        let of = |r: &Vec<TableCell>| r.get(c).and_then(|x| x.blocks.first()).map(|b| b.align);
-        let n = |a| t.rows.iter().filter(|r| of(r) == Some(a)).count();
-        let head = t.rows.first().and_then(of).unwrap_or_default();
-        let a = [Align::Left, Align::Center, Align::Right]
-            .into_iter()
-            .fold(head, |best, a| if n(a) > n(best) { a } else { best });
-        match a {
-            Align::Left => " --- |",
-            Align::Center => " :---: |",
-            Align::Right => " ---: |",
-        }
-    };
-    let mut lines = vec![];
-    let mut rows = t.rows.iter();
-    match rows.next() {
-        Some(r) => lines.push(row(r)),
-        None => lines.push(row(&vec![])),
-    }
-    lines.push(format!("|{}", (0..cols).map(sep).collect::<String>()));
-    lines.extend(rows.map(row));
-    let body = lines.join("\n");
-    // 表注: Markdown has no caption slot of its own; a plain line above the
-    // table, then a blank line, keeps the text (and its `$…$` source) beside
-    // the table without claiming a new syntax.
-    // Its words are escaped as a paragraph's are, reading back as one (its `$…$` as they are).
-    match t
-        .caption
-        .as_deref()
-        .map(str::trim)
-        .filter(|c| !c.is_empty())
-    {
-        Some(c) => {
-            static MATH: std::sync::LazyLock<regex::Regex> =
-                std::sync::LazyLock::new(|| regex::Regex::new(r"\$[^$\r\n]+\$").unwrap());
-            let (mut out, mut end) = (String::new(), 0);
-            for m in MATH.find_iter(c) {
-                out.push_str(&escape(&c[end..m.start()]));
-                out.push_str(m.as_str());
-                end = m.end();
-            }
-            out.push_str(&escape(&c[end..]));
-            format!("{}\n\n{body}", hold_start(out))
-        }
-        None => body,
-    }
-}
-
 fn indent(s: &str, prefix: &str) -> String {
     s.lines()
         .map(|l| {
@@ -5423,6 +5462,58 @@ mod tests {
                 .count(),
             out.matches("<p>").count(),
             "{md}"
+        );
+    }
+
+    /// A Markdown cell is one line: every block under it gives its words in turn, and a picture
+    /// stays one.
+    #[test]
+    fn a_table_cell_writes_all_it_holds() {
+        let doc = crate::docxml::parse(
+            r#"<title></title><table><tr><td><p>a</p><img src="pics/a.png"/><p>b</p></td><td><blockquote><p>said</p></blockquote><ul><li>item<ul><li>under</li></ul></li></ul><table><tr><td><p>deep</p></td></tr></table></td></tr></table>"#,
+        )
+        .unwrap();
+        let md = write_file(&doc, "", None);
+        assert!(
+            md.contains("| a<br>![](pics/a.png)<br>b | said<br>item<br>under<br>deep |"),
+            "{md}"
+        );
+    }
+
+    /// A picture in a cell reads back as the picture it was, with its width, and turns no other
+    /// cell of its column.
+    #[test]
+    fn a_picture_in_a_cell_reads_back_a_picture() {
+        let src = "| ![](pics/a.png) | k |\n| --- | --- |\n| b | one<br><img src=\"pics/a.png\" width=\"300\"> |\n| `<br>![](pics/a.png)` |  |\n";
+        let doc = parse_file(src, "", None);
+        let BlockKind::Table(t) = &doc.blocks[0].kind else {
+            panic!("a table");
+        };
+        let pictures = |r: usize, c: usize| {
+            t.rows[r][c]
+                .blocks
+                .iter()
+                .filter_map(|b| match b.kind {
+                    BlockKind::Image { width, .. } => Some(width),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(pictures(0, 0), [None]);
+        assert_eq!(pictures(1, 1), [Some(300.)]);
+        assert!(pictures(2, 0).is_empty(), "code stays code");
+        assert_eq!(write_file(&doc, "", None), src);
+        // A column of pictures keeps its alignment.
+        let src = "| ![](pics/a.png) |\n| :---: |\n";
+        assert_eq!(write_file(&parse_file(src, "", None), "", None), src);
+        // A picture pasted (it stands centred) over words leaves them where they were.
+        let doc = crate::docxml::parse(
+            r#"<title></title><table><tr><td><img src="pics/a.png" align="center"/></td></tr><tr><td><p>b</p></td></tr></table>"#,
+        )
+        .unwrap();
+        assert_eq!(
+            write_file(&doc, "", None),
+            "| ![](pics/a.png) |\n| --- |\n| b |\n"
         );
     }
 
@@ -7424,15 +7515,22 @@ mod tests {
             caption: None,
             rows: vec![vec![cell("a"), cell("b|c")], vec![cell("1")]],
         };
-        assert_eq!(
-            table(&t, false, &mut |_| None),
-            "| a | b\\|c |\n| --- | --- |\n| 1 |  |"
-        );
+        let table = |t: &Table| {
+            let doc = Document {
+                blocks: vec![Block::new(BlockKind::Table(t.clone()), RichText::default())],
+                ..Default::default()
+            };
+            export(&doc, &Options::default())
+                .text
+                .trim_end()
+                .to_string()
+        };
+        assert_eq!(table(&t), "| a | b\\|c |\n| --- | --- |\n| 1 |  |");
         // 表注写在表格上一行,与表格隔一个空行;公式仍是 $…$ 源码。
         let mut captioned = t.clone();
         captioned.caption = Some("材料 $x^2$".into());
         assert_eq!(
-            table(&captioned, false, &mut |_| None),
+            table(&captioned),
             "材料 $x^2$\n\n| a | b\\|c |\n| --- | --- |\n| 1 |  |"
         );
         // Column alignment reads back from the delimiter row.

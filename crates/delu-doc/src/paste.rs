@@ -1907,33 +1907,15 @@ fn md_blocks(
             }
             continue;
         }
-        if let Some((t, n)) = pipe_table(&lines[i..]) {
+        if let Some((t, n)) = pipe_table(&lines[i..], off) {
             out.push(t);
             i += n;
             continue;
         }
         if off.file
-            && let Some((alt, src, width)) = image_line(body)
-                .map(|(a, s)| {
-                    let (a, w) = alt_width(a);
-                    (md_inline(a).text, s.to_string(), w)
-                })
-                .or_else(|| html_image_line(body))
+            && let Some(picture) = picture_block(body, off)
         {
-            let caption = (off.alt && !alt.is_empty()).then_some(alt);
-            let mut b = Block::new(
-                BlockKind::Image {
-                    src_kind: "src".into(),
-                    src,
-                    width,
-                    height: None,
-                    caption,
-                    crop: None,
-                },
-                RichText::default(),
-            );
-            b.align = crate::model::Align::Center;
-            out.push(b);
+            out.push(picture);
             i += 1;
             continue;
         }
@@ -2034,6 +2016,30 @@ pub(crate) fn continues_paragraph(line: &str) -> bool {
         || todo_prefix(body).is_some()
         || image_line(body).is_some()
         || html_image_line(body).is_some())
+}
+
+/// The picture a file's line is, where it is one and no more: `![alt](src)` or `<img>`.
+fn picture_block(line: &str, off: Off) -> Option<Block> {
+    let (alt, src, width) = image_line(line)
+        .map(|(a, s)| {
+            let (a, w) = alt_width(a);
+            (md_inline(a).text, s.to_string(), w)
+        })
+        .or_else(|| html_image_line(line))?;
+    let caption = (off.alt && !alt.is_empty()).then_some(alt);
+    let mut b = Block::new(
+        BlockKind::Image {
+            src_kind: "src".into(),
+            src,
+            width,
+            height: None,
+            caption,
+            crop: None,
+        },
+        RichText::default(),
+    );
+    b.align = Align::Center;
+    Some(b)
 }
 
 /// `![alt](src "title")` filling the whole line: its alt and src.
@@ -2294,8 +2300,56 @@ fn table_cells(line: &str) -> Vec<String> {
     cells
 }
 
+/// The lines of a table cell, each with where it starts: split at every `<br>` that is not
+/// escaped or part of a code span.
+fn cell_lines(s: &str) -> Vec<(usize, &str)> {
+    let b = s.as_bytes();
+    let (mut out, mut from, mut i) = (vec![], 0, 0);
+    while i < b.len() {
+        match b[i] {
+            b'`' if !escaped(b, i) => i = code_span_end(b, i),
+            b'<' if b[i..].starts_with(b"<br>") && !escaped(b, i) => {
+                out.push((from, &s[from..i]));
+                i += 4;
+                from = i;
+            }
+            _ => i += 1,
+        }
+    }
+    out.push((from, s.get(from..).unwrap_or_default()));
+    out
+}
+
+/// The blocks of a table cell, one line in Markdown: its words as a paragraph and, in a file,
+/// each line that is a picture and no more as that picture.
+fn cell_blocks(src: &str, off: Off, align: Align) -> Vec<Block> {
+    let words = |s: &str| {
+        let mut b = Block::new(BlockKind::Text, md_inline(s));
+        b.align = align;
+        b
+    };
+    let (mut out, mut from) = (vec![], 0);
+    for (at, line) in cell_lines(src).into_iter().filter(|_| off.file) {
+        let Some(mut picture) = picture_block(line, off) else {
+            continue;
+        };
+        if at > from {
+            // (up to the `<br>` before the picture)
+            out.push(words(&src[from..at - 4]));
+        }
+        // (a cell stands as its column says, a picture in it too)
+        picture.align = align;
+        out.push(picture);
+        from = (at + line.len() + 4).min(src.len());
+    }
+    if out.is_empty() || from < src.len() {
+        out.push(words(&src[from..]));
+    }
+    out
+}
+
 /// GFM pipe table at the start of `lines`: (table, lines used).
-fn pipe_table(lines: &[&str]) -> Option<(Block, usize)> {
+fn pipe_table(lines: &[&str], off: Off) -> Option<(Block, usize)> {
     let head = lines.first()?;
     let sep = lines.get(1)?;
     if !head.contains(['|', '\u{ff5c}']) {
@@ -2340,16 +2394,9 @@ fn pipe_table(lines: &[&str]) -> Option<(Block, usize)> {
         .into_iter()
         .map(|r| {
             (0..ncols)
-                .map(|c| {
-                    let mut b = Block::new(
-                        BlockKind::Text,
-                        md_inline(r.get(c).map_or("", String::as_str)),
-                    );
-                    b.align = aligns[c];
-                    TableCell {
-                        blocks: vec![b],
-                        ..TableCell::empty()
-                    }
+                .map(|c| TableCell {
+                    blocks: cell_blocks(r.get(c).map_or("", String::as_str), off, aligns[c]),
+                    ..TableCell::empty()
                 })
                 .collect()
         })
@@ -2375,8 +2422,13 @@ pub(crate) fn pipe_table_widths(rows: &[Vec<TableCell>], ncols: usize) -> Vec<f3
             for b in &cell.blocks {
                 let text = b.text.plain_text();
                 let units = text.lines().map(UnicodeWidthStr::width).max().unwrap_or(0);
-                // Approximate body text plus cell padding; prose wraps at 480px.
-                widths[c] = widths[c].max((units as f32 * 8. + 24.).clamp(Table::MIN_WIDTH, 480.));
+                // Approximate body text plus cell padding; prose wraps at 480px. A picture
+                // with no width of its own gets room to be seen.
+                let width = match &b.kind {
+                    BlockKind::Image { width, .. } => width.unwrap_or(2. * Table::DEFAULT_WIDTH),
+                    _ => units as f32 * 8. + 24.,
+                };
+                widths[c] = widths[c].max(width.clamp(Table::MIN_WIDTH, 480.));
             }
         }
     }
