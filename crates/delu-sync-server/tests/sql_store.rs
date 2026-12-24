@@ -14,8 +14,8 @@ use base64::Engine as _;
 use common::RusqliteExec;
 use delu_crypt::{
     BlobId, VaultId, canonical_request, device_fingerprint, device_fingerprint_text,
-    enrol_public_bytes, generate_signing_key, generate_wrap_secret, nonce_text,
-    signing_public_bytes, wrap_public_bytes,
+    enrol_public_bytes, generate_signing_key, generate_wrap_secret, nonce_text, sign_recover,
+    sign_recovery_delete, signing_public_bytes, wrap_public_bytes,
 };
 use delu_ports::SequenceRandomSource;
 use delu_sync_server::adapter_support::BAD_SIG_PER_SOURCE_PER_MIN;
@@ -390,6 +390,7 @@ fn purge_if_due_removes_rows() {
             &h.vault_id,
             VaultState::Deleting {
                 since_ms: NOW - 8 * 24 * 60 * 60 * 1000,
+                by_key: false,
             },
         )
         .unwrap();
@@ -1099,4 +1100,122 @@ proptest! {
             }
         }
     }
+}
+
+/// The wrapping key of the recovery key the library is made with.
+fn wrapping() -> delu_crypt::RecoveryWrappingKey {
+    delu_crypt::recovery_wrapping_key(
+        &delu_crypt::RecoveryKey::from_bytes([9; 16]),
+        &(0u8..16).collect::<Vec<u8>>(),
+        delu_crypt::SlotParams {
+            memory_kib: 16 * 1024,
+            iterations: 1,
+            lanes: 1,
+        },
+    )
+    .unwrap()
+}
+
+fn unsigned_post(path: String, body: &serde_json::Value) -> Request {
+    Request {
+        method: "POST".into(),
+        path,
+        headers: Vec::new(),
+        body: body.to_string().into_bytes(),
+    }
+}
+
+/// A recovery challenge asked for `at` a time, which makes it its own, and when
+/// it ends.
+fn challenge<E: SqlExec>(h: &mut Harness<E>, at: i64) -> ([u8; 32], i64) {
+    let request = Request {
+        method: "GET".into(),
+        path: h.vpath("/recovery-challenge"),
+        headers: Vec::new(),
+        body: Vec::new(),
+    };
+    let resp = handle(&mut h.store, &h.config, request, at, &mut h.rng);
+    assert_eq!(resp.status, 200);
+    let challenge = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(json(&resp)["challenge"].as_str().unwrap())
+        .unwrap()
+        .try_into()
+        .expect("32-byte challenge");
+    (challenge, json(&resp)["expires_at_ms"].as_i64().unwrap())
+}
+
+fn key_delete_request<E: SqlExec>(h: &mut Harness<E>) -> Request {
+    let (challenge, expires) = challenge(h, NOW);
+    let signature = sign_recovery_delete(&wrapping(), h.vault_id, &challenge).unwrap();
+    let body = serde_json::json!({ "signature": b64(&signature), "expires_at_ms": expires });
+    unsigned_post(h.vpath("/recovery-delete"), &body)
+}
+
+/// A thief fills the database until the server takes nothing more from a
+/// device. The recovery key still deletes, and still recovers.
+#[test]
+fn the_key_deletes_a_library_a_thief_has_filled() {
+    let full = Arc::new(AtomicBool::new(false));
+    let plan = |db, filled| FreePlan {
+        db,
+        filled,
+        full: full.clone(),
+    };
+    let mut h = Harness::over(|db| plan(db, 0));
+    let [mut a, mut thief] = [1, 2].map(Client::new);
+    h.create_open(&mut a);
+    let req = a.signed_at("POST", &h.vpath("/devices"), &enrol_body(&thief), NOW);
+    assert_eq!(h.call(&req).status, 201);
+    let used = h.exec.database_size().unwrap();
+    h.store = SqlStore::new(plan(h.exec.clone(), ROOT_CEILING - used));
+    let root = BlobId::from_bytes([90; 16]);
+    assert_eq!(h.put(&mut thief, root, &root_for(2, 60)).status, 507);
+
+    let request = key_delete_request(&mut h);
+    let resp = h.call(&request);
+    assert_eq!(resp.status, 200, "{}", error_code(&resp));
+    let req = thief.signed_at("POST", &h.vpath("/cancel-delete"), b"{}", NOW);
+    assert_eq!(error_code(&h.call(&req)), "key_delete");
+
+    let new = Client::new(3);
+    let (nonce, expires) = challenge(&mut h, NOW + 1);
+    let signature = sign_recover(
+        &wrapping(),
+        h.vault_id,
+        &nonce,
+        &new.ed_pub,
+        &new.x_pub,
+        &[],
+    )
+    .unwrap();
+    let body = serde_json::json!({
+        "ed_pub": b64(&new.ed_pub),
+        "x25519_pub": b64(&new.x_pub),
+        "keep": [],
+        "signature": b64(&signature),
+        "expires_at_ms": expires,
+    });
+    let resp = h.call(&unsigned_post(h.vpath("/devices/recovery"), &body));
+    assert_eq!(resp.status, 201, "{}", error_code(&resp));
+    assert!(h.exec.database_size().unwrap() + used < PLAN_LIMIT);
+}
+
+/// When the storage takes no write, the delete is an error and nothing changed.
+#[test]
+fn a_delete_the_storage_refused_is_not_called_done() {
+    let full = Arc::new(AtomicBool::new(false));
+    let mut h = Harness::over(|db| FreePlan {
+        db,
+        filled: 0,
+        full: full.clone(),
+    });
+    let mut a = Client::new(1);
+    h.create_open(&mut a);
+    let request = key_delete_request(&mut h);
+    full.store(true, Ordering::SeqCst);
+    let resp = handle(&mut h.store, &h.config, request, NOW, &mut h.rng);
+    assert_ne!(resp.status, 200);
+    assert!(h.store.has_error(), "the adapter is not told to roll back");
+    let state = h.store.vault(&h.vault_id).map(|record| record.state);
+    assert_eq!(state, Some(VaultState::Active));
 }

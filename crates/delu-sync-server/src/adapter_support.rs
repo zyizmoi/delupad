@@ -20,13 +20,6 @@ pub const ADAPTER_BODY_CAP: usize = 17 * 1024 * 1024;
 /// buffering a manifest-sized body on a route that never carries one.
 pub const SMALL_BODY_CAP: usize = 64 * 1024;
 
-/// Per-vault budget (requests per minute, all sources combined) for
-/// traffic that never passes a signature check: the unauthenticated
-/// route classes and vault creation attempts. Bounds what one
-/// vault's store/object sees from many sources at once — a per-source
-/// limit alone cannot.
-pub const VAULT_BUDGET_PER_MIN: u32 = 120;
-
 /// Bad signatures tolerated per source per minute before that
 /// source's signed calls are refused at the adapter/object, before
 /// the handler verifies anything (slice-5 verify V1). Counted per
@@ -249,7 +242,9 @@ pub fn unauth_class(method: &str, path: &str) -> Option<SourceClass> {
     let rest = &segments[4..];
     match rest {
         ["slot" | "recovery-challenge"] if method == "GET" => Some(SourceClass::SlotChallenge),
-        ["devices", "recovery"] if method == "POST" => Some(SourceClass::SlotChallenge),
+        ["devices", "recovery"] | ["recovery-delete"] if method == "POST" => {
+            Some(SourceClass::SlotChallenge)
+        }
         // The join-status ack is signed by the joining device (C02-04
         // review), so it is a signed route below, not a Pairing-class one.
         ["pairings", _, "join"] | ["pairings", _, "join", "end"] if method == "POST" => {
@@ -445,6 +440,10 @@ mod tests {
         );
         assert_eq!(
             unauth_class("POST", &format!("/v1/vaults/{v}/devices/recovery")),
+            Some(SourceClass::SlotChallenge)
+        );
+        assert_eq!(
+            unauth_class("POST", &format!("/v1/vaults/{v}/recovery-delete")),
             Some(SourceClass::SlotChallenge)
         );
         assert_eq!(

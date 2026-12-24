@@ -246,60 +246,115 @@ pub fn recovery_wrap_secret(
     Ok(StaticSecret::from(*seed))
 }
 
-/// The fixed recovery-enrolment message (§7.2, review M2):
-/// `"delu-enrol-v1" || vault_id || challenge || ed_pub || x25519_pub`.
-/// The challenge is exactly 32 bytes, issued by the server (§7.5).
+/// Domain label of the message that recovers a vault.
+const RECOVER_LABEL: &[u8] = b"delu-recover-v1";
+
+/// Domain label of the message that deletes a vault with the recovery key.
+const RECOVERY_DELETE_LABEL: &[u8] = b"delu-recovery-delete-v1";
+
+/// What the recovery key signs to sign a device in and every device not named
+/// in `keep` out (§7.2): `"delu-recover-v1" || vault_id || challenge || ed_pub
+/// || x25519_pub || keep`, one 16-byte fingerprint after another. The challenge
+/// is exactly 32 bytes, issued by the server (§7.5).
 #[must_use]
-pub fn enrolment_message(
+pub fn recover_message(
     vault_id: VaultId,
     challenge: &[u8; 32],
     ed_pub: &[u8; 32],
     x25519_pub: &[u8; 32],
+    keep: &[[u8; 16]],
 ) -> Vec<u8> {
-    let mut out = Vec::with_capacity(ENROL_LABEL.len() + 16 + 32 + 32 + 32);
-    out.extend_from_slice(ENROL_LABEL);
+    let mut out = Vec::with_capacity(RECOVER_LABEL.len() + 16 + 96 + keep.len() * 16);
+    out.extend_from_slice(RECOVER_LABEL);
     out.extend_from_slice(&vault_id.as_bytes());
     out.extend_from_slice(challenge);
     out.extend_from_slice(ed_pub);
     out.extend_from_slice(x25519_pub);
+    for fingerprint in keep {
+        out.extend_from_slice(fingerprint);
+    }
     out
 }
 
-/// Signs a recovery-enrolment message with the enrolment key derived from
-/// the recovery wrapping key.
+/// Signs a [`recover_message`] with the enrolment key derived from the recovery
+/// wrapping key.
 ///
 /// # Errors
 /// [`Error::Kdf`] if the derivation fails.
-pub fn sign_enrolment(
+pub fn sign_recover(
     wrapping_key: &crate::slot::RecoveryWrappingKey,
     vault_id: VaultId,
     challenge: &[u8; 32],
     ed_pub: &[u8; 32],
     x25519_pub: &[u8; 32],
+    keep: &[[u8; 16]],
 ) -> Result<[u8; 64], Error> {
     let key = enrol_signing_key(wrapping_key, vault_id)?;
     Ok(sign_bytes(
         &key,
-        &enrolment_message(vault_id, challenge, ed_pub, x25519_pub),
+        &recover_message(vault_id, challenge, ed_pub, x25519_pub, keep),
     ))
 }
 
-/// Verifies a recovery-enrolment signature against `enrol_pub`, rebuilding
-/// the fixed message internally so callers cannot concatenate their own way.
+/// Verifies a recovery signature against `enrol_pub`, rebuilding the message
+/// internally so callers cannot concatenate their own way.
 ///
 /// # Errors
 /// [`Error::BadPublicKey`] or [`Error::BadSignature`].
-pub fn verify_enrolment(
+pub fn verify_recover(
     vault_id: VaultId,
     enrol_public: &[u8; 32],
     challenge: &[u8; 32],
     ed_pub: &[u8; 32],
     x25519_pub: &[u8; 32],
+    keep: &[[u8; 16]],
     signature: &[u8; 64],
 ) -> Result<(), Error> {
     verify_bytes(
         enrol_public,
-        &enrolment_message(vault_id, challenge, ed_pub, x25519_pub),
+        &recover_message(vault_id, challenge, ed_pub, x25519_pub, keep),
+        signature,
+    )
+}
+
+fn recovery_delete_message(vault_id: VaultId, challenge: &[u8; 32]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(RECOVERY_DELETE_LABEL.len() + 16 + 32);
+    out.extend_from_slice(RECOVERY_DELETE_LABEL);
+    out.extend_from_slice(&vault_id.as_bytes());
+    out.extend_from_slice(challenge);
+    out
+}
+
+/// Signs the request that deletes a vault with the recovery key (§7.2):
+/// `"delu-recovery-delete-v1" || vault_id || challenge`.
+///
+/// # Errors
+/// [`Error::Kdf`] if the derivation fails.
+pub fn sign_recovery_delete(
+    wrapping_key: &crate::slot::RecoveryWrappingKey,
+    vault_id: VaultId,
+    challenge: &[u8; 32],
+) -> Result<[u8; 64], Error> {
+    let key = enrol_signing_key(wrapping_key, vault_id)?;
+    Ok(sign_bytes(
+        &key,
+        &recovery_delete_message(vault_id, challenge),
+    ))
+}
+
+/// Verifies a [`sign_recovery_delete`] signature against `enrol_pub`.
+///
+/// # Errors
+/// [`Error::BadPublicKey`] or [`Error::BadSignature`].
+pub fn verify_recovery_delete(
+    vault_id: VaultId,
+    enrol_public: &[u8; 32],
+    challenge: &[u8; 32],
+    signature: &[u8; 64],
+) -> Result<(), Error> {
+    verify_bytes(
+        enrol_public,
+        &recovery_delete_message(vault_id, challenge),
         signature,
     )
 }
@@ -376,30 +431,35 @@ mod tests {
         let challenge = [9u8; 32];
         let (ed, x) = ([0xA1u8; 32], [0xB2u8; 32]);
         let pubkey = enrol_public_bytes(&wrapping, vault).expect("enrol pub");
-        let sig = sign_enrolment(&wrapping, vault, &challenge, &ed, &x).expect("sign");
+        let keep = [[4u8; 16], [6u8; 16]];
+        let sig = sign_recover(&wrapping, vault, &challenge, &ed, &x, &keep).expect("sign");
+        let check =
+            |vault, challenge: &[u8; 32], ed: &[u8; 32], x: &[u8; 32], keep: &[[u8; 16]]| {
+                verify_recover(vault, &pubkey, challenge, ed, x, keep, &sig)
+            };
+        assert_eq!(check(vault, &challenge, &ed, &x, &keep), Ok(()));
+        // Wrong challenge, wrong vault, swapped device keys and another list of
+        // kept devices all fail.
+        let refused = Err(Error::BadSignature);
+        assert_eq!(check(vault, &[8u8; 32], &ed, &x, &keep), refused);
+        let other = VaultId::from_bytes([2; 16]);
+        assert_eq!(check(other, &challenge, &ed, &x, &keep), refused);
+        assert_eq!(check(vault, &challenge, &x, &ed, &keep), refused);
+        assert_eq!(check(vault, &challenge, &ed, &x, &keep[..1]), refused);
+        assert_eq!(check(vault, &challenge, &ed, &x, &[]), refused);
+        // A signature to delete does not sign a device in, nor the reverse.
+        let delete = sign_recovery_delete(&wrapping, vault, &challenge).expect("sign");
         assert_eq!(
-            verify_enrolment(vault, &pubkey, &challenge, &ed, &x, &sig),
+            verify_recovery_delete(vault, &pubkey, &challenge, &delete),
             Ok(())
         );
-        // Wrong challenge, wrong vault, and swapped device keys all fail.
         assert_eq!(
-            verify_enrolment(vault, &pubkey, &[8u8; 32], &ed, &x, &sig),
-            Err(Error::BadSignature)
+            verify_recover(vault, &pubkey, &challenge, &ed, &x, &[], &delete),
+            refused
         );
         assert_eq!(
-            verify_enrolment(
-                VaultId::from_bytes([2; 16]),
-                &pubkey,
-                &challenge,
-                &ed,
-                &x,
-                &sig
-            ),
-            Err(Error::BadSignature)
-        );
-        assert_eq!(
-            verify_enrolment(vault, &pubkey, &challenge, &x, &ed, &sig),
-            Err(Error::BadSignature)
+            verify_recovery_delete(vault, &pubkey, &challenge, &sig),
+            refused
         );
         // A different recovery key (or salt) derives a different enrolment key:
         // holding the vault key alone no longer suffices to re-enrol (I1).

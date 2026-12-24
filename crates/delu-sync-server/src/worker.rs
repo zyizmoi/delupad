@@ -11,8 +11,8 @@
 //! unroutable and non-canonical paths itself and shape-checks signed
 //! routes, so unauthenticated traffic creates no Durable Object and
 //! writes nothing (C3, I2, I5); per-source limiters fail closed, with a
-//! second per-vault limiter bounding unauthenticated + creation load
-//! (I2); the object creates its schema only on the creation path after
+//! no limiter shared by all sources of one library, which anyone with its id
+//! could spend to shut the recovery key out; the object creates its schema only on the creation path after
 //! signature + gate pass, and sets an alarm only when a vault enters
 //! `Deleting` (C3); a purge releases the object (`deleteAlarm` +
 //! `deleteAll`), which drops its whole database.
@@ -56,11 +56,10 @@ use crate::{
 /// Durable Object namespace binding name (wrangler config).
 const VAULTS_OBJECT: &str = "VAULTS";
 /// Rate Limiting bindings (wrangler config): per-source slot/pairing,
-/// per-source signed-shape failures, and the per-vault budget.
+/// and per-source signed-shape failures.
 const SLOT_LIMITER: &str = "SLOT_CHALLENGE_LIMITER";
 const PAIRING_LIMITER: &str = "PAIRING_LIMITER";
 const SIGNED_LIMITER: &str = "SIGNED_LIMITER";
-const VAULT_LIMITER: &str = "VAULT_LIMITER";
 /// Soft-delete grace, mirroring the handler's (7 days): the alarm is
 /// set for `since_ms + grace`, as an offset from scheduling time.
 const DELETE_GRACE_MS: i64 = 7 * 24 * 60 * 60 * 1000;
@@ -236,7 +235,7 @@ fn declared_too_large(req: &Request, cap: usize) -> bool {
 /// named: unroutable paths and non-canonical vault ids answer 404,
 /// unsigned traffic on signed routes answers 401 after the per-source
 /// limiter, and unauthenticated classes answer 429 over their
-/// per-source or per-vault limit. Only then is the object called.
+/// per-source limit. Only then is the object called.
 #[event(fetch)]
 async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
     // CORS for the web client (slice 6), answered at the entry before any
@@ -347,11 +346,6 @@ async fn fetch_inner(mut req: Request, env: &Env) -> Result<Response> {
         {
             return Ok(response);
         }
-        if let LimiterGate::Answer(response) =
-            limiter_gate(env, VAULT_LIMITER, &format!("vault:{vault_text}")).await
-        {
-            return Ok(response);
-        }
     }
     let headers: Vec<(String, String)> = req.headers().entries().collect();
     if signed_route(&method, &path) && !signature_shape_ok(&headers) {
@@ -383,8 +377,7 @@ async fn fetch_inner(mut req: Request, env: &Env) -> Result<Response> {
 
 /// Vault creation at the entry: per-source throttle first, then the
 /// counted small-cap body read, the canonical id peek (routing only —
-/// the handler still validates everything), the per-vault limiter, and
-/// the signature shape check. Nothing reaches an object before all of
+/// the handler still validates everything) and the signature shape check. Nothing reaches an object before all of
 /// that passes; a refused creation therefore writes nothing anywhere.
 async fn dispatch_creation(
     req: &mut Request,
@@ -421,11 +414,6 @@ async fn dispatch_creation(
         return Ok(json_response(404, "not_found", "Unknown route."));
     };
     let vault_text = vault_id.to_string();
-    if let LimiterGate::Answer(response) =
-        limiter_gate(env, VAULT_LIMITER, &format!("vault:{vault_text}")).await
-    {
-        return Ok(response);
-    }
     let headers: Vec<(String, String)> = req.headers().entries().collect();
     if !signature_shape_ok(&headers) {
         return Ok(json_response(
@@ -771,7 +759,7 @@ impl VaultObject {
         }
         let storage = self.state.storage();
         let state = store.borrow().vault(vault_id).map(|record| record.state);
-        if let Some(VaultState::Deleting { since_ms }) = state {
+        if let Some(VaultState::Deleting { since_ms, .. }) = state {
             if storage.get_alarm().await.unwrap_or(None).is_none() {
                 let offset = (since_ms + DELETE_GRACE_MS - now_ms()).max(PURGE_RETRY_MS);
                 let _ = storage.set_alarm(offset).await;
@@ -887,7 +875,10 @@ impl VaultObject {
         // skip the extra vault read + getAlarm on every other request.
         let vault_root = format!("/v1/vaults/{vault_id}");
         if (method == "DELETE" && path == vault_root)
-            || (method == "POST" && path == format!("{vault_root}/cancel-delete"))
+            || (method == "POST"
+                && ["/cancel-delete", "/recovery-delete", "/devices/recovery"]
+                    .iter()
+                    .any(|end| path.strip_prefix(&vault_root) == Some(*end)))
         {
             self.sync_alarm(&vault_id, &store).await;
         }
@@ -958,7 +949,7 @@ impl VaultObject {
             VaultState::Active => {
                 let _ = storage.delete_alarm().await;
             }
-            VaultState::Deleting { since_ms } => {
+            VaultState::Deleting { since_ms, .. } => {
                 if now_ms().saturating_sub(since_ms) >= DELETE_GRACE_MS {
                     self.release().await;
                 } else {

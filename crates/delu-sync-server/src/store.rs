@@ -56,11 +56,14 @@ pub enum StoreError {
 pub enum VaultState {
     /// Accepting calls.
     Active,
-    /// Soft-deleted at `since_ms`; all calls answer `410 vault_deleting`
-    /// except a signed cancel, and the vault is purged 7 days later.
+    /// Soft-deleted at `since_ms` and purged 7 days later. Devices' calls
+    /// answer `410 vault_deleting`, but for the cancel of one a device asked
+    /// for; the recovery key's calls are still taken.
     Deleting {
         /// When the delete began, Unix milliseconds.
         since_ms: i64,
+        /// The recovery key asked for it, so no device can cancel it.
+        by_key: bool,
     },
 }
 
@@ -94,6 +97,9 @@ pub struct DeviceRecord {
     pub x25519_pub: [u8; 32],
     /// Scope (`"admin"` in v1).
     pub scope: String,
+    /// When the server added it, Unix milliseconds: what a person has to know
+    /// a device by when no device list names it.
+    pub added_ms: i64,
 }
 
 /// One row of the change feed (§7.4).
@@ -1059,12 +1065,14 @@ mod tests {
             ed_pub: [1; 32],
             x25519_pub: [2; 32],
             scope: "admin".into(),
+            added_ms: 0,
         };
         let device_b = DeviceRecord {
             fingerprint: [2; 16],
             ed_pub: [3; 32],
             x25519_pub: [4; 32],
             scope: "admin".into(),
+            added_ms: 0,
         };
         store.add_device(&aid, device_a).expect("device a");
         store.add_device(&bid, device_b).expect("device b");
