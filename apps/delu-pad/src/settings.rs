@@ -5059,7 +5059,10 @@ impl Workspace {
                         if next != pt { w.set_doc_size_soon(format!("{next}"), cx) }
                     };
                     // never wider than the row: the presets take a second line on a phone
-                    div().max_w_full().min_w_0().flex().flex_col().items_end().gap(px(10.))
+                    div().max_w_full().min_w_0().flex().flex_col().gap(px(10.))
+                        // under its name on a phone, from the left edge; else at the row's end
+                        .when(compact, |d| d.items_start())
+                        .when(!compact, |d| d.items_end())
                         .child(segmented("doc-size", &[tr("小", "Small"), tr("标准", "Default"), tr("大", "Large"), tr("特大", "Extra large"), tr("自定义", "Custom")], sel,
                             move |w, i, cx| {
                                 DOC_CUSTOM.with(|c| c.set(i == 4));

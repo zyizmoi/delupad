@@ -4788,3 +4788,34 @@ fn replace_key_on_a_phone_shows_the_field_it_opens(cx: &mut TestAppContext) {
         "{field:?} in {page:?}"
     );
 }
+
+/// 24 Dec, at 360 px: Text size's five choices ran off the screen. They take a second line, and
+/// the control still starts under its name, at the row's left edge (DESIGN.md §7).
+#[gpui::test]
+fn settings_text_size_wraps_under_its_name_on_a_phone(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_note(cx);
+    let phone = (360., 780.);
+    draw(cx, &ws, phone);
+    ws.update(cx, |w, cx| w.open_settings(Page::Appearance, cx));
+    for _ in 0..3 {
+        draw(cx, &ws, phone);
+    }
+    let group = cx.debug_bounds("settings-group").expect("a group of rows");
+    let track = cx.debug_bounds("doc-size").expect("the Text size choices");
+    let first = cx.debug_bounds("doc-size-0").expect("the first choice");
+    let last = cx.debug_bounds("doc-size-4").expect("the last choice");
+    assert!(
+        last.top() >= first.bottom(),
+        "on a second line: {first:?} {last:?}"
+    );
+    assert!(
+        track.right() <= group.right() + px(0.5),
+        "inside the row: {track:?} in {group:?}"
+    );
+    assert!(
+        (track.left() - group.left()).abs() <= px(0.5),
+        "under its name: {track:?} in {group:?}"
+    );
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
