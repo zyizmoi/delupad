@@ -53,10 +53,10 @@ mod sqlite;
 pub mod worker;
 
 pub use handler::{
-    BLOBS_ELSEWHERE, CreationGate, Limits, MAX_BLOBS_PER_READ, Request, Response, ServerConfig,
-    creation_allowed, handle, purge_if_due, push_blob,
+    CreationGate, Limits, MAX_BLOBS_PER_READ, Request, Response, SERVER_VERSION, ServerConfig,
+    VERSION_HEADER, creation_allowed, handle, purge_if_due,
 };
 pub use store::{
-    BlobState, ChangeEntry, DeviceRecord, MemoryStore, PairingRecord, PairingState, PutOutcome,
-    RateClass, Store, StoreError, VaultRecord, VaultState,
+    BlobState, ChangeEntry, DeviceRecord, MemoryStore, PairingEnd, PairingRecord, PairingState,
+    PutOutcome, RateClass, Store, StoreError, VaultRecord, VaultState,
 };

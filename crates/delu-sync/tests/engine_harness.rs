@@ -297,7 +297,7 @@ impl HttpClient for FakeHttp {
                     .collect();
                 return Ok(HttpResponse {
                     status: 200,
-                    headers: vec![],
+                    headers: vec![("X-Delu-Sync-Version".into(), "1".into())],
                     body: serde_json::json!({ "epoch": records.len() + 1, "records": rows })
                         .to_string()
                         .into_bytes(),
@@ -341,7 +341,7 @@ impl HttpClient for FakeHttp {
                 return Ok(match bytes {
                     Some(bytes) => HttpResponse {
                         status: 200,
-                        headers: vec![],
+                        headers: vec![("X-Delu-Sync-Version".into(), "1".into())],
                         body: bytes.clone(),
                     },
                     None => HttpResponse {

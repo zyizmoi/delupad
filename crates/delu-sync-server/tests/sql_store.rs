@@ -1,9 +1,7 @@
 //! Native `SqlStore` scenarios (slice-5 review C1/M1/I7): the same
 //! `SqlStore` the Worker runs, over in-memory SQLite via rusqlite,
-//! driven through the real handler. The harness emulates the Worker
-//! object's flush+commit step after each call (staged bytes "placed",
-//! then `commit_blob`), exactly as workerd will do with R2.
-//! `call_no_flush` exposes the pending window between stage and commit.
+//! driven through the real handler. File bytes are rows of that database, as
+//! on the Worker.
 #![cfg(not(target_arch = "wasm32"))]
 
 #[path = "common/mod.rs"]
@@ -17,9 +15,9 @@ use delu_crypt::{
     signing_public_bytes, wrap_public_bytes,
 };
 use delu_ports::SequenceRandomSource;
-use delu_sync_server::sql_store::{SqlExec, SqlExecError, SqlStore, SqlValue};
+use delu_sync_server::sql_store::{BLOB_PART_BYTES, SqlExec, SqlExecError, SqlStore, SqlValue};
 use delu_sync_server::{
-    BlobState, CreationGate, Limits, PutOutcome, RateClass, Request, Response, ServerConfig, Store,
+    CreationGate, Limits, PutOutcome, RateClass, Request, Response, ServerConfig, Store,
     VaultRecord, VaultState, handle, purge_if_due,
 };
 use ed25519_dalek::SigningKey;
@@ -80,7 +78,54 @@ impl Client {
     }
 }
 
+/// Fails the third piece of a file, as a database with no room would.
+struct FailsThirdPiece(RusqliteExec);
+impl SqlExec for FailsThirdPiece {
+    fn exec(&self, query: &str, params: &[SqlValue]) -> Result<Vec<Vec<SqlValue>>, SqlExecError> {
+        if query.starts_with("INSERT INTO blob_parts") && params[2] == SqlValue::Integer(2) {
+            return Err(SqlExecError);
+        }
+        self.0.exec(query, params)
+    }
+}
+
+/// The file pieces in the database: how many rows, and the longest.
+fn parts(exec: &RusqliteExec) -> (i64, i64) {
+    let rows = exec
+        .exec(
+            "SELECT COUNT(*), COALESCE(MAX(LENGTH(bytes)), 0) FROM blob_parts",
+            &[],
+        )
+        .unwrap();
+    match rows[0].as_slice() {
+        [SqlValue::Integer(rows), SqlValue::Integer(longest)] => (*rows, *longest),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// How many pieces one blob has.
+fn parts_of(exec: &RusqliteExec, blob: BlobId) -> i64 {
+    let rows = exec
+        .exec(
+            "SELECT COUNT(*) FROM blob_parts WHERE blob_id = ?",
+            &[SqlValue::Text(blob.to_string())],
+        )
+        .unwrap();
+    match rows[0].as_slice() {
+        [SqlValue::Integer(rows)] => *rows,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// An envelope of `len` bytes with no two pieces alike.
+fn long_envelope(kind: u8, len: usize) -> Vec<u8> {
+    let mut bytes = vec![0, kind];
+    bytes.extend((0u32..).flat_map(u32::to_le_bytes).take(len - 2));
+    bytes
+}
+
 struct Harness {
+    exec: RusqliteExec,
     store: SqlStore<RusqliteExec>,
     config: ServerConfig,
     rng: SequenceRandomSource,
@@ -89,8 +134,10 @@ struct Harness {
 
 impl Harness {
     fn new() -> Self {
+        let exec = RusqliteExec::new();
         Self {
-            store: SqlStore::new(RusqliteExec::new()),
+            store: SqlStore::new(exec.clone()),
+            exec,
             config: ServerConfig {
                 origin: ORIGIN.into(),
                 creation_gate: CreationGate::Open,
@@ -103,15 +150,7 @@ impl Harness {
     }
 
     fn call(&mut self, req: &Request) -> Response {
-        self.call_inner(req, true)
-    }
-
-    fn call_no_flush(&mut self, req: &Request) -> Response {
-        self.call_inner(req, false)
-    }
-
-    fn call_inner(&mut self, req: &Request, flush: bool) -> Response {
-        let mut resp = handle(
+        let resp = handle(
             &mut self.store,
             &self.config,
             req.clone(),
@@ -119,17 +158,6 @@ impl Harness {
             &mut self.rng,
         );
         assert!(!self.store.has_error(), "SQL error flagged during call");
-        if flush && !self.store.staged().is_empty() {
-            let blob_id = self.store.staged()[0].blob_id;
-            let seq = self
-                .store
-                .commit_blob(&self.vault_id, &blob_id)
-                .expect("commit staged blob");
-            let mut value: serde_json::Value =
-                serde_json::from_slice(&resp.body).unwrap_or(serde_json::Value::Null);
-            value["seq"] = serde_json::json!(seq);
-            resp.body = serde_json::to_vec(&value).unwrap();
-        }
         resp
     }
 
@@ -225,42 +253,58 @@ fn unknown_vault_request_writes_no_schema() {
 }
 
 #[test]
-fn pending_blob_is_invisible_until_commit_then_roundtrips() {
+fn a_16_mib_change_list_is_kept_in_pieces_and_read_back_whole() {
     let mut h = Harness::new();
     let mut a = Client::new(1);
     h.create_open(&mut a);
     let blob = BlobId::from_bytes([10; 16]);
-    let sealed = envelope(b"note text");
-    // Stage without the flush+commit step: pending must be invisible.
-    let path = h.vpath(&format!("/blobs/{blob}"));
-    let req = a.signed_at("PUT", &path, &sealed, NOW);
-    let resp = h.call_no_flush(&req);
-    assert_eq!(resp.status, 201);
-    assert_eq!(json(&resp)["seq"], 0, "placeholder seq before commit");
-    assert!(matches!(
-        h.store.blob_state(&h.vault_id, &blob),
-        Some(BlobState::Pending { .. })
-    ));
-    // Probes must not flush (harness call() would commit after handling).
-    let req = a.signed_at("GET", &path, b"", NOW);
-    let got = h.call_no_flush(&req);
-    assert_eq!(got.status, 404, "pending blob must not read");
-    let feed_path = h.vpath("/changes?since=0&limit=500");
-    let req = a.signed_at("GET", &feed_path, b"", NOW);
-    let feed = h.call_no_flush(&req);
-    assert_eq!(json(&feed)["changes"].as_array().unwrap().len(), 0);
-    // Commit (the adapter's post-flush step), then it round-trips.
-    assert_eq!(h.store.commit_blob(&h.vault_id, &blob), Some(1));
+    let sealed = long_envelope(2, 16 * 1024 * 1024);
+    assert_eq!(h.put(&mut a, blob, &sealed).status, 201);
+    let longest = i64::try_from(BLOB_PART_BYTES).unwrap();
+    assert_eq!(parts(&h.exec), (16, longest));
+    // The object wakes with nothing but its database.
+    h.store = SqlStore::new(h.exec.clone());
     let got = h.get_blob(&mut a, blob);
-    assert_eq!((got.status, got.body.as_slice()), (200, sealed.as_slice()));
-    let req = a.signed_at("GET", &feed_path, b"", NOW);
-    let feed = h.call(&req);
-    assert_eq!(json(&feed)["changes"][0]["blob_id"], blob.to_string());
-    assert_eq!(json(&feed)["next_cursor"], "1");
+    assert_eq!(got.status, 200);
+    assert!(got.body == sealed, "{} bytes came back", got.body.len());
 }
 
 #[test]
-fn bad_signature_put_writes_no_pending_row() {
+fn an_upload_that_fails_part_way_leaves_nothing() {
+    let mut h = Harness::new();
+    let mut a = Client::new(1);
+    h.create_open(&mut a);
+    let blob = BlobId::from_bytes([13; 16]);
+    let path = h.vpath(&format!("/blobs/{blob}"));
+    let req = a.signed_at("PUT", &path, &long_envelope(2, 4 * BLOB_PART_BYTES), NOW);
+    // One transaction around the request, as the Worker's object runs it.
+    h.exec.exec("BEGIN", &[]).unwrap();
+    let mut store = SqlStore::new(FailsThirdPiece(h.exec.clone()));
+    handle(&mut store, &h.config, req, NOW, &mut h.rng);
+    assert!(store.has_error(), "so the adapter rolls back");
+    h.exec.exec("ROLLBACK", &[]).unwrap();
+    assert_eq!(parts(&h.exec), (0, 0));
+    assert_eq!(h.store.blob_state(&h.vault_id, &blob), None);
+    assert_eq!(h.store.changes(&h.vault_id, 0, 10).0.len(), 0);
+}
+
+#[test]
+fn a_stored_blob_with_a_piece_missing_is_a_fault_not_an_absence() {
+    let mut h = Harness::new();
+    let mut a = Client::new(1);
+    h.create_open(&mut a);
+    let blob = BlobId::from_bytes([14; 16]);
+    let sealed = long_envelope(1, BLOB_PART_BYTES + 10);
+    assert_eq!(h.put(&mut a, blob, &sealed).status, 201);
+    h.exec
+        .exec("DELETE FROM blob_parts WHERE part = 1", &[])
+        .unwrap();
+    assert_eq!(h.store.get_blob(&h.vault_id, &blob), None);
+    assert!(h.store.has_error());
+}
+
+#[test]
+fn bad_signature_put_writes_no_row_and_no_bytes() {
     let mut h = Harness::new();
     let mut a = Client::new(1);
     h.create_open(&mut a);
@@ -271,35 +315,8 @@ fn bad_signature_put_writes_no_pending_row() {
     let resp = h.call(&req);
     assert_eq!(resp.status, 401);
     assert_eq!(h.store.blob_state(&h.vault_id, &blob), None);
-    assert_eq!(h.store.staged().len(), 0);
+    assert_eq!(parts(&h.exec), (0, 0));
 }
-#[test]
-fn pending_retry_same_bytes_and_conflict_on_different() {
-    let mut h = Harness::new();
-    let mut a = Client::new(1);
-    h.create_open(&mut a);
-    let blob = BlobId::from_bytes([12; 16]);
-    let path = h.vpath(&format!("/blobs/{blob}"));
-    let req = a.signed_at("PUT", &path, &envelope(b"one"), NOW);
-    assert_eq!(h.call_no_flush(&req).status, 201);
-    // Retry with different bytes while pending: conflict, still pending.
-    let req = a.signed_at("PUT", &path, &envelope(b"two"), NOW);
-    let resp = h.call_no_flush(&req);
-    assert_eq!(
-        (resp.status, error_code(&resp).as_str()),
-        (409, "blob_conflict")
-    );
-    // Retry with the same bytes: staged again (ExistsPending path).
-    let req = a.signed_at("PUT", &path, &envelope(b"one"), NOW);
-    assert_eq!(h.call_no_flush(&req).status, 201);
-    assert_eq!(h.store.commit_blob(&h.vault_id, &blob), Some(1));
-    // Stored now: same bytes 200 with the real seq, different 409.
-    let resp = h.put(&mut a, blob, &envelope(b"one"));
-    assert_eq!((resp.status, json(&resp)["seq"].as_u64()), (200, Some(1)));
-    let resp = h.put(&mut a, blob, &envelope(b"two"));
-    assert_eq!(resp.status, 409);
-}
-
 #[test]
 fn changes_paging_uses_limit_plus_one() {
     let mut h = Harness::new();
@@ -470,60 +487,6 @@ fn rate_window_reloads_persisted_count_after_instance_reset() {
     );
 }
 
-/// The Worker stores a manifest in two steps. One still between them when the
-/// key changes is dropped, so it never follows the removal into the feed.
-#[test]
-fn a_manifest_still_being_stored_when_the_key_changes_never_joins_the_feed() {
-    let mut h = Harness::new();
-    let mut a = Client::new(1);
-    let b = Client::new(2);
-    h.create_open(&mut a);
-    let enrol = serde_json::json!({ "ed_pub": b64(&b.ed_pub), "x25519_pub": b64(&b.x_pub) })
-        .to_string()
-        .into_bytes();
-    let req = a.signed_at("POST", &h.vpath("/devices"), &enrol, NOW);
-    assert_eq!(h.call(&req).status, 201);
-    let blob = BlobId::from_bytes([80; 16]);
-    let sealed = delu_crypt::seal(
-        &mut SequenceRandomSource::new(vec![3; 64]),
-        &[1; 32],
-        delu_crypt::Kind::Manifest,
-        1,
-        h.vault_id,
-        blob,
-        b"not yet stored",
-    )
-    .unwrap();
-    let path = h.vpath(&format!("/blobs/{blob}"));
-    let put = a.signed_at("PUT", &path, &sealed, NOW);
-    assert!(h.call_no_flush(&put).status < 300);
-    // Its bytes are still on the way to the bucket.
-    assert_eq!(h.store.take_staged().len(), 1);
-    let root = BlobId::from_bytes([81; 16]);
-    let held = h.put(&mut a, root, &root_envelope(1));
-    assert_eq!(held.status, 201);
-    let body = serde_json::json!({
-        "epoch": 2,
-        "remove": [device_fingerprint_text(&b.ed_pub)],
-        "keep": [device_fingerprint_text(&a.ed_pub)],
-        "after": 0,
-        "record": b64(&[9; 40]),
-        "root": root.to_string(),
-    })
-    .to_string()
-    .into_bytes();
-    let removal = a.signed_at("POST", &h.vpath("/epochs"), &body, NOW);
-    assert_eq!(h.call(&removal).status, 201);
-    assert_eq!(h.store.commit_blob(&h.vault_id, &blob), None, "dropped");
-    // Sent again, it is refused for its old key.
-    let again = a.signed_at("PUT", &path, &sealed, NOW);
-    let resp = h.call(&again);
-    assert_eq!(
-        (resp.status, error_code(&resp).as_str()),
-        (409, "stale_epoch")
-    );
-}
-
 /// A root's envelope sealed for key epoch 2: at epoch 1, one the server holds
 /// back.
 fn root_envelope(payload: u8) -> Vec<u8> {
@@ -532,50 +495,53 @@ fn root_envelope(payload: u8) -> Vec<u8> {
     bytes
 }
 
-/// On the Worker a root's bytes reach the bucket after the request that put
-/// it: a removal cannot name it before they are there, a retry writes nothing
-/// over them, and what is dropped is named for the Worker to delete.
+/// What a removal drops goes with its bytes, and so does a deleted vault.
 #[test]
-fn a_root_is_held_once_its_bytes_are_placed_and_named_when_dropped() {
+fn a_dropped_root_and_a_purged_vault_leave_no_piece() {
     let mut h = Harness::new();
     let mut a = Client::new(1);
-    let b = Client::new(2);
+    let mut b = Client::new(2);
     h.create_open(&mut a);
-    let [first, next] = [30, 31].map(|n| BlobId::from_bytes([n; 16]));
-    let [stays, gone] = [&a, &b].map(|d| device_fingerprint_text(&d.ed_pub));
-    let path = h.vpath(&format!("/blobs/{first}"));
-    let put = a.signed_at("PUT", &path, &root_envelope(1), NOW);
-    assert_eq!(h.call_no_flush(&put).status, 201);
-    let body = |root: BlobId| {
-        serde_json::json!({
-            "epoch": 2,
-            "remove": [gone],
-            "keep": [stays],
-            "after": 0,
-            "record": b64(&[9; 40]),
-            "root": root.to_string(),
-        })
+    let enrol = serde_json::json!({ "ed_pub": b64(&b.ed_pub), "x25519_pub": b64(&b.x_pub) })
         .to_string()
-        .into_bytes()
-    };
-    let early = a.signed_at("POST", &h.vpath("/epochs"), &body(first), NOW);
-    assert_eq!(error_code(&h.call_no_flush(&early)), "root_missing");
-
-    assert_eq!(h.store.take_staged().len(), 1);
-    assert_eq!(h.store.commit_blob(&h.vault_id, &first), Some(0));
-    assert_eq!(h.store.commit_blob(&h.vault_id, &first), Some(0));
-    assert_eq!(h.store.changes(&h.vault_id, 0, 10).0.len(), 0);
-    // Put again, nothing is staged to be written over the held bytes.
-    let again = a.signed_at("PUT", &path, &root_envelope(1), NOW);
-    assert_eq!(h.call_no_flush(&again).status, 201);
-    assert_eq!(h.store.staged().len(), 0);
-
+        .into_bytes();
+    let req = a.signed_at("POST", &h.vpath("/devices"), &enrol, NOW);
+    assert_eq!(h.call(&req).status, 201);
+    let data = BlobId::from_bytes([29; 16]);
+    let [first, next, theirs] = [30, 31, 32].map(|n| BlobId::from_bytes([n; 16]));
+    let [stays, gone] = [&a, &b].map(|d| device_fingerprint_text(&d.ed_pub));
+    let sealed = long_envelope(1, BLOB_PART_BYTES + 10);
+    assert_eq!(h.put(&mut a, data, &sealed).status, 201);
+    assert_eq!(h.put(&mut b, theirs, &root_envelope(3)).status, 201);
+    // A root is held: number 0, not in the feed, and put again it is the same.
+    for _ in 0..2 {
+        let resp = h.put(&mut a, first, &root_envelope(1));
+        assert_eq!((resp.status, json(&resp)["seq"].as_u64()), (201, Some(0)));
+    }
+    assert_eq!(h.store.changes(&h.vault_id, 0, 10).0.len(), 1);
     assert_eq!(h.store.take_dropped().len(), 0);
-    let resp = h.put(&mut a, next, &root_envelope(2));
-    assert_eq!((resp.status, json(&resp)["seq"].as_u64()), (201, Some(0)));
+    // A device holds one root: the next takes its place.
+    assert_eq!(h.put(&mut a, next, &root_envelope(2)).status, 201);
     assert_eq!(h.store.take_dropped(), [first]);
-    let removal = a.signed_at("POST", &h.vpath("/epochs"), &body(next), NOW);
+    assert_eq!(parts_of(&h.exec, first), 0);
+    // The removal drops the root it does not name.
+    let body = serde_json::json!({
+        "epoch": 2,
+        "remove": [gone],
+        "keep": [stays],
+        "after": 1,
+        "record": b64(&[9; 40]),
+        "root": next.to_string(),
+    })
+    .to_string()
+    .into_bytes();
+    let removal = a.signed_at("POST", &h.vpath("/epochs"), &body, NOW);
     assert_eq!(h.call(&removal).status, 201);
-    assert_eq!(h.store.take_dropped().len(), 0, "the named one stays");
-    assert_eq!(h.store.changes(&h.vault_id, 0, 10).0[0].blob_id, next);
+    assert_eq!(h.store.take_dropped(), [theirs]);
+    assert_eq!(parts_of(&h.exec, theirs), 0);
+    assert_eq!(h.store.changes(&h.vault_id, 0, 10).0[1].blob_id, next);
+    assert_eq!((parts_of(&h.exec, data), parts_of(&h.exec, next)), (2, 1));
+
+    h.store.purge_vault(&h.vault_id);
+    assert_eq!(parts(&h.exec), (0, 0));
 }

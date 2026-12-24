@@ -48,7 +48,8 @@ use crate::rotation::{Follow, Keys};
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum ClientError {
-    /// The server has no key epochs: it is from before this app.
+    /// The server is from before this app: its version is older than this app
+    /// needs (§7.5), or it has no key epochs.
     #[error(
         "Your sync server is older than this app. Update the server to keep syncing. Your notes are unchanged."
     )]
@@ -94,6 +95,10 @@ pub enum ClientError {
     #[error("the server's keys are older than this device's")]
     Rollback,
 }
+
+/// The oldest server this app syncs with (`sync-protocol.md` §7.5). Raise it
+/// only with a change an older server cannot serve.
+const MIN_SERVER_VERSION: u32 = 1;
 
 /// Client configuration: where the server is and who this device is.
 #[derive(Clone, PartialEq, Eq)]
@@ -612,14 +617,15 @@ impl<'a, R: RandomSource + Send> Client<'a, R> {
         }
         let response = self.http.send(request).await?;
         if response.is_success() {
-            return Ok(response);
+            // Only an answer that would be used: a refusal says why by itself,
+            // and Cloudflare's own pages carry no version.
+            let version = response.header("X-Delu-Sync-Version");
+            return match version.and_then(|version| version.parse::<u32>().ok()) {
+                Some(version) if version >= MIN_SERVER_VERSION => Ok(response),
+                _ => Err(ClientError::OldServer),
+            };
         }
-        let value: serde_json::Value =
-            serde_json::from_slice(&response.body).map_err(|_| ClientError::BadResponse)?;
-        let code = value["error"]["code"]
-            .as_str()
-            .ok_or(ClientError::BadResponse)?
-            .to_string();
+        let code = refusal_code(response.status, &response.body).ok_or(ClientError::BadResponse)?;
         let retry_after_secs = response
             .headers
             .iter()
@@ -1787,8 +1793,43 @@ pub(crate) fn blobs_reply<'a>(reply: &'a [u8], asked: &[BlobId]) -> Option<Vec<O
     (!entries.is_empty()).then_some(entries)
 }
 
+/// The protocol code of a refusal: the one in the server's error envelope, or
+/// the one that stands for a page Cloudflare answers with itself, in front of
+/// or instead of the server. Such a page has no envelope, only its error
+/// number (`error code: 1027`, or the same number in the HTML form). `None`
+/// for any other answer.
+///
+/// ```
+/// use delu_sync::client::refusal_code;
+/// let page = b"error code: 1027";
+/// assert_eq!(refusal_code(429, page).as_deref(), Some("daily_limit"));
+/// ```
+#[must_use]
+pub fn refusal_code(status: u16, body: &[u8]) -> Option<String> {
+    if let Ok(value) = serde_json::from_slice::<serde_json::Value>(body) {
+        return value["error"]["code"].as_str().map(str::to_owned);
+    }
+    let page = String::from_utf8_lossy(body);
+    let numbered = |number: &str| {
+        ["error code: ", "Error ", "cf-error-code\">"]
+            .iter()
+            .any(|before| page.contains(&format!("{before}{number}")))
+    };
+    let code = if numbered("1027") {
+        "daily_limit"
+    } else if numbered("1102") {
+        "server_limit"
+    } else if status == 429 {
+        "rate_limited"
+    } else {
+        return None;
+    };
+    Some(code.to_owned())
+}
+
 #[cfg(test)]
 mod tests {
+    use delu_ports::PortFuture;
     use proptest::prelude::*;
 
     use super::*;
@@ -1829,7 +1870,104 @@ mod tests {
         }
     }
 
+    /// Answers every request with one page, as Cloudflare's edge does, naming
+    /// the server version it is given.
+    #[derive(Clone, Copy)]
+    struct Page(u16, &'static str, Option<&'static str>);
+
+    impl HttpClient for Page {
+        fn send(&self, _: HttpRequest) -> PortFuture<'_, Result<HttpResponse, PortError>> {
+            let response = HttpResponse {
+                status: self.0,
+                headers: self
+                    .2
+                    .map(|version| ("x-delu-sync-version".to_owned(), version.to_owned()))
+                    .into_iter()
+                    .collect(),
+                body: self.1.as_bytes().to_vec(),
+            };
+            Box::pin(async move { Ok(response) })
+        }
+    }
+
+    struct Still;
+
+    impl Clock for Still {
+        fn now_ms(&self) -> i64 {
+            0
+        }
+    }
+
+    /// What the client makes of one call answered with `page`.
+    fn asked(page: Page) -> Result<HttpResponse, ClientError> {
+        let secrets = delu_ports::MemorySecretStore::new();
+        let mut rng = delu_ports::SequenceRandomSource::repeated(1);
+        let config = ClientConfig {
+            server_origin: "https://sync.example".into(),
+            device_name: "Laptop".into(),
+            creation_secret: None,
+        };
+        let mut client =
+            Client::try_new(&page, &secrets, &Still, config, &mut rng).expect("valid origin");
+        futures::executor::block_on(client.call(HttpMethod::Get, "/v1/creation", b"", None, false))
+    }
+
+    #[test]
+    fn a_limit_page_is_a_refusal_the_app_knows() {
+        for (status, page, code) in [
+            (429, "error code: 1027", Some("daily_limit")),
+            (
+                429,
+                "<title>Error 1027</title><p>Worker exceeded free tier limit</p>",
+                Some("daily_limit"),
+            ),
+            (503, "error code: 1102", Some("server_limit")),
+            (
+                503,
+                "<span class=\"cf-error-code\">1102</span>",
+                Some("server_limit"),
+            ),
+            (429, "error code: 1015", Some("rate_limited")),
+            (500, "error code: 1101", None),
+            (502, "<h1>Bad gateway</h1>", None),
+        ] {
+            let told = match asked(Page(status, page, None)) {
+                Err(ClientError::Rejected { code, .. }) => Some(code),
+                Err(ClientError::BadResponse) => None,
+                other => panic!("{other:?}"),
+            };
+            assert_eq!(told.as_deref(), code, "{status} {page}");
+        }
+    }
+
+    #[test]
+    fn an_older_server_is_refused_and_an_equal_or_newer_one_is_used() {
+        let equal = MIN_SERVER_VERSION.to_string().leak();
+        let newer = (MIN_SERVER_VERSION + 1).to_string().leak();
+        for older in [None, Some("0"), Some("soon")] {
+            let told = asked(Page(204, "", older));
+            assert!(matches!(told, Err(ClientError::OldServer)), "{older:?}");
+        }
+        for version in [equal, newer] {
+            let told = asked(Page(204, "", Some(version)));
+            assert_eq!(told.map(|answer| answer.status).ok(), Some(204));
+        }
+        // A refusal stays what it says, from a server of any age.
+        let refused = asked(Page(429, "error code: 1027", None));
+        assert!(matches!(refused, Err(ClientError::Rejected { .. })));
+    }
+
     proptest! {
+        #[test]
+        fn any_page_is_read_without_a_fault(
+            status in 300u16..600,
+            body in prop::collection::vec(any::<u8>(), 0..200),
+        ) {
+            let code = refusal_code(status, &body);
+            let envelope = serde_json::from_slice::<serde_json::Value>(&body).is_ok();
+            prop_assert!(envelope || status != 429 || code.is_some());
+        }
+
         #[test]
         fn a_batched_reply_of_any_bytes_answers_at_most_what_was_asked(
             reply in prop::collection::vec(any::<u8>(), 0..200),

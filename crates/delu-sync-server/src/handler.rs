@@ -41,8 +41,8 @@ use sha2::{Digest, Sha256};
 
 use crate::adapter_support::is_creation_check;
 use crate::store::{
-    BlobState, ChangeEntry, DeviceRecord, PairingRecord, PairingState, PutOutcome, RateClass,
-    Store, StoreError, VaultRecord, VaultState, is_manifest_kind,
+    BlobState, ChangeEntry, DeviceRecord, PairingEnd, PairingRecord, PairingState, PutOutcome,
+    RateClass, Store, StoreError, VaultRecord, VaultState, is_manifest_kind,
 };
 
 type HmacSha256 = Hmac<Sha256>;
@@ -64,6 +64,14 @@ fn challenge_mac(
     out.copy_from_slice(&tag);
     Ok(out)
 }
+
+/// The version of this server, on every answer (`sync-protocol.md` §7.5). Raise
+/// it with a change an app can tell apart. A server keeps serving the app
+/// release before it.
+pub const SERVER_VERSION: u32 = 1;
+
+/// The response header that carries [`SERVER_VERSION`].
+pub const VERSION_HEADER: &str = "x-delu-sync-version";
 
 /// One parsed HTTP-shaped request. Adapters fill this from their native
 /// request and pass the full path **including the query string**, because
@@ -609,22 +617,10 @@ pub const MAX_BLOBS_PER_READ: usize = 256;
 /// first blob.
 const BLOBS_REPLY_CAP: u64 = 8 << 20;
 
-/// Set on a batched read's answer where the store does not hold blob bytes
-/// itself: the body is then `[[id, stored], …]`, and the adapter reads each
-/// stored one and builds the reply with [`push_blob`].
-pub const BLOBS_ELSEWHERE: &str = "X-Delu-Blobs-Elsewhere";
-
 /// Adds one entry to the reply to a batched read: the 16-byte id, the length
 /// as a little-endian `u32`, then the bytes. `None`, a blob that is not
 /// there, is the length `u32::MAX` and no bytes.
-///
-/// ```
-/// let mut reply = Vec::new();
-/// let id = delu_crypt::BlobId::from_bytes([7; 16]);
-/// delu_sync_server::push_blob(&mut reply, id, Some(b"ab"));
-/// assert_eq!(reply[16..], [2, 0, 0, 0, b'a', b'b']);
-/// ```
-pub fn push_blob(reply: &mut Vec<u8>, blob_id: BlobId, bytes: Option<&[u8]>) {
+fn push_blob(reply: &mut Vec<u8>, blob_id: BlobId, bytes: Option<&[u8]>) {
     // An envelope is capped far below `u32::MAX`.
     let len = bytes.map_or(u32::MAX, |b| u32::try_from(b.len()).unwrap_or(u32::MAX));
     reply.extend_from_slice(&blob_id.as_bytes());
@@ -715,14 +711,6 @@ fn read_blobs<S: Store>(
         let bytes = stored
             .then(|| store.get_blob(&vault_id, &blob_id))
             .flatten();
-        if stored && bytes.is_none() {
-            let plan: Vec<(String, bool)> = taken
-                .iter()
-                .map(|(id, stored)| (id.to_string(), *stored))
-                .collect();
-            return Ok(Response::json(200, serde_json::json!(plan))
-                .with_header(BLOBS_ELSEWHERE, "1".into()));
-        }
         push_blob(&mut reply, blob_id, bytes.as_deref());
     }
     Ok(Response::bytes(200, reply))
@@ -893,10 +881,14 @@ pub fn handle<S: Store, R: RandomSource>(
     now_ms: i64,
     rng: &mut R,
 ) -> Response {
-    match handle_inner(store, cfg, &mut req, now_ms, rng) {
+    let mut response = match handle_inner(store, cfg, &mut req, now_ms, rng) {
         Ok(response) => response,
         Err(error) => error.into_response(),
-    }
+    };
+    response
+        .headers
+        .push((VERSION_HEADER.to_owned(), SERVER_VERSION.to_string()));
+    response
 }
 
 // Reason: one routing function over the whole v1 route table; splitting it
@@ -984,7 +976,7 @@ fn handle_inner<S: Store, R: RandomSource>(
         let pairing_id: PairingId = rest[1].parse().map_err(|_| bad_request())?;
         return match rest[2] {
             "join" => pairing_join(store, req, vault_id, pairing_id, now_ms),
-            "join-status" => pairing_join_status(store, cfg, vault_id, pairing_id, now_ms),
+            "join-status" => pairing_join_status(store, cfg, req, vault_id, pairing_id, now_ms),
             "hello" if req.method == "POST" => {
                 pairing_hello_post(store, cfg, req, vault_id, pairing_id, now_ms)
             }
@@ -999,6 +991,15 @@ fn handle_inner<S: Store, R: RandomSource>(
     {
         let pairing_id: PairingId = rest[1].parse().map_err(|_| bad_request())?;
         return pairing_ack(store, cfg, req, vault_id, pairing_id, now_ms);
+    }
+    if rest.len() == 4
+        && rest[0] == "pairings"
+        && rest[2] == "join"
+        && rest[3] == "end"
+        && req.method == "POST"
+    {
+        let pairing_id: PairingId = rest[1].parse().map_err(|_| bad_request())?;
+        return pairing_leave(store, req, vault_id, pairing_id, now_ms);
     }
 
     // Everything else needs the vault to be live, then an enrolled device.
@@ -1107,12 +1108,14 @@ fn handle_inner<S: Store, R: RandomSource>(
         ["pairings", pairing_text] if req.method == "GET" => {
             let pairing_id: PairingId = pairing_text.parse().map_err(|_| bad_request())?;
             let _auth = authenticate(store, cfg, req, vault_id, now_ms, false)?;
-            let record = live_pairing(store, vault_id, pairing_id, now_ms)?;
+            // The adding device signs this, so it is told of an ended session.
+            let record = known_pairing(store, vault_id, pairing_id, now_ms)?;
             let status = match record.state {
                 PairingState::Open => "waiting",
                 PairingState::PakeStarted => "pake-started",
                 PairingState::Joined => "joined",
                 PairingState::Approved => "approved",
+                PairingState::Ended(why) => return Ok(ended_answer(why)),
             };
             Ok(Response::json(
                 200,
@@ -1123,6 +1126,18 @@ fn handle_inner<S: Store, R: RandomSource>(
                     "expires_at_ms": record.expires_at_ms,
                 }),
             ))
+        }
+        ["pairings", pairing_text, "end"] if req.method == "POST" => {
+            let pairing_id: PairingId = pairing_text.parse().map_err(|_| bad_request())?;
+            let _auth = authenticate(store, cfg, req, vault_id, now_ms, true)?;
+            let parsed: EndBody = serde_json::from_slice(&req.body).map_err(|_| bad_request())?;
+            let why = match parsed.reason.as_str() {
+                "digits" => PairingEnd::Digits,
+                "refused" => PairingEnd::Refused,
+                _ => return Err(bad_request()),
+            };
+            let record = known_pairing(store, vault_id, pairing_id, now_ms)?;
+            end_pairing(store, record, why)
         }
         ["pairings", pairing_text, "approve"] if req.method == "POST" => {
             let pairing_id: PairingId = pairing_text.parse().map_err(|_| bad_request())?;
@@ -1183,10 +1198,6 @@ fn handle_inner<S: Store, R: RandomSource>(
                 std::mem::take(&mut req.body),
                 kind_byte,
             ) {
-                // Staged pending. Stores without an external byte sink
-                // commit here and now; external-flush adapters (Worker
-                // R2) place the bytes after this call and commit then,
-                // rewriting the placeholder seq (0) in this response.
                 PutOutcome::CreatedPending | PutOutcome::ExistsPending => {
                     if root {
                         store
@@ -1194,13 +1205,9 @@ fn handle_inner<S: Store, R: RandomSource>(
                             .map_err(|_| internal())?;
                     }
                     // A root commits to number 0: it is not in the feed.
-                    if store.needs_external_flush() {
-                        (201, 0)
-                    } else {
-                        match store.commit_blob(&vault_id, &blob_id) {
-                            Some(seq) => (201, seq),
-                            None => return Err(internal()),
-                        }
+                    match store.commit_blob(&vault_id, &blob_id) {
+                        Some(seq) => (201, seq),
+                        None => return Err(internal()),
                     }
                 }
                 PutOutcome::ExistsSame { seq } => (200, seq),
@@ -1398,7 +1405,24 @@ fn recovery_enrol<S: Store>(
     ))
 }
 
+/// A session that still takes messages. An ended one answers like one that
+/// never was.
 fn live_pairing<S: Store>(
+    store: &mut S,
+    vault_id: VaultId,
+    pairing_id: PairingId,
+    now_ms: i64,
+) -> ApiResult<PairingRecord> {
+    let record = known_pairing(store, vault_id, pairing_id, now_ms)?;
+    if matches!(record.state, PairingState::Ended(_)) {
+        return Err(not_found());
+    }
+    Ok(record)
+}
+
+/// A session the server still holds, ended or not. Only its two sides may
+/// learn that it ended, so their routes alone read through this.
+fn known_pairing<S: Store>(
     store: &mut S,
     vault_id: VaultId,
     pairing_id: PairingId,
@@ -1411,6 +1435,9 @@ fn live_pairing<S: Store>(
     // deletes it; later calls answer 404 (review M5).
     if now_ms > record.expires_at_ms {
         store.delete_pairing(&vault_id, &pairing_id);
+        if matches!(record.state, PairingState::Ended(_)) {
+            return Err(not_found());
+        }
         return Err(ApiError::new(
             410,
             "gone",
@@ -1418,6 +1445,75 @@ fn live_pairing<S: Store>(
         ));
     }
     Ok(record)
+}
+
+/// What only the new device and the adding one hold: the first message of the
+/// digit exchange, as the new device sent it.
+fn is_joiner(record: &PairingRecord, proof: Option<&[u8]>) -> bool {
+    proof.is_some_and(|proof| !proof.is_empty() && record.pake_msg_a.as_deref() == Some(proof))
+}
+
+fn ended_answer(why: PairingEnd) -> Response {
+    Response::json(
+        200,
+        serde_json::json!({ "status": "ended", "reason": why.name() }),
+    )
+}
+
+/// Ends a session for one of its sides. Ending twice is harmless and the first
+/// reason stands. A device already added is not taken back here.
+fn end_pairing<S: Store>(
+    store: &mut S,
+    mut record: PairingRecord,
+    why: PairingEnd,
+) -> ApiResult<Response> {
+    let why = match record.state {
+        PairingState::Ended(first) => first,
+        PairingState::Approved => {
+            return Err(ApiError::new(
+                409,
+                "invalid_state",
+                "This device was already added.",
+            ));
+        }
+        PairingState::Open | PairingState::PakeStarted | PairingState::Joined => {
+            record.state = PairingState::Ended(why);
+            record.hello = None;
+            record.join_sealed = None;
+            store.update_pairing(record).map_err(|_| internal())?;
+            why
+        }
+    };
+    Ok(ended_answer(why))
+}
+
+/// The new device stops. It proves itself with what it sent; a stranger, a
+/// wrong proof and a session that is unknown or out of time all read the same.
+fn pairing_leave<S: Store>(
+    store: &mut S,
+    req: &Request,
+    vault_id: VaultId,
+    pairing_id: PairingId,
+    now_ms: i64,
+) -> ApiResult<Response> {
+    load_vault(store, vault_id, now_ms)?;
+    let parsed: LeaveBody = serde_json::from_slice(&req.body).map_err(|_| bad_request())?;
+    let proof = b64_decode(&parsed.proof)?;
+    let record = store
+        .pairing(&vault_id, &pairing_id)
+        .filter(|record| now_ms <= record.expires_at_ms && is_joiner(record, Some(&proof)))
+        .ok_or_else(not_found)?;
+    end_pairing(store, record, PairingEnd::Stopped)
+}
+
+#[derive(Debug, Deserialize)]
+struct EndBody {
+    reason: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct LeaveBody {
+    proof: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1667,6 +1763,7 @@ fn pairing_join<S: Store>(
             "joined"
         }
         PairingState::Joined | PairingState::Approved => return Err(already()),
+        PairingState::Ended(_) => return Err(not_found()),
     };
     store.update_pairing(record).map_err(|_| internal())?;
     Ok(Response::json(200, serde_json::json!({ "status": status })))
@@ -1675,6 +1772,7 @@ fn pairing_join<S: Store>(
 fn pairing_join_status<S: Store>(
     store: &mut S,
     cfg: &ServerConfig,
+    req: &Request,
     vault_id: VaultId,
     pairing_id: PairingId,
     now_ms: i64,
@@ -1682,7 +1780,14 @@ fn pairing_join_status<S: Store>(
     load_vault(store, vault_id, now_ms)?;
     // Lookup first (verification N1): only a holder of a live pairing id
     // spends that session's poll budget, never the vault's changes budget.
-    let record = live_pairing(store, vault_id, pairing_id, now_ms)?;
+    let record = known_pairing(store, vault_id, pairing_id, now_ms)?;
+    if let PairingState::Ended(why) = record.state {
+        let proof = req.query_param("proof").and_then(|p| b64_decode(&p).ok());
+        if !is_joiner(&record, proof.as_deref()) {
+            return Err(not_found());
+        }
+        return Ok(ended_answer(why));
+    }
     if !store.pairing_poll_allow(
         &vault_id,
         &pairing_id,

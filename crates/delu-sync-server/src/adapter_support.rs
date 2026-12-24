@@ -5,6 +5,9 @@
 //! caller reaches without a valid device signature is throttled here,
 //! before any per-vault object or store is touched.
 
+use hmac::{Hmac, Mac as _};
+use sha2::Sha256;
+
 /// Adapter body cap in bytes: a 16 MiB sealed manifest envelope plus slack
 /// for the JSON control bodies. The core enforces the tighter per-route
 /// caps (2 MiB data blobs, 16 MiB manifests) inside [`crate::handle`]; this
@@ -116,7 +119,7 @@ pub fn signed_route(method: &str, path: &str) -> bool {
     match rest {
         ["devices" | "epochs"] => method == "GET" || method == "POST",
         ["cancel-delete" | "pairings" | "blobs:get"]
-        | ["pairings", _, "approve"]
+        | ["pairings", _, "approve" | "end"]
         | ["pairings", _, "join-status", "ack"] => method == "POST",
         ["pairings", _] | ["changes"] => method == "GET",
         [] => method == "DELETE",
@@ -249,7 +252,9 @@ pub fn unauth_class(method: &str, path: &str) -> Option<SourceClass> {
         ["devices", "recovery"] if method == "POST" => Some(SourceClass::SlotChallenge),
         // The join-status ack is signed by the joining device (C02-04
         // review), so it is a signed route below, not a Pairing-class one.
-        ["pairings", _, "join"] if method == "POST" => Some(SourceClass::Pairing),
+        ["pairings", _, "join"] | ["pairings", _, "join", "end"] if method == "POST" => {
+            Some(SourceClass::Pairing)
+        }
         ["pairings", _, "join-status"] if method == "GET" => Some(SourceClass::Pairing),
         ["pairings", _, "hello"] if method == "POST" || method == "GET" => {
             Some(SourceClass::Pairing)
@@ -286,6 +291,77 @@ pub fn parse_challenge_secret(hex_value: &str) -> Result<[u8; 32], String> {
         return Err("challenge secret must not be all zero".into());
     }
     Ok(out)
+}
+
+/// The shortest secret the Worker takes: 128 random bits in URL-safe base64.
+const SETUP_SECRET_MIN_CHARS: usize = 22;
+/// The fewest different characters it holds. Random text of that length has
+/// more; a filler like `aaaa…` or `121212…` has fewer.
+const SETUP_SECRET_MIN_DISTINCT: usize = 8;
+
+/// The Worker has one secret, the setup password. This is the key it signs
+/// recovery challenges with: HMAC-SHA256 of a fixed label under that secret.
+/// `None` for a secret too weak to serve with.
+#[must_use]
+pub fn challenge_secret_from_setup(setup: &str) -> Option<[u8; 32]> {
+    let distinct: std::collections::BTreeSet<char> = setup.chars().collect();
+    if setup.len() < SETUP_SECRET_MIN_CHARS || distinct.len() < SETUP_SECRET_MIN_DISTINCT {
+        return None;
+    }
+    let mut mac = Hmac::<Sha256>::new_from_slice(setup.as_bytes()).ok()?;
+    mac.update(b"delu-sync-challenge-key-v1");
+    Some(mac.finalize().into_bytes().into())
+}
+
+/// Why Cloudflare's storage would not serve a request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StorageRefusal {
+    /// The database is at its size limit. It still reads and deletes.
+    Full,
+    /// The free plan's allowance for the day is used up.
+    DailyLimit,
+}
+
+impl StorageRefusal {
+    /// Read from the text of the error Cloudflare raised; `None` for any
+    /// other failure.
+    #[must_use]
+    pub fn of(error: &str) -> Option<Self> {
+        if error.contains("SQLITE_FULL") || error.contains("database or disk is full") {
+            Some(Self::Full)
+        } else if error.contains("free tier") {
+            Some(Self::DailyLimit)
+        } else {
+            None
+        }
+    }
+
+    /// The protocol's answer. A full database answers as the self-host
+    /// server's full disk does; the day's allowance comes back at midnight
+    /// UTC.
+    #[must_use]
+    pub fn response(self, now_ms: i64) -> crate::Response {
+        let (status, code, message) = match self {
+            Self::Full => (507, "storage_full", "The server has no room left."),
+            Self::DailyLimit => (
+                429,
+                "daily_limit",
+                "Cloudflare's free limit for today is used up.",
+            ),
+        };
+        let response = crate::Response::json(
+            status,
+            serde_json::json!({ "error": { "code": code, "message": message } }),
+        );
+        match self {
+            Self::Full => response,
+            Self::DailyLimit => {
+                const DAY_MS: i64 = 86_400_000;
+                let secs = (DAY_MS - now_ms.rem_euclid(DAY_MS) + 999) / 1000;
+                response.with_header("Retry-After", secs.to_string())
+            }
+        }
+    }
 }
 
 /// Origins the adapters answer CORS for by default (slice 6): the local web
@@ -342,7 +418,7 @@ pub const CORS_ALLOW_METHODS: &str = "GET, POST, PUT, PATCH, DELETE";
 /// Request headers the protocol sends (see `cors_allowed_origin`).
 pub const CORS_ALLOW_HEADERS: &str = "X-Delu-Device, X-Delu-Timestamp, X-Delu-Nonce, X-Delu-Signature, X-Delu-Creation-Secret, Content-Type";
 /// Response headers the protocol reads across origins.
-pub const CORS_EXPOSE_HEADERS: &str = "Retry-After";
+pub const CORS_EXPOSE_HEADERS: &str = "Retry-After, X-Delu-Sync-Version";
 
 #[cfg(test)]
 mod tests {
@@ -371,6 +447,10 @@ mod tests {
             unauth_class("GET", &format!("/v1/vaults/{v}/pairings/p1/hello")),
             Some(SourceClass::Pairing)
         );
+        assert_eq!(
+            unauth_class("POST", &format!("/v1/vaults/{v}/pairings/p1/join/end")),
+            Some(SourceClass::Pairing)
+        );
         // The ack is signed by the joining device now (C02-04 review):
         // no unauthenticated class, the core's signed buckets apply.
         assert_eq!(
@@ -391,6 +471,81 @@ mod tests {
         );
         assert_eq!(unauth_class("POST", "/v1/vaults"), None);
         assert_eq!(unauth_class("GET", "/nope"), None);
+    }
+
+    #[test]
+    fn a_weak_setup_secret_is_refused() {
+        for weak in [
+            "",
+            "hunter2",
+            "slice5-test-secret",
+            "abcdefghij0123456789x",
+            &"a".repeat(64),
+            &"0".repeat(32),
+            &"12".repeat(20),
+        ] {
+            assert_eq!(challenge_secret_from_setup(weak), None, "{weak:?}");
+        }
+    }
+
+    #[test]
+    fn the_challenge_key_follows_the_setup_secret() {
+        let first = challenge_secret_from_setup("0123456789abcdefABCDEF").expect("strong");
+        assert_eq!(
+            challenge_secret_from_setup("0123456789abcdefABCDEF"),
+            Some(first)
+        );
+        let other = challenge_secret_from_setup("0123456789abcdefABCDEG").expect("strong");
+        assert_ne!(first, other);
+        assert_ne!(first, [0u8; 32]);
+    }
+
+    #[test]
+    fn cloudflare_errors_become_refusals() {
+        for full in [
+            "Error: database or disk is full: SQLITE_FULL",
+            "database or disk is full",
+        ] {
+            assert_eq!(
+                StorageRefusal::of(full),
+                Some(StorageRefusal::Full),
+                "{full}"
+            );
+        }
+        for spent in [
+            "Error: Exceeded allowed rows written in Durable Objects free tier.",
+            "Exceeded allowed rows read in Durable Objects free tier.",
+            "Exceeded allowed duration in Durable Objects free tier.",
+        ] {
+            assert_eq!(
+                StorageRefusal::of(spent),
+                Some(StorageRefusal::DailyLimit),
+                "{spent}"
+            );
+        }
+        for other in [
+            "",
+            "Network connection lost.",
+            "UNIQUE constraint failed: blobs.blob_id",
+        ] {
+            assert_eq!(StorageRefusal::of(other), None, "{other}");
+        }
+    }
+
+    #[test]
+    fn a_full_database_and_a_spent_day_say_which_they_are() {
+        let full = StorageRefusal::Full.response(0);
+        assert_eq!(full.status, 507);
+        assert!(String::from_utf8_lossy(&full.body).contains("\"storage_full\""));
+        let retry = |now_ms| {
+            let spent = StorageRefusal::DailyLimit.response(now_ms);
+            assert_eq!(spent.status, 429);
+            assert!(String::from_utf8_lossy(&spent.body).contains("\"daily_limit\""));
+            header_value(&spent.headers, "Retry-After").map(str::to_owned)
+        };
+        assert_eq!(retry(3 * 86_400_000).as_deref(), Some("86400"));
+        assert_eq!(retry(4 * 86_400_000 - 1).as_deref(), Some("1"));
+        assert_eq!(retry(3 * 86_400_000 + 3_600_000).as_deref(), Some("82800"));
     }
 
     #[test]
@@ -428,6 +583,7 @@ mod tests {
             ("POST", "pairings"),
             ("GET", "pairings/p"),
             ("POST", "pairings/p/approve"),
+            ("POST", "pairings/p/end"),
             ("POST", "pairings/p/join-status/ack"),
         ] {
             assert!(

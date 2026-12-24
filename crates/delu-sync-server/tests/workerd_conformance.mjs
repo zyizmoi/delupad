@@ -7,13 +7,21 @@
 // delu-crypt signing); blob bodies are opaque envelopes (kind byte at
 // index 1) because the server never inspects beyond size/kind.
 
-import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto";
+import { Database } from "bun:sqlite";
+import { createHash, createPrivateKey, generateKeyPairSync, randomBytes, sign } from "node:crypto";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import http from "node:http";
 
 const PORT = Number(process.env.SYNC_PORT || 8841);
 const BASE = `http://127.0.0.1:${PORT}`;
 const ORIGIN = process.env.SYNC_ORIGIN || BASE;
-const CREATION_SECRET = "slice5-test-secret";
+// The script serves several secrets in turn: PHASE says what this run proves.
+const PHASE = process.env.SYNC_PHASE || "main";
+const CREATION_SECRET = process.env.SYNC_SECRET || "";
+const STATE_FILE = process.env.SYNC_STATE_FILE || "";
+const PERSIST_DIR = process.env.SYNC_PERSIST_DIR || "";
+// What one phase leaves for the later ones.
+const kept = {};
 const ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 function encode128(bytes) {
   let value = BigInt("0x" + Buffer.from(bytes).toString("hex"));
@@ -88,6 +96,18 @@ function check(name, condition, detail = "") {
   }
 }
 
+// Every answer names the server's version (sync-protocol.md §7.5): the
+// entry's own refusals and the object's answers alike.
+const unversioned = [];
+const plainFetch = globalThis.fetch;
+globalThis.fetch = async (url, options) => {
+  const response = await plainFetch(url, options);
+  if (response.headers.get("x-delu-sync-version") !== "1") {
+    unversioned.push(`${response.status} ${url}`);
+  }
+  return response;
+};
+
 async function call(method, path, { headers = {}, body = null } = {}) {
   const response = await fetch(BASE + path, { method, headers, body });
   const text = await response.text();
@@ -107,6 +127,61 @@ async function call(method, path, { headers = {}, body = null } = {}) {
 function code(resp) {
   return resp.json?.error?.code ?? "";
 }
+
+function finish() {
+  check("every answer names the server's version", unversioned.length === 0, unversioned.join(", "));
+  console.log(`\nworkerd conformance (${PHASE}): ${passed} passed, ${failed} failed`);
+  process.exit(failed === 0 ? 0 : 1);
+}
+
+// Enrols `device` with the recovery key: a challenge, then the signed answer.
+async function recover(vault, vaultBytes, recoveryKey, device) {
+  const issued = await call("GET", `/v1/vaults/${vault}/recovery-challenge`);
+  const challenge = Buffer.from(issued.json?.challenge ?? "", "base64url");
+  check("recovery challenge issued", issued.status === 200 && challenge.length === 32, JSON.stringify(issued.json));
+  const message = Buffer.concat([
+    Buffer.from("delu-enrol-v1"),
+    vaultBytes,
+    challenge,
+    device.edPub,
+    device.xPub,
+  ]);
+  const body = Buffer.from(
+    JSON.stringify({
+      ed_pub: b64url(device.edPub),
+      x25519_pub: b64url(device.xPub),
+      signature: b64url(sign(null, message, recoveryKey)),
+      expires_at_ms: issued.json?.expires_at_ms,
+    }),
+  );
+  const enrolled = await call("POST", `/v1/vaults/${vault}/devices/recovery`, { body });
+  check("recovery enrol 201", enrolled.status === 201, JSON.stringify(enrolled.json));
+  return body;
+}
+
+// The vaults' own databases, as local workerd keeps them. Read only while the
+// server is stopped.
+function databaseOf(vault) {
+  for (const entry of readdirSync(PERSIST_DIR, { recursive: true })) {
+    if (!String(entry).endsWith(".sqlite")) continue;
+    const db = new Database(`${PERSIST_DIR}/${entry}`);
+    try {
+      if (db.query("SELECT 1 FROM vaults WHERE vault_id = ?").get(vault)) return db;
+    } catch {}
+    db.close();
+  }
+  return null;
+}
+
+// How many rows of `table` a vault holds, for one blob or for all.
+function rows(db, table, vault, blob) {
+  const only = blob ? " AND blob_id = ?" : "";
+  const args = blob ? [vault, blob] : [vault];
+  return db.query(`SELECT COUNT(*) AS n FROM ${table} WHERE vault_id = ?${only}`).get(...args).n;
+}
+
+const creationCheck = (secret) =>
+  call("GET", "/v1/creation", { headers: { "X-Delu-Creation-Secret": b64url(Buffer.from(secret)) } });
 
 const vaultIdBytes = randomBytes(16);
 const vaultId = encode128(vaultIdBytes);
@@ -136,6 +211,75 @@ const createBody = Buffer.from(
   }),
 );
 const vpath = (suffix) => `/v1/vaults/${vaultId}${suffix}`;
+
+// A missing or weak secret: every route refuses, unknown ones too.
+if (PHASE === "refused") {
+  for (const [method, path] of [
+    ["GET", "/nope"],
+    ["GET", "/v1/creation"],
+    ["POST", "/v1/vaults"],
+    ["GET", vpath("/slot")],
+    ["GET", vpath("/recovery-challenge")],
+    ["GET", vpath("/changes?since=0")],
+    ["PUT", vpath(`/blobs/${blobId}`)],
+    ["DELETE", vpath("")],
+  ]) {
+    const resp = await call(method, path);
+    check(`refused: ${method} ${path}`, resp.status === 500 && code(resp) === "internal_error", JSON.stringify(resp.json));
+  }
+  finish();
+}
+
+// Server stopped: what the main run left in the databases. Then the deleted
+// vault is made to look past its grace, for the next run to find.
+if (PHASE === "stored") {
+  const left = JSON.parse(readFileSync(STATE_FILE, "utf8"));
+  const db = databaseOf(left.main);
+  check("the main vault has its database", db !== null);
+  for (const [name, blob, pieces] of left.pieces) {
+    const found = rows(db, "blob_parts", left.main, blob);
+    check(`${name}: ${pieces} pieces`, found === pieces, `found ${found}`);
+  }
+  check("cut-off upload left no row", rows(db, "blobs", left.main, left.cut) === 0);
+  db.close();
+  const doomed = databaseOf(left.doomed);
+  check("the deleted vault still holds its files in the grace", rows(doomed, "blob_parts", left.doomed) > 0);
+  doomed.query("UPDATE vaults SET since_ms = 0 WHERE vault_id = ?").run(left.doomed);
+  doomed.close();
+  finish();
+}
+
+// Server stopped: after the purge nothing of the deleted vault is anywhere.
+if (PHASE === "gone") {
+  const { doomed } = JSON.parse(readFileSync(STATE_FILE, "utf8"));
+  check("no database holds the deleted vault", databaseOf(doomed) === null);
+  let pieces = 0;
+  for (const entry of readdirSync(PERSIST_DIR, { recursive: true })) {
+    if (!String(entry).endsWith(".sqlite")) continue;
+    const db = new Database(`${PERSIST_DIR}/${entry}`);
+    try {
+      pieces += rows(db, "blob_parts", doomed);
+    } catch {}
+    db.close();
+  }
+  check("no piece of the deleted vault is left", pieces === 0, `found ${pieces}`);
+  finish();
+}
+
+// The secret was changed over the same storage: the old one lets no library in,
+// recovery still works, and a vault past its grace goes.
+if (PHASE === "changed") {
+  const kept = JSON.parse(readFileSync(STATE_FILE, "utf8"));
+  const purged = await call("GET", `/v1/vaults/${kept.doomed}/slot`);
+  check("vault past its grace is purged", purged.status === 404 && code(purged) === "vault_not_found", JSON.stringify(purged.json));
+  const old = await creationCheck(kept.secret);
+  check("old secret refused", old.status === 403 && code(old) === "creation_closed", JSON.stringify(old.json));
+  const fresh = await creationCheck(CREATION_SECRET);
+  check("new secret let in", fresh.status === 204, JSON.stringify(fresh.status));
+  const bytes = Buffer.from(kept.vaultBytes, "base64url");
+  await recover(kept.vault, bytes, createPrivateKey(kept.recoveryKey), new Client());
+  finish();
+}
 
 // Unknown route is answered by the entry, no object involved.
 {
@@ -188,6 +332,15 @@ const vpath = (suffix) => `/v1/vaults/${vaultId}${suffix}`;
   check("slot fetch 200", resp.status === 200 && typeof resp.json?.slot === "string", JSON.stringify(resp));
 }
 
+// Ending a pairing is a signed route. Refused at the entry, so no session is
+// needed, and asked before the flood below spends this source's allowance.
+{
+  const bare = await call("POST", vpath("/pairings/none/end"), {
+    body: Buffer.from(JSON.stringify({ reason: "digits" })),
+  });
+  check("unsigned end 401", bare.status === 401, `${bare.status}`);
+}
+
 // Unsigned call on a signed route: refused at the entry (401), no object.
 {
   const resp = await call("GET", vpath("/changes?since=0"));
@@ -207,7 +360,7 @@ const sealed = envelope("note text");
   check("bad-signature PUT stored nothing", got.status === 404, JSON.stringify(got));
 }
 
-// Signed PUT round-trips through R2: 201 seq 1, re-PUT 200, conflict 409.
+// Signed PUT round-trips: 201 seq 1, re-PUT 200, conflict 409.
 {
   const headers = creator.signed("PUT", vpath(`/blobs/${blobId}`), sealed);
   const resp = await call("PUT", vpath(`/blobs/${blobId}`), { headers, body: sealed });
@@ -254,6 +407,43 @@ const sealed = envelope("note text");
       resp.json?.has_more === false,
     JSON.stringify(resp.json),
   );
+}
+
+// A change list of the largest size goes in and comes back whole.
+const listId = encode128(randomBytes(16));
+{
+  const list = randomBytes(16 * 1024 * 1024);
+  list[0] = 0;
+  list[1] = 2;
+  const path = vpath(`/blobs/${listId}`);
+  const put = await call("PUT", path, { headers: creator.signed("PUT", path, list), body: list });
+  check("16 MiB change list 201", put.status === 201, JSON.stringify(put.json));
+  const got = await fetch(BASE + path, { headers: creator.signed("GET", path, Buffer.alloc(0)) });
+  const bytes = Buffer.from(await got.arrayBuffer());
+  check(
+    "16 MiB change list comes back whole",
+    got.status === 200 && bytes.length === list.length && sha256hex(bytes) === sha256hex(list),
+    `status=${got.status} bytes=${bytes.length}`,
+  );
+}
+
+// An upload cut off half-way leaves nothing readable.
+const cutId = encode128(randomBytes(16));
+{
+  const whole = randomBytes(3 * 1024 * 1024);
+  whole[0] = 0;
+  whole[1] = 2;
+  const path = vpath(`/blobs/${cutId}`);
+  const headers = { ...creator.signed("PUT", path, whole), "Content-Length": whole.length };
+  await new Promise((resolve) => {
+    const req = http.request({ host: "127.0.0.1", port: PORT, path, method: "PUT", headers });
+    req.on("error", () => {});
+    req.on("close", resolve);
+    req.write(whole.subarray(0, 2 * 1024 * 1024), () => req.destroy());
+  });
+  await new Promise((r) => setTimeout(r, 1000));
+  const got = await call("GET", path, { headers: creator.signed("GET", path, Buffer.alloc(0)) });
+  check("cut-off upload reads as absent", got.status === 404 && code(got) === "not_found", JSON.stringify(got.json));
 }
 
 // Oversized body on the blob route is refused at the cap. (A real
@@ -367,8 +557,23 @@ const device2 = new Client();
   );
 }
 {
+  const replacedId = encode128(randomBytes(16));
+  const theirsId = encode128(randomBytes(16));
+  for (const [by, id] of [[creator, replacedId], [device2, theirsId]]) {
+    const bytes = rootEnvelope(2);
+    const path = vpath(`/blobs/${id}`);
+    const resp = await call("PUT", path, { headers: by.signed("PUT", path, bytes), body: bytes });
+    check("earlier root held 201", resp.status === 201, JSON.stringify(resp.json));
+  }
   const rootId = encode128(randomBytes(16));
   const root = rootEnvelope(2);
+  kept.pieces = [
+    ["a change list", listId, 16],
+    ["the cut-off upload", cutId, 0],
+    ["a root another took the place of", replacedId, 0],
+    ["a root the removal did not name", theirsId, 0],
+    ["the named root", rootId, 1],
+  ];
   const rootHeaders = creator.signed("PUT", vpath(`/blobs/${rootId}`), root);
   const held = await call("PUT", vpath(`/blobs/${rootId}`), { headers: rootHeaders, body: root });
   check("root is held back 201", held.status === 201 && held.json?.seq === 0, JSON.stringify(held.json));
@@ -409,38 +614,57 @@ const device2 = new Client();
   check("61st pairing poll 429", pollsOk && last.status === 429, `pollsOk=${pollsOk} last=${last.status}`);
 }
 
+// Ending a pairing: the adding device by its signature, the new one by what
+// it sent; anyone else is told what an unknown session is told.
+{
+  const open = async () => {
+    const headers = creator.signed("POST", vpath("/pairings"), Buffer.from("{}"));
+    const created = await call("POST", vpath("/pairings"), { headers, body: Buffer.from("{}") });
+    return created.json?.pairing_id;
+  };
+  const msgA = b64url(randomBytes(33));
+  const join = (id) =>
+    call("POST", vpath(`/pairings/${id}/join`), { body: Buffer.from(JSON.stringify({ pake_msg_a: msgA })) });
+  const added = await open();
+  await join(added);
+  const body = Buffer.from(JSON.stringify({ reason: "digits" }));
+  const headers = creator.signed("POST", vpath(`/pairings/${added}/end`), body);
+  const ended = await call("POST", vpath(`/pairings/${added}/end`), { headers, body });
+  check("adding device ends a pairing", ended.status === 200 && ended.json?.reason === "digits", JSON.stringify(ended.json));
+  const stranger = await call("GET", vpath(`/pairings/${added}/join-status`));
+  check("ended pairing 404 to a stranger", stranger.status === 404 && code(stranger) === "not_found", `${stranger.status}`);
+  const told = await call("GET", vpath(`/pairings/${added}/join-status?proof=${msgA}`));
+  check("ended pairing told to the new device", told.json?.status === "ended" && told.json?.reason === "digits", JSON.stringify(told.json));
+
+  const left = await open();
+  await join(left);
+  const guess = await call("POST", vpath(`/pairings/${left}/join/end`), {
+    body: Buffer.from(JSON.stringify({ proof: b64url(randomBytes(33)) })),
+  });
+  check("wrong proof 404", guess.status === 404 && code(guess) === "not_found", `${guess.status}`);
+  const gone = await call("POST", vpath(`/pairings/${left}/join/end`), {
+    body: Buffer.from(JSON.stringify({ proof: msgA })),
+  });
+  check("new device ends a pairing", gone.status === 200 && gone.json?.reason === "stopped", JSON.stringify(gone.json));
+}
+
 // Recovery: a dedicated vault whose enrolment public key is a test
 // key we hold (the server only verifies the enrolment signature), so
 // the full challenge -> enrol -> replay-refused flow runs over HTTP.
 {
   const { recoveryKey, recoveryDevice, vault3Bytes, vault3 } = recoveryCtx;
-  const challengeResp = await call("GET", `/v1/vaults/${vault3}/recovery-challenge`);
-  const challenge = Buffer.from(challengeResp.json?.challenge ?? "", "base64url");
-  const expires = challengeResp.json?.expires_at_ms;
-  check("recovery challenge issued", challengeResp.status === 200 && challenge.length === 32, JSON.stringify(challengeResp.json));
-  const message = Buffer.concat([
-    Buffer.from("delu-enrol-v1"),
-    vault3Bytes,
-    challenge,
-    recoveryDevice.edPub,
-    recoveryDevice.xPub,
-  ]);
-  const signature = sign(null, message, recoveryKey.privateKey);
-  const recoveryBody = Buffer.from(
-    JSON.stringify({
-      ed_pub: b64url(recoveryDevice.edPub),
-      x25519_pub: b64url(recoveryDevice.xPub),
-      signature: b64url(signature),
-      expires_at_ms: expires,
-    }),
-  );
-  const enrolled = await call("POST", `/v1/vaults/${vault3}/devices/recovery`, { body: recoveryBody });
-  check("recovery enrol 201", enrolled.status === 201, JSON.stringify(enrolled.json));
+  const recoveryBody = await recover(vault3, vault3Bytes, recoveryKey.privateKey, recoveryDevice);
   const replayed = await call("POST", `/v1/vaults/${vault3}/devices/recovery`, { body: recoveryBody });
   check("recovery replay refused", replayed.status === 401 && code(replayed) === "challenge_expired", JSON.stringify(replayed.json));
   const headers = recoveryDevice.signed("GET", `/v1/vaults/${vault3}/changes?since=0`, Buffer.alloc(0));
   const polled = await call("GET", `/v1/vaults/${vault3}/changes?since=0`, { headers });
   check("recovered device syncs 200", polled.status === 200, JSON.stringify(polled.status));
+  Object.assign(kept, {
+    vault: vault3,
+    vaultBytes: b64url(vault3Bytes),
+    recoveryKey: recoveryKey.privateKey.export({ type: "pkcs8", format: "pem" }),
+    secret: CREATION_SECRET,
+  });
 }
 
 // N1: per-vault rate limits are enforced by the object across
@@ -515,8 +739,7 @@ const device2 = new Client();
   }
 }
 
-// A batched read: the object authorises and counts it, the Worker builds the
-// reply from R2.
+// A batched read: several blobs from the database in one reply.
 {
   const { vault2, creator2 } = rateCtx;
   const blobId = encode128(randomBytes(16));
@@ -564,6 +787,15 @@ const device2 = new Client();
 {
   const resp = await call("GET", vpath("/slot"));
   check("slot after cancel 200", resp.status === 200, JSON.stringify(resp.status));
+}
+
+// A vault left deleting, for the later runs to purge.
+{
+  const { vault2, creator2 } = rateCtx;
+  const path = `/v1/vaults/${vault2}`;
+  const resp = await call("DELETE", path, { headers: creator2.signed("DELETE", path, Buffer.alloc(0)) });
+  check("second vault deleting", resp.status === 200, JSON.stringify(resp.json));
+  Object.assign(kept, { main: vaultId, cut: cutId, doomed: vault2 });
 }
 
 const rawGet = (path, headers) =>
@@ -627,5 +859,5 @@ const rawGet = (path, headers) =>
   const ownerStatus = await rawGet(vpath("/changes?since=0"), headers);
   check("owner passes after 600 bad sigs from one source", ownerStatus === 200, `status=${ownerStatus}`);
 }
-console.log(`\nworkerd conformance: ${passed} passed, ${failed} failed`);
-process.exit(failed === 0 ? 0 : 1);
+writeFileSync(STATE_FILE, JSON.stringify(kept));
+finish();

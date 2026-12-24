@@ -1168,6 +1168,14 @@ pub(crate) enum DeluFailure {
     UnknownDevice,
     /// The server has no room left (507). The change waits on this device.
     ServerFull,
+    /// The server's host takes no more requests until midnight UTC (the
+    /// free plan's allowance for the day is used up).
+    DailyLimit,
+    /// The server's host stopped a request that ran over one of its limits.
+    ServerLimit,
+    /// The server is from before this app (§7.5). The notes wait on this
+    /// device until the server is updated.
+    OldServer,
     /// The server sent a key that no device this one trusts signed. Syncing
     /// stays stopped until the person has seen to the server.
     UncheckedKey,
@@ -1212,6 +1220,7 @@ impl DeluFailure {
             | Self::VaultDeleting
             | Self::MassDeletePaused(_)
             | Self::ServerFull
+            | Self::OldServer
             | Self::ClockSkew
             | Self::DamagedState
             | Self::KeyLost
@@ -1227,6 +1236,8 @@ impl DeluFailure {
             | Self::Expired
             | Self::AlreadyActive
             | Self::RateLimited { .. }
+            | Self::DailyLimit
+            | Self::ServerLimit
             | Self::Unreachable
             | Self::Other(_) => false,
         }
@@ -1287,6 +1298,15 @@ impl DeluFailure {
                 "Your sync server is full. Your changes are saved on this device and will sync when there is room."
                     .to_owned()
             }
+            Self::DailyLimit => {
+                "Your sync server has used up Cloudflare's free limit for today. Your changes are saved on this device and will sync after midnight UTC."
+                    .to_owned()
+            }
+            Self::ServerLimit => {
+                "Your sync server ran over a Cloudflare limit. Your changes are saved on this device, and Delupad will try again."
+                    .to_owned()
+            }
+            Self::OldServer => delu_sync::client::ClientError::OldServer.to_string(),
             Self::UncheckedKey => {
                 "This server sent a key that Delupad could not check, so syncing stopped. Your notes are unchanged. Check the server address, or ask whoever runs the server."
                     .to_owned()
@@ -1370,6 +1390,8 @@ pub(crate) fn failure_of_client(
                 retry_after_secs: *retry_after_secs,
             },
             "storage_full" => DeluFailure::Other("Your sync server is full.".into()),
+            "daily_limit" => DeluFailure::DailyLimit,
+            "server_limit" => DeluFailure::ServerLimit,
             _ => DeluFailure::Other(format!(
                 "Your sync server refused the request ({code}). Your notes are unchanged. Try again later, or ask whoever runs the server."
             )),
@@ -1378,6 +1400,7 @@ pub(crate) fn failure_of_client(
         ClientError::Crypto(delu_crypt::Error::BadSignature) => DeluFailure::UncheckedKey,
         ClientError::Crypto(delu_crypt::Error::NotWrapped) => DeluFailure::LeftOut,
         ClientError::UnfamiliarSigner => DeluFailure::NewSigner,
+        ClientError::OldServer => DeluFailure::OldServer,
         ClientError::Crypto(delu_crypt::Error::Authentication) if recovering => {
             DeluFailure::WrongRecoveryKey
         }
@@ -1982,7 +2005,7 @@ pub(crate) async fn list_devices(
 }
 
 fn failure_for_status(status: u16, body: &[u8]) -> DeluFailure {
-    match server_code(body).as_deref() {
+    match delu_sync::client::refusal_code(status, body).as_deref() {
         Some("revoked") => DeluFailure::Revoked,
         Some("gone") => DeluFailure::Expired,
         Some("vault_not_found") => DeluFailure::VaultGone,
@@ -1993,6 +2016,8 @@ fn failure_for_status(status: u16, body: &[u8]) -> DeluFailure {
         Some("rate_limited") => DeluFailure::RateLimited {
             retry_after_secs: None,
         },
+        Some("daily_limit") => DeluFailure::DailyLimit,
+        Some("server_limit") => DeluFailure::ServerLimit,
         _ if status == 401 || status == 403 => DeluFailure::Revoked,
         _ => DeluFailure::Other(format!("The server refused ({status}).")),
     }
@@ -3523,6 +3548,20 @@ mod flow_tests {
             )
         );
         assert_eq!(refused(507, "storage_full"), DeluFailure::ServerFull);
+        // Cloudflare's own limits, from the server or from its edge's pages:
+        // each passes by itself and has its own sentence.
+        for (status, code, why) in [
+            (429, "daily_limit", DeluFailure::DailyLimit),
+            (503, "server_limit", DeluFailure::ServerLimit),
+        ] {
+            assert_eq!(refused(status, code), why);
+            assert!(!why.needs_you(), "{why:?}");
+            assert!(!why.sentence("h").contains(code), "{why:?}");
+        }
+        assert_eq!(
+            super::failure_for_status(429, b"error code: 1027"),
+            DeluFailure::DailyLimit
+        );
         assert!(
             !DeluFailure::ServerFull
                 .sentence("h")
@@ -3535,6 +3574,12 @@ mod flow_tests {
                 .0
                 .is_some()
         );
+        // A server from before this app stays until somebody updates it, and
+        // the rounds go on trying, so an update is found.
+        let old = super::failure_of_client(&delu_sync::client::ClientError::OldServer, false);
+        assert_eq!(old, DeluFailure::OldServer);
+        assert!(old.needs_you());
+        assert!(super::retry_edit_at(&old, 0, now, true).0.is_some());
         let crypto = |error| {
             failure_of_engine(&delu_sync::engine::EngineError::Client(
                 delu_sync::client::ClientError::Crypto(error),
