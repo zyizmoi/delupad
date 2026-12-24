@@ -1187,7 +1187,7 @@ fn an_explicit_flush_cancels_the_pending_autosave_timer(cx: &mut TestAppContext)
 
 /// Recovery copies on disk (this test's isolated data dir) whose XML
 /// carries `needle`.
-fn recovery_files_with(needle: &str) -> Vec<std::path::PathBuf> {
+pub(super) fn recovery_files_with(needle: &str) -> Vec<std::path::PathBuf> {
     let root = delu_doc::app_dirs::data_dir().join("recovery");
     let mut found = Vec::new();
     let Ok(keys) = std::fs::read_dir(&root) else {
