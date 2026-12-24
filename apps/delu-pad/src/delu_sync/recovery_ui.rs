@@ -407,7 +407,7 @@ impl Workspace {
     }
 
     pub(super) fn dsync_print_recovery(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let html = page_on_screen(cx, Page::html);
+        let html = page_on_screen(cx, |page| page.html());
         let view = crate::printing::parent_of(window);
         cx.spawn_in(window, async move |this, cx| {
             let res = crate::printing::run(
@@ -428,7 +428,7 @@ impl Workspace {
     }
 
     pub(super) fn dsync_save_recovery(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let text = page_on_screen(cx, Page::file);
+        let text = page_on_screen(cx, |page| page.file());
         let place = crate::save::ask("delu-recovery-key.txt", cx);
         cx.spawn_in(window, async move |this, cx| {
             let place = match place.await {

@@ -3035,7 +3035,7 @@ mod restored_server {
                 .collect::<Vec<_>>()
                 .join(" ");
             assert!(!library.is_empty());
-            assert!(shown.iter().any(|n| *n == fours), "{fours}: {shown:#?}");
+            assert!(shown.contains(&fours), "{fours}: {shown:#?}");
         }
     }
 
