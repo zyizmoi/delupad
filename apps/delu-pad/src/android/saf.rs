@@ -1,18 +1,16 @@
 //! The shared-folder vault mode (BRIEF section 4, "Android files"): a folder the user picked with
 //! the Storage Access Framework, mirrored into the app's storage. SAF trees cannot be watched, so the
-//! folder is read when the app opens and when it comes and goes (`rescan`); the mirror can be, so what
-//! changes in it is copied out as it changes (`write_back`). Java does the content-resolver work
+//! folder is read when the app opens and when it comes and goes (`rescan`); the mirror can be, so
+//! what changes in it is copied out as it changes (`write_back`). Java does the content-resolver work
 //! (platforms/android/.../Saf.java, called through MainActivity); `delu_sync::shared` decides what
-//! to copy; this file walks the mirror and carries the plan out. Nothing is overwritten when both
-//! sides changed: the shared version lands beside the note as a conflict copy.
+//! to copy; this file walks the mirror and carries it out. Nothing is overwritten when both sides
+//! changed: the shared version lands beside the note as a conflict copy.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use anyhow::{Context as _, Result, bail};
-use delu_sync::shared::{
-    Action, Manifest, Stamp, changed_here, folders_of, is_temp, plan, plan_write_back,
-};
+use delu_sync::shared::{self, Action, Manifest, Sent, SharedFolder, Stamp, is_temp, plan};
 
 use super::mirror::{self, Listed, confined};
 use crate::picked::Staged;
@@ -29,6 +27,8 @@ pub(crate) struct Report {
     pub pushed: usize,
     pub removed: usize,
     pub conflicts: usize,
+    /// Shared files left alone because they changed while this ran.
+    pub kept: usize,
     pub failed: usize,
 }
 
@@ -69,22 +69,16 @@ pub(crate) fn name(tree: &str) -> Result<String> {
     })
 }
 
-/// The shared folder's files: all of them, or with `folders` those in the root and in the folders
-/// named. An error when the provider could not be read (Java returns null), so a failed listing is
-/// never taken for an empty folder.
-fn list(tree: &str, folders: Option<&BTreeSet<String>>) -> Result<BTreeMap<String, Listed>> {
-    // `*` is every folder; a named one always ends in `/`.
-    let folders = folders.map_or_else(
-        || "*".to_owned(),
-        |f| f.iter().map(String::as_str).collect::<Vec<_>>().join("\n"),
-    );
+/// The shared folder's files. An error when the provider could not be read (Java returns null),
+/// so a failed listing is never taken for an empty folder.
+fn list(tree: &str) -> Result<BTreeMap<String, Listed>> {
     let text = call(|env, act| {
-        let r = str_call(env, act, &[tree, &folders], |env, act, s| {
+        let r = str_call(env, act, &[tree], |env, act, s| {
             env.call_method(
                 act,
                 jni_str!("safList"),
-                jni_sig!((tree: "java.lang.String", folders: "java.lang.String") -> "java.lang.String"),
-                &[JValue::Object(&s[0]), JValue::Object(&s[1])],
+                jni_sig!((tree: "java.lang.String") -> "java.lang.String"),
+                &[JValue::Object(&s[0])],
             )
             .context("safList")
         })?;
@@ -169,50 +163,117 @@ pub(crate) fn stage(doc_uri: &str, dest: &Path, max: u64) -> Result<Staged> {
     })
 }
 
-fn bool_call(method: &'static str, tree: &str, a: &str, b: Option<&str>) -> bool {
+fn pull(tree: &str, doc_id: &str, dest: &str) -> bool {
     let run = || {
         call(|env, act| {
-            let args: Vec<&str> = [Some(tree), Some(a), b].into_iter().flatten().collect();
-            let r = str_call(env, act, &args, |env, act, s| {
-                let vals: Vec<JValue> = s.iter().map(JValue::Object).collect();
-                match (method, vals.len()) {
-                ("safPull", 3) => env.call_method(act, jni_str!("safPull"), jni_sig!((t: "java.lang.String", d: "java.lang.String", f: "java.lang.String") -> bool), &vals),
-                _ => env.call_method(act, jni_str!("safRemove"), jni_sig!((t: "java.lang.String", d: "java.lang.String") -> bool), &vals),
-            }.context(method)
+            let r = str_call(env, act, &[tree, doc_id, dest], |env, act, s| {
+                env.call_method(
+                    act,
+                    jni_str!("safPull"),
+                    jni_sig!((t: "java.lang.String", d: "java.lang.String", f: "java.lang.String") -> bool),
+                    &[
+                        JValue::Object(&s[0]),
+                        JValue::Object(&s[1]),
+                        JValue::Object(&s[2]),
+                    ],
+                )
+                .context("safPull")
             })?;
             Ok(r.z()?)
         })
     };
     run().unwrap_or_else(|e| {
-        log::warn!("android: {method}: {e:#}");
+        log::warn!("android: safPull: {e:#}");
         false
     })
 }
 
-/// Copies the file at `src` to `rel` in the tree: how many bytes, or none when it failed.
-fn push(tree: &str, rel: &str, src: &str) -> Option<u64> {
-    let sent = call(|env, act| {
-        let r = str_call(env, act, &[tree, rel, src], |env, act, s| {
-            env.call_method(
-                act,
-                jni_str!("safPush"),
-                jni_sig!((t: "java.lang.String", r: "java.lang.String", f: "java.lang.String") -> long),
-                &[
-                    JValue::Object(&s[0]),
-                    JValue::Object(&s[1]),
-                    JValue::Object(&s[2]),
-                ],
-            )
-            .context("safPush")
-        })?;
-        Ok(r.j()?)
-    });
-    match sent {
-        Ok(n) => u64::try_from(n).ok(),
-        Err(e) => {
-            log::warn!("android: safPush: {e:#}");
-            None
+/// A stamp as Java takes it: a size of -1 means the folder should hold no such file.
+fn jstamp(stamp: Option<Stamp>) -> (i64, i64) {
+    let long = |n: u64| i64::try_from(n).unwrap_or(i64::MAX);
+    stamp.map_or((0, -1), |s| (long(s.mtime_ms), long(s.size)))
+}
+
+/// One picked folder and its mirror: what changes in the folder goes through here.
+struct Tree<'a> {
+    tree: &'a str,
+    mirror: &'a Path,
+}
+
+impl SharedFolder for Tree<'_> {
+    fn send(&mut self, rel: &str, over: Option<Stamp>) -> Sent {
+        let Some(src) = confined(self.mirror, rel) else {
+            return Sent::Failed;
+        };
+        let (modified, size) = jstamp(over);
+        let run = || {
+            call(|env, act| {
+                let r = str_call(
+                    env,
+                    act,
+                    &[self.tree, rel, &src.to_string_lossy()],
+                    |env, act, s| {
+                        env.call_method(
+                        act,
+                        jni_str!("safPush"),
+                        jni_sig!((t: "java.lang.String", r: "java.lang.String", f: "java.lang.String", modified: long, size: long) -> "java.lang.String"),
+                        &[
+                            JValue::Object(&s[0]),
+                            JValue::Object(&s[1]),
+                            JValue::Object(&s[2]),
+                            JValue::Long(modified),
+                            JValue::Long(size),
+                        ],
+                    )
+                    .context("safPush")
+                    },
+                )?;
+                let obj = r.l()?;
+                if obj.is_null() {
+                    return Ok(None);
+                }
+                java_string_to_rust(env, obj).map(Some)
+            })
+        };
+        match run() {
+            Ok(Some(answer)) if answer == "kept" => Sent::Kept,
+            Ok(Some(answer)) => answer
+                .split_once('\t')
+                .and_then(|(m, s)| Some(Sent::Landed(Stamp::new(m.parse().ok()?, s.parse().ok()?))))
+                .unwrap_or(Sent::Failed),
+            Ok(None) => Sent::Failed,
+            Err(e) => {
+                log::warn!("android: safPush: {e:#}");
+                Sent::Failed
+            }
         }
+    }
+
+    fn remove(&mut self, rel: &str, over: Stamp) -> bool {
+        let (modified, size) = jstamp(Some(over));
+        let run = || {
+            call(|env, act| {
+                let r = str_call(env, act, &[self.tree, rel], |env, act, s| {
+                    env.call_method(
+                        act,
+                        jni_str!("safRemove"),
+                        jni_sig!((t: "java.lang.String", r: "java.lang.String", modified: long, size: long) -> bool),
+                        &[
+                            JValue::Object(&s[0]),
+                            JValue::Object(&s[1]),
+                            JValue::Long(modified),
+                            JValue::Long(size),
+                        ],
+                    )
+                    .context("safRemove")
+                })?;
+                Ok(r.z()?)
+            })
+        };
+        run().unwrap_or_else(|e| {
+            log::warn!("android: safRemove: {e:#}");
+            false
+        })
     }
 }
 
@@ -263,13 +324,35 @@ fn write_manifest(file: &Path, manifest: &Manifest) -> Result<()> {
     mirror::write_atomic(file, manifest.to_string().as_bytes()).context("write manifest")
 }
 
-fn stamps(listed: &BTreeMap<String, Listed>) -> BTreeMap<String, Stamp> {
-    listed.iter().map(|(k, v)| (k.clone(), v.stamp)).collect()
+/// Copies what changed in the mirror out to the shared folder (`shared::write_back`). The folder is
+/// not listed, and with nothing changed it is not asked anything and nothing is written.
+pub(crate) fn write_back(tree: &str, mirror: &Path, manifest_file: &Path) -> Result<Report> {
+    // A mirror that is not there says nothing about what the user deleted.
+    if !mirror.is_dir() {
+        return Ok(Report::default());
+    }
+    let mut manifest = read_manifest(manifest_file);
+    let was = manifest.clone();
+    let done = shared::write_back(
+        &mut Tree { tree, mirror },
+        &scan_local(mirror),
+        &mut manifest,
+    );
+    if manifest != was {
+        write_manifest(manifest_file, &manifest)?;
+    }
+    Ok(Report {
+        pushed: done.sent,
+        removed: done.removed,
+        kept: done.kept,
+        failed: done.failed,
+        ..Report::default()
+    })
 }
 
 /// Brings the mirror and the shared folder together. Safe to run again: a settled folder does nothing.
 pub(crate) fn rescan(tree: &str, mirror: &Path, manifest_file: &Path) -> Result<Report> {
-    let remote = list(tree, None)?;
+    let remote = list(tree)?;
     let mut manifest = read_manifest(manifest_file);
     if !mirror::listing_trusted(remote.len(), manifest.len()) {
         bail!(
@@ -279,52 +362,17 @@ pub(crate) fn rescan(tree: &str, mirror: &Path, manifest_file: &Path) -> Result<
     }
     std::fs::create_dir_all(mirror).context("create mirror")?;
     let local = scan_local(mirror);
-    let actions = plan(&stamps(&remote), &local, &manifest);
-    let rep = carry_out(tree, mirror, &remote, &local, &mut manifest, actions);
-    write_manifest(manifest_file, &manifest)?;
-    Ok(rep)
-}
-
-/// Copies what changed in the mirror out to the shared folder. A mirror that holds what the last
-/// sync left costs a walk of its own files: the provider is not asked and nothing is written.
-pub(crate) fn write_back(tree: &str, mirror: &Path, manifest_file: &Path) -> Result<Report> {
-    // A mirror that is not there says nothing about what the user deleted.
-    if !mirror.is_dir() {
-        return Ok(Report::default());
-    }
-    let mut manifest = read_manifest(manifest_file);
-    let local = scan_local(mirror);
-    let changed = changed_here(&local, &manifest);
-    if changed.is_empty() {
-        return Ok(Report::default());
-    }
-    let remote = list(tree, Some(&folders_of(&changed)))?;
-    let actions = plan_write_back(&stamps(&remote), &local, &manifest);
-    if actions.is_empty() {
-        return Ok(Report::default());
-    }
-    let rep = carry_out(tree, mirror, &remote, &local, &mut manifest, actions);
-    write_manifest(manifest_file, &manifest)?;
-    Ok(rep)
-}
-
-/// Carries `actions` out, noting in `manifest` what now matches.
-fn carry_out(
-    tree: &str,
-    mirror: &Path,
-    remote: &BTreeMap<String, Listed>,
-    local: &BTreeMap<String, Stamp>,
-    manifest: &mut Manifest,
-    actions: Vec<Action>,
-) -> Report {
+    let remote_stamps: BTreeMap<String, Stamp> =
+        remote.iter().map(|(k, v)| (k.clone(), v.stamp)).collect();
+    let actions = plan(&remote_stamps, &local, &manifest);
+    let mut folder = Tree { tree, mirror };
     let mut rep = Report::default();
     let record = |manifest: &mut Manifest, rel: &str, at: &Path| {
         let l = std::fs::metadata(at).map(|m| stamp(&m));
-        if let (Some(r), Ok(l)) = (remote.get(rel), l) {
-            manifest.set(rel, r.stamp, l);
+        if let (Some(r), Ok(l)) = (remote_stamps.get(rel), l) {
+            manifest.set(rel, *r, l);
         }
     };
-    let mut pushed = Vec::new();
     for action in actions {
         let rel = match &action {
             Action::Pull(r)
@@ -345,16 +393,25 @@ fn carry_out(
         match action {
             Action::Pull(_) => {
                 let Some(r) = remote.get(&rel) else { continue };
-                if bool_call("safPull", tree, &r.doc_id, Some(&at.to_string_lossy())) {
+                if pull(tree, &r.doc_id, &at.to_string_lossy()) {
                     rep.pulled += 1;
-                    record(manifest, &rel, &at);
+                    record(&mut manifest, &rel, &at);
                 } else {
                     rep.failed += 1;
                 }
             }
-            Action::Push(_) => match (local.get(&rel), push(tree, &rel, &at.to_string_lossy())) {
-                (Some(before), Some(sent)) => pushed.push((rel, sent, *before)),
-                _ => rep.failed += 1,
+            // The mirror as it was scanned is what is recorded: a save that lands while the
+            // file is being sent is still a change.
+            Action::Push(_) => match local.get(&rel) {
+                Some(before) => match folder.send(&rel, remote_stamps.get(&rel).copied()) {
+                    Sent::Landed(shared) => {
+                        rep.pushed += 1;
+                        manifest.set(rel.as_str(), shared, *before);
+                    }
+                    Sent::Kept => rep.kept += 1,
+                    Sent::Failed => rep.failed += 1,
+                },
+                None => rep.failed += 1,
             },
             Action::DeleteLocal(_) => {
                 if std::fs::remove_file(&at).is_ok() {
@@ -366,7 +423,7 @@ fn carry_out(
             }
             Action::DeleteRemote(_) => {
                 if let Some(r) = remote.get(&rel) {
-                    if bool_call("safRemove", tree, &r.doc_id, None) {
+                    if folder.remove(&rel, r.stamp) {
                         rep.removed += 1;
                         manifest.remove(&rel);
                     } else {
@@ -382,7 +439,7 @@ fn carry_out(
                     rep.failed += 1;
                     continue;
                 };
-                if !bool_call("safPull", tree, &r.doc_id, Some(&copy.to_string_lossy())) {
+                if !pull(tree, &r.doc_id, &copy.to_string_lossy()) {
                     rep.failed += 1;
                     continue;
                 }
@@ -398,24 +455,13 @@ fn carry_out(
                     // Both versions are now local; the shared note is left as it is until the user keeps one.
                     rep.conflicts += 1;
                 }
-                record(manifest, &rel, &at);
+                record(&mut manifest, &rel, &at);
             }
             _ => {}
         }
     }
-    if !pushed.is_empty() {
-        // The provider stamps each document itself: read the shared side once, after every push,
-        // and record a push only when the shared copy holds all that was sent.
-        let folders = folders_of(pushed.iter().map(|(rel, ..)| rel));
-        let now = list(tree, Some(&folders)).unwrap_or_default();
-        for (rel, sent, before) in pushed {
-            match now.get(&rel) {
-                Some(r) if manifest.pushed(&rel, r.stamp, sent, before) => rep.pushed += 1,
-                _ => rep.failed += 1,
-            }
-        }
-    }
-    rep
+    write_manifest(manifest_file, &manifest)?;
+    Ok(rep)
 }
 
 #[cfg(test)]
