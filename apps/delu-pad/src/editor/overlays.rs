@@ -616,11 +616,9 @@ impl Editor {
                 Some(Menu::Reminder { block, offset }) => {
                     self.reminder_popover(block, offset, window, cx)
                 }
-                Some(Menu::Clash {
-                    ordinal,
-                    selected,
-                    first,
-                }) => self.clash_menu(ordinal, selected, first, window, cx),
+                Some(Menu::Clash { ordinal, selected }) => {
+                    self.clash_menu(ordinal, selected, window, cx)
+                }
                 _ => None,
             });
         if ghost.is_some() {
@@ -1163,7 +1161,6 @@ impl Editor {
         &self,
         ordinal: usize,
         selected: usize,
-        first: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
@@ -1173,13 +1170,12 @@ impl Editor {
         let ink3 = crate::delu_theme::color(crate::delu_theme::Token::Ink3);
         let rule = crate::delu_theme::color(crate::delu_theme::Token::Rule);
         let rule2 = crate::delu_theme::color(crate::delu_theme::Token::Rule2);
-        let proven = self.clash_info.is_proven(ordinal);
-        let deleted = self.clash_info.deleted_at(ordinal);
-        let (stays, sheet_stays) = other_stays(self.clash_info.device_at(ordinal));
+        let pair = self.clash_info.pair(ordinal);
+        let deleted = pair.deleted();
+        let (stays, sheet_stays) = other_stays(pair.device());
         // (choice, title, the menu's line, the sheet's line, test selector)
-        let rows: Vec<(ClashChoice, &str, &str, &str, &str)> = self
-            .clash_info
-            .choices(ordinal)
+        let rows: Vec<(ClashChoice, &str, &str, &str, &str)> = pair
+            .choices()
             .iter()
             .map(|&choice| {
                 let (title, sub, phone_sub, dbg) = match (choice, deleted) {
@@ -1213,11 +1209,17 @@ impl Editor {
                         sheet_stays.as_str(),
                         "clash-use-this-one",
                     ),
-                    (ClashChoice::KeepThisOne, _) => (
-                        "Keep this one",
-                        "this version stays",
-                        "This version stays; the other goes to History",
-                        "clash-keep-this-one",
+                    (ClashChoice::KeepFirst, _) => (
+                        "Keep the first",
+                        "",
+                        "The first stays; the other goes to History",
+                        "clash-keep-first",
+                    ),
+                    (ClashChoice::KeepSecond, _) => (
+                        "Keep the second",
+                        "",
+                        "The second stays; the other goes to History",
+                        "clash-keep-second",
                     ),
                     (ClashChoice::KeepBoth, _) => (
                         "Keep both",
@@ -1249,12 +1251,16 @@ impl Editor {
             })
         };
         if self.phone {
-            let info = &self.clash_info;
-            let quote = info.other_texts.get(ordinal).cloned().unwrap_or_default();
-            let sub_line = if info.rel_at(ordinal).is_empty() {
-                "from another device".to_string()
+            // The sheet names the other version and shows it; where whose is not known there
+            // is no other one.
+            let (heading, rel, quote) = if pair.known() {
+                (
+                    format!("Also from {}", pair.device()),
+                    pair.rel.clone(),
+                    pair.other_text().to_owned(),
+                )
             } else {
-                format!("{} · from another device", info.rel_at(ordinal))
+                (pair.label(), String::new(), String::new())
             };
             let mut sheet = div()
                 .flex()
@@ -1286,23 +1292,17 @@ impl Editor {
                         .text_size(px(17.))
                         .font_weight(gpui::FontWeight(700.))
                         .text_color(ink)
-                        .child(if proven {
-                            format!("Also from {}", info.device_at(ordinal))
-                        } else {
-                            format!(
-                                "Version {} · from {}",
-                                if first { "A" } else { "B" },
-                                info.neutral_device(ordinal, first)
-                            )
-                        }),
-                )
-                .child(
+                        .child(heading),
+                );
+            if !rel.is_empty() {
+                sheet = sheet.child(
                     div()
                         .mt(px(2.))
                         .text_size(px(12.5))
                         .text_color(ink3)
-                        .child(sub_line),
+                        .child(rel),
                 );
+            }
             if !quote.is_empty() {
                 sheet = sheet.child(
                     div()
@@ -1449,14 +1449,16 @@ impl Editor {
                             .text_color(ink)
                             .child(title.to_string()),
                     )
-                    .child(
-                        div()
-                            .ml_auto()
-                            .text_size(px(11.5))
-                            .text_color(ink3)
-                            .whitespace_nowrap()
-                            .child(sub.to_string()),
-                    ),
+                    .when(!sub.is_empty(), |d| {
+                        d.child(
+                            div()
+                                .ml_auto()
+                                .text_size(px(11.5))
+                                .text_color(ink3)
+                                .whitespace_nowrap()
+                                .child(sub.to_string()),
+                        )
+                    }),
             );
         }
         let el = div()

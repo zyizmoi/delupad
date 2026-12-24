@@ -122,6 +122,11 @@ A device that pulls a merge still has the bytes it is about to replace. For each
 - A person's own edit after the last sync is in those bytes too, so a dirty note works the same way.
 - The Git path does the same with the text it had before the merge.
 - "Version A" and "Version B" go, everywhere.
+- A deletion leaves no words to look for. A device whose earlier text does not hold the other version takes the deletion for its own ("You deleted this paragraph") only where the library has two devices and never had a third, a removed one counted. Otherwise it is not known: a wrong "you deleted" is worse than "Two versions" (24 December 2026).
+- Git has no device list, and authors do not tell devices apart: one person may use one author on two computers, or two on one. The Git path says "Also from another device", and never takes a deletion for its own (24 December 2026).
+- A clash left open from a beta, whose list holds only snapshot lines, reads "Two versions". Sync has never been switched on in a release (24 December 2026).
+- Not known, the sheet on a phone is headed "Two versions" and quotes neither. Its lines say "The first stays; the other goes to History" and the same of the second.
+- The list keeps fingerprints of the two versions, so a version edited since, or one in which a rename rewrote a link, reads "Two versions".
 
 On the screen yours comes first, whatever the order in the file. If not known, the order is that of the file.
 
