@@ -113,6 +113,9 @@ impl Secrets {
     }
 
     pub(crate) fn set_token(&self, remote: &str, token: &str) {
+        if super::recovery_page::holds_a_key(token) {
+            return;
+        }
         let key = delu_git::token_secret_key(remote);
         let _ = if token.is_empty() {
             drive(self.store.delete(&key))
@@ -1178,6 +1181,10 @@ mod tests {
             format!("{:?}", s.credentials("https://github.com/a/b", "me")).contains("redacted")
         );
         s.set_token("https://github.com/me/n.git", "");
+        assert!(s.token("https://github.com/me/n.git").is_none());
+        // A recovery key pasted into the token's box is not a token.
+        let key = delu_crypt::RecoveryKey::from_bytes([7; 16]).to_string();
+        s.set_token("https://github.com/me/n.git", &key);
         assert!(s.token("https://github.com/me/n.git").is_none());
     }
 

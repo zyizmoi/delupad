@@ -104,6 +104,12 @@ pub trait Vault {
             self.write(path, bytes).await
         })
     }
+    /// Where this folder is on this device: what sync remembers of a folder
+    /// holds at that place only. `None` where a folder has no place of its own.
+    fn place(&self) -> Option<String> {
+        None
+    }
+
     /// Deletes a file only if its current content still hashes to
     /// `expected_hash` (hex SHA-256). A missing file is already deleted
     /// and answers Ok. The sync engine's delete counterpart to
