@@ -75,7 +75,7 @@ DELU_SYNC_ORIGIN=https://sync.example.com DELU_SYNC_TRUSTED_PROXY=127.0.0.1 \
 In a build where Delu Sync is on, open Settings, then Sync:
 
 1. In **Delu Sync server**, type the address the server printed.
-2. Under **Advanced**, add the **Creation secret**. Show it with `cat delu-sync-data/creation-secret`. You need it only to start a new library.
+2. Under **Advanced**, add the **Creation secret**. Show it with `cat delu-sync-data/creation-secret`. You need it only to start a new library. The app asks the server whether it needs one as soon as you have typed the address, and again before it makes a recovery key.
 3. Press **Turn on Delu Sync**.
 
 ## Remove a device

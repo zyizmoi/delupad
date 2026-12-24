@@ -70,6 +70,7 @@ mod held_platforms;
 mod hover_keys;
 #[cfg(not(target_family = "wasm"))]
 mod key_on_record;
+mod library_switch;
 
 mod history_scrub;
 

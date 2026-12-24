@@ -16,8 +16,7 @@ use crate::design::{Button, ButtonGroupSeparator, ButtonSize, Toggle, Toolbar};
 use crate::editor_theme::{self as theme, Theme, craft};
 use crate::editor_ui::{ROW_RADIUS, TipExt, icon};
 use crate::model::*;
-use crate::store::Store;
-use crate::store::image_path;
+use crate::store::image_path_in;
 use delu_doc::vfs::{KindExt as _, PathExt as _};
 use gpui::{prelude::FluentBuilder, *};
 use std::cell::RefCell;
@@ -205,9 +204,9 @@ fn clock(t: f64) -> String {
 }
 
 /// The file behind an attachment (cloud tokens have none).
-pub fn local_path(f: &FileBlock) -> Option<PathBuf> {
+pub fn local_path(library: &Path, f: &FileBlock) -> Option<PathBuf> {
     (f.src_kind != "token")
-        .then(|| image_path(&f.src))
+        .then(|| image_path_in(library, &f.src))
         .flatten()
 }
 
@@ -258,14 +257,14 @@ impl FileUi {
         s
     }
 
-    fn thumb(&self, p: &Path, k: Kind) -> Thumb {
+    fn thumb(&self, assets: impl FnOnce() -> PathBuf, p: &Path, k: Kind) -> Thumb {
         if k == Kind::Image {
             return Thumb::Ready(p.to_path_buf());
         }
         if let Some(t) = self.thumbs.borrow().get(p) {
             return t.clone();
         }
-        let t = match first_png(&thumb_dir(p)) {
+        let t = match first_png(&thumb_dir(&assets(), p)) {
             Some(png) => Thumb::Ready(png),
             None => {
                 self.queue.borrow_mut().push(p.to_path_buf());
@@ -313,16 +312,14 @@ impl FileUi {
 }
 
 /// Where Quick Look's thumbnail of `p` goes (keyed by path, size and time).
-fn thumb_dir(p: &Path) -> PathBuf {
+fn thumb_dir(assets: &Path, p: &Path) -> PathBuf {
     let mut h = rustc_hash::FxHasher::default();
     p.hash(&mut h);
     if let Ok(m) = delu_doc::vfs::metadata(p) {
         m.len().hash(&mut h);
         m.modified().ok().hash(&mut h);
     }
-    Store::assets_dir()
-        .join("thumbs")
-        .join(format!("{:016x}", h.finish()))
+    assets.join("thumbs").join(format!("{:016x}", h.finish()))
 }
 
 fn first_png(dir: &Path) -> Option<PathBuf> {
@@ -336,8 +333,8 @@ fn first_png(dir: &Path) -> Option<PathBuf> {
 /// The longest a Quick Look thumbnail may take.
 const THUMB_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
 
-fn make_thumb(p: &Path) -> Option<PathBuf> {
-    let dir = thumb_dir(p);
+fn make_thumb(assets: &Path, p: &Path) -> Option<PathBuf> {
+    let dir = thumb_dir(assets, p);
     let _ = delu_doc::vfs::create_dir_all(&dir);
     let child = std::process::Command::new("qlmanage")
         .args(["-t", "-s", "1200", "-o"])
@@ -379,16 +376,14 @@ pub fn quick_look(p: &Path) {
     });
 }
 
-/// A new attachment for `p`, copied into `assets/files/<uuid>/<name>`.
-fn file_block_from_path(p: &Path) -> Option<Block> {
+/// A new attachment for `p`, copied into `<assets>/files/<uuid>/<name>`.
+fn file_block_from_path(assets: &Path, p: &Path) -> Option<Block> {
     let name = p.file_name()?.to_string_lossy().to_string();
     let size = delu_doc::vfs::metadata(p)
         .ok()
         .filter(|m| m.fs_is_file())?
         .len();
-    let dir = Store::assets_dir()
-        .join("files")
-        .join(uuid::Uuid::new_v4().to_string());
+    let dir = assets.join("files").join(uuid::Uuid::new_v4().to_string());
     delu_doc::vfs::create_dir_all(&dir).ok()?;
     let dest = dir.join(&name);
     if delu_doc::vfs::copy(p, &dest).is_err() {
@@ -479,7 +474,7 @@ impl R<'_> {
         // menu; only the menu gets the accent-tinted ring (as code blocks do).
         let menu_on = hovered
             && matches!(&ed.menu, Some(Menu::Block { block, .. }) | Some(Menu::Add { block, .. }) if *block == id);
-        let path = local_path(f);
+        let path = local_path(&ed.library(), f);
         let size = path.as_ref().and_then(|p| ed.file.size(p));
         let kind = kind_of(&f.name);
         let preview = (f.view == FileView::Preview && size.is_some())
@@ -714,7 +709,7 @@ impl R<'_> {
                     container.min(PREVIEW_MAX_W)
                 };
                 let iw = (w - 2.).max(0.);
-                let thumb = ed.file.thumb(p, k);
+                let thumb = ed.file.thumb(|| ed.assets(), p, k);
                 let content: AnyElement = match &thumb {
                     Thumb::Ready(t) => {
                         let (tw, th) = ed.img.dims(t).unwrap_or((16., 9.));
@@ -1040,7 +1035,7 @@ impl Editor {
 
     /// 下载: a copy where the save panel says (Downloads first).
     pub(super) fn download_file(&mut self, f: &FileBlock, cx: &mut Context<Self>) {
-        let Some(src) = local_path(f).filter(|p| p.fs_is_file()) else {
+        let Some(src) = local_path(&self.library(), f).filter(|p| p.fs_is_file()) else {
             return self.toast(
                 crate::settings::tr("文件已移走或删除", "The file was moved or deleted"),
                 cx,
@@ -1097,7 +1092,7 @@ impl Editor {
         let Some(BlockKind::File(f)) = self.core.kind_of(id) else {
             return None;
         };
-        self.file.player(&local_path(f)?)
+        self.file.player(&local_path(&self.library(), f)?)
     }
 
     pub(super) fn toggle_audio(&mut self, id: BlockId, cx: &mut Context<Self>) {
@@ -1176,10 +1171,10 @@ impl Editor {
     pub(super) fn start_thumbs(&mut self, cx: &mut Context<Self>) {
         let queued: Vec<PathBuf> = self.file.queue.borrow_mut().drain(..).collect();
         for p in queued {
-            let q = p.clone();
+            let (assets, q) = (self.assets(), p.clone());
             let task = cx
                 .background_executor()
-                .spawn(async move { make_thumb(&q) });
+                .spawn(async move { make_thumb(&assets, &q) });
             cx.spawn(async move |this, cx| {
                 let t = task.await;
                 let _ = this.update(cx, |e, cx| {
@@ -1222,7 +1217,7 @@ impl Editor {
         };
         let preview = preview_of(&f.name);
         let view = f.view;
-        let path = local_path(f);
+        let path = local_path(&self.library(), f);
         let act = |f: fn(&mut Editor, BlockId, &mut Window, &mut Context<Editor>)| {
             cx.listener(move |e: &mut Editor, _: &MouseDownEvent, window, cx| {
                 cx.stop_propagation();
@@ -1486,10 +1481,11 @@ impl Editor {
                 cx,
             );
         }
+        let assets = self.assets();
         let task = cx.background_executor().spawn(async move {
             paths
                 .iter()
-                .map(|p| file_block_from_path(p))
+                .map(|p| file_block_from_path(&assets, p))
                 .collect::<Vec<_>>()
         });
         cx.spawn_in(window, async move |this, cx| {

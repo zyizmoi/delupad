@@ -170,7 +170,7 @@ impl Workspace {
             let seeded = this.update(cx, |w, cx| {
                 let secrets = w.dsync_secrets_arc(cx);
                 let origin = crate::delu_sync::prefs::get().delu_server_origin();
-                let known = super::dsync::host_of(&origin)
+                let known = crate::delu_sync::prefs::server_name(&origin)
                     .is_some_and(|host| w.sync.native.delu_creation_saved.contains(&host));
                 (secrets, origin, known)
             });
@@ -182,7 +182,7 @@ impl Workspace {
             }
             if let Some(secret) = super::dsync::creation_secret_for(secrets.as_ref(), &origin).await
                 && !secret.is_empty()
-                && let Some(host) = super::dsync::host_of(&origin)
+                && let Some(host) = crate::delu_sync::prefs::server_name(&origin)
             {
                 let _ = this.update(cx, |w, _cx| {
                     w.sync.native.delu_creation_saved.insert(host);

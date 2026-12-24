@@ -256,6 +256,7 @@ impl Workspace {
         if self.store.set_active_top(key) {
             cx.defer(crate::settings::top_switched);
         }
+        self.reveal_library();
         // Listed off the main thread, as a big library is at launch (`loading`): here at
         // once when quick, else every window takes it in when done (`Workspace::loaded`).
         if let Some(entries) = crate::loading::begin_added(&mut self.store, key, cx) {

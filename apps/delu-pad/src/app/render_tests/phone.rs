@@ -4852,6 +4852,43 @@ fn the_phone_keyboard_bar_pins_undo_and_keeps_link_whole(cx: &mut TestAppContext
     crate::delu_mobile::set_keyboard(0.);
 }
 
+/// The title is typed in like the text under it, so the bar over the keyboard is there too, and
+/// its Undo takes back what was typed in the title.
+#[gpui::test]
+fn phone_the_title_has_the_bar_over_the_keyboard(cx: &mut TestAppContext) {
+    use crate::editor::core::{Pos, Selection, TITLE};
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_text(cx, "# Parking\n\nA line under the title.\n");
+    draw(cx, &ws, (390., 844.));
+    let title = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| body_text(ws, cx, TITLE);
+    let before = title(&ws, cx);
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        ed.update(cx, |e, cx| {
+            e.core.sel = Selection::caret(Pos::new(TITLE, 0));
+            window.focus(&e.focus, cx);
+            cx.notify();
+        });
+    });
+    crate::delu_mobile::set_keyboard(320.);
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("kb-toolbar").is_some(),
+        "the bar is there with the caret in the title"
+    );
+    cx.simulate_input("New ");
+    cx.run_until_parked();
+    assert_ne!(title(&ws, cx), before, "the title was typed in");
+    draw(cx, &ws, (390., 844.));
+    let undo = cx.debug_bounds("tb-undo").expect("with Undo").center();
+    cx.simulate_click(undo, gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(title(&ws, cx), before, "Undo takes the title's typing back");
+    crate::delu_mobile::set_keyboard(0.);
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
 /// The bar over the keyboard follows the field being typed in: in a reply it is undo, redo and
 /// Done, its keys act on the reply and never on the note behind it, and Done sends nothing.
 #[gpui::test]

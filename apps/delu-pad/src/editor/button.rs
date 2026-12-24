@@ -387,7 +387,7 @@ impl Editor {
     /// What a click on the object at `at` does.
     pub(super) fn press_inline(&mut self, at: Pos, cx: &mut Context<Self>) {
         if let Some(f) = self.core.file_at(at) {
-            return self.open_file(super::file::local_path(&f).as_deref(), cx);
+            return self.open_file(super::file::local_path(&self.library(), &f).as_deref(), cx);
         }
         if let Some(id) = self.core.footnote_at(at) {
             return self.jump_to_footnote(&id, cx);

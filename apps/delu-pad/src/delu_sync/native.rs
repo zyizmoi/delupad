@@ -160,25 +160,10 @@ impl Secrets {
             .map(|v| v.expose().to_owned())
     }
 
-    /// Saves a Delu Sync secret by key; an empty value deletes it.
-    pub(crate) fn dsync_set(&self, key: &str, value: &str) {
-        let _ = if value.is_empty() {
-            drive(self.store.delete(key))
-        } else {
-            drive(self.store.set(key, SecretValue::new(value)))
-        };
-    }
-
-    /// The creation secret saved for `host` (Advanced; mockup section 8).
-    pub(crate) fn creation_secret(&self, host: &str) -> Option<String> {
-        self.dsync_get(&format!("delu-creation-secret:{host}"))
+    /// The creation secret saved for `server` (Advanced; mockup section 8).
+    pub(crate) fn creation_secret(&self, server: &str) -> Option<String> {
+        self.dsync_get(&super::dsync::creation_secret_key(server))
             .filter(|s| !s.is_empty())
-    }
-
-    /// Saves (or, when empty, deletes) the creation secret for `host`. It is
-    /// sent only to that host, only when a vault is created there.
-    pub(crate) fn set_creation_secret(&self, host: &str, secret: &str) {
-        self.dsync_set(&format!("delu-creation-secret:{host}"), secret.trim());
     }
 }
 
