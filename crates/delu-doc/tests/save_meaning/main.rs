@@ -397,7 +397,7 @@ fn diff<'a>(a: &[&'a str], b: &[&'a str]) -> Vec<&'a str> {
 /// A line without its ending and its number (a renumbered item keeps the rest).
 fn unnumbered(line: &str) -> String {
     let line = line.trim_end_matches(['\n', '\r']);
-    let at = line.len() - line.trim_start_matches([' ', '\t', '>', '》', '＞']).len();
+    let at = line.len() - line.trim_start_matches([' ', '\t', '>']).len();
     let (lead, rest) = line.split_at(at);
     let after = rest.trim_start_matches(|c: char| c.is_ascii_digit());
     if after.len() < rest.len() && after.starts_with(['.', ')']) {

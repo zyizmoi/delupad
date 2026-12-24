@@ -5493,6 +5493,29 @@ mod tests {
         );
     }
 
+    /// A line opening with a full-width mark is a paragraph of a file, and keeps its bytes when
+    /// the note is edited elsewhere.
+    #[test]
+    fn full_width_marks_in_a_file_are_words() {
+        let src = "＃ 标题\n\n＞ 引用\n\n》 引用\n\n－ 项\n\n2． 项\n\n1。项\n\n【】 事\n\n｜甲｜乙｜\n｜－｜－｜\n\nend\n";
+        let mut doc = parse_file(src, "t", None);
+        assert!(
+            doc.blocks.iter().all(|b| b.kind == BlockKind::Text),
+            "{:?}",
+            doc.blocks
+        );
+        let last = doc.blocks.last_mut().unwrap();
+        last.text = RichText::plain("the end");
+        let opts = Options {
+            original: Some(src),
+            ..Default::default()
+        };
+        assert_eq!(
+            write_file_with(&doc, "", &opts).text,
+            src.replace("end\n", "the end\n")
+        );
+    }
+
     /// A picture in a cell reads back as the picture it was, with its width, and turns no other
     /// cell of its column.
     #[test]
