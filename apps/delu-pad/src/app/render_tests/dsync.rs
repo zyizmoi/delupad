@@ -1028,6 +1028,50 @@ mod restored_server {
         assert!(!listed, "the phone stays removed");
     }
 
+    #[gpui::test]
+    fn removing_a_device_says_who_else_was_signed_out(cx: &mut TestAppContext) {
+        let _serial = serial_guard();
+        let mut app = App::open(cx);
+        let mut session = create(&app.http, &app.secrets);
+        let phone_secrets = MemorySecretStore::new();
+        let mut phone = pair(
+            &app.http,
+            &app.secrets,
+            &mut session,
+            &phone_secrets,
+            "Pixel 9",
+        );
+        let phone_id = delu_crypt::device_fingerprint_text(&phone.identity.ed_pub());
+        app.bind(session.vault_id);
+        app.sync();
+        app.assert_synced();
+        // Added by the phone, which sends no list after: this device cannot
+        // give it the new key, so it goes with the phone.
+        pair(
+            &app.http,
+            &phone_secrets,
+            &mut phone,
+            &MemorySecretStore::new(),
+            "Tablet",
+        );
+        // Pressed as a person would: the row's Remove, then the sheet's.
+        let row: &'static str =
+            Box::leak(format!("delu-remove-device-{phone_id}").into_boxed_str());
+        app.press(row);
+        app.press("delu-remove-confirm");
+        let toasts = app.cx.update(|_, cx| crate::design::toast::titles(cx));
+        let said = "1 other device was signed out too. Add it again if it is yours.";
+        assert!(toasts.iter().any(|t| t == said), "{toasts:?}");
+        let listed = app.ws.read_with(app.cx, |_, cx| {
+            cx.global::<SyncUi>()
+                .devices
+                .iter()
+                .filter(|d| !d.is_own)
+                .count()
+        });
+        assert_eq!(listed, 0, "both are gone from the list");
+    }
+
     /// Once the server is seen to, "Sync now" tries again: the stop after an
     /// unchecked key or copy does not wait for a restart.
     #[gpui::test]
@@ -1533,6 +1577,7 @@ mod restored_server {
                 DeluFailure::NothingReadable,
                 DeluFailure::LeftOut,
                 DeluFailure::NewSigner,
+                DeluFailure::OldServer,
             ] {
                 set_stop(Some(why.clone()), &app.root);
                 app.ws.update(app.cx, |w, cx| w.show_view(View::Doc, cx));
@@ -3165,7 +3210,7 @@ mod restored_server {
             let kind = delu_crypt::parse_header(&junk).expect("header").kind_byte;
             let mut server = app.http.server.lock().unwrap();
             server.store.put_blob(&session.vault_id, id, junk, kind);
-            server.store.commit_blob(&session.vault_id, &id);
+            server.store.commit_blob(&session.vault_id, &id, &[0; 16]);
         }
 
         /// A device to which nothing but junk has come from the server.

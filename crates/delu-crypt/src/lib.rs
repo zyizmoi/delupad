@@ -39,6 +39,8 @@ mod record;
 mod signing;
 mod slot;
 
+pub use record::MAX_DEVICES;
+
 pub use change::{
     CHANGE_LABEL, CHANGE_TRAILER_LEN, SignedChange, sign_change, split_change, verify_change,
 };

@@ -57,6 +57,8 @@ struct Inner {
     connection: RefCell<Option<Connection>>,
     created: Cell<bool>,
     fault: Fault,
+    #[cfg(test)]
+    no_room: Cell<bool>,
 }
 
 impl SqliteExec {
@@ -66,7 +68,15 @@ impl SqliteExec {
             connection: RefCell::new(None),
             created: Cell::new(false),
             fault,
+            #[cfg(test)]
+            no_room: Cell::new(false),
         }))
+    }
+
+    /// Makes every row written or dropped fail as SQLite does on a full disk.
+    #[cfg(test)]
+    pub(crate) fn run_out_of_room(&self) {
+        self.0.no_room.set(true);
     }
 
     /// Whether this request made the database file.
@@ -124,6 +134,15 @@ impl SqliteExec {
 
 impl SqlExec for SqliteExec {
     fn exec(&self, query: &str, params: &[SqlValue]) -> Result<Vec<Vec<SqlValue>>, SqlExecError> {
+        #[cfg(test)]
+        if self.0.no_room.get()
+            && ["INSERT", "UPDATE", "DELETE"]
+                .iter()
+                .any(|write| query.starts_with(write))
+        {
+            let full = rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_FULL);
+            return Err(self.note(&rusqlite::Error::SqliteFailure(full, None)));
+        }
         let mut slot = self.0.connection.borrow_mut();
         let connection = match &mut *slot {
             Some(connection) => connection,
