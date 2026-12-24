@@ -15650,6 +15650,39 @@ mod tests {
         assert!(s.list_trash().is_empty());
     }
 
+    /// A purge is not for good for an id: a file made again has it, and its deletion is in the
+    /// 回收站 like any other, also once the purge mark is old enough to be forgotten.
+    #[test]
+    fn a_page_deleted_again_after_its_purge_is_in_the_trash() {
+        for days in [0, 31] {
+            let lib = Lib::new(&format!("trash-purged-{days}"));
+            let note = lib.0.join("a.md");
+            let mut s = lib.open();
+            meta::CLOCK.with(|c| c.set(Some(crate::time::now_ms() - days * meta::DAY_MS)));
+            crate::vfs::write(&note, "one\n").unwrap();
+            s.list();
+            let id = s.ids_at("a.md").remove(0);
+            s.delete(&id, None).unwrap();
+            s.purge(&id).unwrap();
+            meta::CLOCK.with(|c| c.set(None));
+            crate::vfs::write(&note, "two\n").unwrap();
+            s.list();
+            assert_eq!(
+                s.ids_at("a.md"),
+                std::slice::from_ref(&id),
+                "the same id again"
+            );
+            s.delete(&id, None).unwrap();
+            meta::clean_all(&lib.0, &device(), &mut vec![]).unwrap();
+            let kept = lib.0.join(format!(".delu/library/trash/{id}.md"));
+            assert!(kept.fs_is_file(), "{days} days");
+            let mut s = lib.open();
+            assert_eq!(s.list_trash().len(), 1, "{days} days");
+            assert!(!s.restore(&id).unwrap());
+            assert_eq!(crate::vfs::read_to_string(&note).unwrap(), "two\n");
+        }
+    }
+
     /// 自动删除 after the chosen days, never past `TRASH_DAYS`.
     #[test]
     fn trash_keeps_pages_the_chosen_days() {
