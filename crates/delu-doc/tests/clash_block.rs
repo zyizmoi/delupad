@@ -703,3 +703,56 @@ fn a_pair_without_its_divider_first_in_a_note_does_not_stop_its_saves() {
         assert_eq!(out, src.replace("Last line.", "Typed. Last line."));
     }
 }
+
+/// The same pair under front matter, where removing what stands above it leaves it first: the note
+/// must still save.
+#[test]
+fn removing_the_words_above_a_pair_without_its_divider_does_not_stop_the_saves() {
+    let src =
+        "---\nmood: calm\n---\nAbove.\n\n<!-- delu-clash -->\nLeft alone.\n<!-- /delu-clash -->\n";
+    let out = edited(src, &|core| {
+        core.sel = Selection::caret(Pos::new(id_of(core, "Above."), 0));
+        core.delete_lines();
+    });
+    assert!(out.contains("Left alone."), "{out:?}");
+    assert!(!out.contains("Above."), "{out:?}");
+}
+
+/// A rename of a note linked from a property's clash, with the clash's note open, leaves one pair
+/// with its YAML as YAML, and the next save goes through.
+#[test]
+fn a_rename_keeps_a_propertys_clash_as_yaml() {
+    let note = |value: &str| format!("---\nsummary: {value}\n---\n\nEnd.\n");
+    let src = merged(
+        &note("old"),
+        &note("mine"),
+        &note("See [[Note]] and my_file"),
+    );
+    assert!(
+        src.contains("<!-- delu-clash -->\nsummary: See [[Note]]"),
+        "{src:?}"
+    );
+    let dir = delu_doc::test_dir::test_dir("delu-clash-rename");
+    std::fs::create_dir_all(dir.join("Essays")).unwrap();
+    std::fs::write(dir.join("Essays/Note.md"), "# Note\n\nThe body.\n").unwrap();
+    std::fs::write(dir.join("Today.md"), &src).unwrap();
+    let mut store = Store::open_at(dir.clone()).unwrap();
+    let list = store.list();
+    let id = |rel: &str| list.iter().find(|e| e.meta.rel == rel).unwrap().id.clone();
+    let (today, linked) = (id("Today.md"), id("Essays/Note.md"));
+    let mut core = Core::new(store.load_for_edit(&today, false).unwrap());
+    store.rename(&linked, "Renamed").unwrap();
+    let renamed = std::fs::read_to_string(dir.join("Today.md")).unwrap();
+    core.relink(&store.follow_relinks(&today).unwrap());
+    core.sel = Selection::caret(Pos::new(id_of(&core, "End."), 4));
+    core.insert_text(" More.");
+    let saved = store.save_editor(&today, &core.doc.clone());
+    let out = std::fs::read_to_string(dir.join("Today.md")).unwrap();
+    let ours = store.editor_text(&today, &core.doc).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        saved.is_ok(),
+        "save failed: {saved:?}\nthe editor holds {ours:?}"
+    );
+    assert_eq!(out, renamed.replace("End.", "End. More."));
+}
