@@ -82,6 +82,8 @@ dark at 1280 and 390, and at 320 for overflow.
    - Remove shows the safety code and the recovery key warning. Delete needs the typed word.
    - The other states of today's page keep a row: another sync tool in use, git also on.
 8. **Not syncing.** Every `DeluFailure` goes through the one row.
+   - The row has one shape: the switch keeps its top right. On a phone the reason takes the
+     row's width and the buttons stand under it.
    - A test walks all reasons: each has a sentence and a next step from the mock-up's table.
    - A test fails when a word from the "not on any screen" list is in a sync string.
 
