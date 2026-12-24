@@ -414,7 +414,11 @@ fn a_delete_in_a_dropped_merge_is_sent_again() {
 
     // One manifest says it all. The old one sent late would need a second to
     // join it with device 0's change.
-    let manifests = |w: &World| w.stored_manifests(2);
+    let manifests = |w: &World| {
+        let server = w.h.server.lock().unwrap();
+        let (rows, _) = server.store.changes(&w.vault_id, 0, 10_000);
+        rows.iter().filter(|row| row.kind != 1).count()
+    };
     let before = manifests(&w);
     w.round(2).expect("a new one is made");
     assert_eq!(manifests(&w), before + 1);
