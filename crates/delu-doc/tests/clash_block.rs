@@ -687,3 +687,19 @@ proptest! {
         }
     }
 }
+
+/// A pair whose divider was taken out is words where no front matter stands above it, also as the
+/// first thing in the file: the note still saves, and keeps the pair's lines.
+#[test]
+fn a_pair_without_its_divider_first_in_a_note_does_not_stop_its_saves() {
+    let pair = "<!-- delu-clash -->\nLeft alone.\n<!-- /delu-clash -->\n";
+    for under in ["# Title\n\nLast line.\n", "Last line.\n"] {
+        let src = format!("{pair}\n{under}");
+        let out = edited(&src, &|core| {
+            let last = core.doc.blocks.last().unwrap().id;
+            core.sel = Selection::caret(Pos::new(last, 0));
+            core.insert_text("Typed. ");
+        });
+        assert_eq!(out, src.replace("Last line.", "Typed. Last line."));
+    }
+}

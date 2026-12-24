@@ -725,6 +725,17 @@ fn stored(
     ws.read_with(cx, |w, _| w.store.current_text(id).unwrap())
 }
 
+/// The note's file once the pending save is written: the test clock stands still, so the save
+/// timer never fires by itself.
+fn saved(
+    ws: &gpui::Entity<crate::app::Workspace>,
+    cx: &mut gpui::VisualTestContext,
+    id: &str,
+) -> String {
+    assert!(ws.update(cx, |w, cx| w.flush(cx)), "the note saves");
+    stored(ws, cx, id)
+}
+
 /// The paragraph clash, labels handed over, drawn.
 fn drawn_clash_fixture(
     cx: &mut TestAppContext,
@@ -912,7 +923,7 @@ fn deleting_the_body_says_both_versions_went(cx: &mut TestAppContext, first: &st
     put_caret(&ws, cx, tail, 0);
     keys(&ws, cx, "secondary-a secondary-a backspace");
     let titles = cx.update(|_, cx| crate::design::toast::titles(cx));
-    let text = stored(&ws, cx, &id);
+    let text = saved(&ws, cx, &id);
     assert!(!text.contains("delu-clash"), "{text:?}");
     assert!(
         titles.iter().any(|t| t == "Both versions deleted"),
@@ -1581,10 +1592,16 @@ fn property_clash_note(
 #[gpui::test]
 fn a_choice_under_a_damaged_pair_settles_its_own_clash(cx: &mut TestAppContext) {
     set_test_level(Some(Level::Playful));
-    let damaged = "<!-- delu-clash -->\nLeft alone.\n<!-- /delu-clash -->\n\n";
-    let local = format!("{damaged}{CLASH_LOCAL}");
-    let other = format!("{damaged}{CLASH_OTHER}");
-    let live = format!("{damaged}{CLASH_LIVE}");
+    // (under the title line, which the fixture takes the note's title from)
+    let damaged = |note: &str| {
+        let pair = "<!-- delu-clash -->\nLeft alone.\n<!-- /delu-clash -->";
+        note.replacen("# Title\n\n", &format!("# Title\n\n{pair}\n\n"), 1)
+    };
+    let (local, other, live) = (
+        damaged(CLASH_LOCAL),
+        damaged(CLASH_OTHER),
+        damaged(CLASH_LIVE),
+    );
     let (ws, cx, id, _v1) = clash_fixture_with(cx, &local, &live, &other, "phone", "laptop");
     cx.update(|_, cx| ws.update(cx, |w, cx| w.refresh_clash_info(cx)));
     draw(cx, &ws, (1280., 800.));
@@ -1608,7 +1625,7 @@ fn redoing_a_choice_does_not_say_both_versions_went(cx: &mut TestAppContext) {
     let pairs = |text: &str| delu_sync::find_clashes(text).len();
     keys(&ws, cx, "secondary-shift-z");
     let titles = cx.update(|_, cx| crate::design::toast::titles(cx));
-    assert_eq!(pairs(&stored(&ws, cx, &id)), 0, "the choice is made again");
+    assert_eq!(pairs(&saved(&ws, cx, &id)), 0, "the choice is made again");
     assert!(
         !titles.iter().any(|t| t == "Both versions deleted"),
         "one version was kept: {titles:?}"
@@ -1624,7 +1641,8 @@ fn deleting_the_body_does_not_say_both_values_of_a_property_went(cx: &mut TestAp
     put_caret(&ws, cx, body, 0);
     keys(&ws, cx, "secondary-a secondary-a backspace");
     let titles = cx.update(|_, cx| crate::design::toast::titles(cx));
-    let text = stored(&ws, cx, &id);
+    let text = saved(&ws, cx, &id);
+    assert!(!text.contains("Body text."), "{text:?}");
     assert!(text.contains("mood: calm"), "{text:?}");
     assert!(
         !titles.iter().any(|t| t == "Both versions deleted"),

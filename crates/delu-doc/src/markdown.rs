@@ -3300,9 +3300,11 @@ pub(crate) fn reads_as(body: &str, canonical: &str, opts: &Options) -> bool {
         crate::paste::Off {
             file: true,
             alt: true,
-            // Only the body is here: a property's clash at its head is read as one, which is
-            // written back as the same bytes either way.
-            props: true,
+            // As the file's body: a pair with one version at its head is a property's clash
+            // only where front matter stands above it, and words anywhere else.
+            props: opts
+                .original
+                .is_some_and(|o| delu_md::locate(o).front_matter.is_some()),
             ..Default::default()
         },
     );
