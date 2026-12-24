@@ -2355,3 +2355,32 @@ fn a_later_merge_keeps_a_propertys_pair_under_the_front_matter() {
     let out = merge_markdown(&clashed, &typed, &settled, ("Air", "laptop")).text;
     assert_eq!(out, note("calm", "New top.\n\n"));
 }
+
+/// Two sides can each hold a pair for one property, and one can settle a pair while the other
+/// writes above the body: every value is still there, or was settled.
+#[test]
+fn a_merge_keeps_each_value_of_a_property_that_was_not_settled() {
+    let head = "---\nmood: calm\n---\n";
+    let pair = |mood: &str| format!("<!-- delu-clash -->\nmood: {mood}\n<!-- /delu-clash -->\n");
+    let (bright, flat) = (pair("bright"), pair("flat"));
+    let base = format!("{head}\nEnd.\n");
+    let ours = format!("{head}{bright}\nEnd.\n");
+    let theirs = format!("{head}{flat}\nEnd.\n");
+    for (names, first, second) in [
+        (("Air", "laptop"), &bright, &flat),
+        (("phone", "laptop"), &flat, &bright),
+    ] {
+        let out = merge_markdown(&base, &ours, &theirs, names).text;
+        assert_eq!(out, format!("{head}{first}\n{second}\nEnd.\n"), "{names:?}");
+    }
+    // `bright` is taken on one device while the other adds a line on top.
+    let typed = format!("{head}{bright}\nNew top.\n\nEnd.\n");
+    let settled = "---\nmood: bright\n---\n\nEnd.\n";
+    for names in [("Air", "laptop"), ("phone", "laptop")] {
+        let out = merge_markdown(&ours, &typed, settled, names).text;
+        assert_eq!(
+            out, "---\nmood: bright\n---\n\nNew top.\n\nEnd.\n",
+            "{names:?}"
+        );
+    }
+}
