@@ -497,7 +497,7 @@ fn copy_as_markdown_brings_the_picture_back_here_only(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_text(cx, "before\n\n![My cat](.assets/cat.png)\n\nafter\n");
     draw(cx, &ws, (1440., 900.));
     let ed = ws.read_with(cx, |w, _| w.editor.clone().expect("the note is open"));
-    let assets = crate::store::Store::assets_dir();
+    let assets = crate::store::Store::assets_in(&crate::store::Store::active_dir());
     std::fs::create_dir_all(&assets).unwrap();
     std::fs::write(assets.join("cat.png"), b"png").unwrap();
     cx.update(|window, cx| {
@@ -4118,4 +4118,155 @@ fn the_find_box_leaves_the_comment_icons_their_column(cx: &mut TestAppContext) {
     assert!(find.right() <= icon.left(), "{icon:?} over {find:?}");
     assert!(find.left() >= px(0.), "{find:?}");
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// Two libraries: `First.md` of one open in the first window, then the other library brought to
+/// the front by a second window. Returns both libraries' folders, the open note's first.
+#[cfg(not(target_family = "wasm"))]
+fn open_with_the_other_library_in_front(
+    cx: &mut TestAppContext,
+) -> (
+    Entity<Workspace>,
+    &mut VisualTestContext,
+    std::path::PathBuf,
+    std::path::PathBuf,
+) {
+    use crate::shared_store::SharedStore;
+    crate::test_state::fresh(cx);
+    let mk = |name: &str| {
+        let dir = delu_doc::test_dir::test_dir(&format!("delu-pictures-{name}"));
+        std::fs::create_dir_all(&dir).expect("temp library");
+        std::fs::write(dir.join(format!("{name}.md")), "# Here\n\ntext\n").expect("note");
+        dir
+    };
+    let (dir_x, dir_y) = (mk("First"), mk("Second"));
+    cx.update(|cx| {
+        crate::input::bind_keys(cx);
+        crate::editor::keymap::bind_keys(cx);
+        crate::app::bind_keys(cx);
+        crate::themes::load(&crate::settings::prefs().theme_id(), false, Vec::new);
+        cx.set_global(SharedStore::with_top_folders(
+            delu_doc::top_folders::TopFolders::transient(),
+        ));
+        cx.global::<SharedStore>()
+            .add_folder(&dir_x)
+            .expect("first");
+        cx.global::<SharedStore>()
+            .add_folder(&dir_y)
+            .expect("second");
+    });
+    let (ws, cx) = cx.add_window_view(Workspace::new);
+    cx.run_until_parked();
+    let note = ws.read_with(cx, |w, _| {
+        let first = w.entries.iter().find(|e| e.meta.rel == "First.md");
+        first.expect("listed").id.clone()
+    });
+    ws.update_in(cx, |w, window, cx| w.open(&note, window, cx));
+    for _ in 0..3 {
+        cx.executor().advance_clock(crate::app::SAVE_DELAY);
+        cx.run_until_parked();
+    }
+    let (x, y) = ws.read_with(cx, |w, _| {
+        assert_eq!(
+            w.current.as_deref(),
+            Some(note.as_str()),
+            "the note is open"
+        );
+        let x = w.store.top_of(&note).expect("in a library");
+        let mut keys = w.store.shown_tops().into_iter().map(|t| t.0);
+        let y = keys.find(|k| *k != x).expect("two libraries");
+        (x, y)
+    });
+    let mut app = cx.cx.clone();
+    let (other, other_cx) = app.add_window_view(Workspace::new);
+    other_cx.run_until_parked();
+    other.update(other_cx, |w, cx| w.pick_library(&y, cx));
+    other_cx.run_until_parked();
+    let (dir_x, dir_y) = ws.read_with(cx, |w, _| {
+        assert_eq!(
+            w.store.active_top().as_ref(),
+            Some(&y),
+            "the other is in front"
+        );
+        assert_eq!(w.current.as_deref(), Some(note.as_str()), "the note stayed");
+        (
+            w.store.top_path(&x).expect("open"),
+            w.store.top_path(&y).expect("open"),
+        )
+    });
+    (ws, cx, dir_x, dir_y)
+}
+
+/// A picture pasted into a note is stored in that note's library, shows there and goes along
+/// with a copy, whichever library is in front.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn a_pasted_picture_goes_into_its_notes_library(cx: &mut TestAppContext) {
+    use delu_doc::model::BlockKind;
+    let (ws, cx, dir_x, dir_y) = open_with_the_other_library_in_front(cx);
+    let ed = ws.read_with(cx, |w, _| w.editor.clone().expect("the note is open"));
+    let png = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0\0\0\x01\0\0\0\x01\x08\x06\0\0\0\x1f\x15\xc4\x89\0\0\0\x0aIDATx\x9cc\0\x01\0\0\x05\0\x01\x0d\x0a\x2d\xb4\0\0\0\0IEND\xaeB\x60\x82";
+    let picture = gpui::Image::from_bytes(gpui::ImageFormat::Png, png.to_vec());
+    cx.update(|window, cx| {
+        ed.update(cx, |e, cx| {
+            window.focus(&e.focus_handle(cx), cx);
+            let last = e.core.doc.blocks.last().expect("a block").id;
+            e.core.caret_to_end_of(last);
+            let item = gpui::ClipboardItem::new_image(&picture);
+            gpui::EntityInputHandler::paste(e, item, window, cx);
+        })
+    });
+    draw(cx, &ws, (1440., 900.));
+    let src = ed.read_with(cx, |e, _| {
+        let mut found = None;
+        e.core.doc.for_each_block(|b| {
+            if let BlockKind::Image { src, .. } = &b.kind {
+                found = Some(std::path::PathBuf::from(src));
+            }
+        });
+        found.expect("the picture is in the note")
+    });
+    assert!(src.starts_with(&dir_x) && src.is_file(), "{src:?}");
+    let other = crate::store::Store::assets_in(&dir_y);
+    let strays = std::fs::read_dir(&other).map_or(0, |d| d.count());
+    assert_eq!(strays, 0, "nothing in the other library");
+    save_now(&ws, cx);
+    let saved = std::fs::read_to_string(dir_x.join("First.md")).expect("saved");
+    assert!(saved.contains("](.assets/"), "{saved}");
+    ed.update(cx, |e, cx| assert!(e.copy_all(cx)));
+    let html = cx.read_from_clipboard().and_then(|item| {
+        item.entries().iter().find_map(|e| match e {
+            gpui::ClipboardEntry::String(s) => s.html.clone(),
+            _ => None,
+        })
+    });
+    let html = html.expect("a copy with formatting");
+    assert!(html.contains("data:image/png"), "{html}");
+}
+
+/// Quitting when the note cannot be saved keeps its recovery copy with the note's library, so it
+/// comes back there and not in the library in front.
+#[cfg(unix)]
+#[gpui::test]
+fn a_recovery_copy_at_quit_stays_with_its_notes_library(cx: &mut TestAppContext) {
+    use std::os::unix::fs::PermissionsExt as _;
+    let (ws, cx, dir_x, _) = open_with_the_other_library_in_front(cx);
+    let own = ws.read_with(cx, |w, _| {
+        let id = w.current.clone().expect("open");
+        let probe = w.store.recover_later_for(&id, &Default::default());
+        let probe = probe.expect("a recovery copy");
+        std::fs::remove_file(&probe).expect("removed");
+        probe.parent().expect("its folder").to_path_buf()
+    });
+    type_ccc_unsaved(&ws, cx);
+    let mode = |m| std::fs::set_permissions(&dir_x, std::fs::Permissions::from_mode(m));
+    mode(0o555).expect("read-only");
+    ws.update(cx, |w, cx| w.before_quit(cx));
+    mode(0o755).expect("writable again");
+    let copies = recovery_files_with("CCC");
+    assert!(!copies.is_empty(), "a recovery copy was written");
+    assert!(
+        copies.iter().all(|c| c.parent() == Some(own.as_path())),
+        "{copies:?}"
+    );
 }

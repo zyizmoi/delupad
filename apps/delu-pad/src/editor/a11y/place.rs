@@ -95,7 +95,7 @@ pub(super) fn countdown_called(countdown: &Countdown) -> String {
 /// What a file's card shows: its name and size, or that it is gone. A picture or a player on the
 /// card says the name alone (`previewed`).
 pub(super) fn file_name(file: &FileBlock, editor: &Editor, previewed: bool) -> String {
-    let size = local_path(file).and_then(|p| editor.file.size(&p));
+    let size = local_path(&editor.library(), file).and_then(|p| editor.file.size(&p));
     match size {
         _ if previewed => file.name.clone(),
         Some(size) => format!("{}, {}", file.name, format_size(size)),
