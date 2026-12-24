@@ -42,6 +42,9 @@ pub struct Options<'a> {
     /// Writing the file itself (not a copy to paste): what a reader would
     /// lose stays (`BLANK` for an empty paragraph, `hold_end`).
     pub file: bool,
+    /// The file has front matter above the body being written: the body's first lines are read
+    /// back as its reader will, where a property's clash may stand.
+    pub under_front: bool,
     /// A line break in a paragraph or item as `<br>`, not a backslash (`write_mirror`).
     pub br: bool,
     /// A library file's `@` mentions: the link from the file to the page or
@@ -856,14 +859,7 @@ impl Writer<'_> {
                 .map(|t| format!("- {}", escape(&crate::model::display_title(t))))
                 .collect::<Vec<_>>()
                 .join("\n"),
-            BlockKind::Raw { xml, .. }
-                if matches!(
-                    xml.trim(),
-                    "<!-- delu-clash -->" | "<!-- delu-clash-also -->" | "<!-- /delu-clash -->"
-                ) =>
-            {
-                xml.trim().to_string()
-            }
+            BlockKind::Clash(c) => c.raw().to_string(),
             BlockKind::Raw { xml, .. } => match crate::docxml::raw_summary(xml) {
                 // written as a link in the text is (a bare address when it is its own words)
                 (text, Some(link)) if crate::paste::link_ok(&link) => {
@@ -1686,6 +1682,9 @@ pub fn wiki_embeds(blocks: &[Block]) -> Vec<String> {
                     walk(&cell.blocks, out);
                 }
             }
+            if let BlockKind::Clash(c) = &b.kind {
+                walk(&c.blocks(), out);
+            }
             if matches!(b.kind, BlockKind::Code { .. }) || !b.text.text.contains("![[") {
                 continue;
             }
@@ -1761,6 +1760,9 @@ pub fn retarget_wiki(blocks: &mut [Block], to: &mut dyn FnMut(&str) -> Option<St
     let mut changed = false;
     for b in blocks.iter_mut() {
         changed |= retarget_wiki(&mut b.children, to);
+        if let BlockKind::Clash(c) = &mut b.kind {
+            changed |= c.retarget_wikis(to);
+        }
         if let BlockKind::Table(t) = &mut b.kind {
             for cell in t.rows.iter_mut().flatten() {
                 changed |= retarget_wiki(&mut cell.blocks, to);
@@ -2040,6 +2042,7 @@ pub fn parse_file(text: &str, title: &str, base: Option<&Path>) -> Document {
         crate::paste::Off {
             file: true,
             alt: true,
+            props: layout.front_matter_text().is_some(),
             ..Default::default()
         },
     );
@@ -2346,9 +2349,22 @@ pub(crate) fn write_file_with_layout(
     opts: &Options,
     layout: &delu_md::NoteLayout<'_>,
 ) -> Export {
+    // A property's clash is one only under front matter: where the last key goes while one stands
+    // (the title's, when the file's name comes to say it), the block stays, empty.
+    let emptied = (front.trim_start_matches('\u{feff}').is_empty()
+        && matches!(
+            doc.blocks.first().map(|b| &b.kind),
+            Some(BlockKind::Clash(c)) if c.is_property()
+        ))
+    .then(|| {
+        let eol = front_eol(layout);
+        format!("{front}---{eol}---{eol}")
+    });
+    let front = emptied.as_deref().unwrap_or(front);
     let opts = Options {
         in_place: true,
         file: true,
+        under_front: !front.trim_start_matches('\u{feff}').is_empty(),
         library_dir: opts.library_dir,
         base: opts.base,
         name: opts.name,
@@ -2390,7 +2406,7 @@ pub(crate) fn write_file_with_layout(
     // The file is read once, for every way of keeping its lines.
     let file = opts
         .original
-        .and_then(|_| file_blocks(body_of(layout), &opts));
+        .and_then(|_| file_blocks(body_of(layout), &opts, layout.front_matter.is_some()));
     // A list whose words, a tick or one item changed keeps its lines (`list_lines`).
     let relined = file
         .as_deref()
@@ -2448,7 +2464,7 @@ pub(crate) fn write_file_with_layout(
             ]
             .into_iter()
             .map(|(strict, least, loose, fresh)| {
-                preserve(
+                let body = preserve(
                     layout,
                     file.as_deref(),
                     &pieces,
@@ -2457,14 +2473,15 @@ pub(crate) fn write_file_with_layout(
                     least,
                     loose,
                     fresh,
-                )
+                );
+                kept_apart(body, &canonical, &opts)
             })
             .find(|body| reads_as(body, &canonical, &opts))
             .unwrap_or_else(|| {
                 if reads_as(&canonical, &canonical, &opts) {
                     refusal = Some(REFUSAL_MSG.to_string());
                 }
-                preserve(
+                let body = preserve(
                     layout,
                     file.as_deref(),
                     &pieces,
@@ -2473,7 +2490,8 @@ pub(crate) fn write_file_with_layout(
                     true,
                     false,
                     0,
-                )
+                );
+                kept_apart(body, &canonical, &opts)
             });
             (body, refusal)
         }
@@ -2515,12 +2533,16 @@ pub(crate) fn write_file_with_layout(
 
 /// A file body's blocks (`norm`: its line breaks all `\n`) and the lines each came from, an
 /// `^id` line's going to the block it names.
-pub(crate) fn blocks_with_lines(norm: &str) -> Option<(Vec<Block>, Vec<(usize, usize)>)> {
+pub(crate) fn blocks_with_lines(
+    norm: &str,
+    props: bool,
+) -> Option<(Vec<Block>, Vec<(usize, usize)>)> {
     let (mut blocks, mut spans) = crate::paste::markdown_to_blocks_with_lines(
         norm,
         crate::paste::Off {
             file: true,
             alt: true,
+            props,
             ..Default::default()
         },
     );
@@ -2550,9 +2572,9 @@ pub(crate) fn body_of<'a>(layout: &delu_md::NoteLayout<'a>) -> &'a str {
 }
 
 /// The blocks of a file's `body`; None where they do not pair with its lines.
-fn file_blocks(body: &str, opts: &Options) -> Option<Vec<DiskBlock>> {
+fn file_blocks(body: &str, opts: &Options, props: bool) -> Option<Vec<DiskBlock>> {
     let norm = body.replace("\r\n", "\n").replace('\r', "\n");
-    let (mut blocks, spans) = blocks_with_lines(&norm)?;
+    let (mut blocks, spans) = blocks_with_lines(&norm, props)?;
     // As written, before the sources resolve and `![[…]]` embeds are found (as absolute paths):
     // those stay written as they are.
     let absolute: Vec<bool> = blocks
@@ -3286,6 +3308,20 @@ fn refusal_armed() -> bool {
     false
 }
 
+/// Under front matter, a pair with one version whose first line looks like a property is read as a
+/// property's clash. Where the editor holds such lines as words (a pair damaged by hand, which an
+/// edit brought to the head of the body), a blank line inside its marks keeps them words.
+fn kept_apart(mut body: String, canonical: &str, opts: &Options) -> String {
+    if opts.under_front
+        && let Some(&at) = delu_sync::leading_property_pairs(&body)
+            .get(delu_sync::leading_property_pairs(canonical).len())
+    {
+        let eol = if body.contains("\r\n") { "\r\n" } else { "\n" };
+        body.insert_str(at, eol);
+    }
+    body
+}
+
 /// Whether `body` reads back as the blocks that were written as `canonical`.
 pub(crate) fn reads_as(body: &str, canonical: &str, opts: &Options) -> bool {
     let mut blocks = crate::paste::markdown_to_blocks(
@@ -3293,6 +3329,10 @@ pub(crate) fn reads_as(body: &str, canonical: &str, opts: &Options) -> bool {
         crate::paste::Off {
             file: true,
             alt: true,
+            // As the reader will read the file's body: a property's clash only where front
+            // matter stands above it. Lines the reader would take another way than the editor
+            // holds them are not kept as they are, but written the way the writer says them.
+            props: opts.under_front,
             ..Default::default()
         },
     );

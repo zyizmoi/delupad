@@ -176,7 +176,7 @@ pub fn kind_icon(k: &BlockKind) -> &'static str {
         BlockKind::Image { .. } => "image",
         BlockKind::Table(_) => "table",
         BlockKind::Grid | BlockKind::Column { .. } => "columns-2",
-        BlockKind::Raw { .. } => "file-text",
+        BlockKind::Raw { .. } | BlockKind::Clash(_) => "file-text",
         BlockKind::SubPageList => "list-tree",
         BlockKind::Countdown(_) => "timer",
         BlockKind::File(_) => "paperclip",
@@ -1167,69 +1167,74 @@ impl Editor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        use super::view::ClashChoice;
+        use super::view::{ClashChoice, Deleted};
         let ink = crate::delu_theme::color(crate::delu_theme::Token::Ink);
         let ink2 = crate::delu_theme::color(crate::delu_theme::Token::Ink2);
         let ink3 = crate::delu_theme::color(crate::delu_theme::Token::Ink3);
         let rule = crate::delu_theme::color(crate::delu_theme::Token::Rule);
         let rule2 = crate::delu_theme::color(crate::delu_theme::Token::Rule2);
         let proven = self.clash_info.is_proven(ordinal);
-        let rows: Vec<(ClashChoice, &str, &str, &str, &str)> = if proven {
-            vec![
-                (
-                    ClashChoice::KeepMine,
-                    "Keep mine",
-                    "your words stay",
-                    "Your words stay; the other goes to History",
-                    "clash-keep-mine",
-                ),
-                (
-                    ClashChoice::UseThisOne,
-                    "Use this one",
-                    "version below stays",
-                    "The version below stays; yours goes to History",
-                    "clash-use-this-one",
-                ),
-                (
-                    ClashChoice::KeepBoth,
-                    "Keep both",
-                    "both stay",
-                    "Both versions stay, one after the other",
-                    "clash-keep-both",
-                ),
-                (
-                    ClashChoice::Review,
-                    "Review…",
-                    "pick words and sentences",
-                    "Pick words and sentences from both",
-                    "clash-review",
-                ),
-            ]
-        } else {
-            vec![
-                (
-                    ClashChoice::KeepThisOne,
-                    "Keep this one",
-                    "this version stays",
-                    "This version stays; the other goes to History",
-                    "clash-keep-this-one",
-                ),
-                (
-                    ClashChoice::KeepBoth,
-                    "Keep both",
-                    "both stay",
-                    "Both versions stay, one after the other",
-                    "clash-keep-both",
-                ),
-                (
-                    ClashChoice::Review,
-                    "Review…",
-                    "pick words and sentences",
-                    "Pick words and sentences from both",
-                    "clash-review",
-                ),
-            ]
-        };
+        let deleted = self.clash_info.deleted_at(ordinal);
+        let (stays, sheet_stays) = other_stays(self.clash_info.device_at(ordinal));
+        // (choice, title, the menu's line, the sheet's line, test selector)
+        let rows: Vec<(ClashChoice, &str, &str, &str, &str)> = self
+            .clash_info
+            .choices(ordinal)
+            .iter()
+            .map(|&choice| {
+                let (title, sub, phone_sub, dbg) = match (choice, deleted) {
+                    (ClashChoice::KeepMine, Some(Deleted::Here)) => (
+                        "Leave it out",
+                        "stays deleted",
+                        "It stays deleted; the other goes to History",
+                        "clash-keep-mine",
+                    ),
+                    (ClashChoice::KeepMine, _) => (
+                        "Keep mine",
+                        "your words stay",
+                        "Your words stay; the other goes to History",
+                        "clash-keep-mine",
+                    ),
+                    (ClashChoice::UseThisOne, Some(Deleted::Here)) => (
+                        "Use this one",
+                        "it comes back",
+                        "It comes back",
+                        "clash-use-this-one",
+                    ),
+                    (ClashChoice::UseThisOne, Some(Deleted::There)) => (
+                        "Delete it",
+                        "deleted here too",
+                        "It is deleted here too; yours goes to History",
+                        "clash-use-this-one",
+                    ),
+                    (ClashChoice::UseThisOne, None) => (
+                        "Use this one",
+                        stays.as_str(),
+                        sheet_stays.as_str(),
+                        "clash-use-this-one",
+                    ),
+                    (ClashChoice::KeepThisOne, _) => (
+                        "Keep this one",
+                        "this version stays",
+                        "This version stays; the other goes to History",
+                        "clash-keep-this-one",
+                    ),
+                    (ClashChoice::KeepBoth, _) => (
+                        "Keep both",
+                        "both stay",
+                        "Both versions stay, one after the other",
+                        "clash-keep-both",
+                    ),
+                    (ClashChoice::Review, _) => (
+                        "Review…",
+                        "pick words and sentences",
+                        "Pick words and sentences from both",
+                        "clash-review",
+                    ),
+                };
+                (choice, title, sub, phone_sub, dbg)
+            })
+            .collect();
         let act = |choice: ClashChoice| {
             cx.listener(move |e: &mut Editor, _: &MouseDownEvent, _, cx| {
                 cx.stop_propagation();
@@ -1352,9 +1357,8 @@ impl Editor {
                         .child(
                             div()
                                 .ml_auto()
-                                .text_size(px(18.))
-                                .text_color(ink3)
-                                .child("›"),
+                                .flex_none()
+                                .child(icon("chevron-right", 18., ink3)),
                         ),
                 );
             }
@@ -1415,7 +1419,7 @@ impl Editor {
             .w(px(252.))
             .role(Role::Menu);
         for (idx, (choice, title, sub, _phone_sub, dbg)) in rows.iter().enumerate() {
-            if idx == rows.len() - 1 {
+            if *choice == ClashChoice::Review {
                 m = m.child(div().h(px(1.)).bg(rule).mx(px(10.)).my(px(5.)));
             }
             let dbg = *dbg;
@@ -3598,9 +3602,41 @@ impl Editor {
     }
 }
 
+/// What "Use this one" says of the version it keeps, the menu's line and the sheet's: the other
+/// device's, by its name where one is known.
+fn other_stays(device: &str) -> (String, String) {
+    let (short, whose) = if device == "another device" {
+        (
+            "the other version stays".to_owned(),
+            "The other version".to_owned(),
+        )
+    } else {
+        (format!("{device}'s stays"), format!("{device}'s version"))
+    };
+    (short, format!("{whose} stays; yours goes to History"))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{color_x, toolbar_widths};
+    use super::{color_x, other_stays, toolbar_widths};
+
+    #[test]
+    fn use_this_one_says_whose_version_stays() {
+        assert_eq!(
+            other_stays("Pixel"),
+            (
+                "Pixel's stays".to_owned(),
+                "Pixel's version stays; yours goes to History".to_owned()
+            )
+        );
+        assert_eq!(
+            other_stays("another device"),
+            (
+                "the other version stays".to_owned(),
+                "The other version stays; yours goes to History".to_owned()
+            )
+        );
+    }
 
     /// The bar's slots: Highlight, Note, Copy and Aa form the primary row, and the
     /// format group behind Aa keeps the colour split third from the end (Markdown open

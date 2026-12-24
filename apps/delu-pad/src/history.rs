@@ -1439,7 +1439,7 @@ impl Workspace {
         }
         if self.clash_other_snapshot_for(&id).is_some()
             && let Ok(live) = self.store.current_text(&id)
-            && let Some(pair) = delu_sync::find_clashes(&live).into_iter().next()
+            && let Some(pair) = delu_sync::find_whole_clashes(&live).into_iter().next()
         {
             self.open_clash_pick(pair, window, cx);
             return;
@@ -1563,7 +1563,7 @@ impl Workspace {
         if src_key != 0 && ed.read(cx).clash_info.src_key == src_key {
             return;
         }
-        let pairs = delu_sync::find_clashes(&live);
+        let pairs = delu_sync::find_whole_clashes(&live);
         let entries: Vec<ClashEntry> = internal
             .as_ref()
             .map_or_else(Vec::new, |root| clash_pair_entries(root, &id));
@@ -1571,6 +1571,10 @@ impl Workspace {
             std::collections::HashMap::new();
         let mut info = crate::editor::view::ClashInfo {
             src_key,
+            dir: self
+                .store
+                .file_path(&id)
+                .and_then(|p| p.parent().map(std::path::Path::to_path_buf)),
             ..Default::default()
         };
         for (i, pair) in pairs.iter().enumerate() {
@@ -1666,6 +1670,17 @@ impl Workspace {
             info.spokents.push(spoken);
             info.mine_first.push(mine_first);
             info.proven.push(proven);
+            let (mine, theirs) = if mine_first {
+                (&first_seg, &second_seg)
+            } else {
+                (&second_seg, &first_seg)
+            };
+            info.deleted
+                .push(match (proven, mine.trim(), theirs.trim()) {
+                    (true, "", _) => Some(crate::editor::view::Deleted::Here),
+                    (true, _, "") => Some(crate::editor::view::Deleted::There),
+                    _ => None,
+                });
             info.neutral_devices.push(neutral_pair);
             info.other_texts.push(if mine_first {
                 second_seg.clone()
@@ -1678,26 +1693,23 @@ impl Workspace {
                 } else {
                     head_line.clone().unwrap_or_default()
                 };
+                let own_entry = if mine_first {
+                    head_line.clone().unwrap_or_default()
+                } else {
+                    pair.first.clone()
+                };
                 info.property = Some(crate::editor::view::ClashProperty {
                     ordinal: i,
                     key: key.clone(),
                     value: other_entry,
-                    pair_ids: Vec::new(),
+                    own: own_entry,
                 });
-            }
-        }
-        if let Some(prop) = &mut info.property {
-            let scan = ed.read(cx).clash_property.clone();
-            if let Some((ord, ids)) = scan
-                && ord == prop.ordinal
-            {
-                prop.pair_ids = ids;
             }
         }
         ed.update(cx, |e, cx| {
             if e.clash_info != info {
                 e.clash_info = info;
-                e.invalidate_clash_pairs();
+                e.invalidate_clashes();
                 cx.notify();
             }
         });
@@ -1719,7 +1731,7 @@ impl Workspace {
         let Ok(live) = self.store.current_text(&id) else {
             return;
         };
-        match delu_sync::find_clashes(&live).get(ordinal).cloned() {
+        match delu_sync::find_whole_clashes(&live).get(ordinal).cloned() {
             Some(pair) => self.open_clash_pick(pair, window, cx),
             None => self.refresh_clash_info(cx),
         }
@@ -1739,14 +1751,14 @@ impl Workspace {
         if self.tab_refuses(cx) {
             return;
         }
-        use crate::editor::view::ClashChoice;
+        use crate::editor::view::{ClashChoice, Deleted};
         if matches!(choice, ClashChoice::Review) {
             return self.open_clash_review(ordinal, window, cx);
         }
-        let mine_first = self
-            .editor
-            .as_ref()
-            .is_none_or(|e| e.read(cx).clash_info.mine_first_at(ordinal));
+        let (mine_first, deleted) = self.editor.as_ref().map_or((true, None), |e| {
+            let info = &e.read(cx).clash_info;
+            (info.mine_first_at(ordinal), info.deleted_at(ordinal))
+        });
         if !self.flush(cx) {
             return;
         }
@@ -1756,7 +1768,7 @@ impl Workspace {
         let Ok(live) = self.store.current_text(&id) else {
             return;
         };
-        let pairs = delu_sync::find_clashes(&live);
+        let pairs = delu_sync::find_whole_clashes(&live);
         let Some(pair) = pairs.get(ordinal) else {
             self.refresh_clash_info(cx);
             return;
@@ -1764,12 +1776,20 @@ impl Workspace {
         let (action, toast_msg, mine_first) = match choice {
             ClashChoice::KeepMine => (
                 delu_sync::ClashAction::KeepMine,
-                "Kept yours · the other is in History",
+                if deleted == Some(Deleted::Here) {
+                    "Left it out · the other is in History"
+                } else {
+                    "Kept yours · the other is in History"
+                },
                 mine_first,
             ),
             ClashChoice::UseThisOne => (
                 delu_sync::ClashAction::UseOther,
-                "Used that one · yours is in History",
+                match deleted {
+                    Some(Deleted::Here) => "Brought it back",
+                    Some(Deleted::There) => "Deleted · yours is in History",
+                    None => "Used that one · yours is in History",
+                },
                 mine_first,
             ),
             ClashChoice::KeepBoth => (
@@ -1787,6 +1807,10 @@ impl Workspace {
             ),
         };
         let new_text = delu_sync::apply_clash_action(&live, pair, action, mine_first);
+        // Nothing to write, and nothing to say was done.
+        if new_text == live {
+            return self.refresh_clash_info(cx);
+        }
         match self.store.replace_text(&id, &new_text, &live) {
             Ok(doc) => {
                 if let Some(ed) = &self.editor {

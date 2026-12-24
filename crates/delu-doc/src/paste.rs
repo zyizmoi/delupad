@@ -1395,6 +1395,8 @@ pub struct Off {
     pub alt: bool,
     /// A file's line with `===` or `---` right under it is words, not a heading.
     pub setext: bool,
+    /// The lines follow front matter: a clash with one version at their head is a property's.
+    pub props: bool,
 }
 
 fn indent_of(line: &str) -> usize {
@@ -1615,7 +1617,7 @@ const MAX_MD_DEPTH: usize = 32;
 fn md_blocks(
     lines: &[&str],
     off: Off,
-    mut spans: Option<&mut Vec<(usize, usize)>>,
+    spans: Option<&mut Vec<(usize, usize)>>,
     depth: usize,
 ) -> Vec<Block> {
     if depth > MAX_MD_DEPTH {
@@ -1625,6 +1627,13 @@ fn md_blocks(
             .map(|l| Block::text(l.trim()))
             .collect();
     }
+    // A file's clash pairs widen to whole blocks, so the lines of each block are wanted.
+    let clashes = off.file && lines.iter().any(|l| l.contains(delu_sync::CLASH_OPEN));
+    let mut own = vec![];
+    let mut spans = match spans {
+        None if clashes => Some(&mut own),
+        spans => spans,
+    };
     let mut out: Vec<Block> = vec![];
     let mut i = 0;
     // Ordered items continue the previous item's numbering.
@@ -1656,25 +1665,6 @@ fn md_blocks(
         // An empty paragraph, as Markdown files are written (`markdown::BLANK`).
         if body == crate::markdown::BLANK {
             out.push(Block::text(""));
-            last_list = false;
-            i += 1;
-            continue;
-        }
-        // Clash tokens (sync-no-conflicts §3.4) are their own raw lines, so
-        // the editor draws them as token rows and taps open Review. The
-        // literals must match delu-sync's CLASH_* tokens (pinned by a
-        // delu-sync test).
-        if matches!(
-            body,
-            "<!-- delu-clash -->" | "<!-- delu-clash-also -->" | "<!-- /delu-clash -->"
-        ) {
-            out.push(Block::new(
-                BlockKind::Raw {
-                    tag: "!--".to_string(),
-                    xml: body.to_string(),
-                },
-                RichText::plain(""),
-            ));
             last_list = false;
             i += 1;
             continue;
@@ -1953,6 +1943,7 @@ fn md_blocks(
         // paragraph of its own, so one heading cannot take the lines above with it.
         let begins = i == 0
             || lines[i - 1].trim().is_empty()
+            || lines[i - 1].trim() == delu_sync::CLASH_CLOSE
             || out.last().is_some_and(|b| {
                 matches!(
                     b.kind,
@@ -1983,6 +1974,9 @@ fn md_blocks(
             md_inline(&if off.file { words } else { tabs(&words) }),
         ));
         i += taken;
+    }
+    if let Some(spans) = spans.filter(|_| clashes) {
+        crate::clash::gather(lines, &mut out, spans, off.props && depth == 0);
     }
     out
 }
@@ -4260,27 +4254,26 @@ mod tests {
     }
 
     #[test]
-    fn clash_token_lines_become_raw_blocks() {
-        // Pins the literals to delu-sync's CLASH_* tokens (sync-no-conflicts
-        // §3.4): the editor draws them as token rows and taps open Review.
+    fn a_files_clash_pair_is_one_block() {
         use super::{Off, markdown_to_blocks};
+        use crate::model::BlockKind;
         let text =
             "<!-- delu-clash -->\nLocal.\n<!-- delu-clash-also -->\nOther.\n<!-- /delu-clash -->\n";
-        let blocks = markdown_to_blocks(text, Off::default());
-        let raws: Vec<&str> = blocks
-            .iter()
-            .filter_map(|b| match &b.kind {
-                crate::model::BlockKind::Raw { xml, .. } => Some(xml.trim()),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(
-            raws,
-            vec![
-                "<!-- delu-clash -->",
-                "<!-- delu-clash-also -->",
-                "<!-- /delu-clash -->"
-            ]
+        let read = |file| {
+            markdown_to_blocks(
+                text,
+                Off {
+                    file,
+                    ..Off::default()
+                },
+            )
+        };
+        let blocks = read(true);
+        assert!(
+            matches!(&blocks[..], [b] if matches!(&b.kind, BlockKind::Clash(c) if c.raw() == text.trim_end())),
+            "{blocks:#?}"
         );
+        // Pasted, the marks are words (which the editor then breaks).
+        assert!(read(false).iter().all(|b| b.kind.has_text()));
     }
 }

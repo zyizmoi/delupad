@@ -1180,6 +1180,7 @@ mod folders;
 #[path = "relink.rs"]
 mod relink;
 pub use relink::Relinks;
+pub(crate) use relink::retarget_text;
 #[path = "save_order.rs"]
 mod save_order;
 pub use save_order::Superseded;
