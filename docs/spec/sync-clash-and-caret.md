@@ -35,7 +35,7 @@ The caret stands **on** a clash, never in it. It is drawn as the keyboard focus 
 Neither version can be typed in. Settle first: ↵, then ↵ again keeps yours, and the caret is at the end of the kept words. Reasons:
 
 - The decision of 13 December already says the pair is not edited in place.
-- Checked with the merge as it is: when one device types inside a version while the other settles the clash, the next merge writes a clash inside a clash. The protocol rules that out for notes with no base; with a base it still happens.
+- When one device types inside a version while the other settles the clash, the next merge used to write a clash inside a clash. It now writes one pair (sync-protocol.md §3), but that pair asks the settled question again, with both old versions on one side.
 
 When only one sentence differs, the merge puts the pair inside the paragraph. The **whole paragraph** is then the one thing: your paragraph reads through without a break, and under it stands only the sentence that differs (frame 3). Its other sentences cannot be typed in until the clash is settled. This is choice 1 for the owner.
 
@@ -251,9 +251,9 @@ Then each snapshot's selection is mapped, equal neighbours are dropped, and size
 - `delu_sync/dsync.rs` and `delu_sync/engine.rs`: on a pull that brings a clash, compare with the old bytes and add the line to the local list.
 - `editor/overlays.rs`: the rows of 2.3.
 
-### 4.5 Found on the way, not part of this
+### 4.5 Found on the way, fixed
 
-The merge can write a badly formed pair. With two paragraphs changed on one device and one on the other, it glued the open marker to the end of a paragraph and wrote the divider and close as blocks, with one version's words outside the pair. The reader above copes and shows no markers, but which words belong to which version is then wrong. That is a fault in `align_merge` in `crates/delu-sync/src/markdown.rs` and needs its own task, **before slice 1 ships**. Frame 9 shows what a well-formed pair gives.
+The merge could write a badly formed pair: with two paragraphs changed on one device and one on the other, it glued the open marker to the end of a paragraph and left one version's words outside the pair. The merge now writes only whole pairs, and `check_clash_pairs` says what one is (sync-protocol.md §3).
 
 ## 5. What it costs
 

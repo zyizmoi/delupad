@@ -68,12 +68,21 @@ When two devices changed the same note, the merge needs the last version both ha
 1. The note is split into Markdown blocks (heading, paragraph, list, quote, code, table, callout, and so on). A block changed on one side only is taken from that side. Blocks neither side touched keep their exact bytes.
 2. If both sides changed the same stretch of blocks, the text is merged word by word, so two edits that do not overlap, even inside one paragraph, both survive.
 3. Only overlapping edits are a clash: the same words changed differently, or a block deleted on one side and edited on the other. Different insertions at one spot are both kept.
+   - The two sides are lined up with the base by what the blocks say, not by counting them. A block of a side stands for every base block whose text it holds or stands in place of, and only a block that does neither is new, so both halves of a split paragraph stay tied to it. A list item's number is not part of what it says. Blocks are compared by their words; in Chinese and Japanese, by pairs of characters.
+   - Where one side split, joined or rewrote a stretch that the other edited, the stretch is one pair with each version whole, however many blocks each has. What both sides wrote the same at either end of it is written once, outside the pair.
+   - A block that a side moved is not part of a version: it is written beside the pair, or the pair is widened until no word can be lost with either choice.
 4. Frontmatter is merged key by key. List values such as `tags` merge as sets. A property both sides changed keeps one device's value (the first in device-name order) in the frontmatter, and the other's lines go into a clash pair right after the closing fence.
 5. Every line keeps its own bytes. Line endings are never normalised.
 
 ### The clash pair
 
-A clash keeps both versions inside the note, between three HTML comments:
+A clash keeps both versions inside the note, between three HTML comments. A pair has one of three forms:
+
+- **Block:** each mark on a line of its own, with whole blocks between them.
+- **Sentence:** the three marks inline in one paragraph.
+- **Property:** an open and a close mark, no divider, right after the frontmatter. Several stand one after another.
+
+A note is well formed when every mark belongs to a pair in one of these forms, in order, and no pair is inside another. [`check_clash_pairs`](../../crates/delu-sync/src/resolve.rs) is that rule, and every merge result passes it. The block form looks like this:
 
 ```markdown
 <!-- delu-clash -->
@@ -87,7 +96,7 @@ Editors that render Markdown hide the comments, so both versions read as ordinar
 
 The merge reports where each pair is (byte range in the merged text), the base and both versions, and the app reads them back with [`find_clashes`](../../crates/delu-sync/src/resolve.rs).
 
-**No pair inside a pair.** A note that already holds a clash pair and has no base to merge from is not merged: if one side holds every line of the other, in order, that side is the note; otherwise the other device's version stays at the path and this device's goes beside it as a second file. So two devices that each kept both, one after the other, leave notes that still read.
+**No pair inside a pair.** With a base, a pair already in the note is taken or left as one unit. A change to the text one of its versions was made from goes into that version. Where an old pair has to become part of a new version, its marks come off and both of its versions stay in it. A note that already holds a clash pair and has no base to merge from is not merged: if one side holds every line of the other, in order, that side is the note; otherwise the other device's version stays at the path and this device's goes beside it as a second file. So two devices that each kept both, one after the other, leave notes that still read.
 
 **Old callouts.** Earlier versions marked a clash with a `> [!conflict]` callout and kept a conflict copy beside the note. Delupad still reads and clears those callouts, and new merges never write one.
 
