@@ -894,3 +894,14 @@ fn a_short_sentence_with_a_changed_word_is_not_gone() {
         paragraphs(&["1. Costs", "Why then? The plan is ready."])
     );
 }
+
+#[test]
+fn the_same_merge_gives_the_same_bytes_every_time() {
+    let base = "## 。\t# . \\# $$";
+    let ours = "## 。...\n\t# \n\n\\# . \\# $$";
+    let theirs = "## 。\t# | a | b |. \\# aatitle: x\n$$";
+    let first = merge_markdown(base, ours, theirs, NAMES).text;
+    for _ in 0..200 {
+        assert_eq!(merge_markdown(base, ours, theirs, NAMES).text, first);
+    }
+}

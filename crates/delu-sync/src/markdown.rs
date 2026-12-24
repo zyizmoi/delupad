@@ -862,10 +862,19 @@ fn link_moved_sentences(base: &[&str], side: &[&str], linked: &mut [Option<Range
             now.entry(sentence).or_default().push(j);
         }
     }
-    for (sentence, from) in was {
-        let (Some(i), Some(holders)) = (from, now.get(sentence)) else {
+    // In the order of the base: what one sentence adds to a link says what is
+    // near for the next.
+    let in_order = base
+        .iter()
+        .enumerate()
+        .flat_map(|(i, unit)| telling_sentences(unit).map(move |s| (i, s)));
+    for (i, sentence) in in_order {
+        let (Some(&Some(from)), Some(holders)) = (was.get(sentence), now.get(sentence)) else {
             continue;
         };
+        if from != i {
+            continue;
+        }
         let Some(slot) = linked.get_mut(i) else {
             continue;
         };
