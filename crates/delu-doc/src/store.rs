@@ -5955,9 +5955,17 @@ impl Store {
             } else {
                 crate::vfs::file_times(&self.abs(key)).map_or(t, |(made, _)| made)
             };
-            // Found by every device alike: the same id on each (sync.md 3.3).
+            // Found by every device alike: the same id on each (sync.md 3.3). One that a page in
+            // the 回收站 has (deleted, and the file made again) is passed over: the 回收站 cannot
+            // hold two pages of one id, so the newer one could never be deleted.
             let id = if self.v5 {
-                meta::path_id(key)
+                let mut id = meta::path_id(key);
+                let mut n = 2;
+                while self.trash.contains_key(&id) {
+                    id = meta::path_id(&format!("{key}\n{n}"));
+                    n += 1;
+                }
+                id
             } else {
                 String::new()
             };
@@ -7944,13 +7952,14 @@ impl Store {
         (gone, r)
     }
 
-    /// Move the file at `rel` (under the top folder, `/` between names) to the 回收站, for one
-    /// another app removed from the folder this one mirrors. A page goes as a deleted page does;
-    /// any other file (a picture) is kept under `trash/shared/`, never over one already there.
+    /// Take out the file at `rel` (under the top folder, `/` between names), for one another app
+    /// removed from the folder this one mirrors. A page goes to the 回收站 as a deleted page does.
+    /// Any other file (a picture) is removed: the delete was the person's, in the other app, and
+    /// the 回收站 shows pages only.
     ///
     /// # Errors
     ///
-    /// The file could not be moved, or `rel` is not a plain relative path.
+    /// The file could not be moved or removed, or `rel` is not a plain relative path.
     pub fn trash_file(&mut self, rel: &str) -> Result<()> {
         anyhow::ensure!(
             !rel.is_empty() && rel.split('/').all(|part| !matches!(part, "" | "." | "..")),
@@ -7967,19 +7976,7 @@ impl Store {
             return Ok(());
         }
         let _lock = self.begin_write()?;
-        let kept = self.trash_dir().join("shared");
-        let to = kept.join(rel);
-        crate::vfs::create_dir_all(to.parent().unwrap_or(&kept))?;
-        let mut n = 1;
-        let mut free = to.clone();
-        while free.fs_try_exists()? {
-            n += 1;
-            free = to.with_file_name(format!(
-                "{n} {}",
-                to.file_name().unwrap_or_default().to_string_lossy()
-            ));
-        }
-        crate::vfs::rename(&from, &free)?;
+        crate::vfs::remove_file(&from)?;
         Ok(())
     }
 
@@ -15719,37 +15716,34 @@ mod tests {
         assert!(s.list_trash().is_empty());
     }
 
-    /// A file another app removed from the folder a mirror copies goes to the Trash: a note
-    /// as a deleted one does, anything else kept beside them.
+    /// A file another app removed from the folder a mirror copies: a note goes to the Trash, as
+    /// often as it happens to one path, and anything else is removed.
     #[test]
     fn a_file_removed_elsewhere_goes_to_the_trash() {
         let lib = Lib::new("trash-file");
         let mut s = lib.open();
         crate::vfs::create_dir_all(lib.0.join("sub")).unwrap();
-        crate::vfs::write(lib.0.join("sub/theirs.md"), "their words\n").unwrap();
-        for text in ["one", "two"] {
-            crate::vfs::write(lib.0.join("sub/pic.png"), text).unwrap();
-            s.trash_file("sub/pic.png").unwrap();
-        }
+        let (note, pic) = (lib.0.join("sub/theirs.md"), lib.0.join("sub/pic.png"));
+        crate::vfs::write(&pic, "p").unwrap();
+        s.trash_file("sub/pic.png").unwrap();
+        assert!(!pic.fs_exists());
         // Not listed yet when it goes: the library looks first.
+        crate::vfs::write(&note, "their words\n").unwrap();
         s.trash_file("sub/theirs.md").unwrap();
-        assert!(!lib.0.join("sub/theirs.md").fs_exists());
+        assert!(!note.fs_exists());
+        // Made again and removed again, by a rescan and then in the app.
+        crate::vfs::write(&note, "their words, again\n").unwrap();
+        s.trash_file("sub/theirs.md").unwrap();
+        assert!(!note.fs_exists());
+        crate::vfs::write(&note, "a third time\n").unwrap();
+        s.list();
+        let id = s.ids_at("sub/theirs.md").remove(0);
+        s.delete(&id, None).unwrap();
+        assert!(!note.fs_exists());
         let t = s.list_trash();
-        assert_eq!(t.len(), 1);
-        assert!(!s.restore(&t[0].id).unwrap());
-        assert_eq!(
-            crate::vfs::read_to_string(lib.0.join("sub/theirs.md")).unwrap(),
-            "their words\n"
-        );
-        let kept = s.trash_dir().join("shared/sub");
-        assert_eq!(
-            crate::vfs::read_to_string(kept.join("pic.png")).unwrap(),
-            "one"
-        );
-        assert_eq!(
-            crate::vfs::read_to_string(kept.join("2 pic.png")).unwrap(),
-            "two"
-        );
+        assert_eq!(t.len(), 3);
+        assert!(!s.restore(&id).unwrap());
+        assert_eq!(crate::vfs::read_to_string(&note).unwrap(), "a third time\n");
         assert!(s.trash_file("../out.md").is_err());
     }
 

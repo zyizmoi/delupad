@@ -207,20 +207,23 @@ final class Saf {
         return "ok\t" + name;
     }
 
+    /**
+     * Copies a document to {@code dest}, a ".delu-part" name the caller renames once the copy is
+     * whole (delu_sync::shared). A failed copy leaves no file.
+     */
     static boolean pull(Context c, String treeUri, String docId, String dest) {
         Uri doc = DocumentsContract.buildDocumentUriUsingTree(Uri.parse(treeUri), docId);
         File out = new File(dest);
         File dir = out.getParentFile();
         if (dir != null) dir.mkdirs();
-        File tmp = new File(dest + ".delu-part");
-        try (InputStream in = c.getContentResolver().openInputStream(doc); OutputStream o = new FileOutputStream(tmp)) {
-            if (in == null) return false;
+        try (InputStream in = c.getContentResolver().openInputStream(doc); OutputStream o = new FileOutputStream(out)) {
+            if (in == null) throw new java.io.IOException("no input stream");
             copy(in, o);
         } catch (Exception e) {
-            tmp.delete();
+            out.delete();
             return false;
         }
-        return tmp.renameTo(out) || (out.delete() && tmp.renameTo(out));
+        return true;
     }
 
     /** A document as a folder's listing shows it: what a change to it is checked against. */

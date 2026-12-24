@@ -1,13 +1,22 @@
 //! The mirror of a shared folder (Android keeps a copy of a picked folder in the app's own
-//! storage and works on that): reading it for a sync, and finding it again. What is copied
-//! where is decided in `delu_sync::shared`.
+//! storage and works on that): reading it for a sync. What is copied where is decided in
+//! `delu_sync::shared`.
 
 use std::collections::BTreeMap;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::UNIX_EPOCH;
 
-use crate::store::INTERNAL;
+/// The names the folder's listing leaves out (`Saf.SKIP`: the app's own data and other tools'
+/// folders). The mirror leaves them out too, so one is never sent and then read as deleted.
+const UNLISTED: [&str; 6] = [
+    ".delu",
+    ".git",
+    ".stfolder",
+    ".stversions",
+    ".trash",
+    ".thumbnails",
+];
 
 /// A file as a sync compares it: modified time in milliseconds since 1970, and size in bytes.
 pub type Stamp = (u64, u64);
@@ -29,8 +38,9 @@ fn stamp_of(meta: &crate::vfs::Metadata) -> Stamp {
 }
 
 /// Every file of the mirror at `root` that belongs to the shared folder, by relative path.
-/// The app's own data (`.delu/`: index, History, Trash), git's, and any name `skip` takes (a
-/// file still being written) stay out. `None`: there is no mirror there.
+/// What the folder's listing leaves out stays out here: the app's own data (`.delu/`: index,
+/// History, Trash), other tools' folders, a name with a tab, a line break or a backslash. So does
+/// any name `skip` takes (a file still being written). `None`: there is no mirror there.
 ///
 /// # Errors
 ///
@@ -50,8 +60,8 @@ pub fn files(
             let entry = entry?;
             let name = entry.file_name().to_string_lossy().into_owned();
             // One path component, compared as such, never as a joined path.
-            // All of `.delu/`, not only the library's part of it.
-            if matches!(name.as_str(), ".delu" | ".git") || skip(&name) {
+            if UNLISTED.contains(&name.as_str()) || name.contains(['\t', '\n', '\\']) || skip(&name)
+            {
                 continue;
             }
             let meta = match entry.metadata() {
@@ -80,25 +90,6 @@ pub fn files(
     Ok(Some(out))
 }
 
-/// Where the mirror listed at `listed` went, when an older build let its folder be renamed:
-/// a rename stays beside the old name. The mirror is the one folder the app has opened as a
-/// library (it holds `.delu/`), so only when `listed` holds none and exactly one folder beside
-/// it does. The caller makes sure the folders beside `listed` are this mirror's alone.
-#[must_use]
-pub fn moved_to(listed: &Path) -> Option<PathBuf> {
-    let opened = |dir: &Path| crate::vfs::metadata(dir.join(INTERNAL)).is_ok_and(|m| m.is_dir());
-    if opened(listed) {
-        return None;
-    }
-    let mut beside = crate::vfs::read_dir(listed.parent()?)
-        .ok()?
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| opened(p));
-    let found = beside.next()?;
-    beside.next().is_none().then_some(found)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -118,6 +109,8 @@ mod tests {
             ".delu/library/index.json",
             "sub/.delu/z.md",
             ".git/config",
+            ".trash/old.md",
+            "sub/.thumbnails/pic.png",
             "draft.md.part",
         ] {
             put(&dir, rel);
@@ -150,22 +143,5 @@ mod tests {
         let read = files(&dir, |_| false);
         set(0o755);
         assert!(read.is_err(), "{read:?}");
-    }
-
-    #[test]
-    fn a_renamed_mirror_is_found_beside_the_old_name() {
-        let tag = crate::test_dir::test_dir("delu-mirror-moved");
-        let listed = tag.join("Notes");
-        // Renamed: the listed path is gone, or was made again empty by an older build.
-        put(&tag.join("Renamed"), ".delu/library/format.json");
-        assert_eq!(moved_to(&listed), Some(tag.join("Renamed")));
-        std::fs::create_dir(&listed).expect("the empty one");
-        assert_eq!(moved_to(&listed), Some(tag.join("Renamed")));
-        // The listed folder is the library, or there is no telling: nothing moves.
-        put(&listed, ".delu/library/format.json");
-        assert_eq!(moved_to(&listed), None);
-        std::fs::remove_dir_all(&listed).expect("gone");
-        put(&tag.join("Other"), ".delu/library/format.json");
-        assert_eq!(moved_to(&listed), None);
     }
 }

@@ -129,12 +129,9 @@ pub fn write_back(
         .filter(|(rel, _)| !local.contains_key(*rel))
         .map(|(rel, (shared, _))| (rel.clone(), *shared))
         .collect();
-    // A name that only changed its case is the same file to a phone's storage: the old one goes
-    // first, or the new one would be written beside it under another name.
-    let (first, last): (Vec<_>, Vec<_>) = gone.into_iter().partition(|(old, _)| {
-        send.iter()
-            .any(|(new, _)| new.to_lowercase() == old.to_lowercase())
-    });
+    let (first, last): (Vec<_>, Vec<_>) = gone
+        .into_iter()
+        .partition(|(old, _)| goes_first(old, send.iter().map(|(new, _)| *new)));
     let mut done = WrittenBack::default();
     let mut touched = false;
     for rel in send
@@ -182,9 +179,8 @@ pub fn write_back(
             }
         }
     }
-    // A removal may be half of a rename or a move: the old file stays until the new one is there.
-    if all_landed {
-        for old in last {
+    for old in last {
+        if !waits(manifest, local, &old.0, all_landed) {
             remove(folder, manifest, &mut done, old);
         }
     }
@@ -193,6 +189,33 @@ pub fn write_back(
         folder.keep(manifest);
     }
     done
+}
+
+/// Whether `old` has to be removed from the folder before the files in `sends` go: a name that
+/// only changed its case is the same file to a phone's storage, and the new one would be written
+/// beside the old under another name.
+fn goes_first<'a>(old: &str, mut sends: impl Iterator<Item = &'a String>) -> bool {
+    let old = old.to_lowercase();
+    sends.any(|new| new.to_lowercase() == old)
+}
+
+/// Whether the removal of `old` from the folder waits. A removal may be half of a rename or a
+/// move, and the old file stays until the folder has the new one: while something sent this time
+/// did not land, and while the record holds as unsent a mirror file that looks as `old` did (a
+/// renamed file keeps its stamp; a conflict there may be from an earlier run).
+fn waits(
+    manifest: &Manifest,
+    local: &BTreeMap<String, Stamp>,
+    old: &str,
+    all_landed: bool,
+) -> bool {
+    !all_landed
+        || manifest.get(old).is_some_and(|(_, was)| {
+            manifest
+                .unsent
+                .iter()
+                .any(|new| local.get(new) == Some(&was))
+        })
 }
 
 /// The phone as [`rescan`] reaches it: the shared folder, its mirror and the record of the last
@@ -277,7 +300,7 @@ pub fn rescan(
     let local = local.unwrap_or(&nothing);
     // A file gone from both sides is nothing agreed on.
     manifest.retain(|rel| remote.contains_key(rel) || local.contains_key(rel));
-    let actions = plan(remote, local, manifest);
+    let mut actions = plan(remote, local, manifest);
     // A listing with no files at all is as likely a provider that is not there (an unmounted
     // card, a cloud folder offline) as a folder somebody emptied: nothing is deleted on its
     // word. Sending a file to it harms nothing.
@@ -294,6 +317,20 @@ pub fn rescan(
     if touched && !phone.keep(manifest) {
         return Err(RescanError::Record);
     }
+    // Removals from the folder go last, as in `write_back`.
+    let sends: Vec<String> = actions
+        .iter()
+        .filter_map(|a| match a {
+            Action::Push(rel) => Some(rel.clone()),
+            _ => None,
+        })
+        .collect();
+    actions.sort_by_key(|a| match a {
+        Action::DeleteRemote(old) if goes_first(old, sends.iter()) => 0,
+        Action::DeleteRemote(_) => 2,
+        _ => 1,
+    });
+    let mut all_landed = true;
     let mut rep = Report::default();
     let too_large = |rel: &str| remote.get(rel).is_some_and(|s| s.size > PULL_SIZE_LIMIT);
     let mut held = local.len();
@@ -336,8 +373,14 @@ pub fn rescan(
                         rep.pushed += 1;
                         manifest.set(rel.as_str(), shared, *before);
                     }
-                    Sent::Kept => rep.kept += 1,
-                    Sent::Failed => rep.failed += 1,
+                    Sent::Kept => {
+                        rep.kept += 1;
+                        all_landed = false;
+                    }
+                    Sent::Failed => {
+                        rep.failed += 1;
+                        all_landed = false;
+                    }
                 },
                 None => rep.failed += 1,
             },
@@ -352,7 +395,9 @@ pub fn rescan(
                 }
             }
             Action::DeleteRemote(rel) => {
-                if remote.get(&rel).is_some_and(|r| phone.remove(&rel, *r)) {
+                if !goes_first(&rel, sends.iter()) && waits(manifest, local, &rel, all_landed) {
+                    rep.kept += 1;
+                } else if remote.get(&rel).is_some_and(|r| phone.remove(&rel, *r)) {
                     rep.removed += 1;
                     manifest.remove(&rel);
                 } else {
@@ -362,6 +407,7 @@ pub fn rescan(
             Action::Conflict(rel) => {
                 if too_large(&rel) {
                     rep.kept += 1;
+                    all_landed = false;
                     continue;
                 }
                 let theirs = incoming(&rel);
@@ -371,6 +417,7 @@ pub fn rescan(
                     phone.fetch(&rel, &theirs),
                 ) else {
                     rep.failed += 1;
+                    all_landed = false;
                     continue;
                 };
                 // Both sides hold the same bytes (a lost manifest, or the same edit made twice):
@@ -380,6 +427,8 @@ pub fn rescan(
                     manifest.set(rel, *shared, *mine);
                     continue;
                 }
+                // Ours is not sent at a conflict.
+                all_landed = false;
                 let copy = unused_copy(phone, remote, local, &rel, date);
                 if phone.place(&theirs, &copy, None) {
                     // Both versions are now local; the shared note is left as it is until
@@ -403,7 +452,7 @@ pub fn rescan(
 /// Where the shared file `rel` arrives before it takes a name: a file [`is_temp`] knows, so it
 /// is never taken for a note or sent back.
 fn incoming(rel: &str) -> String {
-    format!("{rel}.incoming.delu-part")
+    format!("{rel}.delu-part")
 }
 
 /// A conflict copy's name for `rel` that neither side holds, in any case: the folder's storage

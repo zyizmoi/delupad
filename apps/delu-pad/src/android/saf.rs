@@ -4,8 +4,8 @@
 //! what changes in it is copied out as it changes (`write_back`). Java does the content-resolver work
 //! (platforms/android/.../Saf.java, called through MainActivity); `delu_sync::shared` decides what
 //! to copy and carries it out; this file is the phone it does that on. Nothing is overwritten
-//! when both sides changed: the shared version lands beside the note as a conflict copy, and what
-//! another app deleted goes to Delupad's Trash.
+//! when both sides changed: the shared version lands beside the note as a conflict copy, and a
+//! note another app deleted goes to Delupad's Trash.
 
 use std::collections::BTreeMap;
 use std::path::Path;

@@ -2,9 +2,9 @@
 //! `plan`, a folder another app writes, the app's mirror and its Trash, and kills at any step.
 //!
 //! The rule under test: every word a person wrote is in the shared file, the mirror (a conflict
-//! copy is a mirror file) or the Trash. In the property the other app only adds to what it holds;
-//! one that saves an old buffer over a newer file has a case of its own (ours is then in History),
-//! and one that puts unrelated text under a name is not modelled.
+//! copy is a mirror file) or the Trash. The other app adds to what it holds, and may also save an
+//! old buffer, move one file over another or write unrelated text; in an order where it did one of
+//! those, History counts too. The folder's volume may be full: writes fail while removes work.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -38,6 +38,16 @@ enum Act {
     TheyDelete(usize),
     /// The other app renames a file.
     TheyRename(usize),
+    /// The other app reads a file into its buffer.
+    TheyOpen(usize),
+    /// The other app saves the buffer it read earlier, with a word added.
+    TheySaveOld(usize),
+    /// The other app renames a file over another (its stamp goes along).
+    TheyMoveOver(usize),
+    /// The other app puts unrelated text under a name.
+    TheyRewrite(usize),
+    /// The folder's volume fills up, or has room again.
+    Full,
     /// The mirror is no longer where the list says (an older build let the folder be renamed).
     FolderGone,
 }
@@ -58,6 +68,12 @@ struct World {
     gone_by_them: BTreeSet<u32>,
     /// What the other app deleted or renamed, so that making the name again brings its text back.
     their_bin: BTreeMap<String, Vec<u32>>,
+    /// What the other app read and may save again.
+    their_buffer: BTreeMap<String, Vec<u32>>,
+    /// The other app has written over text with something that does not hold it.
+    overwrote: bool,
+    /// Nothing more can be written to the folder.
+    full: bool,
     /// The record of the last sync, as on disk.
     record: String,
     words: u32,
@@ -100,14 +116,26 @@ impl World {
     fn present(&self) -> BTreeSet<u32> {
         // A half-arrived copy is hidden: its words are not counted as kept.
         let mirror = self.mirror.iter().flatten().filter(|(k, _)| !is_temp(k));
+        // What the other app saved over is in History once it is pulled.
+        let history = self.history.iter().filter(|_| self.overwrote).flatten();
         self.shared
             .values()
             .chain(mirror.map(|(_, f)| f))
             .flat_map(|f| f.words.iter())
             .chain(&self.trash)
             .chain(&self.aside)
+            .chain(history)
             .copied()
             .collect()
+    }
+
+    /// The other app wrote over `old`: what was nowhere else is gone by its hand.
+    fn they_wrote_over(&mut self, old: Option<File>) {
+        let Some(old) = old else { return };
+        self.overwrote = true;
+        let present = self.present();
+        let gone = old.words.iter().filter(|w| !present.contains(w));
+        self.gone_by_them.extend(gone);
     }
 
     fn lost(&self) -> Vec<u32> {
@@ -179,6 +207,36 @@ impl World {
                     self.shared.insert(format!("m{}.md", self.clock), f);
                 }
             }
+            Act::TheyOpen(i) => {
+                let name = self.pick(i);
+                if let Some(f) = self.shared.get(&name) {
+                    self.their_buffer.insert(name, f.words.clone());
+                }
+            }
+            Act::TheySaveOld(i) => {
+                let name = self.pick(i);
+                if let Some(words) = self.their_buffer.get(&name).cloned() {
+                    let file = self.write(words);
+                    let old = self.shared.insert(name, file);
+                    self.they_wrote_over(old);
+                }
+            }
+            Act::TheyMoveOver(i) => {
+                let (to, from) = (self.pick(i), self.pick(i / 7));
+                if to != from
+                    && let Some(f) = self.shared.remove(&from)
+                {
+                    let old = self.shared.insert(to, f);
+                    self.they_wrote_over(old);
+                }
+            }
+            Act::TheyRewrite(i) => {
+                let name = self.pick(i);
+                let file = self.write(Vec::new());
+                let old = self.shared.insert(name, file);
+                self.they_wrote_over(old);
+            }
+            Act::Full => self.full = !self.full,
             Act::FolderGone => {
                 for f in self.mirror.take().into_iter().flatten().map(|(_, f)| f) {
                     self.aside.extend(f.words);
@@ -268,6 +326,9 @@ impl SharedFolder for World {
         if self.shared.get(rel).is_some_and(|f| Some(f.stamp) != over) {
             return Sent::Kept;
         }
+        if self.full {
+            return Sent::Failed;
+        }
         let Some(words) = self
             .mirror
             .as_ref()
@@ -323,6 +384,8 @@ impl Phone for World {
 
     fn fetch(&mut self, rel: &str, to: &str) -> Option<Stamp> {
         self.call();
+        // A long name must still have room for the name it arrives under.
+        assert!(to.len() <= rel.len() + ".delu-part".len(), "{to}");
         let words = self.shared.get(rel)?.words.clone();
         if !self.step() {
             return None;
@@ -510,11 +573,6 @@ fn a_note_cut_off_between_delete_and_rename_is_put_back() {
 
 #[test]
 fn a_kill_after_the_folder_changed_leaves_nothing_agreed_on() {
-    let rename = |w: &mut World, from: &str, to: &str| {
-        let mirror = w.mirror.as_mut().unwrap();
-        let f = mirror.remove(from).unwrap();
-        mirror.insert(to.to_owned(), f);
-    };
     for kill in 1..8 {
         for by_rescan in [false, true] {
             let mut w = picked(&[A]);
@@ -551,6 +609,84 @@ fn what_the_person_deletes_is_still_deleted() {
     w.act(Act::Delete(A));
     w.rescan(None, &[]);
     assert!(w.shared.is_empty());
+}
+
+fn rename(w: &mut World, from: &str, to: &str) {
+    let mirror = w.mirror.as_mut().expect("a mirror");
+    let f = mirror.remove(from).expect("the note");
+    mirror.insert(to.to_owned(), f);
+}
+
+fn names(files: &Files) -> Vec<&str> {
+    files.keys().map(String::as_str).collect()
+}
+
+#[test]
+fn a_rename_keeps_the_old_name_until_the_new_one_is_written() {
+    for by_rescan in [false, true] {
+        let mut w = picked(&[A]);
+        rename(&mut w, "a.md", "b.md");
+        w.full = true;
+        if by_rescan {
+            w.rescan(None, &[]);
+        } else {
+            w.write_back(None, &[]);
+        }
+        assert_eq!(names(&w.shared), ["a.md"], "rescan {by_rescan}");
+        w.full = false;
+        w.rescan(None, &[]);
+        assert_eq!(names(&w.shared), ["b.md"]);
+    }
+}
+
+#[test]
+fn a_rename_onto_a_name_the_other_app_made_keeps_the_old_one() {
+    let mut w = picked(&[A]);
+    let ours = in_mirror(&w, "a.md");
+    rename(&mut w, "a.md", "b.md");
+    w.act(Act::Theirs(B));
+    // Ours is not sent at the conflict, so the old name stays: also at the write-back the
+    // copy brings, and at the next rescan.
+    w.rescan(None, &[]);
+    w.write_back(None, &[]);
+    w.rescan(None, &[]);
+    assert_eq!(words(&w.shared, "a.md"), ours);
+    assert_eq!(in_mirror(&w, "b.md"), ours);
+    // Typed into again, it is sent, and the old name goes.
+    w.act(Act::Save(B));
+    w.write_back(None, &[]);
+    assert!(!w.shared.contains_key("a.md"));
+    assert_eq!(words(&w.shared, "b.md"), in_mirror(&w, "b.md"));
+}
+
+#[test]
+fn an_older_builds_renamed_folder_loses_nothing() {
+    // An older build let the folder be renamed; its next rescan made the listed mirror anew,
+    // empty, and removed everything from the shared folder. Files are put back there since.
+    for (record_emptied, older_build_pulled) in [(true, false), (true, true), (false, false)] {
+        let mut w = picked(&[A, B]);
+        w.act(Act::FolderGone);
+        w.mirror = Some(Files::new());
+        w.shared.clear();
+        if record_emptied {
+            w.record.clear();
+        }
+        w.act(Act::Theirs(A));
+        w.act(Act::Theirs(B));
+        let there = [words(&w.shared, "a.md"), words(&w.shared, "b.md")];
+        if older_build_pulled {
+            w.rescan(None, &[]);
+        }
+        for _ in 0..2 {
+            w.write_back(None, &[]);
+            w.rescan(None, &[]);
+        }
+        let case = (record_emptied, older_build_pulled);
+        assert_eq!(names(&w.shared), ["a.md", "b.md"], "{case:?}");
+        assert_eq!([words(&w.shared, "a.md"), words(&w.shared, "b.md")], there);
+        assert_eq!([in_mirror(&w, "a.md"), in_mirror(&w, "b.md")], there);
+        assert!(w.trash.is_empty());
+    }
 }
 
 #[test]
@@ -641,7 +777,12 @@ fn act() -> impl Strategy<Value = Act> {
         1 => i.clone().prop_map(Act::Rename),
         4 => i.clone().prop_map(Act::Theirs),
         1 => i.clone().prop_map(Act::TheyDelete),
-        1 => i.prop_map(Act::TheyRename),
+        1 => i.clone().prop_map(Act::TheyRename),
+        1 => i.clone().prop_map(Act::TheyOpen),
+        2 => i.clone().prop_map(Act::TheySaveOld),
+        1 => i.clone().prop_map(Act::TheyMoveOver),
+        1 => i.prop_map(Act::TheyRewrite),
+        1 => Just(Act::Full),
         1 => Just(Act::FolderGone),
     ]
 }

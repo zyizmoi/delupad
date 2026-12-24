@@ -192,25 +192,15 @@ fn trees_file() -> Option<PathBuf> {
 }
 
 /// The remembered shared folders. A list from before mirrors were keyed per tree is moved apart
-/// and saved again (`mirror::parse_trees`). A mirror an older build renamed is followed to where
-/// it is.
+/// and saved again (`mirror::parse_trees`).
 fn saved_trees() -> Vec<mirror::Entry> {
     let Some(file) = trees_file() else {
         return Vec::new();
     };
     let text = std::fs::read_to_string(&file).unwrap_or_default();
-    let (mut trees, migrated) = mirror::parse_trees(&text, &files_dir());
+    let (trees, migrated) = mirror::parse_trees(&text, &files_dir());
     if migrated {
         save_trees(&trees);
-    }
-    for e in &mut trees {
-        // Only a mirror in a folder of its tree's own can be told from its neighbours.
-        let (own, _) = mirror::mirror_paths(&files_dir(), &e.tree, "");
-        if e.mirror.parent() == own.parent()
-            && let Some(moved) = delu_doc::shared_mirror::moved_to(&e.mirror)
-        {
-            e.mirror = moved;
-        }
     }
     trees
 }
