@@ -3,7 +3,7 @@
 use crate::diff3::merge_words;
 use crate::frontmatter::{self, Fm, KeyConflict};
 use crate::resolve::{
-    CLASH_ALSO, CLASH_CLOSE, CLASH_OPEN, blocks_of, check_clash_pairs, find_clashes, mark_sequence,
+    CLASH_ALSO, CLASH_CLOSE, CLASH_OPEN, check_clash_pairs, find_clashes, mark_sequence,
     open_fence, without_marks,
 };
 use delu_md::{Eol, NoteLayout, locate};
@@ -1266,12 +1266,109 @@ impl Level {
     }
 }
 
+/// What two texts that came to one place have alike.
+enum Alike {
+    /// The whole of the second stands in the first.
+    InFirst,
+    /// The whole of the first stands in the second.
+    InSecond,
+    /// So many units at the start and at the end.
+    Ends(usize, usize),
+}
+
+/// The one rule for two texts of a note that came to one place, two additions
+/// or the two versions of an old pair: what they have alike is written once
+/// where one stands whole in the other, and at the start and end. Else a line
+/// both have stays in both, or two sections would be run together. A heading, a
+/// rule or code belongs to what stands around it, so the start and end stop
+/// there.
+fn alike(first: &[&str], second: &[&str]) -> Alike {
+    if stands_in(second, first) {
+        Alike::InFirst
+    } else if stands_in(first, second) {
+        Alike::InSecond
+    } else {
+        let (before, after) = same_ends(first, second, |unit| !belongs_to_its_section(unit));
+        Alike::Ends(before, after)
+    }
+}
+
+/// How many units both start with, and then how many both end with, up to one
+/// that is not `shared`.
+fn same_ends(first: &[&str], second: &[&str], shared: impl Fn(&str) -> bool) -> (usize, usize) {
+    let same = |(x, y): &(&&str, &&str)| x == y && shared(x);
+    let before = first.iter().zip(second).take_while(same).count();
+    let after = first
+        .iter()
+        .rev()
+        .zip(second.iter().rev())
+        .take_while(same)
+        .count()
+        .min(first.len() - before)
+        .min(second.len() - before);
+    (before, after)
+}
+
 /// Whether all of `part` stands in `whole` as one unbroken stretch. A part
 /// with no letter or digit (a rule, an empty checkbox) says nothing about where
 /// it came from.
 fn stands_in(part: &[&str], whole: &[&str]) -> bool {
     part.iter().any(|unit| unit.contains(char::is_alphanumeric))
         && whole.windows(part.len()).any(|stretch| stretch == part)
+}
+
+/// Whether a unit is a heading, a rule or code.
+fn belongs_to_its_section(unit: &str) -> bool {
+    // Behind a line break, or a rule could open frontmatter.
+    let text = format!("\n{unit}");
+    delu_md::parse(&text).blocks().first().is_some_and(|block| {
+        matches!(
+            block.kind,
+            delu_md::BlockKind::Heading { .. }
+                | delu_md::BlockKind::ThematicBreak
+                | delu_md::BlockKind::CodeBlock { .. }
+        )
+    })
+}
+
+/// Reads a version of a pair as the units of a note. They hold every byte but
+/// the line breaks between them, so what a Markdown reader makes no block of (a
+/// link definition) is in one. `text` must open with a line break: two rules at
+/// its start would read as frontmatter.
+fn with_units<T>(text: &str, read: impl FnOnce(&Units<'_>) -> T) -> T {
+    let layout = locate(text);
+    read(&Units::blocks(text, &split(&layout).segments))
+}
+
+/// The two versions of an old pair as they stand one after the other in a new
+/// version, with what [`alike`] finds in both written once.
+pub(crate) fn old_versions(first: &str, second: &str) -> (String, String) {
+    let whole = || (first.to_string(), second.to_string());
+    let (one, two) = (format!("\n{first}"), format!("\n{second}"));
+    with_units(&one, |a| {
+        with_units(&two, |b| match alike(&a.bodies, &b.bodies) {
+            Alike::InFirst => (first.to_string(), String::new()),
+            Alike::InSecond => (second.to_string(), String::new()),
+            Alike::Ends(0, 0) => whole(),
+            Alike::Ends(before, after) => {
+                let own = b.span(&(before..b.bodies.len() - after));
+                // The end both have comes after the second one's own text.
+                let cut = match (a.bodies.len() - after).checked_sub(1) {
+                    Some(last) if after > 0 => a.ranges.get(last).map(|r| r.end),
+                    _ => Some(one.len()),
+                };
+                cut.and_then(|at| Some((one.get(1..at)?, one.get(at..)?)))
+                    .map_or_else(whole, |(head, end)| {
+                        let end = if own.is_empty() {
+                            end.trim_start_matches(['\r', '\n'])
+                        } else {
+                            end
+                        };
+                        (head.to_string(), format!("{own}{end}"))
+                    })
+            }
+        })
+    })
 }
 
 /// The merged text being written, unit by unit.
@@ -1507,11 +1604,9 @@ impl Merge<'_, '_> {
         }
     }
 
-    /// What both sides added at one place. Where the whole of one addition
-    /// stands unbroken in the other, a merge brought it there and the other is
-    /// taken. Else both are kept whole, ours first, with the units they start
-    /// or end with alike once: two sections that share a line are not run
-    /// together. Blocks added where there was no base text pair instead (§5).
+    /// What both sides added at one place: what [`alike`] finds in both once,
+    /// then the rest of each, ours first. Blocks added where there was no base
+    /// text pair instead (§5).
     /// Text is shared only if it came from one place: what one side moved here
     /// and the other copied or wrote are two texts, and both stay.
     fn added(&mut self, b: &Range<usize>, o: Range<usize>, t: Range<usize>) {
@@ -1519,32 +1614,19 @@ impl Merge<'_, '_> {
         let moved = |side, r| !self.moved_in(side, b, r).is_empty();
         // What only one side added has nothing to be shared with.
         let one_place = o.is_empty() || t.is_empty() || moved(ours, &o) == moved(theirs, &t);
-        if one_place && self.out.level != Level::Line && !self.base.bodies.is_empty() {
-            let (ok, tk) = (&ours.keys[o.clone()], &theirs.keys[t.clone()]);
-            if stands_in(tk, ok) {
-                self.take(ours, ours.gap(o.start), &o);
-                return;
+        let (ok, tk) = (&ours.keys[o.clone()], &theirs.keys[t.clone()]);
+        let (before, after) = if !one_place {
+            (0, 0)
+        } else if self.out.level == Level::Line || self.base.bodies.is_empty() {
+            // A text file, or two whole notes: a title both have is one title.
+            same_ends(ok, tk, |_| true)
+        } else {
+            match alike(ok, tk) {
+                Alike::InFirst => return self.take(ours, ours.gap(o.start), &o),
+                Alike::InSecond => return self.take(theirs, theirs.gap(t.start), &t),
+                Alike::Ends(before, after) => (before, after),
             }
-            if stands_in(ok, tk) {
-                self.take(theirs, theirs.gap(t.start), &t);
-                return;
-            }
-        }
-        let both = || {
-            ours.keys[o.clone()]
-                .iter()
-                .zip(&theirs.keys[t.clone()])
-                .take_while(|_| one_place)
         };
-        let before = both().take_while(|(x, y)| x == y).count();
-        let after = ours.keys[o.clone()]
-            .iter()
-            .rev()
-            .zip(theirs.keys[t.clone()].iter().rev())
-            .take_while(|(x, y)| one_place && x == y)
-            .count()
-            .min(o.len() - before)
-            .min(t.len() - before);
         let om = o.start + before..o.end - after;
         let tm = t.start + before..t.end - after;
         self.take(ours, ours.gap(o.start), &(o.start..om.start));
@@ -1727,8 +1809,11 @@ impl Merge<'_, '_> {
             .filter(|body| body.contains(CLASH_OPEN) && !self.base.bodies.contains(*body))
             .flat_map(|body| find_clashes(body))
             .any(|pair| {
-                stands_in(added, &blocks_of(&pair.first))
-                    || stands_in(added, &blocks_of(&pair.second))
+                [pair.first, pair.second].iter().any(|version| {
+                    with_units(&format!("\n{version}"), |units| {
+                        stands_in(added, &units.bodies)
+                    })
+                })
             })
     }
 

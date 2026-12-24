@@ -200,6 +200,40 @@ fn two_pairs_made_after_a_restore_say_each_line_once() {
     ends_with_each_once(&mut w, &["one", "two", "three", "four", "five"]);
 }
 
+/// The one double a restore may leave: the device that was added had synced the
+/// lost line, then typed one of its own. No line is lost, and no other line
+/// stands twice.
+#[test]
+fn a_line_typed_on_lost_text_may_leave_that_text_twice() {
+    let mut w = World::new(3);
+    add_line(&w, 1, "one");
+    w.round(1).expect("sent");
+    w.round(0).expect("read");
+    add_line(&w, 1, "two");
+    let backup = w.h.backup();
+    w.round(2).expect("read");
+    add_line(&w, 0, "lost");
+    w.round(0).expect("sent");
+    let new = w.add(0);
+    w.round(new).expect("read");
+    add_line(&w, new, "typed on it");
+    add_line(&w, 2, "four");
+    w.h.restore(&backup);
+    w.round(1).expect("sent");
+    let all = [0, 1, 2, new];
+    w.settle(&all).expect("settled");
+    let text = w.read(0, NOTE);
+    for line in ["one", "two", "lost", "typed on it", "four"] {
+        assert!(text.contains(line), "lost {line}: {text}");
+    }
+    assert!(matches!(doubled(&text), None | Some("lost")), "{text}");
+    let rest: Vec<&str> = text.lines().filter(|line| *line != "lost").collect();
+    assert_eq!(doubled(&rest.join("\n")), None, "{text}");
+    for device in all {
+        assert_eq!(w.read(device, NOTE), text, "{device}");
+    }
+}
+
 /// The device that was added holds a line the backup does not, and gets it
 /// again between two others that were added there.
 #[test]

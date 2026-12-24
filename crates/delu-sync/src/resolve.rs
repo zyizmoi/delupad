@@ -3,8 +3,6 @@
 //! The app's merge view shows both versions of each callout and lets the person keep one or
 //! both. Nothing here touches a file: text in, text out.
 
-use delu_md::BlockKind;
-use std::collections::HashMap;
 use std::ops::Range;
 
 /// What the person keeps from one conflict callout.
@@ -633,8 +631,8 @@ pub(crate) fn mark_sequence(text: &str) -> Vec<&'static str> {
 
 /// `text` with no clash mark left and every version kept, each pair as Keep
 /// both would leave it. A version of a new pair goes through this, so that a
-/// pair never holds another. In a note (`shared_once`) a paragraph or list that
-/// both versions of an old pair have is written once.
+/// pair never holds another. In a note (`shared_once`) what the two versions
+/// have alike is written once, by the rule for two additions.
 pub(crate) fn without_marks(text: &str, shared_once: bool) -> String {
     // Each pair is taken off in a piece of its own, from the line it opens on
     // to the next such line, so a note of many pairs is not read again for
@@ -658,86 +656,12 @@ pub(crate) fn without_marks(text: &str, shared_once: bool) -> String {
         .collect()
 }
 
-/// The blocks of a stretch of a note, each with its byte range, without the
-/// line breaks around it. Text in no block (a link definition) is not listed.
-fn blocks_at(text: &str) -> Vec<(BlockKind, Range<usize>)> {
-    // Behind a line break two rules never read as frontmatter.
-    let padded = format!("\n{text}");
-    delu_md::parse(&padded)
-        .blocks()
-        .iter()
-        .filter_map(|block| {
-            let body = padded.get(block.range.clone())?;
-            let lead = body.len() - body.trim_start_matches(['\r', '\n']).len();
-            let len = body.trim_matches(['\r', '\n']).len();
-            let start = (block.range.start + lead).checked_sub(1)?;
-            (len > 0).then(|| (block.kind.clone(), start..start + len))
-        })
-        .collect()
-}
-
-/// The text of each block of a stretch of a note.
-pub(crate) fn blocks_of(text: &str) -> Vec<&str> {
-    blocks_at(text)
-        .into_iter()
-        .filter_map(|(_, range)| text.get(range))
-        .collect()
-}
-
-/// `version` less the paragraphs, lists and the like that `other` has too,
-/// each as often as it is there. Headings, rules and code stay: they are part
-/// of what stands around them. Only the bytes of those blocks are cut, so what
-/// is in no block stays too.
-fn without_shared(version: &str, other: &str) -> String {
-    let says = |text: &str| -> Vec<Range<usize>> {
-        blocks_at(text)
-            .into_iter()
-            .filter(|(kind, _)| {
-                !matches!(
-                    kind,
-                    BlockKind::Heading { .. }
-                        | BlockKind::ThematicBreak
-                        | BlockKind::CodeBlock { .. }
-                        | BlockKind::Html
-                )
-            })
-            .map(|(_, range)| range)
-            .filter(|range| {
-                text.get(range.clone())
-                    .is_some_and(|block| block.contains(char::is_alphanumeric))
-            })
-            .collect()
-    };
-    let mut there: HashMap<&str, usize> = HashMap::new();
-    for block in says(other).into_iter().filter_map(|r| other.get(r)) {
-        *there.entry(block).or_default() += 1;
-    }
-    let mut cut = says(version);
-    cut.retain(|range| {
-        let Some(left) = version.get(range.clone()).and_then(|b| there.get_mut(b)) else {
-            return false;
-        };
-        let shared = *left > 0;
-        *left = left.saturating_sub(1);
-        shared
-    });
-    let mut out = version.to_string();
-    if cut.is_empty() {
-        return out;
-    }
-    for range in cut.into_iter().rev() {
-        out.replace_range(range, "");
-    }
-    // Only the line breaks around it: the pair puts its own there.
-    out.trim_matches(['\r', '\n']).to_string()
-}
-
 /// [`without_marks`] for one piece.
 fn keep_both_in(text: &str, shared_once: bool) -> String {
     let mut out = text.to_string();
     while let Some(mut pair) = find_clashes(&out).into_iter().next() {
         if shared_once {
-            pair.second = without_shared(&pair.second, &pair.first);
+            (pair.first, pair.second) = crate::markdown::old_versions(&pair.first, &pair.second);
         }
         let next = apply_clash_action(&out, &pair, ClashAction::KeepBoth, true);
         if next.len() >= out.len() {

@@ -871,6 +871,15 @@ fn two_new_sections_with_the_same_headings_stay_whole() {
         NAMES,
     );
     assert_eq!(out.text, paragraphs(&["one", &monday, &friday]));
+    // The same heading first in both.
+    let (well, badly) = ("## Notes\n\nIt went well.", "## Notes\n\nSam was ill.");
+    let out = merge_markdown(
+        &paragraphs(&["one"]),
+        &paragraphs(&["one", well]),
+        &paragraphs(&["one", badly]),
+        NAMES,
+    );
+    assert_eq!(out.text, paragraphs(&["one", well, badly]));
 }
 
 /// One side has the other's new paragraph in a pair already.
@@ -917,6 +926,38 @@ fn a_line_far_from_a_pair_that_holds_one_like_it_does_not_stretch_it() {
         out.text,
         paragraphs(&[&pair, "The middle.", "The end.", "Yes."])
     );
+}
+
+/// A label both versions of an old pair have in the middle stays in both, or the
+/// second would lose its own. What they start and end with alike is there once.
+#[test]
+fn an_old_pairs_versions_share_only_their_start_and_end() {
+    let into_a_version = |first: &str, second: &str| {
+        merge_markdown(
+            "one\n\ntwo\n",
+            &format!("{}\n", block("one\n\ntwo", "three")),
+            &format!("{}\n", block(first, second)),
+            NAMES,
+        )
+        .text
+    };
+    let (monday, friday) = (
+        "Monday.\n\nNotes:\n\nIt went well.",
+        "Friday.\n\nNotes:\n\nIt went badly.",
+    );
+    let out = into_a_version(monday, friday);
+    assert!(out.contains(&format!("{monday}\n\n{friday}")), "{out}");
+    let out = into_a_version("start\n\nred\n\nend", "start\n\nblue\n\nend");
+    assert!(out.contains("start\n\nred\n\nblue\n\nend"), "{out}");
+    // Whole in the other, either way round.
+    for (first, second) in [
+        ("red\n\nblue\n\ngreen", "blue"),
+        ("blue", "red\n\nblue\n\ngreen"),
+    ] {
+        let out = into_a_version(first, second);
+        assert!(out.contains("red\n\nblue\n\ngreen"), "{out}");
+        assert_eq!(out.matches("blue").count(), 1, "{out}");
+    }
 }
 
 /// Headings, rules and code belong to what stands around them: each version of
