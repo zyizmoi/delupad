@@ -127,6 +127,8 @@ pub(super) fn ask_password(ui: &mut SyncUi, why: Option<String>) {
 pub(super) fn show_key(ui: &mut SyncUi, prepared: PreparedVault) {
     ui.recovery_text = prepared.recovery_key.to_string();
     ui.kept_recovery = false;
+    // Kept beside the key: "Turn on sync" takes the prepared copy while it runs.
+    ui.recovery_library = prepared.session.vault_id.to_string();
     ui.prepared = Some(prepared);
     ui.delu_error = None;
     ui.sheet = DeluSheet::Recovery;

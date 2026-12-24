@@ -2765,7 +2765,8 @@ mod restored_server {
             assert_only_asked(&app);
         }
 
-        /// Slice 3: "Turn on sync" does nothing until the tick is set.
+        /// Slice 3: step 3 shows the Library ID of the copy the key opens, in fours.
+        /// "Turn on sync" does nothing until the tick is set.
         #[gpui::test]
         fn turn_on_sync_waits_for_the_tick(cx: &mut TestAppContext) {
             let _serial = serial_guard();
@@ -2776,11 +2777,20 @@ mod restored_server {
             assert_eq!(sheet(&mut app), (DeluSheet::Recovery, None));
             assert!(prefs::get().delu_vault_id.is_empty());
             assert_only_asked(&app);
+            let shown = heard(&mut app);
 
             keep(&mut app);
             app.press("delu-rec-finish");
             assert_eq!(sheet(&mut app), (DeluSheet::None, None));
-            assert!(!prefs::get().delu_vault_id.is_empty());
+            let library = prefs::get().delu_vault_id;
+            let fours = library
+                .as_bytes()
+                .chunks(4)
+                .map(String::from_utf8_lossy)
+                .collect::<Vec<_>>()
+                .join(" ");
+            assert!(!library.is_empty());
+            assert!(shown.iter().any(|n| *n == fours), "{fours}: {shown:#?}");
         }
     }
 
