@@ -587,17 +587,9 @@ struct Sweep {
     found: Vec<Finding>,
 }
 
-static SWEEP: LazyLock<Sweep> = LazyLock::new(sweep);
-
-fn number(name: &str) -> Option<u64> {
-    std::env::var(name).ok().and_then(|s| s.parse().ok())
-}
-
-fn sweep() -> Sweep {
-    let seeds = number("DELU_SAVE_SEEDS").unwrap_or(400);
+static SWEEP: LazyLock<Sweep> = LazyLock::new(|| {
     let traced = number("DELU_SAVE_SEED");
-    let threads = std::thread::available_parallelism().map_or(4, |n| n.get() as u64);
-    let one = |seed: u64| -> Option<Vec<Finding>> {
+    sweep(move |seed| {
         let (text, _, _) = notes::note(seed);
         // (a file other apps already read otherwise than Delupad says nothing)
         if judge::tree(&text) != judge::tree(&judge::spaced(&fresh(&parse(&text)))) {
@@ -610,7 +602,18 @@ fn sweep() -> Sweep {
                 .flat_map(|mode| run(seed, mode, trace))
                 .collect(),
         )
-    };
+    })
+});
+
+fn number(name: &str) -> Option<u64> {
+    std::env::var(name).ok().and_then(|s| s.parse().ok())
+}
+
+/// What `one` finds in each note; None where a note says nothing.
+fn sweep(one: impl Fn(u64) -> Option<Vec<Finding>> + Sync + std::panic::RefUnwindSafe) -> Sweep {
+    let seeds = number("DELU_SAVE_SEEDS").unwrap_or(400);
+    let threads = std::thread::available_parallelism().map_or(4, |n| n.get() as u64);
+    let one = &one;
     let (mut judged, mut found) = (0, vec![]);
     std::thread::scope(|scope| {
         let workers: Vec<_> = (0..threads)
@@ -649,9 +652,61 @@ fn sweep() -> Sweep {
     }
 }
 
+/// What a save adds to the characters of a note, and whether Undo gives them back. The words here
+/// hold what Delupad shows as words and other apps read as markup, and no note is left out: the
+/// writer without the rule says which escapes are needed.
+fn characters(seed: u64) -> Vec<Finding> {
+    let original = notes::marked(seed);
+    let mut r = notes::Rng::new(seed ^ 0x5EED_CAFE);
+    let mut found = vec![];
+    for op in [0u8, 0, 1, 2, 9] {
+        let mut core = Core::new(parse(&original));
+        let mut typed = 0;
+        let Some(done) = apply(&mut core, &mut typed, op, r.next(), r.next()) else {
+            continue;
+        };
+        let off = save(&original, &core.doc, false).text;
+        let out = save(&original, &core.doc, true).text;
+        if !core.undo() {
+            continue;
+        }
+        let back = save(&out, &core.doc, true).text;
+        let off_back = save(&off, &core.doc, false).text;
+        let mut find = |why: String| {
+            found.push(Finding {
+                size: original.len(),
+                lines: false,
+                note: format!(
+                    "seed {seed} {done}\n  from {original:?}\n  got  {out:?}\n  off  {off:?}\n{why}"
+                ),
+            });
+        };
+        let escapes = |s: &str| s.matches('\\').count();
+        if escapes(&out) > escapes(&original).max(escapes(&off)) {
+            find("escapes the file did not have".into());
+        }
+        // (an edit in one line of a list: the rest of that line is the file's too)
+        let (was, now) = (lines(&original), lines(&out));
+        // (words that were deleted took the file's spelling with them)
+        let own = (op == 0 || (op == 9 && !original.contains("[X]")))
+            && out != off
+            && was.len() == now.len()
+            && was.iter().zip(&now).filter(|(a, b)| a != b).count() == 1;
+        // (which of a file's two line endings a new line has is not judged here)
+        let mixed = original.contains("\r\n") && original.replace("\r\n", "").contains('\n');
+        // (a list written new stays so)
+        let kept = own || (out != off && off_back == original);
+        // (an escape that was deleted is written again only if it is needed)
+        let gone = op == 1 && original.contains('\\');
+        if !mixed && !gone && back != original && kept {
+            find(format!("Undo gives {back:?}\n  off   {off_back:?}"));
+        }
+    }
+    found
+}
+
 /// Fails with the smallest findings of one judge.
-fn holds(lines: bool) {
-    let sweep = &*SWEEP;
+fn holds(sweep: &Sweep, lines: bool) {
     let found: Vec<&str> = (sweep.found.iter())
         .filter(|f| f.lines == lines)
         .map(|f| f.note.as_str())
@@ -669,10 +724,15 @@ fn holds(lines: bool) {
 
 #[test]
 fn no_save_is_wrong_where_the_fresh_writer_is_right() {
-    holds(false);
+    holds(&SWEEP, false);
 }
 
 #[test]
 fn only_the_edited_lines_change_where_the_list_is_kept() {
-    holds(true);
+    holds(&SWEEP, true);
+}
+
+#[test]
+fn a_save_adds_no_escape_and_undo_gives_the_bytes_back() {
+    holds(&sweep(|seed| Some(characters(seed))), false);
 }

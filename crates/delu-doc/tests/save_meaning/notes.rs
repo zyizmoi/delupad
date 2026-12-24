@@ -36,6 +36,7 @@ pub struct Style {
     pub bom: bool,
     pub no_final: bool,
     odd: usize,
+    marked: bool,
 }
 
 struct G {
@@ -53,6 +54,10 @@ impl G {
         let mut out = vec![];
         for _ in 0..1 + self.r.below(3) {
             let w = self.w();
+            if self.s.marked && self.r.chance(35) {
+                out.push(self.marked(&w));
+                continue;
+            }
             let odd = self.r.chance(self.s.odd);
             out.push(if !odd {
                 w
@@ -80,6 +85,27 @@ impl G {
             s = format!("{} {s}", self.r.pick(&["》", "＞", "1\\.", "#", "\\-"]));
         }
         s
+    }
+    /// A word with characters that are words to Delupad, or that the writer escapes.
+    fn marked(&mut self, w: &str) -> String {
+        match self.r.below(16) {
+            0 => format!("<https://e.example/{w}>"),
+            1 => format!("<{w}@e.example>"),
+            2 => format!("[{w}]"),
+            3 => format!("[{w}][ref]"),
+            4 => format!("snake_{w}_case"),
+            5 => format!("~{w}~"),
+            6 => format!("2 * {w} * 3"),
+            7 => format!("C:\\{w}\\x"),
+            8 => format!("\\*{w}\\*"),
+            9 => format!("\\<b>{w}"),
+            10 => format!("__{w}__"),
+            11 => format!("[{w}](tel:1)"),
+            12 => format!("{w} &amp; co"),
+            13 => format!("<u>{w}</u>"),
+            14 => format!("{w} | `x`"),
+            _ => format!("# {w}"),
+        }
     }
     fn child_indent(&mut self, width: usize) -> String {
         let k = if self.s.messy && self.r.chance(30) {
@@ -333,6 +359,16 @@ impl G {
 
 /// A note, and whether it is a "common" one (one style, nothing odd).
 pub fn note(seed: u64) -> (String, bool, u32) {
+    written(seed, false)
+}
+
+/// A note whose words hold characters that other apps read as markup.
+pub fn marked(seed: u64) -> String {
+    let (text, _, _) = written(seed, true);
+    format!("{}\n\n[ref]: https://e.example/ref\n", text.trim_end())
+}
+
+fn written(seed: u64, marked: bool) -> (String, bool, u32) {
     let mut r = Rng::new(seed);
     let common = r.chance(45);
     let s = Style {
@@ -353,6 +389,7 @@ pub fn note(seed: u64) -> (String, bool, u32) {
         bom: !common && r.chance(12),
         no_final: r.chance(15),
         odd: if common { 4 } else { 30 },
+        marked,
     };
     let mut g = G { r, s, n: 0 };
     let mut lines = vec![];

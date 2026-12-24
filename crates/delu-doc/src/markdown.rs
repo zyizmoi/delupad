@@ -3175,18 +3175,7 @@ fn breaks_as_written(text: &str, was: &str) -> String {
 /// by one, the first 64 of them; the rest stay. An escape `was` (the
 /// block's lines before the edit) has before the same words stays too: the
 /// author wrote `\<b>` to show the tag.
-pub(crate) fn least_escaped(text: &str, canonical: &str, was: &str, opts: &Options) -> String {
-    let escapes = |s: &str| -> Vec<usize> {
-        let mut at = vec![];
-        let mut it = s.char_indices().peekable();
-        while let Some((i, c)) = it.next() {
-            if c == '\\' && it.peek().is_some_and(|(_, n)| n.is_ascii_punctuation()) {
-                at.push(i);
-                it.next();
-            }
-        }
-        at
-    };
+fn least_escaped(text: &str, canonical: &str, was: &str, opts: &Options) -> String {
     // An escape and the words after it, up to 12 bytes (fewer at the end of the block).
     let key = |s: &str, i: usize| {
         let mut e = (i + 12).min(s.len());
@@ -3200,6 +3189,24 @@ pub(crate) fn least_escaped(text: &str, canonical: &str, was: &str, opts: &Optio
         .into_iter()
         .filter(|&i| !written.iter().any(|k| text[i..].starts_with(k.as_str())))
         .collect();
+    without_escapes(text, &at, canonical, opts)
+}
+
+/// Where `s` has a backslash that escapes the character after it.
+pub(crate) fn escapes(s: &str) -> Vec<usize> {
+    let mut at = vec![];
+    let mut it = s.char_indices().peekable();
+    while let Some((i, c)) = it.next() {
+        if c == '\\' && it.peek().is_some_and(|(_, n)| n.is_ascii_punctuation()) {
+            at.push(i);
+            it.next();
+        }
+    }
+    at
+}
+
+/// `text` without those of its escapes `at` that it reads back as `canonical` without.
+pub(crate) fn without_escapes(text: &str, at: &[usize], canonical: &str, opts: &Options) -> String {
     if at.is_empty() {
         return text.to_string();
     }
@@ -3215,8 +3222,8 @@ pub(crate) fn least_escaped(text: &str, canonical: &str, was: &str, opts: &Optio
         out
     };
     let ok = |drop: &[usize]| reads_as(&without(drop), &canonical, opts);
-    if ok(&at) {
-        return without(&at);
+    if ok(at) {
+        return without(at);
     }
     let mut drop: Vec<usize> = vec![];
     for &i in at.iter().take(64) {
@@ -3338,7 +3345,13 @@ fn anchor_lis(new_idx: &[usize]) -> Vec<usize> {
 /// leaves only duplicates behind): the same DP as before, refused past the
 /// cell cap so a pathological remainder stays unmatched instead of eating
 /// memory — the segments around it are already matched by then.
-fn lcs_segment(old: &[&str], new: &[&str], out: &mut [Option<usize>], o0: usize, n0: usize) {
+pub(crate) fn lcs_segment(
+    old: &[&str],
+    new: &[&str],
+    out: &mut [Option<usize>],
+    o0: usize,
+    n0: usize,
+) {
     if old.is_empty() || new.is_empty() || old.len() * new.len() > 4_000_000 {
         return;
     }

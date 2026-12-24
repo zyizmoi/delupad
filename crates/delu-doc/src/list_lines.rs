@@ -3,15 +3,19 @@
 //!
 //! Three texts are compared: the file's lines, the list as the writer says it before the edit, and
 //! the same after it. The file's lines pair one to one with the writer's, and only the edit is made
-//! in them. The result is kept only where both readings agree: Delupad reads the whole file as the
-//! note, and a strict CommonMark reading of the list is that of the list written fresh. Every other
-//! edit is left to the writer as before (`markdown::write_file_with_layout`).
+//! in them: an edited line keeps the file's own characters around the new ones. The result is kept
+//! only where both readings agree: Delupad reads the whole file as the note, and a strict CommonMark
+//! reading finds each line's words where it finds them in the writer's layout. What the words
+//! themselves say to other apps is the file's, so that reading never judges them. Every other edit
+//! is left to the writer as before (`markdown::write_file_with_layout`).
 
 use crate::markdown::{
-    DiskBlock, Options, Piece, body_of, front_eol, joined, least_escaped, reads_as,
+    DiskBlock, Options, Piece, body_of, escapes, front_eol, joined, lcs_segment, reads_as,
+    without_escapes,
 };
 use pulldown_cmark::{Event, Parser, Tag, TagEnd};
 use std::collections::HashSet;
+use std::ops::Range;
 
 /// A line of a list: what stands before its marker, the marker with the spaces after it, a
 /// to-do's box, its words and its ending. A line without a marker has an empty `mark`.
@@ -69,6 +73,12 @@ impl<'a> Row<'a> {
         self.lead == other.lead && self.kind() == other.kind()
     }
 
+    /// The same level and sort of list, a to-do or not.
+    fn level(&self, other: &Row) -> bool {
+        let sort = |r: &Row| (r.mark.is_empty(), r.number().is_empty());
+        self.lead == other.lead && sort(self) == sort(other)
+    }
+
     fn same(&self, other: &Row) -> bool {
         self.beside(other) && self.words == other.words && self.tick == other.tick
     }
@@ -113,11 +123,82 @@ fn rows(text: &str) -> Vec<(String, Row<'_>)> {
     out
 }
 
+/// The characters of `s`, and where each ends. `_` is `*`: the writer says `__bold__` with those.
+fn letters(s: &str) -> (Vec<&str>, Vec<usize>) {
+    s.char_indices()
+        .map(|(i, c)| (i, i + c.len_utf8()))
+        .map(|(start, end)| match &s[start..end] {
+            "_" => ("*", end),
+            c => (c, end),
+        })
+        .unzip()
+}
+
+/// `was` (words of the file, which the writer says as `old`) edited to what the writer says as
+/// `new`, and where the new characters are in it: every other character is the file's own.
+/// `came`: `new` is a line of its own now. None where the two spellings differ too much to tell
+/// where the edit goes.
+fn spliced(old: &str, was: &str, new: &str, came: bool) -> Option<(String, Range<usize>)> {
+    // How much two texts have in common at their start, and at their end.
+    fn common(a: impl Iterator<Item = char>, b: impl Iterator<Item = char>) -> usize {
+        (a.zip(b).take_while(|(a, b)| a == b))
+            .map(|(a, _)| a.len_utf8())
+            .sum()
+    }
+    let same = |a: &str, b: &str| common(a.chars(), b.chars());
+    let same_end = |a: &str, b: &str| common(a.chars().rev(), b.chars().rev());
+    // (a line that came is the end of the one Enter split)
+    let ends = if came { same_end(old, new) } else { 0 };
+    let mut head = same(&old[..old.len() - ends], &new[..new.len() - ends]);
+    // (an escape goes with the character after it)
+    let slashes = head - old[..head].trim_end_matches('\\').len();
+    head -= slashes % 2;
+    let tail = same_end(&old[head..], &new[head..]);
+    // Where the file has what ends at `at` in `old`.
+    let (from, to) = (head, old.len() - tail);
+    let (start, end) = if old == was {
+        (from, to)
+    } else {
+        // Each character of `old` and its place in `was`, but for the ends that are alike.
+        let first = same(old, was);
+        let last = same_end(&old[first..], &was[first..]);
+        let (o, w) = (&old[first..old.len() - last], &was[first..was.len() - last]);
+        let ((oc, o_ends), (wc, w_ends)) = (letters(o), letters(w));
+        if oc.len() * wc.len() > 1_000_000 {
+            return None;
+        }
+        let mut pairs = vec![None; oc.len()];
+        lcs_segment(&wc, &oc, &mut pairs, 0, 0);
+        let place = |at: usize| -> usize {
+            if at <= first {
+                at
+            } else if at >= old.len() - last {
+                at + was.len() - old.len()
+            } else {
+                // (after the nearest character before it that both have)
+                (o_ends.iter().zip(&pairs).rev())
+                    .filter(|(end, _)| first + *end <= at)
+                    .find_map(|(_, pair)| pair.and_then(|k: usize| w_ends.get(k)))
+                    .map(|end| first + end)
+                    .unwrap_or(first)
+            }
+        };
+        (place(from), place(to))
+    };
+    let typed = &new[head..new.len() - tail];
+    let words = format!("{}{typed}{}", &was[..start], &was[end..]);
+    Some((words, start..start + typed.len()))
+}
+
+/// A line that was edited: which one, and where its new characters are in the list.
+type Edit = (usize, Range<usize>);
+
 /// `was` (the file's lines of a list) with the edit between `old` and `new` (the list as the
 /// writer says it before and after): new words and ticks in their item's own line, and one plain
-/// item more, fewer or at another level, in the shape of the item beside it. None for any other
+/// item more, fewer or at another level, in the shape of the item beside it. `own`: an edited line
+/// keeps the file's characters, or else it is all as the writer says it. None for any other
 /// edit, or where the file's lines do not pair with `old`'s.
-fn relined(old: &str, new: &str, was: &str, eol: &str) -> Option<String> {
+fn relined(old: &str, new: &str, was: &str, eol: &str, own: bool) -> Option<(String, Vec<Edit>)> {
     let (o, n, w) = (rows(old), rows(new), rows(was));
     let paired = o.len() == w.len()
         && o.iter()
@@ -134,7 +215,7 @@ fn relined(old: &str, new: &str, was: &str, eol: &str) -> Option<String> {
         .count();
     let (gone, come) = (&o[head..o.len() - tail], &n[head..n.len() - tail]);
     // Lines that stay where they are keep theirs; one that changes level goes and comes.
-    let stay = if gone.iter().zip(come).all(|(o, n)| o.1.beside(&n.1)) {
+    let stay = if gone.iter().zip(come).all(|(o, n)| o.1.level(&n.1)) {
         gone.len().min(come.len())
     } else if gone.len() == 1 {
         0
@@ -151,8 +232,35 @@ fn relined(old: &str, new: &str, was: &str, eol: &str) -> Option<String> {
     if moved || !plain(&gone[stay..]) || !plain(&come[stay..]) {
         return None;
     }
-    // Whether the file counts its items as the writer does (`1. 1. 1.` does not).
-    let counts = o.iter().zip(&w).all(|(o, w)| o.1.number() == w.1.number());
+    // The first line of the list each line is an item of, and the lists whose items the file does
+    // not count as the writer does (`1. 1. 1.`).
+    let (mut list_of, mut uncounted) = (Vec::with_capacity(o.len()), HashSet::new());
+    let mut open: Vec<(usize, usize)> = vec![];
+    for (i, ((_, o), (_, w))) in o.iter().zip(&w).enumerate() {
+        let deep = o.lead.len();
+        open.retain(|l| l.0 <= deep);
+        if !o.mark.is_empty() && open.last().is_none_or(|l| l.0 < deep) {
+            open.push((deep, i));
+        }
+        let list = open.last().map_or(i, |l| l.1);
+        list_of.push(list);
+        if o.number() != w.number() {
+            uncounted.insert(list);
+        }
+    }
+    // What the edit took away, to find its characters in again: a line's own words, or all of
+    // them where lines came or went (Enter in the middle of an item).
+    let source = |i: Option<usize>| -> (String, String) {
+        let lines = match i {
+            Some(i) if gone.len() == come.len() => i..i + 1,
+            _ => head..head + gone.len(),
+        };
+        let words = |r: &Row| r.words.trim_end_matches(' ').to_string();
+        (
+            o[lines.clone()].iter().map(|r| words(&r.1)).collect(),
+            w[lines].iter().map(|r| words(&r.1)).collect(),
+        )
+    };
     // The line of the file that `n[at]` was.
     let from = |at: usize| -> Option<usize> {
         if at < head + stay {
@@ -182,21 +290,27 @@ fn relined(old: &str, new: &str, was: &str, eol: &str) -> Option<String> {
     };
     let edited = |at: usize| from(at).is_none_or(|i| !o[i].1.same(&n[at].1));
     let mut out = String::with_capacity(was.len() + 64);
+    let mut edits = vec![];
     let mut ended = true;
-    for (at, (_, new)) in n.iter().enumerate() {
-        let own = from(at);
-        let (above, mut row) = match own {
-            Some(i) => (w[i].0.as_str(), w[i].1),
+    for (at, (gap, new)) in n.iter().enumerate() {
+        let line = from(at);
+        let (above, mut row, like) = match line {
+            Some(i) => (w[i].0.as_str(), w[i].1, i),
             None => {
                 let (up, down) = (beside(at, true), beside(at, false));
-                let row = w[up.or(down)?].1;
+                let like = up.or(down)?;
+                let row = w[like].1;
                 // As far apart as the items beside it are.
                 let above = down.or(up.filter(|&i| {
                     (o[..i].iter().rev())
                         .find(|k| k.1.lead.len() <= o[i].1.lead.len())
                         .is_some_and(|k| k.1.beside(&o[i].1))
                 }));
-                (above.map_or("", |i| w[i].0.as_str()), Row { eol, ..row })
+                (
+                    above.map_or("", |i| w[i].0.as_str()),
+                    Row { eol, ..row },
+                    like,
+                )
             }
         };
         if !ended {
@@ -211,47 +325,143 @@ fn relined(old: &str, new: &str, was: &str, eol: &str) -> Option<String> {
                 && up.lead.len() < new.lead.len()
                 && up.quotes() == new.quotes()
         });
-        // (one without words right under its parent's words is no item without a blank line)
-        let apart = new.bare()
-            && edited(at)
-            && up.is_some_and(|up| !up.words.is_empty() && up.lead.len() < new.lead.len());
-        if apart && above.is_empty() {
+        // (one without words right under other words of its parent is no item without a blank line)
+        let under = up.is_some_and(|up| up.mark.is_empty() || up.lead.len() < new.lead.len());
+        if new.bare() && edited(at) && above.is_empty() && under && !gap.is_empty() {
             out.push_str(row.lead.trim_end_matches([' ', '\t']));
             out.push_str(eol);
         } else if !out.is_empty() && !held {
             out.push_str(above);
         }
         let number;
-        if counts && row.number() != new.number() {
+        if !uncounted.contains(&list_of[like]) && row.number() != new.number() {
             number = format!("{}{}", new.number(), &row.mark[row.number().len()..]);
             row.mark = &number;
         }
-        let words;
+        let (words, tick, mark);
         if edited(at) {
             // (two spaces at a line's end are a line break to other apps)
             let end = &row.words[row.words.trim_end_matches(' ').len()..];
-            row.words = new.words;
-            if own.is_some()
-                && end.len() >= 2
-                && !new.words.is_empty()
-                && !new.words.ends_with([' ', '\\'])
+            let (mut said, typed) = own
+                .then(|| source(line))
+                .and_then(|(old, was)| spliced(&old, &was, new.words, line.is_none()))
+                .unwrap_or_else(|| (new.words.to_string(), 0..new.words.len()));
+            if line.is_some() && end.len() >= 2 && !said.is_empty() && !said.ends_with([' ', '\\'])
             {
-                words = format!("{}{end}", new.words);
-                row.words = &words;
+                said.push_str(end);
             }
-            if own.is_none_or(|i| o[i].1.tick != new.tick) {
+            words = said;
+            row.words = &words;
+            if line.is_none_or(|i| o[i].1.tick.trim_end() != new.tick.trim_end()) {
                 row.tick = new.tick;
+            }
+            // (an item emptied to its block id stands a space further off, and comes back)
+            if line.is_some_and(|i| o[i].1.words.starts_with('^')) && !new.words.starts_with('^') {
+                mark = format!("{} ", row.mark.trim_end());
+                row.mark = &mark;
             }
             if row.words.is_empty() {
                 row.tick = row.tick.trim_end();
-            } else if !row.mark.is_empty() && !row.mark.ends_with([' ', '\t']) {
+            } else if !row.tick.is_empty() && !row.tick.ends_with([' ', '\t']) {
+                tick = format!("{} ", row.tick);
+                row.tick = &tick;
+            }
+            if line.is_none() && new.bare() {
+                row.mark = row.mark.trim_end();
+            }
+            let joined = !row.mark.is_empty() && !row.mark.ends_with([' ', '\t']);
+            if !row.words.is_empty() && joined {
                 return None;
             }
+            let start = out.len() + row.lead.len() + row.mark.len() + row.tick.len();
+            edits.push((at, start + typed.start..start + typed.end));
         }
         row.write(&mut out);
         ended = !row.eol.is_empty();
     }
-    Some(out)
+    Some((out, edits))
+}
+
+/// The escape at `i` with what it stands before, by which it is known again.
+fn escape_at(line: &str, i: usize) -> &str {
+    let mut end = (i + 12).min(line.len());
+    while !line.is_char_boundary(end) {
+        end -= 1;
+    }
+    // (a line break's own backslash is not of the words)
+    line[i..end].trim_end_matches(['\\', ' '])
+}
+
+/// `list` without the escapes among its new characters that Delupad reads it the same without,
+/// but for those the file's lines (`was`) have before the same words: the author wrote them.
+/// `new` is the list as the writer says it.
+fn least_typed(list: &str, edits: &[Edit], new: &str, was: &str, opts: &Options) -> String {
+    let mut out = list.to_string();
+    let n = rows(new);
+    // (from the last, so that the places before it hold)
+    for (line, typed) in edits.iter().rev() {
+        let start = out[..typed.start].rfind('\n').map_or(0, |i| i + 1);
+        let text = out[start..].split_inclusive('\n').next().unwrap_or("");
+        let text = text.trim_end_matches(['\n', '\r']);
+        let at: Vec<usize> = (escapes(text).into_iter())
+            .filter(|i| typed.contains(&(start + i)))
+            .filter(|&i| {
+                let author = |l: &str| {
+                    (escapes(l).into_iter()).any(|j| escape_at(l, j) == escape_at(text, i))
+                };
+                !was.lines().any(author)
+            })
+            .collect();
+        let (Some((_, says)), false) = (n.get(*line), at.is_empty()) else {
+            continue;
+        };
+        // The line read alone, as a list of its own; or in its list, where it means nothing alone
+        // (a table's row).
+        let row = Row::new(text);
+        let mark = match (row.mark, row.number()) {
+            ("", _) => "",
+            (_, "") => "- ",
+            _ => "1. ",
+        };
+        let own = row.lead.len() + row.mark.len();
+        let alone = format!("{mark}{}{}", row.tick, row.words);
+        let says = format!("{mark}{}{}", says.tick, says.words);
+        let says = format!("{}\n", says.trim_end());
+        out = if reads_as(&alone, &says, opts) {
+            let at: Vec<usize> = at.iter().map(|i| i - own + mark.len()).collect();
+            let bare = without_escapes(&alone, &at, &says, opts);
+            let end = start + own + row.tick.len() + row.words.len();
+            format!(
+                "{}{}{}",
+                &out[..start + own],
+                &bare[mark.len()..],
+                &out[end..]
+            )
+        } else {
+            let at: Vec<usize> = at.iter().map(|i| start + i).collect();
+            without_escapes(&out, &at, new, opts)
+        };
+    }
+    out
+}
+
+/// `list`'s words in the markers, indents and spacing of `new`, the list as the writer says it.
+/// None where a line of the one is not that line of the other.
+fn laid_out(list: &str, new: &str) -> Option<String> {
+    let (l, n) = (rows(list), rows(new));
+    let mut out = String::with_capacity(new.len());
+    for ((_, l), (above, n)) in l.iter().zip(&n) {
+        if l.kind() != n.kind() {
+            return None;
+        }
+        out.push_str(above);
+        Row {
+            words: l.words,
+            ..*n
+        }
+        .write(&mut out);
+    }
+    (l.len() == n.len()).then_some(out)
 }
 
 /// `written` with a blank line above each item that CommonMark opens a list with right under
@@ -261,7 +471,7 @@ fn spaced(written: &str) -> String {
     let mut fenced = false;
     for line in written.split_inclusive('\n') {
         let row = Row::new(line);
-        fenced ^= row.words.starts_with("```");
+        fenced ^= row.words.starts_with("```") || row.words.starts_with("~~~");
         if !fenced && row.cannot_follow_words() && !out.is_empty() {
             out.push_str(row.lead.trim_end_matches([' ', '\t']));
             out.push('\n');
@@ -380,46 +590,40 @@ pub(crate) fn save(
     let old: Vec<&str> = old.iter().map(|b| b.0.as_str()).collect();
     // (ended as `joined` ends the new text, or a last line's trailing space would read as an edit)
     let old = format!("{}\n", old.join("\n").trim_end());
+    // (without the gap above a list that is not first in the note)
     let new = joined(new);
-    let mut list = relined(&old, &new, was, eol)?;
-    // (the last line ends as the file's did)
-    if !was.ends_with('\n') {
-        list.truncate(list.trim_end_matches(['\n', '\r']).len());
-    } else if !list.ends_with('\n') {
-        list.push_str(eol);
-    }
+    let new = new.trim_start_matches('\n');
     let says = |line: Option<&str>| line.is_some_and(|l| !Row::new(l).blank());
     // (words right under the last item would go on in a new one)
-    if says(body[end..].lines().next()) && rows(&list).len() != rows(was).len() {
+    if says(body[end..].lines().next()) && rows(new).len() != rows(was).len() {
         return None;
     }
-    // (and right above the first, some items open no list)
+    let whole = |list: &str| format!("{}{list}{}", &body[..start], &body[end..]);
+    let read = |list: &String| reads_as(&whole(list), canonical, opts);
+    // An edited line keeps the file's characters, or else is all as the writer says it; its new
+    // ones have the escapes Delupad needs, or else all the writer gives them.
+    let list = [true, false].into_iter().find_map(|own| {
+        let (mut list, edits) = relined(&old, new, was, eol, own)?;
+        // (the last line ends as the file's did)
+        if !was.ends_with('\n') {
+            list.truncate(list.trim_end_matches(['\n', '\r']).len());
+        } else if !list.ends_with('\n') {
+            list.push_str(eol);
+        }
+        let bare = least_typed(&list, &edits, new, was, opts);
+        let all = (bare != list).then_some(list);
+        [Some(bare), all].into_iter().flatten().find(read)
+    })?;
+    // (right under words, some items open no list)
     if says(body[..start].lines().last())
         && (list.lines().next()).is_some_and(|l| Row::new(l).cannot_follow_words())
     {
         return None;
     }
-    let mut bare = least_escaped(&list, &new, was, opts);
-    // (only lines written new may lose escapes: the file's own stay as they are)
-    if bare != list {
-        let file_lines: HashSet<&str> = was.split_inclusive('\n').collect();
-        bare = (list.split_inclusive('\n'))
-            .zip(bare.split_inclusive('\n'))
-            .map(|(line, bare)| {
-                if file_lines.contains(line) {
-                    line
-                } else {
-                    bare
-                }
-            })
-            .collect();
-    }
-    let meant = outline(&spaced(&new));
-    let bare = (bare != list).then_some(bare);
-    bare.into_iter().chain([list]).find_map(|list| {
-        let whole = format!("{}{list}{}", &body[..start], &body[end..]);
-        (outline(&list) == meant && reads_as(&whole, canonical, opts)).then_some(whole)
-    })
+    // The strict reading says whether the layout is kept. It never picks between two ways to say
+    // the words: it would take the one whose escapes make them words to other apps too.
+    let placed = outline(&spaced(&list)) == outline(&spaced(&laid_out(&list, new)?));
+    placed.then(|| whole(&list))
 }
 
 #[cfg(test)]
@@ -627,11 +831,21 @@ mod tests {
         );
     }
 
+    /// The blank line that keeps the words above an emptied item from being a heading is written
+    /// where the writer has one, and nowhere else: Undo could not tell it from the author's.
     #[test]
-    fn an_empty_first_sub_item_is_no_heading() {
+    fn an_emptied_sub_item_gets_a_blank_line_only_under_a_paragraph() {
         assert_eq!(
             saved("* one\n  * two\n", |c| empty(c, "two")),
-            "* one\n\n  * \n"
+            "* one\n  * \n"
+        );
+        assert_eq!(
+            saved("- one\n\n  more\n  - two\n", |c| empty(c, "two")),
+            "- one\n\n  more\n\n  - \n"
+        );
+        assert_eq!(
+            saved("- one\n1. two\n", |c| empty(c, "two")),
+            "- one\n1. \n"
         );
     }
 
@@ -703,6 +917,142 @@ mod tests {
         let src = "- <br>one\n- two\n";
         let edit = |c: &mut Core| type_after(c, "two");
         assert_eq!(saved(src, edit), as_before(src, edit));
+    }
+
+    #[test]
+    fn a_list_under_other_text_gains_no_backslash() {
+        for (src, line) in [
+            ("# H\n\n- a [draft] note\n- two\n", "- a [draft] note"),
+            ("# H\n\n- snake_case note\n- two\n", "- snake_case note"),
+            ("# H\n\n* r [s][jp] note\n\n[jp]: u\n", "* r [s][jp] note"),
+            ("> words\n>\n> - 2 * 3 note\n", "> - 2 * 3 note"),
+        ] {
+            let want = src.replacen(line, &format!("{line} new"), 1);
+            assert_eq!(saved(src, |c| type_after(c, "note")), want);
+        }
+    }
+
+    #[test]
+    fn a_heading_in_an_item_stays_a_heading() {
+        for (src, word) in [("- # Title\n", "Title"), ("- ~old~\n", "old")] {
+            let want = format!("{} new\n", src.trim_end());
+            assert_eq!(saved(src, |c| type_after(c, word)), want);
+        }
+    }
+
+    #[test]
+    fn a_ticked_item_keeps_its_link() {
+        let tick = |c: &mut Core| {
+            let id = holding(c, "see").0;
+            c.toggle_todo(id);
+        };
+        assert_eq!(
+            saved("- [ ] see <http://x.y>\n  - <a@b.c>\n", tick),
+            "- [x] see <http://x.y>\n  - <a@b.c>\n"
+        );
+    }
+
+    /// Bold, escapes and entities the file spells its own way, on the line that is edited.
+    #[test]
+    fn an_edited_line_keeps_its_own_characters() {
+        let line = r"* [ ] __bold__ \<b> [x] a &amp; b";
+        for (at, want) in [
+            ("bold", r"* [ ] __bold__ \<b> [x] a &amp; b new"),
+            ("tick", r"* [x] __bold__ \<b> [x] a &amp; b"),
+        ] {
+            let src = format!("words\n\n{line}\n  * two\n");
+            let out = saved(&src, |c| {
+                if at == "tick" {
+                    let id = holding(c, "bold").0;
+                    c.toggle_todo(id);
+                } else {
+                    type_after(c, at);
+                }
+            });
+            assert_eq!(out, src.replacen(line, want, 1));
+        }
+    }
+
+    #[test]
+    fn new_words_take_only_the_escapes_they_need() {
+        let typed = |c: &mut Core| {
+            after(c, "one");
+            c.insert_text(" [x] a_b 2 * 3 *c*");
+        };
+        let out = saved("# H\n\n* one\n  * two\n", typed);
+        assert_eq!(out, "# H\n\n* one [x] a_b 2 * 3 *c\\*\n  * two\n");
+    }
+
+    #[test]
+    fn undo_after_a_save_gives_the_bytes_back() {
+        let src = "# H\n\n* __one__ [draft] \\<b> word\n   * two\n* three\n";
+        let edits: [fn(&mut Core); 3] = [
+            |c| type_after(c, "one"),
+            |c| {
+                let (id, _) = holding(c, "one");
+                c.break_coalescing();
+                c.sel = Selection::caret(Pos::new(id, 4));
+                c.enter();
+            },
+            |c| enter_after(c, "three"),
+        ];
+        for edit in edits {
+            let mut core = Core::new(parse_file(src, "t", None));
+            edit(&mut core);
+            let file = save(src, &core);
+            assert_ne!(file, src);
+            while core.undo() {}
+            assert_eq!(save(&file, &core), src, "{file:?}");
+        }
+    }
+
+    /// `[X]` emptied of its words and given them back; the one space before a block id.
+    #[test]
+    fn an_emptied_item_given_its_words_back_is_as_it_was() {
+        for (src, word) in [
+            ("# H\n\n+ [X] one\n+ two\n", "one"),
+            ("+ one ^id\n+ two\n", "one"),
+            ("+ one\n   + two\n+ three\n", "two"),
+        ] {
+            let mut core = Core::new(parse_file(src, "t", None));
+            empty(&mut core, word);
+            let file = save(src, &core);
+            assert!(core.undo());
+            assert_eq!(save(&file, &core), src, "{file:?}");
+        }
+    }
+
+    /// An escape the author wrote before words that would open a list, moved to an item's start.
+    #[test]
+    fn a_moved_line_keeps_the_escape_the_file_gave_it() {
+        let src = "- one\\\n  \\- two\n- four\n";
+        let up = |c: &mut Core| {
+            after(c, "two");
+            c.move_lines(false);
+        };
+        assert!(saved(src, up).starts_with("- \\- two\\\n"));
+    }
+
+    #[test]
+    fn an_item_made_a_to_do_and_back_keeps_its_bullet() {
+        let src = "- a\n- b\n\n\n* c\n  + d\n";
+        let mut core = Core::new(parse_file(src, "t", None));
+        let id = holding(&core, "c").0;
+        core.turn_into(&[id], crate::model::BlockKind::Todo { done: false });
+        let file = save(src, &core);
+        assert_eq!(file, src.replace("* c", "* [ ] c"));
+        assert!(core.undo());
+        assert_eq!(save(&file, &core), src);
+    }
+
+    #[test]
+    fn a_list_counts_on_beside_a_list_of_only_ones() {
+        assert_eq!(
+            saved("1. a\n2. b\n   1. x\n   1. y\n3. c\n", |c| enter_after(
+                c, "a"
+            )),
+            "1. a\n2. new\n3. b\n   1. x\n   1. y\n4. c\n"
+        );
     }
 
     #[test]
