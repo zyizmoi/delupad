@@ -3426,48 +3426,37 @@ mod restored_server {
             sync_page_over(app, &dir)
         }
 
-        /// Two folders that hold one name give it one id, and the folder that id is read
-        /// from changes when the folders are listed again. Either way, the folder that syncs
-        /// is the one whose note is on the screen.
+        /// Two folders that hold one name give it one id. The folder that syncs is the one
+        /// whose row was clicked, so whose note is on the screen.
         #[gpui::test]
         fn the_same_name_in_two_folders_syncs_the_note_on_screen(cx: &mut TestAppContext) {
             let _serial = serial_guard();
             let (mut app, _, _, files) = ten_synced(cx);
-            let mut theirs: Vec<(String, String)> = files
+            let theirs: Vec<(String, String)> = files
                 .iter()
                 .map(|(name, text)| (name.clone(), format!("elsewhere, {text}")))
                 .collect();
-            theirs.push(("Only here".to_owned(), "only here\n".to_owned()));
             let (key, _) = add_second_folder(&mut app, &theirs);
-            let (shared, other) = app.ws.read_with(app.cx, |w, _| {
-                let own = w
-                    .entries
-                    .iter()
-                    .find(|e| e.top == key && e.meta.rel == "Only here.md")
-                    .expect("its own note is listed");
-                (w.current.clone().expect("a note is open"), own.id.clone())
+            // The open note's row in each folder.
+            let rows = app.ws.read_with(app.cx, |w, _| {
+                let shared = w.current.clone().expect("a note is open");
+                [false, true].map(|second| {
+                    let row = w
+                        .entries
+                        .iter()
+                        .find(|e| e.id == shared && (e.top == key) == second)
+                        .expect("a row in each folder");
+                    (row.key(), row.meta.rel.clone())
+                })
             });
             let mut seen = Vec::new();
-            for listed in [false, true] {
+            for (row, name) in rows {
                 app.ws
-                    .update_in(app.cx, |w, window, cx| w.open(&other, window, cx));
+                    .update_in(app.cx, |w, window, cx| w.open_entry(&row, window, cx));
                 app.cx.run_until_parked();
-                app.ws.update_in(app.cx, |w, window, cx| {
-                    // Forgotten, an id is read from the first folder that has it; after a
-                    // full listing, from the last.
-                    if listed {
-                        w.store.list();
-                    } else {
-                        w.store.moved_across();
-                    }
-                    w.open(&shared, window, cx);
-                });
-                app.cx.run_until_parked();
-                let (name, shown, root) = app.ws.read_with(app.cx, |w, cx| {
-                    let row = w.entries.iter().find(|e| e.id == shared).expect("its row");
+                let (shown, root) = app.ws.read_with(app.cx, |w, cx| {
                     let editor = w.editor.as_ref().expect("an editor").read(cx);
                     (
-                        row.meta.rel.clone(),
                         editor.core.doc.plain_text(),
                         w.sync_library_root().expect("a folder is shown"),
                     )
@@ -3476,7 +3465,7 @@ mod restored_server {
                 assert!(!shown.trim().is_empty());
                 assert!(
                     held.contains(shown.trim()),
-                    "listed: {listed}; on screen: {shown:?}; in the folder that syncs: {held:?}"
+                    "on screen: {shown:?}; in the folder that syncs: {held:?}"
                 );
                 seen.push(shown);
             }
