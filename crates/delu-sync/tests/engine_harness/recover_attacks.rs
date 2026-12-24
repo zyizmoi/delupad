@@ -246,3 +246,55 @@ fn recover_after_a_removal_the_key_cannot_open_reads_what_was_there_before() {
     w.round(new).expect("reads");
     assert_eq!(w.read(new, "one.md"), "kept\n");
 }
+
+/// The sheet shows a kept device as one that can stay, going by every list the
+/// key reads. The key change must go by the same, or one list written without
+/// it signs it out although the person ticked it.
+#[test]
+fn a_thiefs_list_cannot_sign_out_a_kept_device() {
+    let mut w = World::new(3);
+    // Device 2, the thief's, publishes a list without device 1, which is not
+    // running, so nothing puts it back. The thief forges it here by taking
+    // device 1 for removed in its own store.
+    let left_out = vec![w.removed(1)];
+    let key = format!("delu-sync/{}/removed", w.vault_id);
+    let text = serde_json::to_string(&left_out).expect("serialises");
+    futures::executor::block_on(w.devices[2].secrets.set(&key, SecretValue::new(text)))
+        .expect("saved");
+    w.round(2).expect("publishes its list");
+
+    let new = w.recover_staying(&[1]).expect("recovered");
+    w.round(new).expect("reads");
+    finish_recovery(&mut w, new).expect("a new key");
+    w.round(1).expect("the person kept it");
+}
+
+/// The first sync after a Recover waits for a yes, and the key with it. A
+/// device a kept one adds meanwhile is the person's own.
+#[test]
+fn a_device_a_kept_one_added_before_the_new_key_keeps_syncing() {
+    let mut w = World::new(2);
+    let new = w.recover_staying(&[1]).expect("recovered");
+    let added = w.add(1);
+    w.round(added).expect("joins");
+    w.round(1).expect("hears of it");
+    w.round(new).expect("reads");
+    finish_recovery(&mut w, new).expect("a new key");
+    w.round(added).expect("the person added it");
+}
+
+/// A later Recover is the later choice. One left unfinished before it, here by
+/// a quit between the first round and the new key, must not undo it.
+#[test]
+fn an_unfinished_recover_does_not_sign_out_a_later_one() {
+    let mut w = World::new(2);
+    let first = w.recover().expect("recovered");
+    w.round(first).expect("reads");
+    w.h.wait_a_minute();
+    let second = w.recover_staying(&[first]).expect("recovered again");
+    w.round(second).expect("reads");
+    finish_recovery(&mut w, second).expect("a new key");
+    w.round(first).expect("kept by the second");
+    finish_recovery(&mut w, first).expect("nothing left to do");
+    w.round(second).expect("the later choice stands");
+}
