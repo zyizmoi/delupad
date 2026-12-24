@@ -61,6 +61,8 @@ mod stub;
 pub(crate) use stub::web_files_kept;
 mod compare_ui;
 mod invite_ui;
+mod recovery_page;
+mod recovery_ui;
 mod setup_ui;
 mod sheet;
 pub(crate) mod ui;

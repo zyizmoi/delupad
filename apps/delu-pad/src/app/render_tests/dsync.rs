@@ -144,10 +144,10 @@ fn every_sheet_says_what_it_is_and_what_it_offers(cx: &mut TestAppContext) {
         (
             9,
             &[
-                "Recover on this device",
+                "Open the synced copy with your key",
                 "Recovery key",
                 "Cancel",
-                "Recover",
+                "Open",
             ],
         ),
         (10, &["Opening the synced copy\u{2026}", "Cancel"]),
@@ -1773,7 +1773,7 @@ mod restored_server {
     mod setting_up {
         use std::sync::Arc;
 
-        use delu_crypt::{PairContext, PairingId, VaultId, device_fingerprint};
+        use delu_crypt::{PairContext, PairingId, RecoveryKey, VaultId, device_fingerprint};
         use delu_ports::{MemorySecretStore, SecretStore as _};
         use delu_sync::client::{ClientError, DeviceIdentity, InviteEnd, VaultSession};
         use delu_sync_server::CreationGate;
@@ -1789,6 +1789,7 @@ mod restored_server {
         use crate::delu_sync::prefs;
         use crate::delu_sync::ui::{DeluSheet, JoinPhase, SyncUi};
         use crate::input::{TextField, TextFieldEvent};
+        use crate::leak_check::{Watch, watch};
 
         /// A window on Settings whose library is not on Delu Sync.
         fn unset(cx: &mut TestAppContext) -> App<'_> {
@@ -2035,7 +2036,9 @@ mod restored_server {
             focus(&mut app, |ui| &ui.delu_server_own);
             focus(&mut app, |ui| &ui.device);
             app.cx.update(|_, cx| {
-                cx.global_mut::<SyncUi>().sheet = DeluSheet::Recover;
+                let ui = cx.global_mut::<SyncUi>();
+                ui.sheet = DeluSheet::Recover;
+                ui.recover_by_hand = true;
             });
             focus(&mut app, |ui| &ui.delu_server_own);
         }
@@ -2763,6 +2766,217 @@ mod restored_server {
                 assert!(!p.delu_enabled && p.delu_vault_id.is_empty(), "step {step}");
             }
             assert_only_asked(&app);
+        }
+
+        /// As on a device that has never synced: no keys, no library, no server,
+        /// and nothing left in a box.
+        fn new_device(app: &mut App<'_>) {
+            app.ws.update(app.cx, |w, cx| {
+                w.sync.native.delu_secrets = Some(Arc::new(MemorySecretStore::new()));
+                let field = cx.global::<SyncUi>().delu_server_own.clone();
+                field.update(cx, |f, cx| f.set_text("", cx));
+            });
+            let _ = prefs::update(|p| {
+                p.delu_enabled = false;
+                p.delu_consent_pending = 0;
+                p.delu_vault_id = String::new();
+                p.delu_vault_origin = String::new();
+                p.delu_server_own = String::new();
+            });
+            open_page(&app.ws, app.cx, "sync", false);
+            draw(app.cx, &app.ws, (1100., 820.));
+        }
+
+        /// A library made on another device: its ID and its recovery key.
+        fn made_elsewhere(app: &App<'_>) -> (VaultId, String) {
+            let laptop = MemorySecretStore::new();
+            with_client(&app.http, &laptop, "Laptop", |c| {
+                let mut prepared = block_on(c.prepare_vault()).expect("prepare");
+                block_on(c.commit_create(&mut prepared)).expect("commit");
+                (prepared.session.vault_id, prepared.recovery_key.to_string())
+            })
+        }
+
+        /// The file the app saved before the page held all three.
+        fn older_file(key: &str) -> String {
+            format!(
+                "Delu Sync recovery key\n\n{key}\n\nKeep this key somewhere safe. If you lose every device and this key, the synced copy can't be opened again.\n"
+            )
+        }
+
+        fn paste_page(app: &mut App<'_>, text: &str) -> (DeluSheet, Option<String>) {
+            copy(app, text);
+            app.press("delu-rec-paste");
+            sheet(app)
+        }
+
+        fn watch_key(leaks: &mut Watch, key: &str) {
+            let bytes = RecoveryKey::parse(key).expect("a recovery key");
+            leaks.shown("the recovery key", key);
+            leaks.bytes("the recovery key's bytes", bytes.as_bytes());
+        }
+
+        /// Slice 4: with only the saved file, a new device opens the synced
+        /// copy by one paste, and the key is nowhere the app writes.
+        #[gpui::test]
+        fn the_saved_file_alone_opens_the_synced_copy_by_one_paste(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut leaks = watch(&["made-up-unused-secret"]);
+            let mut app = unset(cx);
+            ask(&mut app, ORIGIN);
+            app.press("delu-sends-next");
+            let key = key_shown(&mut app);
+            watch_key(&mut leaks, &key);
+            // Print is offered only where the app can print.
+            draw(app.cx, &app.ws, (1100., 820.));
+            assert_eq!(
+                app.cx.debug_bounds("delu-key-print").is_some(),
+                crate::printing::SUPPORTED
+            );
+
+            let file = delu_doc::test_dir::test_dir("delu-recovery-page").join("page.txt");
+            app.press("delu-key-save");
+            app.cx.simulate_new_path_selection(|_| Some(file.clone()));
+            app.cx.run_until_parked();
+            let saved = std::fs::read_to_string(&file).expect("saved");
+            // It is meant to hold the key; what else the app wrote is searched.
+            std::fs::remove_file(&file).expect("removed");
+            keep(&mut app);
+            app.press("delu-rec-finish");
+            app.assert_synced();
+            let library = prefs::get().delu_vault_id;
+
+            new_device(&mut app);
+            app.press("delu-recover-open");
+            assert_eq!(paste_page(&mut app, &saved), (DeluSheet::Recover, None));
+            let said = heard(&mut app);
+            assert!(said.iter().any(|n| n == "sync.example.com"), "{said:#?}");
+            assert!(!said.iter().any(|n| n == "Library ID"), "{said:#?}");
+            app.press("delu-rec-go");
+            assert_eq!(sheet(&mut app), (DeluSheet::Consent, None));
+            assert_eq!(prefs::get().delu_vault_id, library);
+        }
+
+        /// Slice 4: the older file, with the key alone, still works when the
+        /// address and the Library ID are typed.
+        #[gpui::test]
+        fn an_older_file_still_works_with_the_address_and_id_typed(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = unset(cx);
+            let (library, key) = made_elsewhere(&app);
+            app.press("delu-recover-open");
+            assert_eq!(
+                paste_page(&mut app, &older_file(&key)),
+                (
+                    DeluSheet::Recover,
+                    Some(
+                        "The paste has no server address and no Library ID. Type them below."
+                            .to_owned()
+                    )
+                )
+            );
+            type_into(&mut app, |ui| &ui.delu_server_own, ORIGIN, false);
+            let typed = library.to_string().to_lowercase();
+            type_into(&mut app, |ui| &ui.delu_vault, &typed, false);
+            app.press("delu-rec-go");
+            assert_eq!(sheet(&mut app), (DeluSheet::Consent, None));
+            assert_eq!(prefs::get().delu_vault_id, library.to_string());
+        }
+
+        /// Slice 4: what is wrong with a paste or a key is said, without the
+        /// key, and a wrong one opens nothing.
+        #[gpui::test]
+        fn a_wrong_page_or_key_says_which_part(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = unset(cx);
+            let (library, key) = made_elsewhere(&app);
+            let page = |key: &str| {
+                format!("Server address: {ORIGIN}\nLibrary ID: {library}\nRecovery key: {key}\n")
+            };
+            app.press("delu-recover-open");
+            let says = |why: &str| (DeluSheet::Recover, Some(why.to_owned()));
+            assert_eq!(
+                paste_page(&mut app, "shopping list"),
+                says("That is not a recovery page. Paste the whole text of your recovery file.")
+            );
+            assert_eq!(
+                paste_page(&mut app, &page(&key[..20])),
+                says("That key has a typing mistake. Check it against your page.")
+            );
+            app.press("delu-rec-go");
+            assert_eq!(prefs::get().delu_vault_id, "", "opened with no key");
+
+            // A key that reads, of another library.
+            let (_, other) = made_elsewhere(&app);
+            app.press("delu-rec-by-paste");
+            assert_eq!(
+                paste_page(&mut app, &page(&other)),
+                (DeluSheet::Recover, None)
+            );
+            app.press("delu-rec-go");
+            assert_eq!(
+                sheet(&mut app),
+                says("That key does not open this library. Check the Library ID too.")
+            );
+            assert_eq!(prefs::get().delu_vault_id, "");
+
+            // Leaving the sheet keeps no key in its boxes.
+            app.ws.update(app.cx, |w, cx| w.dsync_close_sheet(cx));
+            app.cx.update(|_, cx| {
+                let ui = cx.global::<SyncUi>();
+                for field in [&ui.delu_recovery, &ui.delu_page] {
+                    assert!(field.read(cx).text.is_empty());
+                }
+            });
+        }
+
+        /// Slice 4: a device that still knows its server and library asks for
+        /// the key only, and takes no page made for another server.
+        #[gpui::test]
+        fn a_device_that_knows_its_library_asks_for_the_key_only(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = App::open(cx);
+            let (library, key) = made_elsewhere(&app);
+            app.bind(library);
+            app.sync();
+            app.press("delu-lost-recover");
+            let said = heard(&mut app);
+            assert!(said.iter().any(|n| n == "Recovery key"), "{said:#?}");
+            assert!(!said.iter().any(|n| n == "Library ID"), "{said:#?}");
+            assert!(!said.iter().any(|n| n == "Server address"), "{said:#?}");
+
+            // A whole page pasted into the key's box, naming another server or
+            // another library: neither changes where it cannot be seen.
+            let another = VaultId::from_bytes([5; 16]);
+            for (server, id, says) in [
+                (
+                    "https://other.example",
+                    library,
+                    "That page is for other.example. This library is on sync.example.com.",
+                ),
+                (
+                    ORIGIN,
+                    another,
+                    "That page is for another library. Use the page of the one this device syncs with.",
+                ),
+            ] {
+                let page = format!("Server address: {server} Library ID: {id} Recovery key: {key}");
+                app.ws.update(app.cx, |_, cx| {
+                    let field = cx.global::<SyncUi>().delu_recovery.clone();
+                    field.update(cx, |f, cx| {
+                        f.set_text(&page, cx);
+                        cx.emit(TextFieldEvent::Changed);
+                    });
+                });
+                app.cx.run_until_parked();
+                assert_eq!(sheet(&mut app).1.as_deref(), Some(says));
+                app.press("delu-rec-go");
+                assert_eq!(sheet(&mut app).0, DeluSheet::Recover, "{says}");
+            }
+
+            type_into(&mut app, |ui| &ui.delu_recovery, &key, true);
+            app.cx.run_until_parked();
+            assert_eq!(sheet(&mut app), (DeluSheet::Consent, None));
         }
 
         /// Slice 3: step 3 shows the Library ID of the copy the key opens, in fours.
@@ -3544,8 +3758,8 @@ mod restored_server {
 }
 
 /// Every sheet, by the number `dsync_show_for_test` knows it by.
-const SHEETS: [u8; 18] = [
-    0, 1, 3, 4, 5, 6, 7, 9, 10, 12, 13, 14, 15, 16, 18, 19, 20, 21,
+const SHEETS: [u8; 20] = [
+    0, 1, 3, 4, 5, 6, 7, 9, 10, 12, 13, 14, 15, 16, 18, 19, 20, 21, 23, 24,
 ];
 
 /// A window on Settings, Sync, with Delu Sync on, its server and its secrets in memory.

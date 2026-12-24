@@ -1,6 +1,6 @@
 # Settings › Sync
 
-Status: design, 24 December 2026. Slices 1, 2, 3, 5 and 6 are built; the rest is not.
+Status: design, 24 December 2026. Slices 1 to 6 are built; the rest is not.
 
 Setting up sync for a person who has never seen it. The drawing is
 [design/mockup-sync-settings.html](../../design/mockup-sync-settings.html); it wins over this

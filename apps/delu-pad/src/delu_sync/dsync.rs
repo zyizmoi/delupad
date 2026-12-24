@@ -20,8 +20,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use delu_crypt::{
-    BlobId, RecoveryKey, VaultId, b64_encode, canonical_request, device_fingerprint_text,
-    nonce_text, sign_request,
+    BlobId, VaultId, b64_encode, canonical_request, device_fingerprint_text, nonce_text,
+    sign_request,
 };
 #[cfg(not(target_family = "wasm"))]
 use delu_native::{FsVault, OsRandomSource, SystemClock};
@@ -1264,7 +1264,7 @@ impl DeluFailure {
                 "{host} asks for a setup password."
             ),
             Self::WrongRecoveryKey => {
-                "That recovery key doesn't open this copy. Check the key belongs to this vault, then try again. Nothing was changed.".to_owned()
+                "That key does not open this library. Check the Library ID too.".to_owned()
             }
             Self::WrongCode => {
                 "Those digits don\u{2019}t match. Check them on the other device.".to_owned()
@@ -2196,15 +2196,6 @@ pub(crate) fn parse_pairing_text(text: &str) -> Option<(String, VaultId, delu_cr
     let vault = words.next()?.parse().ok()?;
     let pairing = words.next()?.parse().ok()?;
     Some((server.to_owned(), vault, pairing))
-}
-
-/// Parses a typed recovery key.
-pub(crate) fn parse_recovery_key(text: &str) -> Result<RecoveryKey, DeluFailure> {
-    RecoveryKey::parse(text).map_err(|_| {
-        DeluFailure::Other(
-            "That recovery key doesn't look complete. Paste the whole key, then try again.".into(),
-        )
-    })
 }
 
 /// A device fingerprint for display: six groups of four Crockford characters

@@ -403,6 +403,10 @@ impl Workspace {
         ui.secret_wanted = false;
         ui.add_end = None;
         ui.poll_gen += 1;
+        // A recovery key typed or pasted goes with its sheet.
+        for field in [ui.delu_recovery.clone(), ui.delu_page.clone()] {
+            field.update(cx, |f, cx| f.set_text("", cx));
+        }
         cx.notify();
     }
 
@@ -978,7 +982,7 @@ impl Workspace {
                 JoinPhase::Form => self.dsync_join_form(window, cx),
                 JoinPhase::Waiting(fingerprint) => self.dsync_compare_sheet(&fingerprint, &err),
             }),
-            DeluSheet::Recover => Some(self.dsync_recover_sheet(cx, &err)),
+            DeluSheet::Recover => Some(self.dsync_recover_sheet(window, cx)),
             DeluSheet::RemoveDevice => {
                 let target = ui.remove_target.clone().unwrap_or(ServerDevice {
                     fingerprint: String::new(),
@@ -1475,70 +1479,6 @@ impl Workspace {
         format!("Good for {}:{:02}", secs / 60, secs % 60)
     }
 
-    fn dsync_recover_sheet(&self, cx: &mut Context<Self>, err: &str) -> SheetContent {
-        let ui = cx.global::<SyncUi>();
-        let err_el = (!err.is_empty()).then(|| dim(err.to_owned()).into_any_element());
-        let busy = ui.busy;
-        match ui.recover_phase {
-            RecoverPhase::Form | RecoverPhase::Failed => {
-                let mut body = vec![
-                    labelled(
-                        dim("Delu Sync server \u{b7} your own server's https address"),
-                        sheet_server_box(ui, "delu-rec-server"),
-                        None,
-                    ),
-                    labelled(
-                        dim("Vault ID"),
-                        sheet_box("delu-rec-vault", &ui.delu_vault),
-                        None,
-                    ),
-                    labelled(
-                        dim("Recovery key"),
-                        sheet_box("delu-rec-key", &ui.delu_recovery),
-                        Some(dim(
-                            "Paste or type it with or without dashes. The key stays on this device and is not stored after recovery.",
-                        )),
-                    ),
-                ];
-                body.extend(err_el);
-                SheetContent {
-                    step: None,
-                    pinned: None,
-                    title: "Recover on this device".into(),
-                    description: Some(
-                        "Use the recovery key from when Delu Sync was turned on.".into(),
-                    ),
-                    careful: false,
-                    body,
-                    action: Some(
-                        Button::primary("delu-rec-go")
-                            .debug_name("delu-rec-go")
-                            .label("Recover")
-                            .disabled(busy)
-                            .on_click(cx.listener(|w, _, _, cx| w.dsync_recover_submit(cx))),
-                    ),
-                }
-            }
-            RecoverPhase::Working => SheetContent {
-                step: None,
-                pinned: None,
-                title: "Recover on this device".into(),
-                description: None,
-                careful: false,
-                body: vec![
-                    ink("Opening the synced copy\u{2026}").into_any_element(),
-                    dim("\u{2713} Recovery key checked on this device").into_any_element(),
-                    dim(format!(
-                        "Downloading encrypted notes from {} \u{b7} First sync",
-                        prefs::get().delu_host()
-                    ))
-                    .into_any_element(),
-                ],
-                action: None,
-            },
-        }
-    }
-
     // -- actions --------------------------------------------------------------
 
     pub(crate) fn dsync_delete_typed(&mut self, cx: &mut Context<Self>) {
@@ -1631,7 +1571,7 @@ impl Workspace {
     /// vault is bound, the press that needs the address saves what the field
     /// holds (typing alone saves nothing, M3). With no address the press stops
     /// and says so: Delu has no server to fall back on.
-    fn dsync_server_ready(&mut self, cx: &mut Context<Self>) -> bool {
+    pub(super) fn dsync_server_ready(&mut self, cx: &mut Context<Self>) -> bool {
         self.dsync_commit_server(cx);
         if prefs::get().delu_has_server() {
             return true;
@@ -1771,7 +1711,7 @@ impl Workspace {
 
     /// Opens the consent sheet of a joined (1) or recovered (2) device and counts the notes it
     /// shares with the synced copy, so the sheet can say what the first sync does with them.
-    fn dsync_ask_first_sync(&mut self, after: u8, cx: &mut Context<Self>) {
+    pub(super) fn dsync_ask_first_sync(&mut self, after: u8, cx: &mut Context<Self>) {
         let ui = cx.global_mut::<SyncUi>();
         ui.consent_return = after;
         ui.sheet = DeluSheet::Consent;
@@ -2262,78 +2202,6 @@ impl Workspace {
             })
             .await;
             let _ = this.update(cx, |_w, cx| cx.notify());
-        })
-        .detach();
-    }
-
-    pub(super) fn dsync_print_recovery(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !crate::printing::SUPPORTED {
-            self.show_toast_kind(
-                crate::ui::ToastKind::Error,
-                "Printing needs macOS or Windows. Use Save as file instead.",
-                cx,
-            );
-            return;
-        }
-        let key = cx.global::<SyncUi>().recovery_text.clone();
-        let html = format!(
-            "<html><body style=\"font-family: sans-serif; padding: 40px;\"><h1>Delu Sync recovery key</h1><p style=\"font-family: monospace; font-size: 20px;\">{key}</p><p>Keep this key somewhere safe. If you lose every device and this key, the synced copy can't be opened again. Your files on each device are not affected. Delupad does not keep a copy of this key.</p></body></html>"
-        );
-        let view = crate::printing::parent_of(window);
-        cx.spawn_in(window, async move |this, cx| {
-            let res = crate::printing::run(
-                html,
-                "Delu Sync recovery key".to_owned(),
-                crate::printing::Job::Print,
-                view,
-                cx,
-            )
-            .await;
-            let _ = this.update(cx, |w, cx| {
-                if let Err(e) = res {
-                    w.show_toast_kind(crate::ui::ToastKind::Error, &e, cx);
-                }
-            });
-        })
-        .detach();
-    }
-
-    pub(super) fn dsync_save_recovery(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let key = cx.global::<SyncUi>().recovery_text.clone();
-        let place = crate::save::ask("delu-recovery-key.txt", cx);
-        cx.spawn_in(window, async move |this, cx| {
-            let place = match place.await {
-                Ok(Some(place)) => place,
-                Ok(None) => return,
-                Err(e) => {
-                    log::warn!("recovery key: the save screen did not open: {e:#}");
-                    let _ = this.update(cx, |w, cx| {
-                        w.show_toast_kind(crate::ui::ToastKind::Error, crate::save::not_opened(), cx)
-                    });
-                    return;
-                }
-            };
-            let written = off_ui!(cx, async move {
-                    let path = place.local().to_path_buf();
-                    let text = format!(
-                        "Delu Sync recovery key\n\n{key}\n\nKeep this key somewhere safe. If you lose every device and this key, the synced copy can't be opened again. Your files on each device are not affected. Delupad does not keep a copy of this key.\n"
-                    );
-                    std::fs::write(&path, text)?;
-                    #[cfg(unix)]
-                    {
-                        use std::os::unix::fs::PermissionsExt as _;
-                        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
-                    }
-                    place.finish()
-                })
-                .await;
-            let _ = this.update(cx, |w, cx| match written {
-                Ok(_) => w.show_toast("Recovery key saved. Keep it somewhere safe.", cx),
-                Err(e) => {
-                    log::warn!("recovery key not saved: {e:#}");
-                    w.show_toast_kind(crate::ui::ToastKind::Error, "That file could not be saved", cx)
-                }
-            });
         })
         .detach();
     }
@@ -3182,19 +3050,6 @@ impl Workspace {
         self.show_toast("Invite copied", cx);
     }
 
-    /// The recovery form, empty but for the vault this device already knows.
-    pub(super) fn dsync_recover_open(&mut self, cx: &mut Context<Self>) {
-        let ui = cx.global_mut::<SyncUi>();
-        ui.sheet = DeluSheet::Recover;
-        ui.recover_phase = RecoverPhase::Form;
-        ui.delu_error = None;
-        let (vault, key) = (ui.delu_vault.clone(), ui.delu_recovery.clone());
-        let known = prefs::get().delu_vault_id;
-        vault.update(cx, |f, cx| f.set_text(&known, cx));
-        key.update(cx, |f, cx| f.set_text("", cx));
-        cx.notify();
-    }
-
     pub(crate) fn dsync_join_open(&mut self, cx: &mut Context<Self>) {
         let ui = cx.global_mut::<SyncUi>();
         ui.sheet = DeluSheet::Join;
@@ -3317,9 +3172,27 @@ impl Workspace {
                 ui.sheet = DeluSheet::Join;
                 ui.join_phase = JoinPhase::Waiting(device_fingerprint(&[3u8; 32]));
             }
-            9 => {
+            // The "Use key" sheet: the paste box or the key alone, as this
+            // device knows its server or not; 23 filled by a paste, 24 by hand.
+            9 | 23 | 24 => {
                 ui.sheet = DeluSheet::Recover;
                 ui.recover_phase = RecoverPhase::Form;
+                ui.recover_host = (which == 23).then(|| "sync.example.com".to_owned());
+                ui.recover_by_hand = which == 24;
+                if which == 23 {
+                    let (server, vault, key) = (
+                        ui.delu_server_own.clone(),
+                        ui.delu_vault.clone(),
+                        ui.delu_recovery.clone(),
+                    );
+                    for (field, value) in [
+                        (server, "https://sync.example.com"),
+                        (vault, "7K2Q4M9X8T3A6BPDK5R92W7C9H"),
+                        (key, "7K2Q-4M9X-8T3A-6BPD-K5R9-2W7C-9H3F"),
+                    ] {
+                        field.update(cx, |f, cx| f.set_text(value, cx));
+                    }
+                }
             }
             10 => {
                 ui.sheet = DeluSheet::Recover;
@@ -3557,87 +3430,6 @@ impl Workspace {
             }
         })
         .detach();
-    }
-
-    fn dsync_recover_submit(&mut self, cx: &mut Context<Self>) {
-        if cx.global::<SyncUi>().busy || !self.dsync_server_ready(cx) {
-            return;
-        }
-        let ui = cx.global::<SyncUi>();
-        let vault_text = ui.delu_vault.read(cx).text.trim().to_owned();
-        let key_text = ui.delu_recovery.read(cx).text.trim().to_owned();
-        let vault_id = match super::dsync::parse_vault_id(&vault_text) {
-            Ok(v) => v,
-            Err(f) => {
-                cx.global_mut::<SyncUi>().delu_error = Some(f.sentence(&prefs::get().delu_host()));
-                cx.notify();
-                return;
-            }
-        };
-        let recovery_key = match super::dsync::parse_recovery_key(&key_text) {
-            Ok(k) => k,
-            Err(f) => {
-                cx.global_mut::<SyncUi>().delu_error = Some(f.sentence(&prefs::get().delu_host()));
-                cx.global_mut::<SyncUi>().recover_phase = RecoverPhase::Failed;
-                cx.notify();
-                return;
-            }
-        };
-        let ui2 = cx.global_mut::<SyncUi>();
-        ui2.busy = true;
-        ui2.recover_phase = RecoverPhase::Working;
-        ui2.delu_error = None;
-        let ports = self.dsync_ports();
-        let secrets = self.dsync_secrets_arc(cx);
-        let config = self.dsync_config(None);
-        cx.spawn(async move |this, cx| {
-            let result = off_ui!(cx, async move {
-                let mut rng = platform_random();
-                let mut client = Client::try_new(
-                    ports.http.as_ref(),
-                    secrets.as_ref(),
-                    &ports.clock,
-                    config,
-                    &mut rng,
-                )?;
-                client.recover(vault_id, &recovery_key).await
-            })
-            .await;
-            let _ = this.update(cx, |w, cx| match result {
-                Ok(session) => {
-                    // M5: bind the vault, then consent before the first round.
-                    let recovery_f = {
-                        let ui = cx.global_mut::<SyncUi>();
-                        ui.busy = false;
-                        ui.delu_recovery.clone()
-                    };
-                    recovery_f.update(cx, |f, cx| f.set_text("", cx));
-                    let root = w.sync_library_root();
-                    let origin = prefs::get().delu_server_origin();
-                    let _ = prefs::update(|q| {
-                        if let Some(r) = &root {
-                            q.delu_root = r.to_string_lossy().into_owned();
-                        }
-                        q.delu_vault_id = session.vault_id.to_string();
-                        q.delu_vault_origin = origin;
-                        q.delu_enabled = false;
-                        q.delu_consent_pending = 2;
-                        q.delu_starting_over.clear();
-                    });
-                    w.dsync_ask_first_sync(2, cx);
-                }
-                Err(e) => {
-                    let ui = cx.global_mut::<SyncUi>();
-                    ui.busy = false;
-                    let f = super::dsync::failure_of_client(&e, true);
-                    ui.recover_phase = RecoverPhase::Failed;
-                    ui.delu_error = Some(f.sentence(&prefs::get().delu_host()));
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
-        cx.notify();
     }
 
     /// Finds which devices the open sheet's removal would leave without the
