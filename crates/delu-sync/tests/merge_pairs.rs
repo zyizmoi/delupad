@@ -592,3 +592,305 @@ fn both_of_two_property_clashes_can_be_settled() {
     assert_eq!(find_clashes(&text).len(), 2, "{text}");
     assert_eq!(settle(text, ClashAction::UseOther), note("w5", "w6"));
 }
+
+/// Both versions of a pair in one paragraph.
+fn inline(first: &str, second: &str) -> String {
+    format!("{CLASH_OPEN}{first}{CLASH_ALSO}{second}{CLASH_CLOSE}")
+}
+
+/// A block pair.
+fn block(first: &str, second: &str) -> String {
+    format!("{CLASH_OPEN}\n{first}\n{CLASH_ALSO}\n{second}\n{CLASH_CLOSE}")
+}
+
+#[test]
+fn both_split_a_paragraph_and_rewrite_its_first_sentence() {
+    let base = paragraphs(&["Call Anna about the flat. Then go to the bank."]);
+    let ours = paragraphs(&["Ring Anna.", "Then go to the bank."]);
+    let theirs = paragraphs(&["Email Anna.", "Then go to the bank."]);
+    let out = merge_markdown(&base, &ours, &theirs, NAMES);
+    assert_eq!(
+        out.text,
+        paragraphs(&[&inline("Ring Anna.", "Email Anna."), "Then go to the bank."])
+    );
+}
+
+#[test]
+fn both_split_a_chinese_paragraph_and_change_one_character() {
+    let base = paragraphs(&["今天下午给安娜打电话。然后去银行办理贷款。"]);
+    let ours = paragraphs(&["今天下午给安娜打电话吧。", "然后去银行办理贷款。"]);
+    let theirs = paragraphs(&["今天下午给安娜打个电话。", "然后去银行办理贷款。"]);
+    let out = merge_markdown(&base, &ours, &theirs, NAMES);
+    assert_eq!(
+        out.text,
+        paragraphs(&[
+            &inline("今天下午给安娜打电话吧。", "今天下午给安娜打个电话。"),
+            "然后去银行办理贷款。"
+        ])
+    );
+}
+
+#[test]
+fn both_split_a_list_item_and_rewrite_it() {
+    let base = "- Call Anna about the flat. Then go to the bank.\n";
+    let ours = "- Phone her on Monday.\n- Then go to the bank.\n";
+    let theirs = "- Email the agency instead.\n- Then go to the bank.\n";
+    let out = merge_markdown(base, ours, theirs, NAMES);
+    assert_eq!(out.conflicts.len(), 1, "{}", out.text);
+    assert_eq!(
+        out.text,
+        format!(
+            "- {}\n- Then go to the bank.\n",
+            inline("Phone her on Monday.", "Email the agency instead.")
+        )
+    );
+}
+
+#[test]
+fn a_repeated_checklist_is_not_written_twice() {
+    let list = |first: &str| {
+        format!(
+            "- [{first}] Lock the back door\n- [ ] Take out the bins\n- [ ] Water the plants\n- [ ] Feed the cat"
+        )
+    };
+    let note = |a: &str, middle: &[&str], b: &str| {
+        let mut blocks = vec![a, "## Notes"];
+        blocks.extend_from_slice(middle);
+        blocks.push(b);
+        paragraphs(&blocks)
+    };
+    let both = ["We are away until Sunday.", "Ask Sam about the spare key."];
+    let weekend = [both[0], "# Weekend", both[1]];
+    let short = "- [ ] Lock the back door\n- [ ] Water the plants\n- [ ] Feed the cat";
+    let base = note(&list(" "), &both, &list(" "));
+    let ours = note(&list(" "), &weekend, &list(" "));
+    let theirs = note(&list("x"), &both, short);
+    let text = check(&base, &ours, &theirs, "repeated checklist");
+    assert_eq!(text, note(&list("x"), &weekend, short));
+}
+
+#[test]
+fn a_repeated_first_and_last_paragraph_is_not_written_twice() {
+    let s = "Standup: nothing new to report from the team today.";
+    let added = format!("{s} Except one thing.");
+    let (alpha, beta) = ("Alpha ships on Monday.", "Beta waits for the review.");
+    let base = paragraphs(&[s, alpha, beta, s]);
+    let ours = paragraphs(&[&added, alpha, beta]);
+    let theirs = paragraphs(&[s, alpha, "Lunch was late.", beta, s]);
+    let out = merge_markdown(&base, &ours, &theirs, NAMES);
+    assert_eq!(
+        out.text,
+        paragraphs(&[&added, alpha, "Lunch was late.", beta])
+    );
+}
+
+#[test]
+fn a_split_and_a_rewritten_half_merge_cleanly() {
+    let base = paragraphs(&["Call Anna about the flat. Then go to the bank."]);
+    let ours = paragraphs(&["Phone her tomorrow.", "Then go to the bank."]);
+    let theirs = paragraphs(&["Call Anna about the flat.", "Then go to the bank."]);
+    for (o, t) in [(&ours, &theirs), (&theirs, &ours)] {
+        let out = merge_markdown(&base, o, t, NAMES);
+        assert_eq!(out.text, ours);
+    }
+}
+
+#[test]
+fn a_new_section_stays_after_a_split_paragraph() {
+    let base = paragraphs(&["We leave on Friday. Bring the passports and the tickets."]);
+    let shopping = paragraphs(&[
+        "We leave on Friday. Bring the passports and the tickets.",
+        "## Shopping",
+    ]);
+    let split = paragraphs(&["We leave on Friday.", "Do not forget your documents."]);
+    let want = paragraphs(&[
+        "We leave on Friday.",
+        "Do not forget your documents.",
+        "## Shopping",
+    ]);
+    // Whichever device name sorts first.
+    for names in [("laptop", "phone"), ("phone", "laptop")] {
+        let out = merge_markdown(&base, &shopping, &split, names);
+        assert_eq!(out.text, want, "{names:?}");
+    }
+}
+
+#[test]
+fn a_joined_rewrite_leaves_no_empty_version() {
+    let kept = "We should think carefully about the whole budget.";
+    let base = paragraphs(&[kept, "The venue costs too much."]);
+    let ours = paragraphs(&["Budget: the venue costs too much."]);
+    let theirs = paragraphs(&[kept]);
+    let out = merge_markdown(&base, &ours, &theirs, NAMES);
+    assert_eq!(
+        out.text,
+        format!("{}\n", block("Budget: the venue costs too much.", kept))
+    );
+}
+
+/// Merges, which takes milliseconds when the note is read once and minutes,
+/// in a debug build, when it is read again for every block or pair.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "times the merge; test-only code, never in the wasm build"
+)]
+fn timed(base: &str, ours: &str, theirs: &str) {
+    let start = std::time::Instant::now();
+    let out = merge_markdown(base, ours, theirs, NAMES);
+    assert!(start.elapsed().as_secs() < 3, "{:?}", start.elapsed());
+    assert_eq!(check_clash_pairs(&out.text), Ok(()));
+}
+
+#[test]
+fn a_large_pair_in_the_note_merges_in_time() {
+    let many = |from: usize| {
+        (from..from + 3_000)
+            .map(|i| format!("w{i} w{i}a w{i}b w{i}c w{i}d."))
+            .collect::<Vec<_>>()
+            .join("\n\n")
+    };
+    let base = format!("{}\n", block(&many(0), &many(10_000)));
+    let ours = format!("{base}\nlaptop added this.\n");
+    let theirs = format!("phone added this.\n\n{base}");
+    timed(&base, &ours, &theirs);
+}
+
+#[test]
+fn renumbering_a_list_item_is_not_an_edit_of_it() {
+    let base = paragraphs(&["Intro line.", "1. Buy milk\n2. Call mum"]);
+    let ours = paragraphs(&["Intro line.", "1. Buy milk"]);
+    let theirs = paragraphs(&["Intro line.", "1. Get bread\n2. Buy milk\n3. Call mum"]);
+    let out = merge_markdown(&base, &ours, &theirs, NAMES);
+    assert_eq!(
+        out.text,
+        paragraphs(&["Intro line.", "1. Get bread\n2. Buy milk"])
+    );
+}
+
+#[test]
+fn the_same_split_with_one_added_word_merges_cleanly() {
+    let base = paragraphs(&["We leave on Friday. The hotel is booked.", "Pack tonight."]);
+    let ours = paragraphs(&[
+        "We leave early on Friday.",
+        "The hotel is booked.",
+        "Pack tonight.",
+    ]);
+    let theirs = paragraphs(&[
+        "We leave on Friday.",
+        "The hotel is booked.",
+        "Pack tonight.",
+    ]);
+    for (o, t) in [(&ours, &theirs), (&theirs, &ours)] {
+        let out = merge_markdown(&base, o, t, NAMES);
+        assert_eq!(out.text, ours);
+    }
+}
+
+#[test]
+fn a_paragraph_added_above_a_new_blank_line_stays_apart() {
+    let base = paragraphs(&["Milk and eggs for the week."]);
+    let ours = format!("\n{base}");
+    let theirs = paragraphs(&["Shopping for Friday.", "Milk and eggs for the week."]);
+    let out = merge_markdown(&base, &ours, &theirs, NAMES);
+    assert_eq!(out.text, format!("\n{theirs}"));
+}
+
+#[test]
+fn a_pasted_copy_of_a_moved_block_stays() {
+    let table = "| a | b |\n| - | - |\n| one | two |";
+    let longer = "| a | b |\n| - | - |\n| one | two |\n| three | four |";
+    let line = "The line below the table.";
+    let base = paragraphs(&[table, line]);
+    let ours = paragraphs(&[table, line, table]);
+    let theirs = paragraphs(&[line, longer]);
+    let out = merge_markdown(&base, &ours, &theirs, NAMES);
+    assert_eq!(out.text, paragraphs(&[line, table, longer]));
+    // Moved as it was, it is still not the copy.
+    let theirs = paragraphs(&[line, table]);
+    let out = merge_markdown(&base, &ours, &theirs, NAMES);
+    assert_eq!(out.text.matches("| one | two |").count(), 2, "{}", out.text);
+}
+
+#[test]
+fn many_old_pairs_merge_in_time() {
+    let pairs: Vec<String> = (0..1_500)
+        .map(|i| {
+            block(
+                &format!("w{i} w{i}a w{i}b."),
+                &format!("w{i}c w{i}d w{i}e."),
+            )
+        })
+        .collect();
+    let base = pairs.join("\n\n") + "\n";
+    let rewrite = |who: &str| {
+        (0..1_500)
+            .map(|i| format!("{who}{i} {who}{i}a {who}{i}b."))
+            .collect::<Vec<_>>()
+            .join("\n\n")
+            + "\n"
+    };
+    timed(&base, &rewrite("l"), &rewrite("p"));
+}
+
+#[test]
+fn lists_that_met_when_a_paragraph_moved_are_one_change() {
+    let (first, second) = ("- w1 w2 w3 w4 w5", "- w6 w7 w8 w9 w10");
+    let base = paragraphs(&[first, "w11.", second, "w12."]);
+    // With the paragraph gone from between them the two lists are one block,
+    // which holds the text of both.
+    let ours = paragraphs(&[first, second, "w11.", "w12."]);
+    let theirs = paragraphs(&[second, "w11.", first]);
+    check(&base, &ours, &theirs, "lists that met");
+}
+
+#[test]
+fn a_block_split_and_moved_is_not_part_of_a_version() {
+    let prose = "w4 w5 w6 w7 w8. The w9 w10 w11 w12 of it.";
+    let code = "```\nw13 w14\n```";
+    let table = "| a | b |\n| - | - |\n| w15 w16 w17 | x |";
+    let base = paragraphs(&[prose, code, table]);
+    let ours = paragraphs(&[
+        code,
+        "w4 w5 w6 w7 w8 w26.",
+        "The w9 w10 w11 w12 of it.",
+        table,
+    ]);
+    let theirs = paragraphs(&[code, prose, "> w27 w28 w29 w30"]);
+    check(&base, &ours, &theirs, "split and moved");
+}
+
+#[test]
+fn a_rewrite_run_into_the_next_paragraph_is_asked_about() {
+    let base = paragraphs(&["万与丕东丣。", "个丱丸丿乆乍。"]);
+    let ours = paragraphs(&["乔乢丕东丣。个丱丸丿乆乍。"]);
+    let theirs = paragraphs(&["乩乷丕东丣。个丱丸丿乆乍。"]);
+    let out = merge_markdown(&base, &ours, &theirs, NAMES);
+    assert_eq!(
+        out.text,
+        format!(
+            "{}\n",
+            block("乔乢丕东丣。个丱丸丿乆乍。", "乩乷丕东丣。个丱丸丿乆乍。")
+        )
+    );
+}
+
+#[test]
+fn a_new_paragraph_above_a_list_stays_outside_its_clash() {
+    let base = "1. w1\n2. w2 w3\n";
+    let ours = "w4 w5.\n\n1. w2 w3\n2. w6 w7 w1\n";
+    let theirs = "1. w1\n2. w2 w8\n";
+    let text = check(base, ours, theirs, "above a list");
+    assert!(text.starts_with("w4 w5.\n"), "{text}");
+}
+
+#[test]
+fn a_short_sentence_with_a_changed_word_is_not_gone() {
+    let base = "Why now? The plan is not ready.\n";
+    let ours = "Why now? The plan is ready.\n";
+    let theirs = paragraphs(&["1. Costs", "Why then? The plan is not ready."]);
+    let out = merge_markdown(base, ours, &theirs, NAMES);
+    assert_eq!(
+        out.text,
+        paragraphs(&["1. Costs", "Why then? The plan is ready."])
+    );
+}

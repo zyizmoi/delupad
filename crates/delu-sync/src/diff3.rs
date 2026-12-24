@@ -2,6 +2,7 @@
 
 use similar::algorithms::{self, Capture, Replace};
 use similar::{Algorithm, DiffOp, DiffTag, capture_diff_slices};
+use std::collections::HashSet;
 use std::ops::Range;
 
 /// A stretch of merged output.
@@ -82,6 +83,12 @@ pub(crate) fn align(base: &[&str], side: &[&str]) -> Vec<Option<usize>> {
             base.get(mb0..mb1).unwrap_or_default(),
             side.get(ms0..ms1).unwrap_or_default(),
         );
+        // With no unit on both sides there is nothing to match, and the diff
+        // would walk every cell to find that out.
+        let have: HashSet<&str> = base_part.iter().copied().collect();
+        if !side_part.iter().any(|unit| have.contains(unit)) {
+            continue;
+        }
         if base_part.len().saturating_mul(side_part.len()) <= MAX_DIFF_CELLS {
             let (mut b, mut s) = (0, 0);
             for h in hunks(base_part, side_part) {

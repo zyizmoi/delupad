@@ -633,6 +633,30 @@ pub(crate) fn mark_sequence(text: &str) -> Vec<&'static str> {
 /// both would leave it. A version of a new pair goes through this, so that a
 /// pair never holds another.
 pub(crate) fn without_marks(text: &str) -> String {
+    // Each pair is taken off in a piece of its own, from the line it opens on
+    // to the next such line, so a note of many pairs is not read again for
+    // every one of them.
+    let mut cuts = vec![0];
+    let mut end = 0;
+    for pair in find_clashes(text) {
+        let line = text
+            .get(..pair.range.start)
+            .and_then(|head| head.rfind('\n'))
+            .map_or(0, |i| i + 1);
+        if line > end {
+            cuts.push(line);
+        }
+        end = end.max(pair.range.end);
+    }
+    cuts.push(text.len());
+    cuts.windows(2)
+        .filter_map(|w| text.get(*w.first()?..*w.get(1)?))
+        .map(keep_both_in)
+        .collect()
+}
+
+/// [`without_marks`] for one piece.
+fn keep_both_in(text: &str) -> String {
     let mut out = text.to_string();
     while let Some(pair) = find_clashes(&out).into_iter().next() {
         let next = apply_clash_action(&out, &pair, ClashAction::KeepBoth, true);
