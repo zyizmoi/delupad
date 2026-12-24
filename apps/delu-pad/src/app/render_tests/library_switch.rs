@@ -91,7 +91,7 @@ fn choosing_a_library_brings_it_to_the_top_of_the_sidebar(cx: &mut TestAppContex
             "the footer counts the library named above"
         );
         let parent = w.creation_parent().expect("New note goes into a library");
-        assert_eq!(w.store.top_of(&parent).as_deref(), Some(&*y));
+        assert_eq!(parent.folder(), &*y);
     });
 }
 

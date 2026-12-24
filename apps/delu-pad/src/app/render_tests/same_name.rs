@@ -910,3 +910,36 @@ fn a_move_beside_a_namesake_keeps_both_and_undoes(cx: &mut TestAppContext) {
     assert!(shown(&ws, cx).contains("from a"), "{}", shown(&ws, cx));
     ws.read_with(cx, |w, _| assert_eq!(w.current.as_deref(), Some(a.id())));
 }
+
+/// A crumb and a new note stay in the folder of the note on screen, whichever "Daily" was last
+/// looked at.
+#[gpui::test]
+fn a_crumb_and_a_new_note_stay_in_the_folder_on_screen(cx: &mut TestAppContext) {
+    let (ws, cx, dirs) = two_folders(cx, |dir| {
+        std::fs::create_dir_all(dir.join("Daily")).expect("subfolder");
+        std::fs::write(dir.join("Daily").join("Log.md"), "a day\n").expect("note");
+    });
+    let first = row(&ws, cx, 0, "Daily");
+    let daily = row(&ws, cx, 1, "Daily");
+    assert_eq!(first.id(), daily.id(), "one id in both");
+    let log = row(&ws, cx, 1, "Daily/Log.md");
+    let count = |dir: &PathBuf| notes(&dir.join("Daily")).len();
+
+    // The first folder's page was looked at, then a note of the second's is read.
+    let look = |cx: &mut VisualTestContext| {
+        ws.update_in(cx, |w, window, cx| w.open_key(&first, window, cx));
+        cx.run_until_parked();
+        click(&ws, cx, &log);
+    };
+    look(cx);
+    ws.update_in(cx, |w, window, cx| w.open_above(daily.id(), window, cx));
+    cx.run_until_parked();
+    let at = ws.read_with(cx, |w, _| w.store.key(daily.id()));
+    assert_eq!(at, daily, "the crumb");
+
+    look(cx);
+    ws.update_in(cx, |w, window, cx| w.new_doc(window, cx));
+    cx.run_until_parked();
+    save(&ws, cx);
+    assert_eq!((count(&dirs[0]), count(&dirs[1])), (1, 2), "the new note");
+}

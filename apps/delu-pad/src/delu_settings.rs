@@ -10698,9 +10698,9 @@ impl Workspace {
                     && (e.title == "Network and privacy"
                         || e.meta.rel.ends_with("Learn/Network and privacy.md"))
             })
-            .map(|e| e.id.clone());
-        if let Some(id) = found {
-            self.open(&id, window, cx);
+            .map(crate::store::Entry::key);
+        if let Some(row) = found {
+            self.open_key(&row, window, cx);
             return;
         }
         let text = delu_doc::welcome::FILES

@@ -3651,7 +3651,10 @@ impl Workspace {
 
     /// ⌘N / the 文件 menu: a new note in the current place.
     pub fn new_doc(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let parent = self.creation_parent();
+        let parent = self.creation_parent().map(|row| {
+            self.store.choose(&row);
+            row.id().to_string()
+        });
         self.create_doc(parent, window, cx);
     }
 

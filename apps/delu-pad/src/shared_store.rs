@@ -1151,7 +1151,8 @@ impl SharedStore {
     }
     /// A copy of a note, at the top ([`delu_doc::store::Store::create_copy`]).
     pub fn create_copy(&mut self, doc: &Document, from_markdown: bool) -> Result<String> {
-        self.put(None, |s, _| s.create_copy(doc, from_markdown, None))
+        let made = self.put(None, |s, _| s.create_copy(doc, from_markdown, None));
+        self.chosen_new(None, made)
     }
     pub fn size_of(&self, key: &EntryKey, doc: &Document) -> u64 {
         let id = key.id();
@@ -1700,8 +1701,15 @@ impl SharedStore {
             .folder_of_path(path)
             .or_else(|| self.active_top())
             .ok_or_else(no_folder)?;
-        let mut sh = self.0.borrow_mut();
-        sh.tops.store(&key).ok_or_else(no_folder)?.open_local(path)
+        let id = {
+            let mut sh = self.0.borrow_mut();
+            sh.tops
+                .store(&key)
+                .ok_or_else(no_folder)?
+                .open_local(path)?
+        };
+        self.choose(&EntryKey::new(&key, &id));
+        Ok(id)
     }
     pub fn local_path(&self, key: &EntryKey) -> Option<PathBuf> {
         let id = key.id();

@@ -1512,12 +1512,12 @@ impl Workspace {
         let Some(root) = self.sync_library_root() else {
             return false;
         };
-        let Some(id) = self
+        let Some(row) = self
             .entries
             .iter()
             .find(|e| {
                 self.store
-                    .file_path(&self.store.key(&e.id))
+                    .file_path(&e.key())
                     .and_then(|p| {
                         p.strip_prefix(&root)
                             .ok()
@@ -1525,11 +1525,11 @@ impl Workspace {
                     })
                     .unwrap_or(false)
             })
-            .map(|e| e.id.clone())
+            .map(crate::store::Entry::key)
         else {
             return false;
         };
-        self.open(&id, window, cx);
+        self.open_key(&row, window, cx);
         true
     }
 

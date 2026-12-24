@@ -1330,6 +1330,9 @@ impl Workspace {
             .as_ref()
             .and_then(|d| d.over.clone())
             .and_then(|f| self.folder_page.folders.bounds.borrow().get(&f).copied());
+        // The carried row, found before the drag is borrowed out of the page.
+        let carried = self.folder_page.folders.drag.as_ref();
+        let carried = carried.map(|d| self.shown_key(&d.id))?;
         let d = self
             .folder_page
             .folders
@@ -1383,9 +1386,7 @@ impl Workspace {
         window.request_animation_frame();
         let [x, y, w, h] = d.rect.p;
         // By field: the drag is borrowed out of the page.
-        let top = self.store.top_of(&d.id);
-        let named = |e: &&crate::store::Entry| e.id == d.id && Some(&e.top) == top.as_ref();
-        let e = self.entries.iter().find(named)?.clone();
+        let e = self.entries.iter().find(|e| e.key() == carried)?.clone();
         let chip = d.chip;
         // The carried card is a page's skeleton (a heading bar and lines of text),
         // painted straight onto the GPU: nothing is laid out while it moves.
@@ -1777,6 +1778,10 @@ impl Workspace {
             .filter(|(_, kind)| **kind != 0)
             .map(|(p, _)| p.clone())
             .collect();
+        if let Some(card) = &target {
+            let card = self.shown_key(card);
+            self.store.choose(&card);
+        }
         if !paths.is_empty() {
             self.import_paths(&paths, target, false, window, cx);
         }

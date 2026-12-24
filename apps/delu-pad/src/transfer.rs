@@ -1238,10 +1238,14 @@ impl Workspace {
             let (imported, listed) = task.await;
             drop(task_guard);
             let _ = this.update_in(cx, |w, window, cx| {
-                w.take_import(listed, cx);
+                let folder = w.take_import(listed, cx);
                 w.remember_file_changes(imported.changes, crate::settings::tr("导入", "Import"));
                 let b = imported.brought;
                 let made: Vec<String> = b.made.iter().map(|(id, _)| id.clone()).collect();
+                // What came in is in that folder, though another may hold the same id.
+                for id in made.iter().chain(b.last.iter()) {
+                    w.store.choose(&EntryKey::new(&folder, id));
+                }
                 if let Some(then) = then {
                     then(w, &made);
                 }
@@ -1256,7 +1260,7 @@ impl Workspace {
                     .filter(|_| open)
                 {
                     w.reveal_in_tree(&id);
-                    w.open(&id, window, cx);
+                    w.open_key(&EntryKey::new(&folder, &id), window, cx);
                 }
                 if let Some(files) = b.too_many {
                     w.show_toast_kind(
@@ -1941,7 +1945,7 @@ impl Workspace {
             let (done, changes, listed) = task.await;
             drop(task_guard);
             let _ = this.update_in(cx, |w, window, cx| {
-                w.take_import(listed, cx);
+                let top = w.take_import(listed, cx);
                 match done {
                     Ok(WelcomeDone::Tour(id)) => {
                         if !changes.is_empty() {
@@ -1955,10 +1959,13 @@ impl Workspace {
                                 cx,
                             );
                         }
+                        let row = EntryKey::new(&top, &id);
+                        w.store.choose(&row);
                         w.reveal_in_tree(&id);
-                        w.open(&id, window, cx);
+                        w.open_key(&row, window, cx);
                     }
                     Ok(WelcomeDone::Folder(folder)) => {
+                        w.store.choose(&EntryKey::new(&top, &folder));
                         w.remember_file_changes(
                             changes,
                             crate::settings::tr("导入开始指南", "Import the welcome notes"),
@@ -1972,8 +1979,10 @@ impl Workspace {
                             .map(|e| e.id.clone());
                         w.reveal_in_tree(&folder);
                         if let Some(id) = &first {
+                            let row = EntryKey::new(&top, id);
+                            w.store.choose(&row);
                             w.reveal_in_tree(id);
-                            w.open(id, window, cx);
+                            w.open_key(&row, window, cx);
                         }
                         let title = w
                             .entries
@@ -2026,7 +2035,7 @@ impl Workspace {
     /// one runs): the window's library takes over what the writer read and wrote (`Store::adopt`),
     /// so opening a new page finds it, and the list the writer made there. Reading the library
     /// again here instead held the window 90 ms for 2000 notes.
-    fn take_import(&mut self, listed: Listed, cx: &mut Context<Self>) {
+    fn take_import(&mut self, listed: Listed, cx: &mut Context<Self>) -> String {
         let Listed {
             key,
             writer,
@@ -2036,6 +2045,7 @@ impl Workspace {
         self.sync_peers(cx, &entries, None);
         self.entries.set(entries);
         self.sort();
+        key
     }
 
     fn finish_import_folder(
@@ -2046,6 +2056,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let folder;
         let (top, failed, cloud, left_out, saved, changes) = match imported {
             Imported::Empty { cloud } => {
                 let msg = if cloud > 0 {
@@ -2082,18 +2093,20 @@ impl Workspace {
                 changes,
                 listed,
             } => {
-                self.take_import(listed, cx);
+                folder = self.take_import(listed, cx);
                 (top, failed, cloud, left_out, saved, changes)
             }
         };
         self.remember_file_changes(changes, crate::settings::tr("导入文件夹", "Import folder"));
         if let Some(id) = top.clone() {
+            let row = EntryKey::new(&folder, &id);
+            self.store.choose(&row);
             if let Some(then) = then {
                 then(self, &id);
             }
             self.reveal_in_tree(&id);
             if open {
-                self.open(&id, window, cx);
+                self.open_key(&row, window, cx);
             }
         }
         if let Err(e) = saved {
@@ -2112,7 +2125,7 @@ impl Workspace {
             self.show_toast_kind(ToastKind::Info, &pictures_skipped(left_out), cx);
         } else if let Some(e) = top
             .as_ref()
-            .and_then(|id| self.entries.iter().find(|e| &e.id == id))
+            .and_then(|id| self.entry_at(&EntryKey::new(&folder, id)))
         {
             // 导入 copies: say what went where, and that the original stayed as it was.
             let (name, place) = (

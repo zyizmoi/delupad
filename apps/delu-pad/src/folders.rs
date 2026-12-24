@@ -115,7 +115,12 @@ impl Workspace {
     /// Where a new note goes: beside what is on screen, as long as that is in the library in
     /// front. One picked in the sidebar since (the page left on screen is another's) takes the
     /// note at its own top level.
-    pub(crate) fn creation_parent(&self) -> Option<String> {
+    pub(crate) fn creation_parent(&self) -> Option<EntryKey> {
+        let shown = match self.view {
+            View::Folder => self.folder_current.as_deref(),
+            View::Doc => self.current.as_deref(),
+            _ => None,
+        };
         let beside = if self.view == View::Folder {
             self.folder_current.clone()
         }
@@ -129,7 +134,26 @@ impl Workspace {
         } else {
             None
         };
-        beside.filter(|p| self.store.top_of(p) == self.store.active_top())
+        // In the folder of what is on screen: another may hold a folder of the same name.
+        let top = self.store.top_of(shown?)?;
+        beside
+            .filter(|_| Some(&top) == self.store.active_top().as_ref())
+            .map(|p| EntryKey::new(&top, &p))
+    }
+
+    /// A crumb: a folder above what is shown, so in the same top-level folder.
+    pub(crate) fn open_above(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let shown = match self.view {
+            View::Folder => self.folder_current.as_deref(),
+            _ => self.current.as_deref(),
+        };
+        match shown.map(|s| self.store.key(s)) {
+            // A top-level folder's own row is one of a kind.
+            Some(k) if crate::shared_store::top_of_row(id).is_none() => {
+                self.open_key(&EntryKey::new(k.folder(), id), window, cx)
+            }
+            _ => self.open(id, window, cx),
+        }
     }
 
     pub(crate) fn open_folder(
@@ -142,7 +166,8 @@ impl Workspace {
         gpui::render_counts::set_trigger("folder:open");
         // A folder with a 正文 has no page of its own: it is that document (#357).
         if let Some(note) = self.listed(id).and_then(|e| e.note.clone()) {
-            return self.try_open(&note, window, cx);
+            let note = EntryKey::new(self.store.key(id).folder(), &note);
+            return self.try_open_entry(&note, window, cx);
         }
         let target = id.to_string();
         if !self.save_before(cx, move |w, window, cx| {
@@ -533,7 +558,7 @@ impl Workspace {
                 6.,
             )
             .on_click(cx.listener(move |w, _, window, cx| match &target {
-                Some(t) => w.open(t, window, cx),
+                Some(t) => w.open_above(t, window, cx),
                 None => w.show_view(View::Default, cx),
             }))
         };
@@ -1178,7 +1203,7 @@ impl Workspace {
                             w.crumb_menu = None;
                             match &target {
                                 Some(t) => {
-                                    w.open(t, window, cx);
+                                    w.open_above(t, window, cx);
                                 }
                                 None => w.show_view(View::Default, cx),
                             }

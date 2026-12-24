@@ -7,6 +7,7 @@
 use super::{draw, open_files, select_words};
 use crate::app::Workspace;
 use crate::shared_store::SharedStore;
+use crate::store::EntryKey;
 use gpui::{Entity, TestAppContext, VisualTestContext};
 
 /// One model call the reader made, as the fake transport saw it: the note its prompt was about
@@ -1117,6 +1118,7 @@ fn new_note_goes_into_the_library_picked_in_the_sidebar(cx: &mut TestAppContext)
         });
         // a library's own row is the top level
         let folder_of = |p: Option<String>| p.filter(|p| !p.starts_with("top:"));
+        let beside = beside.map(|row| row.id().to_string());
         assert_eq!(folder_of(made), folder_of(beside));
     }
     // A folder page of the second library, opened while the first is in front, brings it forward:
@@ -1133,7 +1135,7 @@ fn new_note_goes_into_the_library_picked_in_the_sidebar(cx: &mut TestAppContext)
     cx.run_until_parked();
     assert_eq!(
         ws.read_with(cx, |w, _| w.creation_parent()),
-        Some(folder.clone())
+        Some(EntryKey::new(&y, &folder))
     );
     assert_eq!(new_note_top(&ws, cx), y, "into the folder on screen");
     // The same page with the first library picked afterwards: the note goes there.

@@ -1235,11 +1235,11 @@ impl Workspace {
         match rows.get(ix).copied() {
             Some(Row::Note(i)) => self.open_found_note(i, window, cx),
             Some(Row::Folder(i)) => {
-                let Some(id) = self.entries.get(i).map(|e| e.id.clone()) else {
+                let Some(row) = self.entries.get(i).map(|e| e.key()) else {
                     return;
                 };
                 self.close_search(window, cx);
-                self.open_folder(&id, window, cx);
+                self.open_key(&row, window, cx);
             }
             // a tag row fills the query in: that tag's notes come under it
             Some(Row::Tag(i)) => {

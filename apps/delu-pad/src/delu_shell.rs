@@ -656,7 +656,7 @@ impl Workspace {
     }
 
     /// The most recently edited note: what the window opens on.
-    pub(crate) fn shell_latest(&self) -> Option<String> {
+    pub(crate) fn shell_latest(&self) -> Option<crate::store::EntryKey> {
         let start = self.start_filter();
         // a library can name its first note (`.web/home`, a path in the library); used until something has been opened
         if !self.entries.iter().any(|e| e.meta.opened > 0)
@@ -670,13 +670,13 @@ impl Workspace {
                 .iter()
                 .find(|e| start(e) && e.meta.rel == rel.trim())
         {
-            return Some(e.id.clone());
+            return Some(e.key());
         }
         self.entries
             .iter()
             .filter(|e| start(e) && self.shell_is_note(e))
             .max_by_key(|e| (e.meta.opened.max(e.meta.modified), e.id.clone()))
-            .map(|e| e.id.clone())
+            .map(crate::store::Entry::key)
     }
 
     /// The notes the start may land on: the library in front's and loose files; every note while
@@ -1316,7 +1316,7 @@ impl Workspace {
     /// from a note in a folder is never a surprise folder.
     pub(crate) fn new_note_folder(&self) -> Option<String> {
         let parent = self.creation_parent()?;
-        self.listed(&parent)
+        self.entry_at(&parent)
             .map(|e| crate::settings::display_title(&e.title))
     }
 
@@ -2492,8 +2492,8 @@ impl Workspace {
             return;
         }
         self.shell.home_tries += 1;
-        if let Some(id) = self.shell_latest() {
-            self.open(&id, window, cx);
+        if let Some(row) = self.shell_latest() {
+            self.open_key(&row, window, cx);
         }
     }
 
@@ -3207,7 +3207,7 @@ impl Workspace {
                                 crate::design::focus::focusable(word, 4.)
                                     .on_click(cx.listener(move |w, _, window, cx| {
                                         w.dismiss_soft_keyboard(window, cx);
-                                        w.open(&page, window, cx)
+                                        w.open_above(&page, window, cx)
                                     }))
                                     .into_any_element()
                             }))
