@@ -151,9 +151,6 @@ pub fn replace_all(
         if edits.len() > MAX_HITS {
             break;
         }
-        if core.in_clash_pair_block(u.id) && core.inline_pair_ranges(u.id).is_empty() {
-            continue;
-        }
         let Some(t) = core.text_of(u.id) else {
             continue;
         };
@@ -161,15 +158,6 @@ pub fn replace_all(
             Some(re) => find_re(t, re, MAX_HITS + 1 - edits.len()),
             None => find_in(t, q),
         };
-        let hits: Vec<Range<usize>> = hits
-            .into_iter()
-            .filter(|r| {
-                !core
-                    .inline_pair_ranges(u.id)
-                    .iter()
-                    .any(|pr| pr.start < r.end && r.start < pr.end)
-            })
-            .collect();
         let texts = match &re {
             Some(re) => expand_all(&t.text, re, &hits, with),
             None => hits.iter().map(|_| with.to_string()).collect(),

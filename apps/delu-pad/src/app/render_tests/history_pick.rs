@@ -458,15 +458,15 @@ fn clash_fixture_with<'a>(
 }
 
 /// Leaves the History preview the two-version fixtures end in: live
-/// document restored, drawer closed, editor uncovered.
+/// document restored, drawer closed, editor uncovered. Through the app's own close, which also
+/// tells the editor that Esc is no longer the drawer's.
 fn leave_fixture_preview(
     ws: &gpui::Entity<crate::app::Workspace>,
     cx: &mut gpui::VisualTestContext,
 ) {
     cx.update(|_, cx| {
         ws.update(cx, |w, cx| {
-            w.exit_preview(cx);
-            w.history = None;
+            w.close_history(cx);
         });
     });
 }
@@ -641,91 +641,380 @@ fn clash_without_a_sidecar_entry_the_labels_stay_neutral(cx: &mut TestAppContext
     set_test_level(None);
 }
 
-/// Round-2 owner decision: clicking the pair (or arrowing into it) opens
-/// its label menu instead of placing the caret inside.
-#[gpui::test]
-fn clash_click_on_the_pair_opens_its_menu(cx: &mut TestAppContext) {
-    set_test_level(Some(Level::Playful));
-    let (ws, cx, _id, _v1) = clash_fixture(cx);
+/// The note's first clash block.
+fn clash_block(
+    ws: &gpui::Entity<crate::app::Workspace>,
+    cx: &mut gpui::VisualTestContext,
+) -> delu_doc::model::BlockId {
+    ws.read_with(cx, |w, cx| {
+        let ed = w.editor.as_ref().expect("the note").read(cx);
+        ed.core
+            .units()
+            .iter()
+            .find(|u| ed.core.is_clash(u.id))
+            .map(|u| u.id)
+            .expect("a clash block")
+    })
+}
+
+/// The block whose words start with `start`.
+fn block_saying(
+    ws: &gpui::Entity<crate::app::Workspace>,
+    cx: &mut gpui::VisualTestContext,
+    start: &str,
+) -> delu_doc::model::BlockId {
+    ws.read_with(cx, |w, cx| {
+        let ed = w.editor.as_ref().expect("the note").read(cx);
+        ed.core
+            .units()
+            .iter()
+            .find(|u| {
+                ed.core
+                    .text_of(u.id)
+                    .is_some_and(|t| t.text.starts_with(start))
+            })
+            .map(|u| u.id)
+            .unwrap_or_else(|| panic!("no block starts {start:?}"))
+    })
+}
+
+/// Puts the caret at `offset` of `block`, the note holding the keys.
+fn put_caret(
+    ws: &gpui::Entity<crate::app::Workspace>,
+    cx: &mut gpui::VisualTestContext,
+    block: delu_doc::model::BlockId,
+    offset: usize,
+) {
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("the note");
+        window.focus(&ed.read(cx).focus.clone(), cx);
+        ed.update(cx, |e, cx| {
+            e.core.sel = delu_doc::editor::core::Selection::caret(
+                delu_doc::editor::core::Pos::new(block, offset),
+            );
+            cx.notify();
+        });
+    });
+    cx.run_until_parked();
+    draw(cx, ws, (1280., 800.));
+}
+
+/// The block the caret is in, with nothing selected.
+fn caret_block(
+    ws: &gpui::Entity<crate::app::Workspace>,
+    cx: &mut gpui::VisualTestContext,
+) -> delu_doc::model::BlockId {
+    ws.read_with(cx, |w, cx| {
+        let sel = w.editor.as_ref().expect("the note").read(cx).core.sel;
+        assert!(sel.is_collapsed(), "nothing is selected: {sel:?}");
+        sel.head.block
+    })
+}
+
+fn keys(ws: &gpui::Entity<crate::app::Workspace>, cx: &mut gpui::VisualTestContext, keys: &str) {
+    cx.simulate_keystrokes(keys);
+    cx.run_until_parked();
+    draw(cx, ws, (1280., 800.));
+}
+
+fn stored(
+    ws: &gpui::Entity<crate::app::Workspace>,
+    cx: &mut gpui::VisualTestContext,
+    id: &str,
+) -> String {
+    ws.read_with(cx, |w, _| w.store.current_text(&w.store.key(id)).unwrap())
+}
+
+/// The note's file once the pending save is written: the test clock stands still, so the save
+/// timer never fires by itself.
+fn saved(
+    ws: &gpui::Entity<crate::app::Workspace>,
+    cx: &mut gpui::VisualTestContext,
+    id: &str,
+) -> String {
+    assert!(ws.update(cx, |w, cx| w.flush(cx)), "the note saves");
+    stored(ws, cx, id)
+}
+
+/// The paragraph clash, labels handed over, drawn.
+fn drawn_clash_fixture(
+    cx: &mut TestAppContext,
+) -> (
+    gpui::Entity<crate::app::Workspace>,
+    &mut gpui::VisualTestContext,
+    String,
+) {
+    let (ws, cx, id, _v1) = clash_fixture(cx);
     cx.update(|_, cx| ws.update(cx, |w, cx| w.refresh_clash_info(cx)));
     draw(cx, &ws, (1280., 800.));
-    let (center, mine_id) = ws.read_with(cx, |w, cx| {
+    (ws, cx, id)
+}
+
+/// Where a press lands on the clash's own words.
+fn on_the_words(
+    ws: &gpui::Entity<crate::app::Workspace>,
+    cx: &mut gpui::VisualTestContext,
+) -> gpui::Point<gpui::Pixels> {
+    let id = clash_block(ws, cx);
+    ws.read_with(cx, |w, cx| {
         let ed = w.editor.as_ref().expect("the note").read(cx);
-        let mine = ed
-            .core
-            .doc
-            .blocks
-            .iter()
-            .find(|b| b.text.plain_text().starts_with("Local version"))
-            .expect("mine block");
-        let bounds = ed
-            .block_bounds
-            .borrow()
-            .get(&mine.id)
-            .copied()
-            .expect("mine laid out");
-        (bounds.center(), mine.id)
-    });
-    cx.simulate_mouse_down(center, gpui::MouseButton::Left, gpui::Modifiers::none());
+        let bounds = ed.block_bounds.borrow()[&id];
+        bounds.origin + gpui::point(gpui::px(40.), gpui::px(10.))
+    })
+}
+
+/// A click puts the ring on the clash, as on a picture; Enter opens the choices and Esc closes
+/// them with the ring left where it was.
+#[gpui::test]
+fn a_click_on_a_clash_rings_it_and_enter_opens_the_choices(cx: &mut TestAppContext) {
+    set_test_level(Some(Level::Playful));
+    let (ws, cx, id) = drawn_clash_fixture(cx);
+    let at = on_the_words(&ws, cx);
+    cx.simulate_click(at, gpui::Modifiers::none());
     cx.run_until_parked();
     draw(cx, &ws, (1280., 800.));
+    let clash = clash_block(&ws, cx);
+    assert_eq!(caret_block(&ws, cx), clash, "the caret stands on the clash");
+    assert!(cx.debug_bounds("clash-ring").is_some(), "the ring is drawn");
+    assert!(cx.debug_bounds("clash-keep-mine").is_none(), "no menu yet");
+    keys(&ws, cx, "enter");
+    assert!(cx.debug_bounds("clash-keep-mine").is_some(), "the choices");
+    keys(&ws, cx, "backspace delete backspace");
     assert!(
         cx.debug_bounds("clash-keep-mine").is_some(),
-        "clicking the pair opened its menu"
+        "nothing to delete in the open choices"
     );
-    let head_block = ws.read_with(cx, |w, cx| {
-        w.editor
-            .as_ref()
-            .expect("the note")
-            .read(cx)
-            .core
-            .sel
-            .head
-            .block
+    keys(&ws, cx, "escape");
+    let closed = ws.read_with(cx, |w, cx| {
+        w.editor.as_ref().expect("the note").read(cx).menu.is_none()
     });
-    assert_ne!(head_block, mine_id, "the caret did not enter the pair");
+    assert!(closed, "the choices closed");
+    assert!(cx.debug_bounds("clash-ring").is_some(), "the ring stays");
+    keys(&ws, cx, "escape");
+    let selected = ws.read_with(cx, |w, cx| {
+        let ed = w.editor.as_ref().expect("the note").read(cx);
+        ed.core.in_block_mode()
+    });
+    assert!(selected, "Esc again takes the block whole");
+    assert_eq!(stored(&ws, cx, &id), CLASH_LIVE);
+    set_test_level(None);
+}
+
+/// An arrow steps onto the clash and off it again, one press each.
+#[gpui::test]
+fn arrows_step_onto_a_clash_and_off(cx: &mut TestAppContext) {
+    set_test_level(Some(Level::Playful));
+    let (ws, cx, _id) = drawn_clash_fixture(cx);
+    let clash = clash_block(&ws, cx);
+    // The blocks either side of it: the heading before, the tail after.
+    let (before, end, after) = ws.read_with(cx, |w, cx| {
+        let ed = w.editor.as_ref().expect("the note").read(cx);
+        let ids: Vec<_> = ed.core.units().iter().map(|u| u.id).collect();
+        let at = ids.iter().position(|id| *id == clash).expect("the clash");
+        (ids[at - 1], ed.core.len_of(ids[at - 1]), ids[at + 1])
+    });
+    put_caret(&ws, cx, before, end);
+    keys(&ws, cx, "right");
+    assert_eq!(caret_block(&ws, cx), clash);
+    assert!(cx.debug_bounds("clash-ring").is_some(), "the ring");
+    assert!(cx.debug_bounds("clash-keep-mine").is_none(), "no menu");
+    // Paragraph fog on the row below starts under the ring, which reaches into it.
+    let ring = cx.debug_bounds("clash-ring").expect("the ring");
+    let fog = cx
+        .debug_bounds("paragraph-fog-under-ring")
+        .expect("the row below is fogged");
+    assert!(
+        fog.top() >= ring.bottom() - gpui::px(0.5),
+        "{fog:?} {ring:?}"
+    );
+    keys(&ws, cx, "right");
+    assert_eq!(caret_block(&ws, cx), after);
+    assert!(cx.debug_bounds("clash-ring").is_none(), "the ring left");
+    keys(&ws, cx, "left");
+    assert_eq!(caret_block(&ws, cx), clash);
+    set_test_level(None);
+}
+
+/// Backspace from the line below goes onto the clash and a held key stops there; only a new press
+/// opens the choices, and no number of presses removes a version.
+#[gpui::test]
+fn backspace_stops_on_a_clash_and_never_takes_it(cx: &mut TestAppContext) {
+    set_test_level(Some(Level::Playful));
+    let (ws, cx, id) = drawn_clash_fixture(cx);
+    let tail = block_saying(&ws, cx, "Tail");
+    let clash = clash_block(&ws, cx);
+    put_caret(&ws, cx, tail, 0);
+    let backspace = gpui::Keystroke::parse("backspace").expect("a keystroke");
+    super::held_key_press(&ws, cx, (1280., 800.), backspace, 8, true);
+    draw(cx, &ws, (1280., 800.));
+    assert_eq!(caret_block(&ws, cx), clash, "the held key stops on it");
+    assert!(cx.debug_bounds("clash-keep-mine").is_none(), "no menu yet");
+    keys(&ws, cx, "backspace");
+    assert!(cx.debug_bounds("clash-keep-mine").is_some(), "the choices");
+    keys(&ws, cx, "backspace backspace delete");
+    assert!(cx.debug_bounds("clash-keep-mine").is_some());
+    assert_eq!(stored(&ws, cx, &id), CLASH_LIVE);
     set_test_level(None);
 }
 
 #[gpui::test]
-fn clash_arrow_into_the_pair_opens_its_menu(cx: &mut TestAppContext) {
+fn cut_with_only_the_caret_on_a_clash_does_nothing(cx: &mut TestAppContext) {
     set_test_level(Some(Level::Playful));
-    let (ws, cx, _id, _v1) = clash_fixture(cx);
-    cx.update(|_, cx| ws.update(cx, |w, cx| w.refresh_clash_info(cx)));
-    // Caret at the end of the title, right before the pair.
-    cx.update(|_, cx| {
-        ws.update(cx, |w, cx| {
-            if let Some(ed) = &w.editor {
-                ed.update(cx, |e, _cx| {
-                    let title = e
-                        .core
-                        .doc
-                        .blocks
-                        .iter()
-                        .find(|b| b.text.plain_text() == "Title")
-                        .expect("title block")
-                        .id;
-                    let n = e.core.len_of(title);
-                    e.core.sel = delu_doc::editor::core::Selection::caret(
-                        delu_doc::editor::core::Pos::new(title, n),
-                    );
-                });
-            }
-        });
-    });
-    draw(cx, &ws, (1280., 800.));
-    cx.update(|window, cx| {
-        if let Some(ed) = ws.read_with(cx, |w, _| w.editor.clone()) {
-            window.focus(&ed.read(cx).focus.clone(), cx);
-        }
-    });
-    cx.simulate_keystrokes("right");
+    let (ws, cx, id) = drawn_clash_fixture(cx);
+    let clash = clash_block(&ws, cx);
+    put_caret(&ws, cx, clash, 0);
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string("kept".into()));
+    cx.dispatch_action(crate::editor::keymap::Cut);
     cx.run_until_parked();
     draw(cx, &ws, (1280., 800.));
+    let clipboard = cx.read_from_clipboard().and_then(|i| i.text());
+    assert_eq!(clipboard.as_deref(), Some("kept"), "nothing was cut");
+    assert_eq!(clash_block(&ws, cx), clash, "still there");
+    assert_eq!(stored(&ws, cx, &id), CLASH_LIVE);
+    set_test_level(None);
+}
+
+/// A selection that covers a clash takes both versions, and the message says so.
+#[gpui::test]
+fn deleting_over_a_clash_says_both_versions_went(cx: &mut TestAppContext) {
+    set_test_level(Some(Level::Playful));
+    let (ws, cx, _id) = drawn_clash_fixture(cx);
+    let title = block_saying(&ws, cx, "Title");
+    let tail = block_saying(&ws, cx, "Tail");
+    put_caret(&ws, cx, title, "Title".len());
+    ws.update(cx, |w, cx| {
+        let ed = w.editor.clone().expect("the note");
+        ed.update(cx, |e, _| {
+            e.core.sel.head = delu_doc::editor::core::Pos::new(tail, 0);
+        });
+    });
+    keys(&ws, cx, "backspace");
+    let titles = cx.update(|_, cx| crate::design::toast::titles(cx));
     assert!(
-        cx.debug_bounds("clash-keep-mine").is_some(),
-        "arrowing into the pair opened its menu"
+        titles.iter().any(|t| t == "Both versions deleted"),
+        "{titles:?}"
     );
+    set_test_level(None);
+}
+
+/// Selects the whole body of a note whose one clash holds `first` and `second`, deletes it and
+/// expects to be told. An empty version is that side's deletion.
+fn deleting_the_body_says_both_versions_went(cx: &mut TestAppContext, first: &str, second: &str) {
+    set_test_level(Some(Level::Playful));
+    let line = |words: &str| match words {
+        "" => String::new(),
+        words => format!("{words}\n"),
+    };
+    let note = |middle: &str| format!("# Title\n\n{middle}Tail paragraph stays.\n");
+    let pair = format!(
+        "<!-- delu-clash -->\n{}<!-- delu-clash-also -->\n{}<!-- /delu-clash -->\n\n",
+        line(first),
+        line(second)
+    );
+    let (local, live, other) = (
+        note(&format!("{}\n", line(first))),
+        note(&pair),
+        note(&format!("{}\n", line(second))),
+    );
+    let (ws, cx, id, _v1) = clash_fixture_with(cx, &local, &live, &other, "phone", "laptop");
+    cx.update(|_, cx| ws.update(cx, |w, cx| w.refresh_clash_info(cx)));
+    draw(cx, &ws, (1280., 800.));
+    let tail = block_saying(&ws, cx, "Tail");
+    put_caret(&ws, cx, tail, 0);
+    keys(&ws, cx, "secondary-a secondary-a backspace");
+    let titles = cx.update(|_, cx| crate::design::toast::titles(cx));
+    let text = saved(&ws, cx, &id);
+    assert!(!text.contains("delu-clash"), "{text:?}");
+    assert!(
+        titles.iter().any(|t| t == "Both versions deleted"),
+        "{titles:?}"
+    );
+    set_test_level(None);
+}
+
+#[gpui::test]
+fn deleting_a_clash_of_numbers_is_said(cx: &mut TestAppContext) {
+    deleting_the_body_says_both_versions_went(cx, "12", "15");
+}
+
+#[gpui::test]
+fn deleting_a_clash_of_a_deletion_and_an_edit_is_said(cx: &mut TestAppContext) {
+    deleting_the_body_says_both_versions_went(cx, "", "The old words, rewritten at length.");
+}
+
+/// Find reads both versions: a match is the whole clash, ringed.
+#[gpui::test]
+fn find_looks_inside_both_versions_of_a_clash(cx: &mut TestAppContext) {
+    set_test_level(Some(Level::Playful));
+    let (ws, cx, _id) = drawn_clash_fixture(cx);
+    let clash = clash_block(&ws, cx);
+    for query in ["Local version", "Other version", "version of"] {
+        let matches = ws.update_in(cx, |w, window, cx| {
+            let ed = w.editor.clone().expect("the note");
+            ed.update(cx, |e, cx| {
+                e.open_find(false, window, cx);
+                e.find_field.update(cx, |f, cx| f.set_text(query, cx));
+                e.refresh_find(true, cx);
+                e.find.as_ref().map(|f| f.matches.clone())
+            })
+        });
+        assert_eq!(matches, Some(vec![(clash, 0..0)]), "{query}");
+    }
+    draw(cx, &ws, (1280., 800.));
+    assert!(
+        cx.debug_bounds("clash-ring").is_some(),
+        "the match is ringed"
+    );
+    set_test_level(None);
+}
+
+#[gpui::test]
+fn a_tap_on_a_clash_opens_its_sheet_on_a_phone(cx: &mut TestAppContext) {
+    set_test_level(Some(Level::Playful));
+    let (ws, cx, id) = drawn_clash_fixture(cx);
+    draw(cx, &ws, (390., 844.));
+    let at = on_the_words(&ws, cx);
+    cx.simulate_click(at, gpui::Modifiers::none());
+    cx.run_until_parked();
+    draw(cx, &ws, (390., 844.));
+    assert!(cx.debug_bounds("clash-keep-mine").is_some(), "the sheet");
+    assert_eq!(stored(&ws, cx, &id), CLASH_LIVE);
+    set_test_level(None);
+}
+
+/// No form of clash ever shows a marker, with the caret before it, on it or after it.
+#[gpui::test]
+fn no_marker_is_ever_drawn(cx: &mut TestAppContext) {
+    set_test_level(Some(Level::Playful));
+    let live = "# Title\n\n<!-- delu-clash -->\nMine paragraph.\n<!-- delu-clash-also -->\nTheirs paragraph.\n<!-- /delu-clash -->\n\nBetween.\n\nOne stays. <!-- delu-clash -->Mine sentence.<!-- delu-clash-also -->Theirs sentence.<!-- /delu-clash --> Three stays.\n\nBetween too.\n\n<!-- delu-clash -->\n<!-- delu-clash-also -->\nKept by them.\n<!-- /delu-clash -->\n\nTail.\n";
+    let (ws, cx, _id, _v1, _v2) = two_versions(cx, "# Title\n\nTail.\n", live);
+    leave_fixture_preview(&ws, cx);
+    draw(cx, &ws, (1280., 800.));
+    let ids: Vec<_> = ws.read_with(cx, |w, cx| {
+        let ed = w.editor.as_ref().expect("the note").read(cx);
+        ed.core.units().iter().map(|u| u.id).collect()
+    });
+    let mut clashes = 0;
+    for id in ids {
+        put_caret(&ws, cx, id, 0);
+        let words: Vec<String> = ws.update(cx, |w, cx| {
+            let ed = w.editor.clone().expect("the note");
+            ed.update(cx, |e, _| {
+                if e.core.is_clash(id) {
+                    e.clash_words(id)
+                } else {
+                    vec![
+                        e.core
+                            .text_of(id)
+                            .map_or_else(String::new, |t| t.text.clone()),
+                    ]
+                }
+            })
+        });
+        clashes += usize::from(cx.debug_bounds("clash-ring").is_some());
+        assert!(!words.iter().any(|w| w.contains("delu-clash")), "{words:?}");
+    }
+    assert_eq!(clashes, 3, "each of the three forms took the ring");
     set_test_level(None);
 }
 
@@ -799,8 +1088,8 @@ fn clash_malformed_pair_draws_no_label(cx: &mut TestAppContext) {
     set_test_level(None);
 }
 
-/// Round-1 review H2: nested pairs label outer, inner and third in
-/// `find_clashes` order, and the third pair's action hits the third pair.
+/// Round-1 review H2: the pairs count in `find_clashes` order, a nested one too, so the third
+/// pair's action hits the third pair.
 #[gpui::test]
 fn clash_nested_pairs_label_in_order_and_act_on_the_right_pair(cx: &mut TestAppContext) {
     set_test_level(Some(Level::Playful));
@@ -808,12 +1097,10 @@ fn clash_nested_pairs_label_in_order_and_act_on_the_right_pair(cx: &mut TestAppC
     let (ws, cx, id, _v1, _v2) = two_versions(cx, "Outer mine.\n", live);
     leave_fixture_preview(&ws, cx);
     draw(cx, &ws, (1280., 800.));
-    for (ordinal, name) in ["clash-label-0", "clash-label-1", "clash-label-2"]
-        .iter()
-        .enumerate()
-    {
-        assert!(cx.debug_bounds(name).is_some(), "label {ordinal} is drawn");
-    }
+    // A clash inside a clash is read with the one round it: its choices are that one's.
+    assert!(cx.debug_bounds("clash-label-0").is_some(), "the outer pair");
+    assert!(cx.debug_bounds("clash-label-1").is_none(), "none inside it");
+    assert!(cx.debug_bounds("clash-label-2").is_some(), "the third pair");
     let live_before = ws.read_with(cx, |w, _| w.store.current_text(&w.store.key(&id)).unwrap());
     let label2 = cx.debug_bounds("clash-label-2").expect("third label");
     cx.simulate_mouse_down(
@@ -826,10 +1113,9 @@ fn clash_nested_pairs_label_in_order_and_act_on_the_right_pair(cx: &mut TestAppC
     click_selector(cx, "clash-keep-this-one");
     draw(cx, &ws, (1280., 800.));
     let text = ws.read_with(cx, |w, _| w.store.current_text(&w.store.key(&id)).unwrap());
-    let expected = live_before.replace(
-        "<!-- delu-clash -->\n\nThird mine.\n\n<!-- delu-clash-also -->\n\nThird other.\n\n<!-- /delu-clash -->",
-        "Third other.",
-    );
+    let third = "<!-- delu-clash -->\nThird mine.\n<!-- delu-clash-also -->\nThird other.\n<!-- /delu-clash -->";
+    assert!(live_before.contains(third), "{live_before:?}");
+    let expected = live_before.replace(third, "Third other.");
     assert_eq!(
         text, expected,
         "only the third pair resolved, to its second version (neutral: no sidecar here)"
@@ -878,19 +1164,52 @@ fn clash_pair_spacing_matches_the_paragraph_rhythm(cx: &mut TestAppContext) {
                 .and_then(|b| bb.get(&b.id).copied())
                 .unwrap_or_else(|| panic!("{needle} laid out"))
         };
-        let mine = by_text("Local version");
-        let other = by_text("Other version");
+        let clash = ed
+            .core
+            .units()
+            .iter()
+            .find(|u| ed.core.is_clash(u.id))
+            .and_then(|u| bb.get(&u.id).copied())
+            .expect("the clash laid out");
         let tail = by_text("Tail paragraph");
         let intro = by_text("Title");
         (
-            f32::from(mine.top() - intro.bottom()),
-            f32::from(tail.top() - other.bottom()),
+            f32::from(clash.top() - intro.bottom()),
+            f32::from(tail.top() - clash.bottom()),
         )
     });
     assert!(
         (above - below).abs() <= 3.,
         "even rhythm around the pair (above {above}, below {below})"
     );
+    set_test_level(None);
+}
+
+/// A paragraph the other device deleted offers two choices: keep the words, or delete them.
+#[gpui::test]
+fn a_paragraph_deleted_elsewhere_offers_to_keep_or_delete_it(cx: &mut TestAppContext) {
+    set_test_level(Some(Level::Playful));
+    let mine = "# Title\n\nMine words for the middle paragraph.\n\nTail paragraph stays.\n";
+    let live = "# Title\n\n<!-- delu-clash -->\nMine words for the middle paragraph.\n<!-- delu-clash-also -->\n<!-- /delu-clash -->\n\nTail paragraph stays.\n";
+    let other = "# Title\n\nTail paragraph stays.\n";
+    let (ws, cx, id, _v1) = clash_fixture_with(cx, mine, live, other, "phone", "laptop");
+    leave_fixture_preview(&ws, cx);
+    cx.update(|_, cx| ws.update(cx, |w, cx| w.refresh_clash_info(cx)));
+    draw(cx, &ws, (1280., 800.));
+    open_clash_menu(&ws, cx);
+    assert!(cx.debug_bounds("clash-keep-mine").is_some(), "keep");
+    assert!(cx.debug_bounds("clash-use-this-one").is_some(), "delete");
+    assert!(cx.debug_bounds("clash-keep-both").is_none(), "one version");
+    assert!(
+        cx.debug_bounds("clash-review").is_none(),
+        "nothing to review"
+    );
+    // The arrows go round the two rows: down three times is the second.
+    keys(&ws, cx, "down down down enter");
+    let text = ws.read_with(cx, |w, _| w.store.current_text(&w.store.key(&id)).unwrap());
+    assert!(!text.contains("Mine words"), "{text:?}");
+    assert!(!text.contains("delu-clash"), "{text:?}");
+    assert!(text.contains("Tail paragraph stays."), "{text:?}");
     set_test_level(None);
 }
 
@@ -908,12 +1227,11 @@ fn clash_property_other_value_is_not_a_body_block(cx: &mut TestAppContext) {
         let ed = w.editor.as_ref().expect("the note").read(cx);
         let id = ed
             .core
-            .doc
-            .blocks
+            .units()
             .iter()
-            .find(|b| b.text.plain_text().starts_with("mood: bright"))
-            .map(|b| b.id)
-            .expect("the other entry block");
+            .find(|u| ed.core.is_clash(u.id))
+            .map(|u| u.id)
+            .expect("the other entry's block");
         ed.block_bounds
             .borrow()
             .get(&id)
@@ -925,6 +1243,15 @@ fn clash_property_other_value_is_not_a_body_block(cx: &mut TestAppContext) {
         cx.debug_bounds("clash-label-0").is_some(),
         "its label draws in the properties area"
     );
+    assert!(
+        cx.debug_bounds("clash-property-own").is_some(),
+        "the file's own value stands beside it"
+    );
+    let own = ws.read_with(cx, |w, cx| {
+        let ed = w.editor.as_ref().expect("the note").read(cx);
+        ed.clash_info.property.as_ref().map(|p| p.own.clone())
+    });
+    assert_eq!(own.as_deref(), Some("mood: calm"));
     set_test_level(None);
 }
 
@@ -1128,36 +1455,13 @@ fn clash_label_menu_drives_from_the_keyboard(cx: &mut TestAppContext) {
     set_test_level(Some(Level::Playful));
     let (ws, cx, id, _v1) = clash_fixture(cx);
     cx.update(|_, cx| ws.update(cx, |w, cx| w.refresh_clash_info(cx)));
-    // Caret in this device's paragraph.
-    cx.update(|_, cx| {
-        ws.update(cx, |w, cx| {
-            if let Some(ed) = &w.editor {
-                ed.update(cx, |e, _cx| {
-                    let id = e
-                        .core
-                        .doc
-                        .blocks
-                        .iter()
-                        .find(|b| b.text.plain_text().starts_with("Local version"))
-                        .expect("mine block")
-                        .id;
-                    e.core.sel = delu_doc::editor::core::Selection::caret(
-                        delu_doc::editor::core::Pos::new(id, 0),
-                    );
-                });
-            }
-        });
-    });
     draw(cx, &ws, (1280., 800.));
-    cx.simulate_keystrokes("tab");
-    cx.run_until_parked();
-    draw(cx, &ws, (1280., 800.));
-    cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
-    draw(cx, &ws, (1280., 800.));
+    let clash = clash_block(&ws, cx);
+    put_caret(&ws, cx, clash, 0);
+    keys(&ws, cx, "tab");
     assert!(
         cx.debug_bounds("clash-keep-mine").is_some(),
-        "Enter on the label opened the menu"
+        "Tab on the clash opened the choices"
     );
     cx.simulate_keystrokes("down");
     cx.run_until_parked();
@@ -1267,94 +1571,106 @@ fn clash_page_frames_stay_cheap(cx: &mut TestAppContext) {
     );
 }
 
-/// A press into a conflict passage opens its menu and leaves the selection alone: the release
-/// used to select from the old caret into the passage.
-#[gpui::test]
-fn a_press_in_a_conflict_passage_leaves_the_selection(cx: &mut TestAppContext) {
-    use crate::editor::core::{Pos, Selection};
-    let (ws, cx, _id, _v1) = clash_fixture(cx);
+/// A note whose front matter property changed on two devices.
+fn property_clash_note(
+    cx: &mut TestAppContext,
+) -> (
+    gpui::Entity<crate::app::Workspace>,
+    &mut gpui::VisualTestContext,
+    String,
+) {
+    let live = "---\nmood: calm\n---\n<!-- delu-clash -->\nmood: bright\n<!-- /delu-clash -->\n\nBody text.\n";
+    let (ws, cx, id, _v1, _v2) = two_versions(cx, "---\nmood: calm\n---\n\nBody text.\n", live);
+    leave_fixture_preview(&ws, cx);
     cx.update(|_, cx| ws.update(cx, |w, cx| w.refresh_clash_info(cx)));
     draw(cx, &ws, (1280., 800.));
-    let ed = ws.read_with(cx, |w, _| w.editor.clone().expect("the note is open"));
-    let (local, tail) = ed.read_with(cx, |e, _| {
-        let of = |start: &str| {
-            e.core
-                .units()
-                .iter()
-                .find(|u| {
-                    e.core
-                        .text_of(u.id)
-                        .is_some_and(|t| t.text.starts_with(start))
-                })
-                .map(|u| u.id)
-                .expect("the paragraph")
-        };
-        (of("Local"), of("Tail"))
-    });
-    let before = Selection::caret(Pos::new(tail, 0));
-    let set = |sel: Selection, cx: &mut gpui::VisualTestContext| {
-        ed.update(cx, |e, cx| {
-            e.core.sel = sel;
-            cx.notify();
-        });
-        draw(cx, &ws, (1280., 800.));
-    };
-    set(before, cx);
-    let at = super::caret_point(&ws, cx, local, 2) + gpui::point(gpui::px(1.), gpui::px(6.));
-    let click = |click_count: usize, cx: &mut gpui::VisualTestContext| {
-        cx.simulate_event(gpui::MouseDownEvent {
-            button: gpui::MouseButton::Left,
-            position: at,
-            modifiers: gpui::Modifiers::none(),
-            click_count,
-            first_mouse: false,
-        });
-        cx.simulate_event(gpui::MouseUpEvent {
-            button: gpui::MouseButton::Left,
-            position: at,
-            modifiers: gpui::Modifiers::none(),
-            click_count,
-        });
-        draw(cx, &ws, (1280., 800.));
-    };
-    click(1, cx);
-    assert!(
-        cx.debug_bounds("clash-keep-mine").is_some(),
-        "the press is inside the passage: its menu opens"
-    );
-    assert_eq!(ed.read_with(cx, |e, _| e.core.sel), before, "one click");
-    click(2, cx);
-    assert_eq!(ed.read_with(cx, |e, _| e.core.sel), before, "double click");
+    (ws, cx, id)
 }
 
-/// With the caret already inside a conflict passage, a double click takes exactly the word under
-/// it, also the passage's first: it used to reach back to the line before.
+/// A pair whose divider was taken out by hand reads as words and takes no number: the choices of
+/// the clash under it act on that clash.
 #[gpui::test]
-fn a_double_click_takes_the_first_word_of_a_conflict_passage(cx: &mut TestAppContext) {
-    use crate::editor::core::{Pos, Selection};
-    let (ws, cx, _id, _v1) = clash_fixture(cx);
+fn a_choice_under_a_damaged_pair_settles_its_own_clash(cx: &mut TestAppContext) {
+    set_test_level(Some(Level::Playful));
+    // (under the title line, which the fixture takes the note's title from)
+    let damaged = |note: &str| {
+        let pair = "<!-- delu-clash -->\nLeft alone.\n<!-- /delu-clash -->";
+        note.replacen("# Title\n\n", &format!("# Title\n\n{pair}\n\n"), 1)
+    };
+    let (local, other, live) = (
+        damaged(CLASH_LOCAL),
+        damaged(CLASH_OTHER),
+        damaged(CLASH_LIVE),
+    );
+    let (ws, cx, id, _v1) = clash_fixture_with(cx, &local, &live, &other, "phone", "laptop");
     cx.update(|_, cx| ws.update(cx, |w, cx| w.refresh_clash_info(cx)));
     draw(cx, &ws, (1280., 800.));
-    let ed = ws.read_with(cx, |w, _| w.editor.clone().expect("the note is open"));
-    let local = ed.read_with(cx, |e, _| {
-        e.core
-            .units()
-            .iter()
-            .find(|u| {
-                e.core
-                    .text_of(u.id)
-                    .is_some_and(|t| t.text.starts_with("Local"))
-            })
-            .map(|u| u.id)
-            .expect("the paragraph")
-    });
-    ed.update(cx, |e, cx| {
-        e.core.sel = Selection::caret(Pos::new(local, 8));
-        cx.notify();
-    });
+    open_clash_menu(&ws, cx);
+    click_selector(cx, "clash-keep-mine");
     draw(cx, &ws, (1280., 800.));
-    let at = super::caret_point(&ws, cx, local, 2) + gpui::point(gpui::px(1.), gpui::px(6.));
-    for click_count in [1, 2] {
+    assert_eq!(stored(&ws, cx, &id), local);
+    set_test_level(None);
+}
+
+#[gpui::test]
+fn redoing_a_choice_does_not_say_both_versions_went(cx: &mut TestAppContext) {
+    set_test_level(Some(Level::Playful));
+    let (ws, cx, id) = drawn_clash_fixture(cx);
+    open_clash_menu(&ws, cx);
+    click_selector(cx, "clash-keep-mine");
+    draw(cx, &ws, (1280., 800.));
+    let tail = block_saying(&ws, cx, "Tail");
+    put_caret(&ws, cx, tail, 0);
+    keys(&ws, cx, "secondary-z");
+    let pairs = |text: &str| delu_sync::find_clashes(text).len();
+    keys(&ws, cx, "secondary-shift-z");
+    let titles = cx.update(|_, cx| crate::design::toast::titles(cx));
+    assert_eq!(pairs(&saved(&ws, cx, &id)), 0, "the choice is made again");
+    assert!(
+        !titles.iter().any(|t| t == "Both versions deleted"),
+        "one version was kept: {titles:?}"
+    );
+    set_test_level(None);
+}
+
+#[gpui::test]
+fn deleting_the_body_does_not_say_both_values_of_a_property_went(cx: &mut TestAppContext) {
+    set_test_level(Some(Level::Playful));
+    let (ws, cx, id) = property_clash_note(cx);
+    let body = block_saying(&ws, cx, "Body");
+    put_caret(&ws, cx, body, 0);
+    keys(&ws, cx, "secondary-a secondary-a backspace");
+    let titles = cx.update(|_, cx| crate::design::toast::titles(cx));
+    let text = saved(&ws, cx, &id);
+    assert!(!text.contains("Body text."), "{text:?}");
+    assert!(text.contains("mood: calm"), "{text:?}");
+    assert!(
+        !titles.iter().any(|t| t == "Both versions deleted"),
+        "one value is still in the note: {titles:?}"
+    );
+    set_test_level(None);
+}
+
+#[gpui::test]
+fn a_screen_reader_hears_the_other_value_of_a_property(cx: &mut TestAppContext) {
+    set_test_level(Some(Level::Playful));
+    let (ws, cx, _id) = property_clash_note(cx);
+    super::a11y::listen(cx, &ws, (1280., 800.));
+    let tree = super::a11y::said(cx);
+    assert!(
+        tree.iter().any(|node| node.name.contains("bright")),
+        "{tree:#?}"
+    );
+    set_test_level(None);
+}
+
+/// Two and three presses on a clash select nothing inside it: there is nothing to select.
+#[gpui::test]
+fn a_double_click_on_a_clash_only_rings_it(cx: &mut TestAppContext) {
+    set_test_level(Some(Level::Playful));
+    let (ws, cx, _id) = drawn_clash_fixture(cx);
+    let at = on_the_words(&ws, cx);
+    for click_count in [1, 2, 3] {
         cx.simulate_event(gpui::MouseDownEvent {
             button: gpui::MouseButton::Left,
             position: at,
@@ -1369,6 +1685,8 @@ fn a_double_click_takes_the_first_word_of_a_conflict_passage(cx: &mut TestAppCon
             click_count,
         });
         draw(cx, &ws, (1280., 800.));
+        assert_eq!(caret_block(&ws, cx), clash_block(&ws, cx), "{click_count}");
+        assert!(cx.debug_bounds("clash-ring").is_some(), "{click_count}");
     }
-    assert_eq!(ed.read_with(cx, |e, _| e.core.selected_text()), "Local");
+    set_test_level(None);
 }

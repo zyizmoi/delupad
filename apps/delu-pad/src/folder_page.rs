@@ -95,6 +95,19 @@ fn thumb_blocks(
         if *budget == 0 {
             break;
         }
+        // A card shows a clash as the note first reads.
+        if let BlockKind::Clash(clash) = &b.kind {
+            let words = clash.reading(&|_| false).words;
+            out.extend(thumb_blocks(
+                library,
+                &words,
+                budget,
+                depth + 1,
+                numbers,
+                eqnos,
+            ));
+            continue;
+        }
         *budget -= 1;
         let end = b
             .text

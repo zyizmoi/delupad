@@ -89,6 +89,7 @@ pub fn kind_name(k: &BlockKind) -> String {
         BlockKind::Countdown(_) => "countdown".into(),
         BlockKind::File(_) => "file".into(),
         BlockKind::Raw { tag, .. } => format!("raw:{tag}"),
+        BlockKind::Clash(_) => "clash".into(),
     }
 }
 
@@ -115,6 +116,8 @@ pub fn text_of(b: &Block) -> String {
             .join("\n"),
         BlockKind::Image { caption, src, .. } => caption.clone().unwrap_or_else(|| src.clone()),
         BlockKind::File(f) => f.name.clone(),
+        // What the file says, marks and all: a reader of blocks must see that it is one.
+        BlockKind::Clash(c) => c.raw().to_string(),
         _ => shown(&b.text),
     }
 }

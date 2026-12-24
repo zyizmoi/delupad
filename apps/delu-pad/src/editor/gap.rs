@@ -29,6 +29,7 @@ fn one_line(b: &Block) -> bool {
             | BlockKind::Countdown(_)
             | BlockKind::File(_)
             | BlockKind::Raw { .. }
+            | BlockKind::Clash(_)
     )
 }
 

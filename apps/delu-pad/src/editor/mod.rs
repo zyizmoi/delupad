@@ -3,6 +3,8 @@ pub(crate) mod bidi;
 mod button;
 mod caption;
 pub(crate) mod catalogue;
+mod clash;
+pub(crate) use clash::clash_ring;
 mod countdown;
 mod ctxmenu;
 pub use delu_doc::editor::core;

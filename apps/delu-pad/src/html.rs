@@ -703,6 +703,8 @@ impl Writer<'_> {
                 }
                 _ => {}
             },
+            // Both versions, as the file keeps both; a note with one is not shared.
+            BlockKind::Clash(clash) => self.blocks(&clash.blocks(), depth, out),
         }
     }
 
@@ -801,6 +803,7 @@ pub(crate) fn holds_clash(blocks: &[Block]) -> bool {
 fn holds_clash_token(b: &Block) -> bool {
     match &b.kind {
         BlockKind::Code { .. } => false,
+        BlockKind::Clash(_) => true,
         BlockKind::Raw { xml, .. } => xml.contains(delu_sync::CLASH_OPEN),
         _ => b.text.text.contains(delu_sync::CLASH_OPEN),
     }
