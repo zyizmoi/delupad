@@ -262,8 +262,74 @@ pub(crate) fn remove_sentence(name: &str) -> String {
 }
 
 /// The Remove sheet's smaller last line: the app cannot know where the
-/// recovery key was saved.
-pub(crate) const RECOVERY_KEY_THERE: &str = "If your recovery key is saved on that device, delete the synced copy and turn sync on again to get a new one.";
+/// recovery key was saved, and a server may refuse a removal.
+pub(crate) const RECOVERY_KEY_THERE: &str = "If your recovery key is saved on that device, or removing fails (a full server, say), use the key instead: it makes a new synced copy from the notes here and deletes the old one, gone after 7 days.";
+
+/// How long a deleted copy stays on the server (`sync-protocol.md` §7.5).
+pub(crate) const GRACE_MS: i64 = 7 * 24 * 60 * 60 * 1000;
+
+/// What a library that was recovered only in part says.
+pub(crate) const NEWER_MISSING: &str = "Newer changes may be missing, so nothing is sent from this device. Start over to make a new synced copy from these notes.";
+
+/// The day a time in Unix milliseconds falls on, `offset` seconds from UTC.
+pub(crate) fn day_of(ms: i64, offset: i64) -> String {
+    civil_date(ms.div_euclid(1000) + offset)
+}
+
+/// Midnight UTC on a clock `offset` seconds from UTC, as `HH:MM`.
+pub(crate) fn utc_midnight_at(offset: i64) -> String {
+    let secs = offset.rem_euclid(86_400);
+    format!("{:02}:{:02}", secs / 3600, secs % 3600 / 60)
+}
+
+/// Who can take a running delete back.
+pub(crate) fn who_can_cancel(by_key: bool) -> &'static str {
+    if by_key {
+        "Only the recovery key can cancel this."
+    } else {
+        "Any added device can cancel this."
+    }
+}
+
+/// The sheet that deletes the synced copy from an added device.
+pub(crate) fn delete_sentence(host: &str, date: &str) -> String {
+    format!(
+        "This deletes the synced copy on {host}. It is gone on {date}. Until then any added device, or your recovery key, can cancel. After that it cannot be recovered, by us either. Files on this device are not deleted."
+    )
+}
+
+/// The sheet that deletes the synced copy with the recovery key.
+pub(crate) fn key_delete_sentence(date: &str) -> String {
+    format!(
+        "It is gone on {date}. Only your recovery key can cancel this. Your other devices stop syncing, and the notes on your devices stay."
+    )
+}
+
+/// What the Use key sheet says while the copy is being deleted.
+pub(crate) fn opening_keeps_it(date: &str) -> String {
+    format!("This synced copy is being deleted, gone on {date}. Opening it with your key keeps it.")
+}
+
+/// The sheet that makes a new copy and deletes the old one with its key.
+pub(crate) fn key_start_over_sentence(date: &str) -> String {
+    format!(
+        "This makes a new synced copy from the notes on this device, then deletes the old one with your recovery key: it is gone on {date}, and only the old key can cancel that. Your notes stay on every device. Your other devices must be added again, and you get a new recovery key."
+    )
+}
+
+/// The recovery key's page, printed or saved: all three things the Use key
+/// sheet asks for, and what to do with them.
+pub(crate) fn recovery_page(server: &str, library: &str, key: &str) -> [String; 7] {
+    [
+        "Delu Sync recovery key".to_owned(),
+        format!("Recovery key: {key}"),
+        format!("Server: {server}"),
+        format!("Library ID: {library}"),
+        "Keep this page away from your devices. Whoever has it can open your synced notes, sign out your devices and delete the synced copy.".to_owned(),
+        "If a device is stolen: in Delupad, open Settings \u{203a} Sync and choose Remove, or Use key if you have no other device.".to_owned(),
+        "Delupad keeps no copy of this key.".to_owned(),
+    ]
+}
 
 /// The Remove sheet's line about devices this one cannot give the new key to,
 /// which go with the removal. None when there are none.
@@ -385,7 +451,39 @@ mod tests {
     }
 
     #[test]
+    fn the_page_holds_all_three() {
+        let page = recovery_page("https://sync.example", "ABCD EFGH", "KEY-1").join("\n");
+        for part in ["https://sync.example", "ABCD EFGH", "KEY-1"] {
+            assert!(page.contains(part), "{page}");
+        }
+        assert!(page.contains("delete the synced copy"), "{page}");
+    }
+
+    #[test]
+    fn the_daily_limit_names_a_local_time() {
+        assert_eq!(utc_midnight_at(0), "00:00");
+        assert_eq!(utc_midnight_at(8 * 3600), "08:00");
+        assert_eq!(utc_midnight_at(-(3 * 3600 + 1800)), "20:30");
+    }
+
+    #[test]
+    fn every_delete_says_when_and_who() {
+        let date = "2026-12-31";
+        for said in [
+            delete_sentence("sync.example", date),
+            key_delete_sentence(date),
+            key_start_over_sentence(date),
+        ] {
+            assert!(said.contains(date) && said.contains("cancel"), "{said}");
+        }
+        assert!(opening_keeps_it(date).contains(date));
+        assert!(who_can_cancel(true).contains("recovery key"));
+    }
+
+    #[test]
     fn dates_are_civil_utc() {
+        assert_eq!(day_of(1_796_342_400_000, 0), "2026-12-04");
+        assert_eq!(day_of(1_796_342_400_000, -3600), "2026-12-03");
         assert_eq!(civil_date(0), "1970-01-01");
         assert_eq!(civil_date(1_796_342_400), "2026-12-04");
         assert_eq!(civil_date(1_709_164_800), "2024-02-29");

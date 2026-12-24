@@ -52,6 +52,11 @@ pub(crate) struct Keys {
     /// Devices this one took for removed on a record the server no longer
     /// holds, which changed the key in the history it holds now.
     pub retracted: Vec<String>,
+    /// The names devices give themselves, in lists they signed: fingerprint
+    /// and name, oldest list first.
+    pub self_named: Vec<(String, String)>,
+    /// See [`VaultSession::newer_missing`].
+    pub newer_missing: bool,
 }
 
 /// A device list as stored: a sealed snapshot manifest, its id and who
@@ -66,6 +71,41 @@ struct SealedList {
 /// The most bytes of key records a device reads: room for two hundred removals
 /// of the largest a server takes, and for tens of thousands of ordinary ones.
 const MAX_KEY_RECORD_BYTES: usize = 32 * 1024 * 1024;
+
+/// Adds the record of one row to those read, after checking it follows them.
+fn take_record(
+    out: &mut Vec<(KeyRecord, String)>,
+    read: &mut usize,
+    row: &serde_json::Value,
+) -> Result<(), ClientError> {
+    let text = row["record"].as_str().ok_or(ClientError::BadResponse)?;
+    let bytes = b64_decode(text)?;
+    // A server can make records without end, each naming the one before it.
+    *read += bytes.len();
+    if *read > MAX_KEY_RECORD_BYTES {
+        return Err(ClientError::BadResponse);
+    }
+    let record = KeyRecord::parse(&bytes)?;
+    let epoch = u64::try_from(out.len() + 2).map_err(|_| ClientError::BadResponse)?;
+    if u64::from(record.epoch()) != epoch || row["epoch"].as_u64() != Some(epoch) {
+        return Err(ClientError::BadResponse);
+    }
+    // Each record names the one before it.
+    if record.previous() != &record_hash(out.last().map(|(_, hash)| hash.as_str()))? {
+        return Err(rejected_epoch());
+    }
+    out.push((record, sha256_hex(&bytes)));
+    Ok(())
+}
+
+/// Takes the name a list's signer gives itself.
+fn note_self_named(names: &mut Vec<(String, String)>, list: &SealedList, roster: &[RosterEntry]) {
+    for entry in roster {
+        if signer_of(entry).is_some_and(|(fingerprint, _)| fingerprint == list.signer) {
+            names.push((list.signer.clone(), entry.name.clone()));
+        }
+    }
+}
 
 /// A record's hash as the bytes a later one names it by; zeros for none.
 fn record_hash(hex: Option<&str>) -> Result<[u8; 32], ClientError> {
@@ -113,8 +153,11 @@ impl<R: RandomSource + Send> Client<'_, R> {
         follow: &Follow<'_>,
     ) -> Result<Option<Keys>, ClientError> {
         let vault_id = session.vault_id;
-        let records = self.key_records(session).await?;
-        let server_epoch =
+        // Recovering, a record that does not open ends the reading there; to
+        // any other device it is a refusal.
+        let recovering = follow.recovery.is_some();
+        let (records, mut newer_missing) = self.key_records(session, recovering).await?;
+        let mut server_epoch =
             u16::try_from(records.len() + 1).map_err(|_| ClientError::BadResponse)?;
 
         // The newest epoch both sides hold the same key for.
@@ -166,10 +209,12 @@ impl<R: RandomSource + Send> Client<'_, R> {
         )?;
         links.truncate(usize::from(common.saturating_sub(1)));
 
-        let newest = record_at(&records, server_epoch).map(|(_, hash)| hash.clone());
+        let hash_at = |epoch| record_at(&records, epoch).map(|(_, hash)| hash.clone());
+        let mut newest = hash_at(server_epoch);
         let mut trust = session.trust.clone();
         // Nothing to take: the records are not read for anything else.
-        if !follow.rewind
+        if !recovering
+            && !follow.rewind
             && server_epoch == session.epoch
             && links == session.links
             && newest == session.record
@@ -183,6 +228,8 @@ impl<R: RandomSource + Send> Client<'_, R> {
                 listed: Vec::new(),
                 trust,
                 retracted: Vec::new(),
+                self_named: Vec::new(),
+                newer_missing,
             }));
         }
         if follow.rewind {
@@ -219,7 +266,9 @@ impl<R: RandomSource + Send> Client<'_, R> {
             Vec::new()
         };
         let mut retracted: Vec<String> = Vec::new();
-        if server_epoch > 1 {
+        let mut self_named: Vec<(String, String)> = Vec::new();
+        // A recovering device has no list yet, whatever the epoch.
+        if server_epoch > 1 || recovering {
             let own = session.identity.fingerprint();
             let (reader, secret) = match follow.recovery {
                 Some(secret) => (Reader::Recovery, secret),
@@ -241,15 +290,22 @@ impl<R: RandomSource + Send> Client<'_, R> {
                     continue;
                 };
                 if list.epoch > server_epoch {
+                    if newer_missing {
+                        continue;
+                    }
                     return Ok(None);
                 }
                 if list.epoch > common {
                     later.push((list.epoch, blob_id));
                 } else if !barred.contains(&list.signer) {
-                    add_listed(&mut listed, open_list(vault_id, &keys, &list)?);
+                    let roster = open_list(vault_id, &keys, &list)?;
+                    note_self_named(&mut self_named, &list, &roster);
+                    add_listed(&mut listed, roster);
                 }
             }
-            for epoch in 2..=server_epoch {
+            // Cut short, `server_epoch` steps back; the walk ends there too.
+            let last = server_epoch;
+            for epoch in 2..=last {
                 let (record, _) = record_at(&records, epoch).ok_or(ClientError::BadResponse)?;
                 if epoch > common {
                     // The lists a server that went back shows now can name
@@ -300,6 +356,12 @@ impl<R: RandomSource + Send> Client<'_, R> {
                                 delu_crypt::Error::BadSignature.into()
                             });
                         }
+                        Err(_) if recovering => {
+                            newer_missing = true;
+                            server_epoch = epoch - 1;
+                            newest = hash_at(server_epoch);
+                            break;
+                        }
                         Err(error) => return Err(error.into()),
                     };
                     links.push(record.link().clone());
@@ -330,7 +392,9 @@ impl<R: RandomSource + Send> Client<'_, R> {
                         && !removed.contains(&list.signer)
                         && !barred.contains(&list.signer)
                     {
-                        add_listed(&mut listed, open_list(vault_id, &keys, &list)?);
+                        let roster = open_list(vault_id, &keys, &list)?;
+                        note_self_named(&mut self_named, &list, &roster);
+                        add_listed(&mut listed, roster);
                     }
                 }
             }
@@ -344,6 +408,8 @@ impl<R: RandomSource + Send> Client<'_, R> {
             listed,
             trust,
             retracted,
+            self_named,
+            newer_missing,
         }))
     }
 
@@ -383,6 +449,7 @@ impl<R: RandomSource + Send> Client<'_, R> {
             &keys.links,
             keys.record.as_deref(),
             &keys.trust,
+            keys.newer_missing,
         )
         .await?;
         session.epoch = keys.epoch;
@@ -390,6 +457,7 @@ impl<R: RandomSource + Send> Client<'_, R> {
         session.links = keys.links;
         session.record = keys.record;
         session.trust = keys.trust;
+        session.newer_missing = keys.newer_missing;
         Ok(())
     }
 
@@ -478,6 +546,8 @@ impl<R: RandomSource + Send> Client<'_, R> {
             listed: Vec::new(),
             trust,
             retracted: Vec::new(),
+            self_named: Vec::new(),
+            newer_missing: false,
         };
         Ok((keys, signed_out))
     }
@@ -498,11 +568,14 @@ impl<R: RandomSource + Send> Client<'_, R> {
             .and_then(|bytes| <[u8; 32]>::try_from(bytes.as_slice()).ok()))
     }
 
-    /// The server's key records, oldest first, each with its hash.
+    /// The server's key records, oldest first, each with its hash. With
+    /// `up_to_bad`, those before the first that cannot be read, and whether
+    /// there is one.
     async fn key_records(
         &mut self,
         session: &VaultSession,
-    ) -> Result<Vec<(KeyRecord, String)>, ClientError> {
+        up_to_bad: bool,
+    ) -> Result<(Vec<(KeyRecord, String)>, bool), ClientError> {
         let mut out: Vec<(KeyRecord, String)> = Vec::new();
         let mut read = 0;
         loop {
@@ -524,30 +597,23 @@ impl<R: RandomSource + Send> Client<'_, R> {
                 .as_array()
                 .ok_or(ClientError::BadResponse)?;
             for row in rows {
-                let text = row["record"].as_str().ok_or(ClientError::BadResponse)?;
-                let bytes = b64_decode(text)?;
-                // A server can make records without end, each naming the one
-                // before it.
-                read += bytes.len();
-                if read > MAX_KEY_RECORD_BYTES {
-                    return Err(ClientError::BadResponse);
+                if let Err(error) = take_record(&mut out, &mut read, row) {
+                    return if up_to_bad {
+                        Ok((out, true))
+                    } else {
+                        Err(error)
+                    };
                 }
-                let record = KeyRecord::parse(&bytes)?;
-                let epoch = u64::try_from(out.len() + 2).map_err(|_| ClientError::BadResponse)?;
-                if u64::from(record.epoch()) != epoch || row["epoch"].as_u64() != Some(epoch) {
-                    return Err(ClientError::BadResponse);
-                }
-                // Each record names the one before it.
-                if record.previous() != &record_hash(out.last().map(|(_, hash)| hash.as_str()))? {
-                    return Err(rejected_epoch());
-                }
-                out.push((record, sha256_hex(&bytes)));
             }
             if reply["has_more"].as_bool() != Some(true) {
-                return Ok(out);
+                return Ok((out, false));
             }
             if rows.is_empty() {
-                return Err(ClientError::BadResponse);
+                return if up_to_bad {
+                    Ok((out, true))
+                } else {
+                    Err(ClientError::BadResponse)
+                };
             }
         }
     }

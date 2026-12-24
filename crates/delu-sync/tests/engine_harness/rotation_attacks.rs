@@ -419,7 +419,7 @@ fn a_server_that_lies_about_the_recovery_key_does_not_block_a_removal_for_ever()
         "{refused:?}"
     );
     assert_eq!(w.server_epoch(), 1, "nothing was removed");
-    let back = w.recover().expect("recovered");
+    let back = w.recover_staying(&[0, 1, 2]).expect("recovered");
     w.round(back).expect("joins");
     w.round(0).expect("hears of it");
     w.remove_as_shown(back, 2);

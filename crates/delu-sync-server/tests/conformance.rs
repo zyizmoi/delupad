@@ -1038,6 +1038,12 @@ fn the_recovery_key_reads_and_writes_nothing_impl<S: TestServer>() {
             let req = key.signed_at("GET", &path, b"", h.now_ms);
             let resp = h.call(&req);
             assert_eq!(resp.status, 200, "{path}: {}", error_code(&resp));
+            // The list says when a running delete purges, and whose it is.
+            if path.ends_with("/devices") {
+                let running = json(&resp)["deleting"].clone();
+                assert_eq!(running["by_key"].as_bool(), deleting.then_some(false));
+                assert_eq!(running["purge_after_ms"].is_i64(), deleting);
+            }
             let req = wrong.signed_at("GET", &path, b"", h.now_ms);
             let status = h.call(&req).status;
             assert_eq!(status, if deleting { 410 } else { 401 }, "{path}");

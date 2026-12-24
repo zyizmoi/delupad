@@ -1243,7 +1243,12 @@ pub(crate) enum DeluFailure {
     NewSigner,
     /// Another device asked the server to delete the vault (410
     /// `vault_deleting`); it can still be cancelled within the grace.
-    VaultDeleting,
+    VaultDeleting {
+        /// When the server purges the copy, Unix milliseconds.
+        purge_after_ms: i64,
+        /// Whether the recovery key asked: then only the key cancels.
+        by_key: bool,
+    },
     /// This device's sync state can't be used.
     DamagedState,
     /// This device's key for the vault is gone from its secret store, or
@@ -1267,7 +1272,7 @@ impl DeluFailure {
             | Self::ServerWentBack
             | Self::UnknownDevice
             | Self::VaultGone
-            | Self::VaultDeleting
+            | Self::VaultDeleting { .. }
             | Self::MassDeletePaused(_)
             | Self::ServerFull
             | Self::OldServer
@@ -1347,8 +1352,10 @@ impl DeluFailure {
                     .to_owned()
             }
             Self::DailyLimit => {
-                "Your sync server has used up Cloudflare's free limit for today. Your changes are saved on this device and will sync after midnight UTC."
-                    .to_owned()
+                format!(
+                    "Your sync server has used up Cloudflare's free limit for today. Your changes are saved on this device and will sync after {}. To get rid of the synced copy sooner, delete the server in your Cloudflare account.",
+                    super::model::utc_midnight_at(crate::time::local_offset())
+                )
             }
             Self::ServerLimit => {
                 "Your sync server ran over a Cloudflare limit. Your changes are saved on this device, and Delupad will try again."
@@ -1375,8 +1382,13 @@ impl DeluFailure {
                 "This device was left out when the sync key changed, so syncing stopped here. Your notes are unchanged."
                     .to_owned()
             }
-            Self::VaultDeleting => format!(
-                "Another device is deleting the synced copy on {host}, so syncing has stopped here. Your files on this device are unchanged. If you started over on another device, add this one again with a code from it."
+            Self::VaultDeleting {
+                purge_after_ms,
+                by_key,
+            } => format!(
+                "The synced copy on {host} is being deleted, gone on {}. {} Syncing has stopped here, and your files on this device are unchanged. If you started over on another device, add this one again with a code from it.",
+                super::model::day_of(*purge_after_ms, crate::time::local_offset()),
+                super::model::who_can_cancel(*by_key)
             ),
             Self::DamagedState => {
                 "Sync state on this device is damaged. Turn Delu Sync off and on again.".to_owned()
@@ -1432,7 +1444,7 @@ pub(crate) fn failure_of_client(
             "revoked" => DeluFailure::Revoked,
             "gone" => DeluFailure::Expired,
             "vault_not_found" => DeluFailure::VaultGone,
-            "vault_deleting" => DeluFailure::VaultDeleting,
+            "key_delete" => DeluFailure::Other(super::model::who_can_cancel(true).to_owned()),
             "invalid_state" => DeluFailure::AlreadyActive,
             "too_many_devices" => DeluFailure::Other(format!(
                 "This library already has {} devices, the most it can have. Remove one to add another.",
@@ -1448,6 +1460,10 @@ pub(crate) fn failure_of_client(
             _ => DeluFailure::Other(format!(
                 "Your sync server refused the request ({code}). Your notes are unchanged. Try again later, or ask whoever runs the server."
             )),
+        },
+        ClientError::Deleting(deleting) => DeluFailure::VaultDeleting {
+            purge_after_ms: deleting.purge_after_ms,
+            by_key: deleting.by_key,
         },
         ClientError::Pending => DeluFailure::Expired,
         ClientError::Crypto(delu_crypt::Error::BadSignature) => DeluFailure::UncheckedKey,
@@ -1589,6 +1605,8 @@ pub(crate) fn clear_dead_vault_binding(p: &mut prefs::SyncPrefs) {
     p.delu_enabled = false;
     p.delu_consent_pending = 0;
     p.delu_deleting = false;
+    p.delu_delete_at = 0;
+    p.delu_newer_missing = false;
     p.delu_starting_over = String::new();
     p.delu_vault_id = String::new();
     p.delu_root = String::new();
@@ -1709,6 +1727,13 @@ pub(crate) async fn run_round(
     );
     engine.set_allow_mass_delete(allow_mass_deletes);
     let result = engine.sync_round().await;
+    // A recovery signs devices out; the key they hold changes once a round
+    // has listed this one. A refusal is tried again after the next round.
+    if result.is_ok()
+        && let Err(e) = engine.finish_recovery().await
+    {
+        crate::logging::write(&format!("[delu-sync] no new key yet: {e}"));
+    }
     // Post-round pass (sync-removed-notes §2.3, R3-B1): only when the
     // round landed. An errored or paused round (MassDeletePaused,
     // transport failure) applied nothing the hooks recorded as
@@ -2035,13 +2060,14 @@ pub(crate) async fn list_devices(
         .collect())
 }
 
-/// Soft-deletes the vault on the server (7-day purge grace, section 7.5).
+/// Soft-deletes the vault on the server (7-day purge grace, section 7.5) and
+/// returns when it is purged.
 pub(crate) async fn delete_vault(
     ports: &Ports,
     identity: &DeviceIdentity,
     config: &ClientConfig,
     vault_id: VaultId,
-) -> Result<(), DeluFailure> {
+) -> Result<i64, DeluFailure> {
     vault_call!(ports, config, |client| client
         .delete_vault(identity, vault_id))
 }
@@ -2089,9 +2115,11 @@ pub(crate) async fn replace_synced_copy(
     asked_before: bool,
 ) -> Replaced {
     match delete_vault(ports, old, config, old_id).await {
-        Ok(()) => {}
-        Err(DeluFailure::VaultDeleting | DeluFailure::VaultGone) if asked_before => {}
-        Err(DeluFailure::VaultDeleting | DeluFailure::VaultGone) => return Replaced::Overtaken,
+        Ok(_) => {}
+        Err(DeluFailure::VaultDeleting { .. } | DeluFailure::VaultGone) if asked_before => {}
+        Err(DeluFailure::VaultDeleting { .. } | DeluFailure::VaultGone) => {
+            return Replaced::Overtaken;
+        }
         Err(why) => {
             // With no clear answer the server may have done it.
             let unknown = matches!(why, DeluFailure::Unreachable | DeluFailure::Other(_));
@@ -2116,6 +2144,24 @@ pub(crate) async fn replace_synced_copy(
     }
 }
 
+/// "Start over" when this device cannot sign the others out: makes the new copy, then deletes
+/// the old one with its recovery key, so that a failure leaves both and never none. Safe to
+/// run again with the same `prepared`.
+pub(crate) async fn replace_with_key(
+    client: &mut Client<'_, PlatformRandom>,
+    old_id: VaultId,
+    old_key: &RecoveryKey,
+    prepared: &mut PreparedVault,
+) -> Replaced {
+    match client.start_over_with_key(prepared, old_id, old_key).await {
+        Ok(_) => Replaced::Done,
+        Err(e) => Replaced::Failed {
+            why: failure_of_client(&e, true),
+            old_deleting: false,
+        },
+    }
+}
+
 /// The head manifest id an approver signs into a pairing wrap: the session's
 /// pinned head, or the creation snapshot when nothing has synced yet.
 pub(crate) fn approver_head(session: &VaultSession) -> Option<BlobId> {
@@ -2132,9 +2178,9 @@ fn bare_id(text: &str) -> String {
 /// Parses a typed vault id (Crockford text in either case; spaces and hyphens
 /// are dropped).
 pub(crate) fn parse_vault_id(text: &str) -> Result<VaultId, DeluFailure> {
-    bare_id(text)
-        .parse::<VaultId>()
-        .map_err(|_| DeluFailure::Other("That vault id doesn't look right. Copy it again.".into()))
+    bare_id(text).parse::<VaultId>().map_err(|_| {
+        DeluFailure::Other("That Library ID doesn't look right. Copy it again.".into())
+    })
 }
 
 /// Parses a pairing id the same way.
@@ -3654,14 +3700,22 @@ mod flow_tests {
         let wrong = delu_crypt::RecoveryKey::generate(&mut rng_c).expect("wrong key");
         {
             let mut client = c.client(&h, &mut rng_c, None, "charlie");
-            let err = futures::executor::block_on(client.recover(vault_id, &wrong))
+            let err = futures::executor::block_on(client.recover(vault_id, &wrong, &[]))
                 .expect_err("wrong key must fail");
             assert_eq!(failure_of_client(&err, true), DeluFailure::WrongRecoveryKey);
         }
         let key = delu_crypt::RecoveryKey::parse(&recovery_text).expect("parse key");
+        // alpha stays: it deletes the copy below.
+        let keep = futures::executor::block_on(
+            a.client(&h, &mut rng_a, None, "alpha")
+                .load_session(vault_id),
+        )
+        .expect("load a")
+        .map(|s| vec![device_fingerprint_text(&s.identity.ed_pub())])
+        .expect("a session");
         let session_c = {
             let mut client = c.client(&h, &mut rng_c, None, "charlie");
-            futures::executor::block_on(client.recover(vault_id, &key)).expect("recover")
+            futures::executor::block_on(client.recover(vault_id, &key, &keep)).expect("recover")
         };
         c.round(&h, &mut rng_c, session_c).expect("c first round");
         assert!(
@@ -3796,9 +3850,10 @@ mod flow_tests {
                     "{page}: {result:?}"
                 );
             };
-            refused(futures::executor::block_on(super::delete_vault(
-                &ports, &identity, &config, vault,
-            )));
+            refused(
+                futures::executor::block_on(super::delete_vault(&ports, &identity, &config, vault))
+                    .map(drop),
+            );
             refused(futures::executor::block_on(super::cancel_delete(
                 &ports, &identity, &config, vault,
             )));
@@ -5014,6 +5069,7 @@ mod flow_tests {
             links: session_a.links.clone(),
             record: session_a.record.clone(),
             trust: session_a.trust.clone(),
+            newer_missing: session_a.newer_missing,
         };
         a.round(&h, &mut rng_a, session_a_for_round)
             .expect("a round");

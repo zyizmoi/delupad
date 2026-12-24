@@ -143,13 +143,27 @@ fn every_sheet_says_what_it_is_and_what_it_offers(cx: &mut TestAppContext) {
         ),
         (
             9,
+            &["Use your recovery key", "Recovery key", "Cancel", "Use key"],
+        ),
+        (
+            23,
             &[
-                "Recover on this device",
-                "Recovery key",
+                "Keep these devices",
+                "Pixel 9",
+                "Unknown device",
                 "Cancel",
                 "Recover",
             ],
         ),
+        (
+            24,
+            &[
+                "Delete the synced copy?",
+                "Cancel",
+                "Delete the synced copy",
+            ],
+        ),
+        (25, &["Use your recovery key", "Cancel", "Start over"]),
         (10, &["Opening the synced copy\u{2026}", "Cancel"]),
         (12, &["Remove Pixel 9?", "Cancel", "Remove device"]),
         (
@@ -1498,10 +1512,12 @@ mod restored_server {
         ))
         .expect("delete");
         app.sync();
-        assert_eq!(stop(&app), Some(DeluFailure::VaultDeleting));
+        let Some(why @ DeluFailure::VaultDeleting { by_key: false, .. }) = stop(&app) else {
+            panic!("not stopped for the delete: {:?}", stop(&app));
+        };
         assert_eq!(
             app.status(),
-            Status::Failed(DeluFailure::VaultDeleting.sentence("sync.example.com"))
+            Status::Failed(why.sentence("sync.example.com"))
         );
         app.http
             .server
@@ -1566,7 +1582,10 @@ mod restored_server {
                 DeluFailure::ServerWentBack,
                 DeluFailure::UnknownDevice,
                 DeluFailure::VaultGone,
-                DeluFailure::VaultDeleting,
+                DeluFailure::VaultDeleting {
+                    purge_after_ms: 1_796_342_400_000,
+                    by_key: false,
+                },
                 DeluFailure::MassDeletePaused(12),
                 DeluFailure::ServerFull,
                 DeluFailure::ClockSkew,
@@ -3767,7 +3786,10 @@ mod restored_server {
             );
             delete_elsewhere(&app, &phone);
             app.sync();
-            assert_eq!(why(&app), Some(DeluFailure::VaultDeleting));
+            assert!(matches!(
+                why(&app),
+                Some(DeluFailure::VaultDeleting { by_key: false, .. })
+            ));
             app.press("delu-add-again");
             assert_eq!(sheet(&mut app).0, DeluSheet::Join);
             app.ws.update(app.cx, |w, cx| w.dsync_close_sheet(cx));
@@ -3899,8 +3921,8 @@ mod restored_server {
 }
 
 /// Every sheet, by the number `dsync_show_for_test` knows it by.
-const SHEETS: [u8; 18] = [
-    0, 1, 3, 4, 5, 6, 7, 9, 10, 12, 13, 14, 15, 16, 18, 19, 20, 21,
+const SHEETS: [u8; 21] = [
+    0, 1, 3, 4, 5, 6, 7, 9, 10, 12, 13, 14, 15, 16, 18, 19, 20, 21, 23, 24, 25,
 ];
 
 /// A window on Settings, Sync, with Delu Sync on, its server and its secrets in memory.
@@ -4347,6 +4369,21 @@ fn a_long_sync_sheet_scrolls_its_body_and_keeps_its_buttons(cx: &mut TestAppCont
             "at {size:?}: {tick:?} in {foot:?}"
         );
     }
+}
+
+/// A removal a server refuses (a full one, say) has a way round: the recovery key.
+#[gpui::test]
+fn the_remove_sheet_offers_the_recovery_key(cx: &mut TestAppContext) {
+    let _serial = serial_guard();
+    let (ws, cx) = on_the_sync_page(cx);
+    show(&ws, cx, 12);
+    assert_says(cx, &ws, &["Use recovery key\u{2026}"]);
+    press(cx, &ws, "delu-use-key");
+    assert_eq!(open_sheet(cx), crate::delu_sync::ui::DeluSheet::StartOver);
+    assert!(cx.update(|_, cx| {
+        cx.global::<crate::delu_sync::ui::SyncUi>()
+            .start_over_by_key
+    }));
 }
 
 /// Slice 2: on a desktop the buttons stand at the right, the way out first; on a phone they

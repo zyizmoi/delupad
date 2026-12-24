@@ -953,8 +953,10 @@ impl<'a, V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'a,
             rng,
             history,
             config,
+            // A library read only up to a record that does not open takes
+            // nothing from this device.
+            read_only: read_only || session.newer_missing,
             session,
-            read_only,
             blob_cache: HashMap::new(),
             known_missing: BTreeSet::new(),
             lost: BTreeMap::new(),
@@ -3496,6 +3498,36 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         }
         roster.retain(|r| !removed.iter().any(|d| d.fingerprint == r.fingerprint));
         Ok(roster)
+    }
+
+    /// Makes the new key that [`Client::recover`] leaves to be made: the
+    /// devices it signed out still hold the old one. Call it after a round, as
+    /// the removal needs this device listed; safe to call again. Does nothing
+    /// when there is none to make, or nothing may be sent.
+    ///
+    /// # Errors
+    /// As [`Self::remove_devices`].
+    pub async fn finish_recovery(&mut self) -> Result<(), EngineError> {
+        if self.read_only {
+            return Ok(());
+        }
+        let vault_id = self.session.vault_id;
+        let gone = self.client()?.pending_new_key(vault_id).await?;
+        if gone.is_empty() {
+            return Ok(());
+        }
+        let gone: Vec<RemovedDevice> = gone
+            .into_iter()
+            .map(|fingerprint| RemovedDevice {
+                fingerprint,
+                name: String::new(),
+            })
+            .collect();
+        self.remove_devices(&gone).await?;
+        self.client()?
+            .set_pending_new_key(vault_id, &BTreeSet::new())
+            .await?;
+        Ok(())
     }
 
     /// The fingerprints of the devices the server lets in.

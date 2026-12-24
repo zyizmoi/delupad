@@ -14,8 +14,10 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use super::dsync::platform_random;
-use delu_crypt::{PairContext, VaultId, device_fingerprint};
-use delu_sync::client::{Client, ClientConfig, DeviceIdentity, RemovedDevice};
+use delu_crypt::{PairContext, RecoveryKey, VaultId, device_fingerprint};
+use delu_sync::client::{
+    Client, ClientConfig, DeviceIdentity, Recoverable, RecoverableDevice, RemovedDevice,
+};
 use gpui::*;
 
 use super::dsync::{
@@ -26,12 +28,13 @@ use super::model::{CardLine, Item, ItemKind, Status};
 #[cfg(not(target_family = "wasm"))]
 use super::native::shared_secrets;
 use super::prefs;
+use super::setup_ui::alert;
 use super::sheet::{SheetContent, WayOut, labelled, sheet_box};
 use super::ui::AddEnd;
 use super::ui::{DeluSheet, JoinPhase, RecoverPhase, SyncUi, field, row_box};
 use crate::app::Workspace;
 use crate::delu_theme::{self as delu, Token};
-use crate::design::{Button, ButtonSize};
+use crate::design::{Button, ButtonSize, Checkbox};
 use crate::input::TextField;
 use delu_sync::client::{ClientError, InviteEnd};
 
@@ -221,6 +224,92 @@ enum AfterDelete {
 }
 
 /// The way back in for a device whose synced copy went: it joins with a code, like any other.
+/// The day the delete this device knows of purges the copy.
+fn delete_day(p: &prefs::SyncPrefs) -> String {
+    let at = if p.delu_delete_at > 0 {
+        p.delu_delete_at
+    } else {
+        grace_from_now()
+    };
+    super::model::day_of(at, crate::time::local_offset())
+}
+
+/// When a copy deleted now is purged, Unix milliseconds.
+fn grace_from_now() -> i64 {
+    i64::try_from(crate::time::now_ms())
+        .unwrap_or(i64::MAX)
+        .saturating_add(super::model::GRACE_MS)
+}
+
+/// The way round a removal that cannot be made: a new copy, the old one
+/// deleted with the recovery key.
+fn use_key_button(cx: &mut Context<Workspace>) -> AnyElement {
+    crate::settings::button("delu-use-key", "Use recovery key\u{2026}")
+        .debug_name("delu-use-key")
+        .on_click(cx.listener(|w, _, _, cx| w.dsync_key_start_over_open(cx)))
+        .into_any_element()
+}
+
+/// A device the recovery key found: ticked, it stays through Recover.
+fn keep_row(device: &RecoverableDevice, kept: bool, cx: &mut Context<Workspace>) -> AnyElement {
+    let name = device
+        .name
+        .clone()
+        .unwrap_or_else(|| "Unknown device".to_owned());
+    let added = format!(
+        "Added {}",
+        super::model::day_of(device.added_ms, crate::time::local_offset())
+    );
+    let note = if device.can_stay {
+        added
+    } else {
+        format!("{added} \u{b7} Cannot stay. Add it again afterwards.")
+    };
+    let row = div()
+        .id(SharedString::from(format!(
+            "delu-keep-{}",
+            device.fingerprint
+        )))
+        .aria_label(SharedString::from(format!("{name}, {note}")))
+        .flex()
+        .items_start()
+        .gap(px(10.))
+        .when(super::setup_ui::compact(), |d| d.min_h(px(44.)))
+        .child(Checkbox::new(kept).disabled(!device.can_stay).mt(px(1.)))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .child(ink(name))
+                .child(dim(note)),
+        );
+    if !device.can_stay {
+        return row.into_any_element();
+    }
+    let fingerprint = device.fingerprint.clone();
+    crate::design::focus::focusable(row.cursor_pointer(), 6.)
+        .on_click(cx.listener(move |_, _, _, cx| {
+            let ui = cx.global_mut::<SyncUi>();
+            if !ui.keep.remove(&fingerprint) {
+                ui.keep.insert(fingerprint.clone());
+            }
+            cx.notify();
+        }))
+        .into_any_element()
+}
+
+/// The page of the recovery key on screen, printed or saved.
+fn recovery_page_of(cx: &App) -> [String; 7] {
+    let ui = cx.global::<SyncUi>();
+    super::model::recovery_page(
+        &prefs::get().delu_server_origin(),
+        &super::setup_ui::in_fours(&ui.recovery_library),
+        &ui.recovery_text,
+    )
+}
+
 fn add_again_button(cx: &mut Context<Workspace>) -> AnyElement {
     crate::settings::button("delu-add-again", "Add this device again")
         .debug_name("delu-add-again")
@@ -474,7 +563,8 @@ impl Workspace {
             }
         } else if p.delu_deleting {
             format!(
-                "Deleting from {host} \u{b7} purge within 7 days. Files on this device are not deleted."
+                "Deleting from {host} \u{b7} gone on {}. Files on this device are not deleted.",
+                delete_day(&p)
             )
         } else {
             "Off: nothing is uploaded. On: notes are encrypted on this device first, and the encrypted copy is kept on the server below.".to_owned()
@@ -499,7 +589,10 @@ impl Workspace {
         if p.delu_deleting {
             rows.push(super::ui::row_pub(
                 "Deleting from the server",
-                format!("{host} purges the encrypted copy within 7 days. You can cancel any time before the purge."),
+                format!(
+                    "{host} removes the synced copy on {}. Any added device, or your recovery key, can cancel before then.",
+                    delete_day(&p)
+                ),
                 crate::settings::button("delu-cancel-delete", "Cancel deletion").on_click(
                     cx.listener(|w, _, _, cx| w.dsync_cancel_delete(cx)),
                 ),
@@ -534,20 +627,25 @@ impl Workspace {
         rows.push(super::ui::device_name_row("delu-device", cx));
 
         if stop == Some(DeluFailure::Revoked) {
-            let row = super::ui::row_pub(
-                "This device was removed",
-                format!(
-                    "Another device removed this device from Delu Sync. It can no longer sync with {host}. Files already on this device are unchanged, and this device can still read them. To sync again, pair this device from a device that is still in, or recover with the recovery key."
-                ),
+            let off =
                 crate::settings::button("delu-removed-off", "Turn Delu Sync off on this device")
                     .debug_name("delu-removed-off")
-                    .on_click(cx.listener(|w, _, _, cx| w.dsync_turn_off(cx))),
+                    .on_click(cx.listener(|w, _, _, cx| w.dsync_turn_off(cx)));
+            let row = buttons_row(
+                "This device was removed".to_owned(),
+                Some(
+                    format!(
+                        "Another device removed this device from Delu Sync. It can no longer sync with {host}. Files already on this device are unchanged, and this device can still read them. To sync again, add it from a device that is still in. If you did not remove it yourself, use your recovery key."
+                    )
+                    .into(),
+                ),
+                vec![use_key_button(cx), off.into_any_element()],
             );
             rows.push(self.dsync_stop_anchor(row, cx));
         }
 
         if key_lost {
-            let recover = crate::settings::button("delu-lost-recover", "Recover\u{2026}")
+            let recover = crate::settings::button("delu-lost-recover", "Use key\u{2026}")
                 .debug_name("delu-lost-recover")
                 .on_click(cx.listener(|w, _, _, cx| {
                     w.dsync_turn_off(cx);
@@ -600,7 +698,21 @@ impl Workspace {
                         .on_click(cx.listener(|w, _, _, cx| w.dsync_start_over_open(cx)))
                         .into_any_element(),
                 ),
-                Some(DeluFailure::VaultDeleting) => Some(add_again_button(cx)),
+                Some(DeluFailure::VaultDeleting { by_key, .. }) => Some(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(6.))
+                        .when(!by_key, |d| {
+                            d.child(
+                                crate::settings::button("delu-stop-cancel", "Cancel deletion")
+                                    .debug_name("delu-stop-cancel")
+                                    .on_click(cx.listener(|w, _, _, cx| w.dsync_cancel_delete(cx))),
+                            )
+                        })
+                        .child(add_again_button(cx))
+                        .into_any_element(),
+                ),
                 _ => None,
             };
             let row = match &stop {
@@ -809,9 +921,18 @@ impl Workspace {
                 crate::settings::button("delu-turn-off", "Turn off")
                     .on_click(cx.listener(|w, _, _, cx| w.dsync_turn_off(cx))),
             ));
+            if p.delu_newer_missing {
+                rows.push(super::ui::row_pub(
+                    "Opened in part",
+                    super::model::NEWER_MISSING,
+                    crate::settings::button("delu-part-start-over", "Start over\u{2026}")
+                        .debug_name("delu-part-start-over")
+                        .on_click(cx.listener(|w, _, _, cx| w.dsync_start_over_open(cx))),
+                ));
+            }
             rows.push(super::ui::row_pub(
                 "Delete vault on server\u{2026}",
-                "Your server, your limits. This deletes the encrypted copy on the server (purge within 7 days). Files on this device are not deleted.",
+                "The synced copy is gone 7 days later, and until then any added device can cancel. Files on this device are not deleted.",
                 crate::settings::button("delu-delete-vault", "Delete vault on server\u{2026}").on_click(
                     cx.listener(|_w, _, _, cx| {
                         cx.global_mut::<SyncUi>().sheet = DeluSheet::DeleteVault;
@@ -833,9 +954,9 @@ impl Workspace {
                     .on_click(cx.listener(|w, _, _, cx| w.dsync_join_open(cx))),
             ));
             rows.push(super::ui::row_pub(
-                "Recover\u{2026}",
-                "No enrolled device left: open the synced copy with the recovery key.",
-                crate::settings::button("delu-recover-open", "Recover\u{2026}")
+                "Use your recovery key",
+                "Open the synced copy, or delete it.",
+                crate::settings::button("delu-recover-open", "Use key\u{2026}")
                     .on_click(cx.listener(|w, _, _, cx| w.dsync_recover_open(cx))),
             ));
             rows.push(super::ui::row_pub(
@@ -957,7 +1078,10 @@ impl Workspace {
                 JoinPhase::Waiting(_) => way("delu-join-cancel2", "Cancel", false),
             },
             DeluSheet::Recover => match ui.recover_phase {
-                RecoverPhase::Form | RecoverPhase::Failed => way("delu-rec-cancel", "Cancel", busy),
+                RecoverPhase::Form
+                | RecoverPhase::Failed
+                | RecoverPhase::Choose
+                | RecoverPhase::Delete => way("delu-rec-cancel", "Cancel", busy),
                 RecoverPhase::Working => way("delu-rec-cancel2", "Cancel", false),
             },
             DeluSheet::RemoveDevice => way("delu-remove-cancel", "Cancel", busy),
@@ -1014,6 +1138,7 @@ impl Workspace {
                 let mut body = vec![ink(super::model::remove_sentence(&name)).into_any_element()];
                 body.extend(add_again.map(|line| ink(line).into_any_element()));
                 body.push(dim(super::model::RECOVERY_KEY_THERE).into_any_element());
+                body.push(use_key_button(cx));
                 body.extend(err_el);
                 Some(SheetContent {
                     step: None,
@@ -1033,9 +1158,22 @@ impl Workspace {
             }
             DeluSheet::StartOver => {
                 let busy = ui.busy;
-                let mut body = vec![
-                    ink(format!("This deletes the synced copy on {host} and makes a new one from the notes on this device. Your notes stay on every device. Your other devices must be added again with a code from this one, and you get a new recovery key. Try Sync now first.")).into_any_element(),
-                ];
+                let by_key = ui.start_over_by_key;
+                let mut body = if by_key {
+                    let date = super::model::day_of(grace_from_now(), crate::time::local_offset());
+                    vec![
+                        ink(super::model::key_start_over_sentence(&date)).into_any_element(),
+                        labelled(
+                            dim("Recovery key"),
+                            sheet_box("delu-start-over-key", &ui.delu_recovery),
+                            None,
+                        ),
+                    ]
+                } else {
+                    vec![
+                        ink(format!("This deletes the synced copy on {host} and makes a new one from the notes on this device. Your notes stay on every device. Your other devices must be added again with a code from this one, and you get a new recovery key. Try Sync now first.")).into_any_element(),
+                    ]
+                };
                 let wanted = ui.secret_wanted;
                 if wanted {
                     body.push(super::setup_ui::password_box(ui));
@@ -1046,7 +1184,11 @@ impl Workspace {
                 Some(SheetContent {
                     step: None,
                     pinned: None,
-                    title: "Start over on this server?".into(),
+                    title: if by_key {
+                        "Use your recovery key".into()
+                    } else {
+                        "Start over on this server?".into()
+                    },
                     description: None,
                     careful: true,
                     body,
@@ -1065,7 +1207,11 @@ impl Workspace {
                 let busy = ui.busy;
                 let delete_f = ui.delu_delete.clone();
                 let mut body = vec![
-                    ink(format!("This permanently deletes the encrypted copy on {host}: every encrypted piece, the change list, and the device keys. The server purges it within 7 days; you can cancel any time before the purge. After that it cannot be undone or recovered, by us either. Files on this device are not deleted.")).into_any_element(),
+                    ink(super::model::delete_sentence(
+                        &host,
+                        &super::model::day_of(grace_from_now(), crate::time::local_offset()),
+                    ))
+                    .into_any_element(),
                     labelled(
                         dim("Type DELETE to begin"),
                         sheet_box("delu-delete-type", &delete_f),
@@ -1498,7 +1644,7 @@ impl Workspace {
                         None,
                     ),
                     labelled(
-                        dim("Vault ID"),
+                        dim("Library ID"),
                         sheet_box("delu-rec-vault", &ui.delu_vault),
                         None,
                     ),
@@ -1506,7 +1652,7 @@ impl Workspace {
                         dim("Recovery key"),
                         sheet_box("delu-rec-key", &ui.delu_recovery),
                         Some(dim(
-                            "Paste or type it with or without dashes. The key stays on this device and is not stored after recovery.",
+                            "Paste or type it with or without dashes. The key stays on this device and is not stored.",
                         )),
                     ),
                 ];
@@ -1514,38 +1660,131 @@ impl Workspace {
                 SheetContent {
                     step: None,
                     pinned: None,
-                    title: "Recover on this device".into(),
+                    title: "Use your recovery key".into(),
                     description: Some(
-                        "Use the recovery key from when Delu Sync was turned on.".into(),
+                        "Open the synced copy on this device, or delete it. Nothing changes until you choose."
+                            .into(),
                     ),
                     careful: false,
                     body,
                     action: Some(
                         Button::primary("delu-rec-go")
                             .debug_name("delu-rec-go")
-                            .label("Recover")
+                            .label("Use key")
                             .disabled(busy)
                             .on_click(cx.listener(|w, _, _, cx| w.dsync_recover_submit(cx))),
                     ),
                 }
             }
-            RecoverPhase::Working => SheetContent {
-                step: None,
-                pinned: None,
-                title: "Recover on this device".into(),
-                description: None,
-                careful: false,
-                body: vec![
-                    ink("Opening the synced copy\u{2026}").into_any_element(),
-                    dim("\u{2713} Recovery key checked on this device").into_any_element(),
-                    dim(format!(
-                        "Downloading encrypted notes from {} \u{b7} First sync",
-                        prefs::get().delu_host()
-                    ))
-                    .into_any_element(),
-                ],
-                action: None,
-            },
+            RecoverPhase::Choose => {
+                let found = ui.found.clone().unwrap_or(Recoverable {
+                    devices: None,
+                    deleting: None,
+                });
+                let mut body = Vec::new();
+                if let Some(deleting) = found.deleting {
+                    let date =
+                        super::model::day_of(deleting.purge_after_ms, crate::time::local_offset());
+                    body.push(
+                        alert(super::model::opening_keeps_it(&date).into(), None)
+                            .into_any_element(),
+                    );
+                }
+                match &found.devices {
+                    None => body.push(
+                        ink("The list of devices cannot be read, so every device is signed out. Add yours again afterwards.")
+                            .into_any_element(),
+                    ),
+                    Some(devices) if devices.is_empty() => {
+                        body.push(ink("No other device is listed.").into_any_element());
+                    }
+                    Some(devices) => {
+                        for device in devices {
+                            body.push(keep_row(device, ui.keep.contains(&device.fingerprint), cx));
+                        }
+                    }
+                }
+                body.push(
+                    crate::settings::button("delu-rec-delete", "Delete the synced copy\u{2026}")
+                        .debug_name("delu-rec-delete")
+                        .on_click(cx.listener(|_, _, _, cx| {
+                            let ui = cx.global_mut::<SyncUi>();
+                            ui.recover_phase = RecoverPhase::Delete;
+                            ui.delu_error = None;
+                            cx.notify();
+                        }))
+                        .into_any_element(),
+                );
+                body.extend(err_el);
+                SheetContent {
+                    step: None,
+                    pinned: None,
+                    title: "Keep these devices".into(),
+                    description: Some(
+                        "Tick the devices that are yours and with you. The rest are signed out. Nothing on them is deleted."
+                            .into(),
+                    ),
+                    careful: false,
+                    body,
+                    action: Some(
+                        Button::primary("delu-rec-keep")
+                            .debug_name("delu-rec-keep")
+                            .label("Recover")
+                            .disabled(busy)
+                            .on_click(cx.listener(|w, _, _, cx| w.dsync_recover_confirm(cx))),
+                    ),
+                }
+            }
+            RecoverPhase::Delete => {
+                let at = ui
+                    .found
+                    .as_ref()
+                    .and_then(|found| found.deleting)
+                    .map_or_else(grace_from_now, |deleting| deleting.purge_after_ms);
+                let date = super::model::day_of(at, crate::time::local_offset());
+                let mut body =
+                    vec![ink(super::model::key_delete_sentence(&date)).into_any_element()];
+                body.extend(err_el);
+                SheetContent {
+                    step: None,
+                    pinned: None,
+                    title: "Delete the synced copy?".into(),
+                    description: None,
+                    careful: true,
+                    body,
+                    action: Some(
+                        Button::destructive("delu-rec-delete-go")
+                            .debug_name("delu-rec-delete-go")
+                            .label("Delete the synced copy")
+                            .disabled(busy)
+                            .on_click(cx.listener(|w, _, _, cx| w.dsync_key_delete(cx))),
+                    ),
+                }
+            }
+            RecoverPhase::Working => {
+                let body = if ui.found.is_none() {
+                    vec![ink("Checking your recovery key\u{2026}").into_any_element()]
+                } else {
+                    vec![
+                        ink("Opening the synced copy\u{2026}").into_any_element(),
+                        dim("\u{2713} Recovery key checked on this device").into_any_element(),
+                        dim(format!(
+                            "Downloading encrypted notes from {} \u{b7} First sync",
+                            prefs::get().delu_host()
+                        ))
+                        .into_any_element(),
+                    ]
+                };
+                SheetContent {
+                    step: None,
+                    pinned: None,
+                    title: "Use your recovery key".into(),
+                    description: None,
+                    careful: false,
+                    body,
+                    action: None,
+                }
+            }
         }
     }
 
@@ -1729,6 +1968,7 @@ impl Workspace {
                     AfterDelete::Resumed => {
                         let _ = prefs::update(|q| {
                             q.delu_deleting = false;
+                            q.delu_delete_at = 0;
                             q.delu_enabled = true;
                             q.delu_stop = None;
                         });
@@ -1763,6 +2003,8 @@ impl Workspace {
     fn dsync_clear_dead_vault(&mut self) {
         let _ = prefs::update(|q| {
             q.delu_deleting = false;
+            q.delu_delete_at = 0;
+            q.delu_newer_missing = false;
             q.delu_enabled = false;
             q.delu_consent_pending = 0;
             q.delu_starting_over = String::new();
@@ -2012,6 +2254,9 @@ impl Workspace {
             q.delu_enabled = true;
             q.delu_stop = None;
             q.delu_starting_over.clear();
+            q.delu_newer_missing = false;
+            q.delu_deleting = false;
+            q.delu_delete_at = 0;
             if let Some(r) = &root {
                 q.delu_root = r.to_string_lossy().into_owned();
             }
@@ -2032,9 +2277,20 @@ impl Workspace {
     pub(crate) fn dsync_start_over_open(&mut self, cx: &mut Context<Self>) {
         let ui = cx.global_mut::<SyncUi>();
         ui.sheet = DeluSheet::StartOver;
+        ui.start_over_by_key = false;
         ui.secret_wanted = false;
         ui.delu_error = None;
         cx.notify();
+    }
+
+    /// "Start over" where this device cannot sign the others out: the old copy
+    /// goes by the recovery key.
+    pub(crate) fn dsync_key_start_over_open(&mut self, cx: &mut Context<Self>) {
+        self.dsync_start_over_open(cx);
+        let ui = cx.global_mut::<SyncUi>();
+        ui.start_over_by_key = true;
+        let key = ui.delu_recovery.clone();
+        key.update(cx, |f, cx| f.set_text("", cx));
     }
 
     /// The sheet's "Start over": checks with the server that there is an old copy this device
@@ -2054,6 +2310,15 @@ impl Workspace {
         if cx.global::<SyncUi>().secret_wanted && !tried {
             return;
         }
+        let by_key = match self.dsync_old_key(cx) {
+            Ok(key) => key,
+            Err(why) => {
+                let ui = cx.global_mut::<SyncUi>();
+                ui.delu_error = Some(why.sentence(&p.delu_host()));
+                cx.notify();
+                return;
+            }
+        };
         let ui = cx.global_mut::<SyncUi>();
         ui.busy = true;
         ui.delu_error = None;
@@ -2077,26 +2342,30 @@ impl Workspace {
                 {
                     return Ok(StartOver::Made(new));
                 }
-                let old = client
-                    .load_session(old_id)
-                    .await?
-                    .ok_or(DeluFailure::DamagedState)?;
-                let intact = match super::dsync::list_devices(
-                    &ports,
-                    &old.identity,
-                    &config,
-                    old_id,
-                )
-                .await
-                {
-                    Ok(_) => true,
-                    Err(DeluFailure::VaultDeleting | DeluFailure::VaultGone) if began.is_some() => {
-                        false
+                let intact = if let Some(key) = &by_key {
+                    // A wrong key is said before a new one is made.
+                    client
+                        .look(old_id, key)
+                        .await
+                        .map_err(|e| super::dsync::failure_of_client(&e, true))?;
+                    true
+                } else {
+                    let old = client
+                        .load_session(old_id)
+                        .await?
+                        .ok_or(DeluFailure::DamagedState)?;
+                    match super::dsync::list_devices(&ports, &old.identity, &config, old_id).await {
+                        Ok(_) => true,
+                        Err(DeluFailure::VaultDeleting { .. } | DeluFailure::VaultGone)
+                            if began.is_some() =>
+                        {
+                            false
+                        }
+                        Err(DeluFailure::VaultDeleting { .. } | DeluFailure::VaultGone) => {
+                            return Ok(StartOver::Overtaken);
+                        }
+                        Err(why) => return Err(why),
                     }
-                    Err(DeluFailure::VaultDeleting | DeluFailure::VaultGone) => {
-                        return Ok(StartOver::Overtaken);
-                    }
-                    Err(why) => return Err(why),
                 };
                 for unused in stale.into_iter().chain(began) {
                     let _ = client.discard_prepared(unused).await;
@@ -2166,6 +2435,16 @@ impl Workspace {
         cx.notify();
     }
 
+    /// The old recovery key typed on the "Start over" sheet, when it is the one
+    /// that deletes the old copy.
+    fn dsync_old_key(&self, cx: &App) -> Result<Option<RecoveryKey>, DeluFailure> {
+        let ui = cx.global::<SyncUi>();
+        if !ui.start_over_by_key {
+            return Ok(None);
+        }
+        super::dsync::parse_recovery_key(ui.delu_recovery.read(cx).text.trim()).map(Some)
+    }
+
     /// "Finish" on the key ceremony of "Start over": the old synced copy goes and the new one
     /// is made. What to carry on from is saved before anything is sent.
     fn dsync_start_over_finish(&mut self, cx: &mut Context<Self>) {
@@ -2178,7 +2457,16 @@ impl Workspace {
         };
         let new_id = prepared.session.vault_id;
         let asked_before = !p.delu_starting_over.is_empty();
-        if prefs::update(|q| q.delu_starting_over = new_id.to_string()).is_err() {
+        // The sheet parsed it before the new key was shown.
+        let by_key = self.dsync_old_key(cx).unwrap_or_default();
+        // Nothing to carry on from with the key: the old copy goes last, and the
+        // key is not kept for later.
+        let carry_on = if by_key.is_some() {
+            String::new()
+        } else {
+            new_id.to_string()
+        };
+        if prefs::update(|q| q.delu_starting_over = carry_on).is_err() {
             let _ = prefs::update(|q| q.delu_starting_over = p.delu_starting_over);
             let ui = cx.global_mut::<SyncUi>();
             ui.prepared = Some(prepared);
@@ -2213,22 +2501,28 @@ impl Workspace {
                     config.clone(),
                     &mut rng,
                 ) {
-                    Ok(mut client) => match client.load_session(old_id).await {
-                        Ok(Some(old)) => {
-                            super::dsync::replace_synced_copy(
-                                &ports,
-                                &mut client,
-                                &config,
-                                &old.identity,
-                                old_id,
-                                &mut prepared,
-                                asked_before,
-                            )
-                            .await
+                    Ok(mut client) => match &by_key {
+                        Some(key) => {
+                            super::dsync::replace_with_key(&mut client, old_id, key, &mut prepared)
+                                .await
                         }
-                        _ => Replaced::Failed {
-                            why: DeluFailure::DamagedState,
-                            old_deleting: asked_before,
+                        None => match client.load_session(old_id).await {
+                            Ok(Some(old)) => {
+                                super::dsync::replace_synced_copy(
+                                    &ports,
+                                    &mut client,
+                                    &config,
+                                    &old.identity,
+                                    old_id,
+                                    &mut prepared,
+                                    asked_before,
+                                )
+                                .await
+                            }
+                            _ => Replaced::Failed {
+                                why: DeluFailure::DamagedState,
+                                old_deleting: asked_before,
+                            },
                         },
                     },
                     Err(e) => Replaced::Failed {
@@ -2248,6 +2542,8 @@ impl Workspace {
                         ui.kept_recovery = false;
                         ui.starting_over = false;
                         ui.sheet = DeluSheet::None;
+                        let key = ui.delu_recovery.clone();
+                        key.update(cx, |f, cx| f.set_text("", cx));
                         w.dsync_bind_new(new_id, cx);
                         Self::dsync_forget_state(old_id, cx);
                     }
@@ -2312,9 +2608,17 @@ impl Workspace {
             );
             return;
         }
-        let key = cx.global::<SyncUi>().recovery_text.clone();
+        let [title, key, server, library, keep, stolen, none] = recovery_page_of(cx);
+        let line =
+            |text: &str| format!("<p>{}</p>", text.replace('&', "&amp;").replace('<', "&lt;"));
         let html = format!(
-            "<html><body style=\"font-family: sans-serif; padding: 40px;\"><h1>Delu Sync recovery key</h1><p style=\"font-family: monospace; font-size: 20px;\">{key}</p><p>Keep this key somewhere safe. If you lose every device and this key, the synced copy can't be opened again. Your files on each device are not affected. Delupad does not keep a copy of this key.</p></body></html>"
+            "<html><body style=\"font-family: sans-serif; padding: 40px;\"><h1>{title}</h1><div style=\"font-family: monospace; font-size: 18px;\">{}{}{}</div>{}{}{}</body></html>",
+            line(&key),
+            line(&server),
+            line(&library),
+            line(&keep),
+            line(&stolen),
+            line(&none),
         );
         let view = crate::printing::parent_of(window);
         cx.spawn_in(window, async move |this, cx| {
@@ -2336,7 +2640,7 @@ impl Workspace {
     }
 
     pub(super) fn dsync_save_recovery(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let key = cx.global::<SyncUi>().recovery_text.clone();
+        let page = recovery_page_of(cx);
         let place = crate::save::ask("delu-recovery-key.txt", cx);
         cx.spawn_in(window, async move |this, cx| {
             let place = match place.await {
@@ -2345,30 +2649,36 @@ impl Workspace {
                 Err(e) => {
                     log::warn!("recovery key: the save screen did not open: {e:#}");
                     let _ = this.update(cx, |w, cx| {
-                        w.show_toast_kind(crate::ui::ToastKind::Error, crate::save::not_opened(), cx)
+                        w.show_toast_kind(
+                            crate::ui::ToastKind::Error,
+                            crate::save::not_opened(),
+                            cx,
+                        )
                     });
                     return;
                 }
             };
             let written = off_ui!(cx, async move {
-                    let path = place.local().to_path_buf();
-                    let text = format!(
-                        "Delu Sync recovery key\n\n{key}\n\nKeep this key somewhere safe. If you lose every device and this key, the synced copy can't be opened again. Your files on each device are not affected. Delupad does not keep a copy of this key.\n"
-                    );
-                    std::fs::write(&path, text)?;
-                    #[cfg(unix)]
-                    {
-                        use std::os::unix::fs::PermissionsExt as _;
-                        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
-                    }
-                    place.finish()
-                })
-                .await;
+                let path = place.local().to_path_buf();
+                let text = format!("{}\n", page.join("\n\n"));
+                std::fs::write(&path, text)?;
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt as _;
+                    let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+                }
+                place.finish()
+            })
+            .await;
             let _ = this.update(cx, |w, cx| match written {
                 Ok(_) => w.show_toast("Recovery key saved. Keep it somewhere safe.", cx),
                 Err(e) => {
                     log::warn!("recovery key not saved: {e:#}");
-                    w.show_toast_kind(crate::ui::ToastKind::Error, "That file could not be saved", cx)
+                    w.show_toast_kind(
+                        crate::ui::ToastKind::Error,
+                        "That file could not be saved",
+                        cx,
+                    )
                 }
             });
         })
@@ -3294,6 +3604,8 @@ impl Workspace {
         ui.sheet = DeluSheet::Recover;
         ui.recover_phase = RecoverPhase::Form;
         ui.delu_error = None;
+        ui.found = None;
+        ui.keep.clear();
         let (vault, key) = (ui.delu_vault.clone(), ui.delu_recovery.clone());
         let known = prefs::get().delu_vault_id;
         vault.update(cx, |f, cx| f.set_text(&known, cx));
@@ -3338,7 +3650,8 @@ impl Workspace {
     /// `which` 0 set-up's step 1, 1 recovery, 3 add-show, 4 add-approve,
     /// 5 join-form, 7 join-waiting, 9 recover-form,
     /// 10 recover-working, 12 remove, 13 delete,
-    /// 14 consent-after-join, 15 consent-after-recover, 18 start over.
+    /// 14 consent-after-join, 15 consent-after-recover, 18 start over,
+    /// 23 keep-these-devices, 24 delete with the key, 25 start over with the key.
     #[cfg(any(test, feature = "debug-api"))]
     pub(crate) fn dsync_show_for_test(&mut self, cx: &mut Context<Self>, which: u8) {
         use delu_crypt::device_fingerprint_text;
@@ -3469,6 +3782,32 @@ impl Workspace {
                 cx.global_mut::<SyncUi>().sheet = DeluSheet::Sends;
             }
             18 => return self.dsync_start_over_open(cx),
+            // The Use key sheet after the key opened, and its delete step.
+            23 | 24 => {
+                self.dsync_recover_open(cx);
+                let ui = cx.global_mut::<SyncUi>();
+                let device =
+                    |byte: u8, name: Option<&str>, days: i64, can_stay| RecoverableDevice {
+                        fingerprint: device_fingerprint_text(&[byte; 32]),
+                        name: name.map(str::to_owned),
+                        added_ms: grace_from_now() - super::model::GRACE_MS - days * 86_400_000,
+                        can_stay,
+                    };
+                ui.found = Some(Recoverable {
+                    devices: Some(vec![
+                        device(7, Some("Pixel 9"), 40, true),
+                        device(8, Some("Work laptop"), 12, true),
+                        device(9, None, 1, false),
+                    ]),
+                    deleting: None,
+                });
+                ui.recover_phase = if which == 23 {
+                    RecoverPhase::Choose
+                } else {
+                    RecoverPhase::Delete
+                };
+            }
+            25 => return self.dsync_key_start_over_open(cx),
             17 => {
                 ui.sheet = DeluSheet::None;
                 ui.devices = vec![
@@ -3652,6 +3991,7 @@ impl Workspace {
                                 q.delu_enabled = false;
                                 q.delu_consent_pending = 1;
                                 q.delu_starting_over.clear();
+                                q.delu_newer_missing = false;
                             });
                             w.dsync_ask_first_sync(1, cx);
                         });
@@ -3709,34 +4049,40 @@ impl Workspace {
         .detach();
     }
 
+    /// What the sheet's Library ID and recovery key boxes hold, or why not.
+    fn dsync_typed_key(&mut self, cx: &mut Context<Self>) -> Option<(VaultId, RecoveryKey)> {
+        let ui = cx.global::<SyncUi>();
+        let vault_text = ui.delu_vault.read(cx).text.trim().to_owned();
+        let key_text = ui.delu_recovery.read(cx).text.trim().to_owned();
+        let typed = super::dsync::parse_vault_id(&vault_text).and_then(|vault_id| {
+            super::dsync::parse_recovery_key(&key_text).map(|key| (vault_id, key))
+        });
+        match typed {
+            Ok(typed) => Some(typed),
+            Err(f) => {
+                let ui = cx.global_mut::<SyncUi>();
+                ui.delu_error = Some(f.sentence(&prefs::get().delu_host()));
+                ui.recover_phase = RecoverPhase::Failed;
+                cx.notify();
+                None
+            }
+        }
+    }
+
+    /// Opens the synced copy far enough to list its devices. Changes nothing.
     fn dsync_recover_submit(&mut self, cx: &mut Context<Self>) {
         if cx.global::<SyncUi>().busy || !self.dsync_server_ready(cx) {
             return;
         }
-        let ui = cx.global::<SyncUi>();
-        let vault_text = ui.delu_vault.read(cx).text.trim().to_owned();
-        let key_text = ui.delu_recovery.read(cx).text.trim().to_owned();
-        let vault_id = match super::dsync::parse_vault_id(&vault_text) {
-            Ok(v) => v,
-            Err(f) => {
-                cx.global_mut::<SyncUi>().delu_error = Some(f.sentence(&prefs::get().delu_host()));
-                cx.notify();
-                return;
-            }
+        let Some((vault_id, recovery_key)) = self.dsync_typed_key(cx) else {
+            return;
         };
-        let recovery_key = match super::dsync::parse_recovery_key(&key_text) {
-            Ok(k) => k,
-            Err(f) => {
-                cx.global_mut::<SyncUi>().delu_error = Some(f.sentence(&prefs::get().delu_host()));
-                cx.global_mut::<SyncUi>().recover_phase = RecoverPhase::Failed;
-                cx.notify();
-                return;
-            }
-        };
-        let ui2 = cx.global_mut::<SyncUi>();
-        ui2.busy = true;
-        ui2.recover_phase = RecoverPhase::Working;
-        ui2.delu_error = None;
+        let ui = cx.global_mut::<SyncUi>();
+        ui.busy = true;
+        ui.recover_phase = RecoverPhase::Working;
+        ui.delu_error = None;
+        ui.found = None;
+        ui.keep.clear();
         let ports = self.dsync_ports();
         let secrets = self.dsync_secrets_arc(cx);
         let config = self.dsync_config(None);
@@ -3750,7 +4096,60 @@ impl Workspace {
                     config,
                     &mut rng,
                 )?;
-                client.recover(vault_id, &recovery_key).await
+                client.look(vault_id, &recovery_key).await
+            })
+            .await;
+            let _ = this.update(cx, |_w, cx| {
+                let ui = cx.global_mut::<SyncUi>();
+                ui.busy = false;
+                // The sheet was closed while the server answered.
+                if ui.sheet != DeluSheet::Recover || ui.recover_phase != RecoverPhase::Working {
+                    return;
+                }
+                match result {
+                    Ok(found) => {
+                        ui.found = Some(found);
+                        ui.recover_phase = RecoverPhase::Choose;
+                    }
+                    Err(e) => {
+                        ui.recover_phase = RecoverPhase::Failed;
+                        ui.delu_error = Some(super::invite_ui::says(Doing::Recovering, &e));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Recovers, keeping the ticked devices.
+    fn dsync_recover_confirm(&mut self, cx: &mut Context<Self>) {
+        if cx.global::<SyncUi>().busy {
+            return;
+        }
+        let Some((vault_id, recovery_key)) = self.dsync_typed_key(cx) else {
+            return;
+        };
+        let ui = cx.global_mut::<SyncUi>();
+        ui.busy = true;
+        ui.recover_phase = RecoverPhase::Working;
+        ui.delu_error = None;
+        let keep: Vec<String> = ui.keep.iter().cloned().collect();
+        let ports = self.dsync_ports();
+        let secrets = self.dsync_secrets_arc(cx);
+        let config = self.dsync_config(None);
+        cx.spawn(async move |this, cx| {
+            let result = off_ui!(cx, async move {
+                let mut rng = platform_random();
+                let mut client = Client::try_new(
+                    ports.http.as_ref(),
+                    secrets.as_ref(),
+                    &ports.clock,
+                    config,
+                    &mut rng,
+                )?;
+                client.recover(vault_id, &recovery_key, &keep).await
             })
             .await;
             let _ = this.update(cx, |w, cx| match result {
@@ -3759,6 +4158,7 @@ impl Workspace {
                     let recovery_f = {
                         let ui = cx.global_mut::<SyncUi>();
                         ui.busy = false;
+                        ui.found = None;
                         ui.delu_recovery.clone()
                     };
                     recovery_f.update(cx, |f, cx| f.set_text("", cx));
@@ -3773,6 +4173,9 @@ impl Workspace {
                         q.delu_enabled = false;
                         q.delu_consent_pending = 2;
                         q.delu_starting_over.clear();
+                        q.delu_deleting = false;
+                        q.delu_delete_at = 0;
+                        q.delu_newer_missing = session.newer_missing;
                     });
                     w.dsync_ask_first_sync(2, cx);
                 }
@@ -3782,6 +4185,68 @@ impl Workspace {
                     let why = super::invite_ui::says(Doing::Recovering, &e);
                     ui.recover_phase = RecoverPhase::Failed;
                     ui.delu_error = Some(why);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Deletes the synced copy with the recovery key: 7 days, and only the key cancels.
+    fn dsync_key_delete(&mut self, cx: &mut Context<Self>) {
+        if cx.global::<SyncUi>().busy {
+            return;
+        }
+        let Some((vault_id, recovery_key)) = self.dsync_typed_key(cx) else {
+            return;
+        };
+        let ui = cx.global_mut::<SyncUi>();
+        ui.busy = true;
+        ui.delu_error = None;
+        let ports = self.dsync_ports();
+        let secrets = self.dsync_secrets_arc(cx);
+        let config = self.dsync_config(None);
+        cx.spawn(async move |this, cx| {
+            let result = off_ui!(cx, async move {
+                let mut rng = platform_random();
+                let mut client = Client::try_new(
+                    ports.http.as_ref(),
+                    secrets.as_ref(),
+                    &ports.clock,
+                    config,
+                    &mut rng,
+                )?;
+                client
+                    .delete_with_recovery_key(vault_id, &recovery_key)
+                    .await
+            })
+            .await;
+            let _ = this.update(cx, |w, cx| match result {
+                Ok(purge_after_ms) => {
+                    let key = {
+                        let ui = cx.global_mut::<SyncUi>();
+                        ui.busy = false;
+                        ui.found = None;
+                        ui.sheet = DeluSheet::None;
+                        ui.delu_recovery.clone()
+                    };
+                    key.update(cx, |f, cx| f.set_text("", cx));
+                    let date = super::model::day_of(purge_after_ms, crate::time::local_offset());
+                    w.show_toast(
+                        &format!("The synced copy is gone on {date}. Your notes are still here."),
+                        cx,
+                    );
+                    // Where it is this library's copy, the round says it too.
+                    if prefs::get().delu_vault_id == vault_id.to_string() {
+                        w.dsync_run(cx);
+                    }
+                    cx.notify();
+                }
+                Err(e) => {
+                    let ui = cx.global_mut::<SyncUi>();
+                    ui.busy = false;
+                    ui.delu_error = Some(super::invite_ui::says(Doing::Recovering, &e));
                     cx.notify();
                 }
             });
@@ -3964,7 +4429,7 @@ impl Workspace {
             })
             .await;
             let _ = this.update(cx, |_w, cx| match result {
-                Ok(()) => {
+                Ok(purge_after_ms) => {
                     let delete_f = {
                         let ui = cx.global_mut::<SyncUi>();
                         ui.busy = false;
@@ -3975,6 +4440,7 @@ impl Workspace {
                     let _ = prefs::update(|q| {
                         q.delu_enabled = false;
                         q.delu_deleting = true;
+                        q.delu_delete_at = purge_after_ms;
                         q.delu_stop = None;
                         q.delu_starting_over.clear();
                     });
@@ -4026,7 +4492,14 @@ impl Workspace {
                 .await;
             let _ = this.update(cx, |w, cx| match result {
                 Ok(()) => {
-                    let _ = prefs::update(|q| q.delu_deleting = false);
+                    let _ = prefs::update(|q| {
+                        q.delu_deleting = false;
+                        q.delu_delete_at = 0;
+                        q.delu_stop = None;
+                    });
+                    w.sync.native.delu_stopped = false;
+                    w.sync.native.delu_failed = None;
+                    w.sync_poke();
                     cx.notify();
                 }
                 Err(f) => {

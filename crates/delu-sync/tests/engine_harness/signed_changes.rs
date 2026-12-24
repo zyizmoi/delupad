@@ -206,7 +206,7 @@ fn a_removed_device_and_the_server_add_nothing_after_the_removal() {
     assert_ne!(rows, Vec::new());
     w.inject(&rows);
     let added = w.add(0);
-    let recovered = w.recover().expect("recovered");
+    let recovered = w.recover_staying(&[0, 2, added]).expect("recovered");
     for device in [0, 2, added, recovered, 0, 2] {
         w.round(device).expect("reads");
         assert!(!w.has(device, "late.md"), "device {device}");
@@ -520,7 +520,7 @@ fn what_a_removed_device_sent_survives_trimmed_history() {
     assert!(w.stored_manifests(0) < 100, "trimmed");
     w.remove(0, 1).expect("removed");
     let added = w.add(0);
-    let recovered = w.recover().expect("recovered");
+    let recovered = w.recover_staying(&[0, 2, added]).expect("recovered");
     // The new ones first: nobody has sent anything again for them.
     for device in [added, recovered, 2] {
         w.round(device).expect("reads");
