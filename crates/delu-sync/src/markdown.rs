@@ -1266,7 +1266,7 @@ impl Level {
     }
 }
 
-/// What two texts that came to one place have alike.
+/// What two additions at one place have alike.
 enum Alike {
     /// The whole of the second stands in the first.
     InFirst,
@@ -1276,9 +1276,8 @@ enum Alike {
     Ends(usize, usize),
 }
 
-/// The one rule for two texts of a note that came to one place, two additions
-/// or the two versions of an old pair: what they have alike is written once
-/// where one stands whole in the other, and at the start and end. Else a line
+/// The rule for two additions to a note at one place: what they have alike is
+/// written once where one stands whole in the other, and at the start and end. Else a line
 /// both have stays in both, or two sections would be run together. A heading, a
 /// rule or code belongs to what stands around it, so the start and end stop
 /// there.
@@ -1341,32 +1340,45 @@ fn with_units<T>(text: &str, read: impl FnOnce(&Units<'_>) -> T) -> T {
 }
 
 /// The two versions of an old pair as they stand one after the other in a new
-/// version, with what [`alike`] finds in both written once.
+/// version. They are two readings of one stretch, not two sections, so what
+/// both have is in the middle as often as at the ends: a unit the first has is
+/// cut out of the second wherever it stands, each as often as it is there, or
+/// every later merge would stack it again. A heading, a rule or code stays with
+/// what stands around it, and no other byte is touched.
 pub(crate) fn old_versions(first: &str, second: &str) -> (String, String) {
-    let whole = || (first.to_string(), second.to_string());
     let (one, two) = (format!("\n{first}"), format!("\n{second}"));
     with_units(&one, |a| {
-        with_units(&two, |b| match alike(&a.bodies, &b.bodies) {
-            Alike::InFirst => (first.to_string(), String::new()),
-            Alike::InSecond => (second.to_string(), String::new()),
-            Alike::Ends(0, 0) => whole(),
-            Alike::Ends(before, after) => {
-                let own = b.span(&(before..b.bodies.len() - after));
-                // The end both have comes after the second one's own text.
-                let cut = match (a.bodies.len() - after).checked_sub(1) {
-                    Some(last) if after > 0 => a.ranges.get(last).map(|r| r.end),
-                    _ => Some(one.len()),
-                };
-                cut.and_then(|at| Some((one.get(1..at)?, one.get(at..)?)))
-                    .map_or_else(whole, |(head, end)| {
-                        let end = if own.is_empty() {
-                            end.trim_start_matches(['\r', '\n'])
-                        } else {
-                            end
-                        };
-                        (head.to_string(), format!("{own}{end}"))
-                    })
+        with_units(&two, |b| {
+            if stands_in(&b.bodies, &a.bodies) {
+                return (first.to_string(), String::new());
             }
+            if stands_in(&a.bodies, &b.bodies) {
+                return (second.to_string(), String::new());
+            }
+            let mut left: HashMap<&str, usize> = HashMap::new();
+            for unit in &a.bodies {
+                *left.entry(unit).or_default() += 1;
+            }
+            let mut cut = Vec::new();
+            for (unit, range) in b.bodies.iter().zip(&b.ranges) {
+                if let Some(n) = left.get_mut(unit).filter(|n| **n > 0)
+                    && unit.contains(char::is_alphanumeric)
+                    && !belongs_to_its_section(unit)
+                {
+                    *n -= 1;
+                    cut.push(range.clone());
+                }
+            }
+            if cut.is_empty() {
+                return (first.to_string(), second.to_string());
+            }
+            let mut rest = two.clone();
+            for range in cut.into_iter().rev() {
+                rest.replace_range(range, "");
+            }
+            // The line breaks around it are the pair's to write.
+            let rest = rest.trim_matches(['\r', '\n']).to_string();
+            (first.to_string(), rest)
         })
     })
 }

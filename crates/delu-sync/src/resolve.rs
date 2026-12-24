@@ -632,7 +632,7 @@ pub(crate) fn mark_sequence(text: &str) -> Vec<&'static str> {
 /// `text` with no clash mark left and every version kept, each pair as Keep
 /// both would leave it. A version of a new pair goes through this, so that a
 /// pair never holds another. In a note (`shared_once`) what the two versions
-/// have alike is written once, by the rule for two additions.
+/// both have is written once ([`old_versions`](crate::markdown::old_versions)).
 pub(crate) fn without_marks(text: &str, shared_once: bool) -> String {
     // Each pair is taken off in a piece of its own, from the line it opens on
     // to the next such line, so a note of many pairs is not read again for

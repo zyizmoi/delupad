@@ -928,35 +928,55 @@ fn a_line_far_from_a_pair_that_holds_one_like_it_does_not_stretch_it() {
     );
 }
 
-/// A label both versions of an old pair have in the middle stays in both, or the
-/// second would lose its own. What they start and end with alike is there once.
+/// The two versions of an old pair are two readings of one stretch: a paragraph
+/// both have is there once wherever it stands, a label too, and what only one
+/// has stays in its order.
 #[test]
-fn an_old_pairs_versions_share_only_their_start_and_end() {
-    let into_a_version = |first: &str, second: &str| {
-        merge_markdown(
+fn an_old_pairs_versions_say_a_shared_paragraph_once() {
+    for (first, second, both) in [
+        (
+            "start\n\nred\n\nend",
+            "start\n\nblue\n\nend",
+            "start\n\nred\n\nend\n\nblue",
+        ),
+        (
+            "five\n\nred\n\nblue",
+            "red\n\nblue\n\nsix",
+            "five\n\nred\n\nblue\n\nsix",
+        ),
+        (
+            "Ann\n\nNotes:\n\nwell",
+            "Sam\n\nNotes:\n\nbadly",
+            "Ann\n\nNotes:\n\nwell\n\nSam\n\nbadly",
+        ),
+        // Whole in the other, either way round, with its heading.
+        (
+            "## Plan\n\nred\n\nblue",
+            "## Plan\n\nred",
+            "## Plan\n\nred\n\nblue",
+        ),
+        (
+            "## Plan\n\nred",
+            "## Plan\n\nred\n\nblue",
+            "## Plan\n\nred\n\nblue",
+        ),
+    ] {
+        let out = merge_markdown(
             "one\n\ntwo\n",
             &format!("{}\n", block("one\n\ntwo", "three")),
             &format!("{}\n", block(first, second)),
             NAMES,
         )
-        .text
-    };
-    let (monday, friday) = (
-        "Monday.\n\nNotes:\n\nIt went well.",
-        "Friday.\n\nNotes:\n\nIt went badly.",
-    );
-    let out = into_a_version(monday, friday);
-    assert!(out.contains(&format!("{monday}\n\n{friday}")), "{out}");
-    let out = into_a_version("start\n\nred\n\nend", "start\n\nblue\n\nend");
-    assert!(out.contains("start\n\nred\n\nblue\n\nend"), "{out}");
-    // Whole in the other, either way round.
-    for (first, second) in [
-        ("red\n\nblue\n\ngreen", "blue"),
-        ("blue", "red\n\nblue\n\ngreen"),
-    ] {
-        let out = into_a_version(first, second);
-        assert!(out.contains("red\n\nblue\n\ngreen"), "{out}");
-        assert_eq!(out.matches("blue").count(), 1, "{out}");
+        .text;
+        // Less the blank lines a cut leaves.
+        let lines = |text: &str| -> Vec<String> {
+            text.lines()
+                .filter(|l| !l.is_empty())
+                .map(str::to_string)
+                .collect()
+        };
+        let pair = &find_clashes(&out)[0];
+        assert_eq!(lines(&pair.second), lines(both), "{out}");
     }
 }
 
