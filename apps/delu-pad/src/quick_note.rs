@@ -41,10 +41,10 @@ pub fn open_last(cx: &mut App) {
         .and_then(|s| s.0.clone())
         .filter(|id| entries.iter().any(|e| &e.id == id))
         .or_else(|| {
-            entries
-                .iter()
-                .max_by_key(|e| e.meta.opened)
-                .map(|e| e.id.clone())
+            let last = entries.iter().max_by_key(|e| e.meta.opened)?;
+            // The new window takes the folder of the note read, not the first with its id.
+            store.choose(&last.key());
+            Some(last.id.clone())
         });
     let Some(id) = id else { return };
     show_document(id, None, cx);
