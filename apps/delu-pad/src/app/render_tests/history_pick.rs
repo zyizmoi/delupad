@@ -774,7 +774,10 @@ fn a_click_on_a_clash_rings_it_and_enter_opens_the_choices(cx: &mut TestAppConte
         "nothing to delete in the open choices"
     );
     keys(&ws, cx, "escape");
-    assert!(cx.debug_bounds("clash-keep-mine").is_none(), "closed");
+    let closed = ws.read_with(cx, |w, cx| {
+        w.editor.as_ref().expect("the note").read(cx).menu.is_none()
+    });
+    assert!(closed, "the choices closed");
     assert!(cx.debug_bounds("clash-ring").is_some(), "the ring stays");
     keys(&ws, cx, "escape");
     let selected = ws.read_with(cx, |w, cx| {
@@ -791,16 +794,21 @@ fn a_click_on_a_clash_rings_it_and_enter_opens_the_choices(cx: &mut TestAppConte
 fn arrows_step_onto_a_clash_and_off(cx: &mut TestAppContext) {
     set_test_level(Some(Level::Playful));
     let (ws, cx, _id) = drawn_clash_fixture(cx);
-    let title = block_saying(&ws, cx, "Title");
-    let tail = block_saying(&ws, cx, "Tail");
     let clash = clash_block(&ws, cx);
-    put_caret(&ws, cx, title, "Title".len());
+    // The blocks either side of it: the heading before, the tail after.
+    let (before, end, after) = ws.read_with(cx, |w, cx| {
+        let ed = w.editor.as_ref().expect("the note").read(cx);
+        let ids: Vec<_> = ed.core.units().iter().map(|u| u.id).collect();
+        let at = ids.iter().position(|id| *id == clash).expect("the clash");
+        (ids[at - 1], ed.core.len_of(ids[at - 1]), ids[at + 1])
+    });
+    put_caret(&ws, cx, before, end);
     keys(&ws, cx, "right");
     assert_eq!(caret_block(&ws, cx), clash);
     assert!(cx.debug_bounds("clash-ring").is_some(), "the ring");
     assert!(cx.debug_bounds("clash-keep-mine").is_none(), "no menu");
     keys(&ws, cx, "right");
-    assert_eq!(caret_block(&ws, cx), tail);
+    assert_eq!(caret_block(&ws, cx), after);
     assert!(cx.debug_bounds("clash-ring").is_none(), "the ring left");
     keys(&ws, cx, "left");
     assert_eq!(caret_block(&ws, cx), clash);
@@ -1040,10 +1048,9 @@ fn clash_nested_pairs_label_in_order_and_act_on_the_right_pair(cx: &mut TestAppC
     click_selector(cx, "clash-keep-this-one");
     draw(cx, &ws, (1280., 800.));
     let text = ws.read_with(cx, |w, _| w.store.current_text(&id).unwrap());
-    let expected = live_before.replace(
-        "<!-- delu-clash -->\n\nThird mine.\n\n<!-- delu-clash-also -->\n\nThird other.\n\n<!-- /delu-clash -->",
-        "Third other.",
-    );
+    let third = "<!-- delu-clash -->\nThird mine.\n<!-- delu-clash-also -->\nThird other.\n<!-- /delu-clash -->";
+    assert!(live_before.contains(third), "{live_before:?}");
+    let expected = live_before.replace(third, "Third other.");
     assert_eq!(
         text, expected,
         "only the third pair resolved, to its second version (neutral: no sidecar here)"

@@ -108,9 +108,15 @@ impl Editor {
         self.clashes.places.get(&id).copied()
     }
 
-    /// Whether the property clash `id` wears the ring: the caret on it, or find standing on it.
+    /// Whether the property clash `id` wears the ring.
     pub(crate) fn clash_ringed(&self, id: BlockId) -> bool {
-        (self.frame.focused && self.core.clash_at_caret() == Some(id))
+        self.clash_ringed_while(id, self.frame.focused)
+    }
+
+    /// The ring's one rule, for the page and the properties: the caret on the clash while the
+    /// note has the keys (`focused`), or find standing on it.
+    fn clash_ringed_while(&self, id: BlockId, focused: bool) -> bool {
+        (focused && self.core.clash_at_caret() == Some(id))
             || self.find_hits(id).iter().any(|(_, current)| *current)
     }
 
@@ -237,8 +243,7 @@ impl R<'_> {
         let ed = self.ed;
         let info = &ed.clash_info;
         let drawn = ed.drawn_clash(id, clash);
-        let ringed = (self.focused && ed.core.clash_at_caret() == Some(id))
-            || ed.find_hits(id).iter().any(|(_, current)| *current);
+        let ringed = ed.clash_ringed_while(id, self.focused);
         let still = R {
             ed,
             units: Rc::default(),
