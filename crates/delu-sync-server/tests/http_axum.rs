@@ -206,6 +206,31 @@ async fn oversized_declared_body_is_refused_before_the_store() {
     assert_eq!(value["error"]["code"], "body_too_large");
 }
 
+/// Asking whether creation would be let in spends the budget creation
+/// spends: it is no faster a way to guess the server's secret.
+#[tokio::test]
+async fn the_creation_check_and_creation_share_one_throttle() {
+    let app = app();
+    let check = || {
+        Request::builder()
+            .method("GET")
+            .uri("/v1/creation")
+            .body(Body::empty())
+            .unwrap()
+    };
+    for _ in 0..120 {
+        let (status, _) = call(&app, check()).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+    }
+    let (status, _) = call(&app, check()).await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    let attempt = shape(Request::builder().method("POST").uri("/v1/vaults"))
+        .body(Body::from("{}"))
+        .unwrap();
+    let (status, _) = call(&app, attempt).await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+}
+
 #[tokio::test]
 async fn garbage_creation_body_reaches_the_core_handler() {
     let (status, _) = call(
