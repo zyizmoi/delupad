@@ -151,11 +151,20 @@ fn warning_row(words: String, buttons: Vec<AnyElement>, switch: Option<AnyElemen
     } else {
         (None, switch)
     };
-    // Beside the buttons, not among them: when they wrap, the switch stays where it is.
+    // Beside the buttons, not among them, and as tall as one of them: when they wrap, the
+    // switch stays on their first line.
+    let at_end = at_end.map(|switch| {
+        div()
+            .flex_none()
+            .h(px(crate::design::geo().button_sm_h))
+            .flex()
+            .items_center()
+            .child(switch)
+    });
     let end = (buttons.is_some() || at_end.is_some()).then(|| {
         div()
             .flex()
-            .items_center()
+            .items_start()
             .gap(px(12.))
             .max_w_full()
             .children(buttons)
