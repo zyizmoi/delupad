@@ -213,7 +213,7 @@ The same sheet has, not as its main button, **Delete the synced copy**: it confi
 One worker each, in this order. In each, the named tests are written first and shown failing. "Thief" sequences run on both stores (`tests/conformance.rs`, `tests/sql_store.rs`), and those marked **w** also in local workerd.
 
 1. **Delete with the key** (`delu-crypt`, server). The label and signature with a test vector, the route, `VAULT_LIMITER` and its budget deleted.
-   - `the_key_deletes_a_library_a_thief_has_filled` **w**: H1a's 53 files and refused removals, INSERT and UPDATE failing, then the key's delete: 200, and after the 7 days every route 404.
+   - `the_key_deletes_a_library_a_thief_has_filled` **w**: H1a's 53 files and refused removals, INSERT and UPDATE failing, then the key's delete: 200, no device cancels it, and Recover still gets in.
    - `the_key_deletes_while_a_thief_deletes_or_holds`
    - `a_stranger_cannot_spend_the_recovery_limit`: 120 slot reads from other sources in a minute, then the person's challenge: 200.
    - `a_delete_the_storage_refused_is_not_called_done` **w**
