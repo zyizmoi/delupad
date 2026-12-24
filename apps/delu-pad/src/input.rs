@@ -175,6 +175,9 @@ pub struct TextField {
     /// dots, copy/cut never run, the platform reads dots not the text,
     /// and screen readers hear "Key entered" under the password role.
     pub masked: bool,
+    /// A secret field asked to show what it holds, to be compared with a page:
+    /// it draws and reads aloud as text, and is a secret in every other way.
+    pub shown: bool,
     /// A masked field's paste hook (the key field): handed the clipboard
     /// text before anything is inserted; `true` means handled (saved, or
     /// refused with a message), `false` falls through to a plain masked
@@ -314,6 +317,7 @@ impl TextField {
             scroll: Rc::new(Cell::new(px(0.))),
             history: History::default(),
             masked: false,
+            shown: false,
             on_masked_paste: None,
         }
     }
@@ -1168,7 +1172,7 @@ impl Render for TextField {
         // A masked field draws one dot per character and nothing else.
         // Ranges are real-text bytes; the dots are 3 bytes each, so a byte
         // offset maps through its char index (anything past the end clamps).
-        let (display, sel_disp, caret_disp, marked_disp) = if self.masked {
+        let (display, sel_disp, caret_disp, marked_disp) = if self.masked && !self.shown {
             let display = "\u{2022}".repeat(self.text.chars().count());
             let to_disp =
                 |b: usize| self.text[..b.min(self.text.len())].chars().count() * "\u{2022}".len();
@@ -1245,7 +1249,7 @@ impl Render for TextField {
             .map(|d| {
                 if self.told_when_focused && !self.focus.is_focused(window) {
                     d.a11y_bare()
-                } else if self.masked {
+                } else if self.masked && !self.shown {
                     d.role(Role::PasswordInput).aria_label(
                         match (&self.name, self.text.is_empty()) {
                             (Some(name), true) => name.clone(),
@@ -1508,6 +1512,27 @@ mod undo_tests {
             EntityInputHandler::paste(f, item, window, cx);
         });
         assert_eq!(*got.borrow(), ["sk-pasted-1"]);
+    }
+
+    /// A secret field that shows its text is a secret still: the keyboard learns
+    /// nothing of it, and it is not copied or cut.
+    #[gpui::test]
+    fn a_shown_secret_is_still_a_secret(cx: &mut gpui::TestAppContext) {
+        let _leaks = crate::leak_check::watch(&["made-up-secret-7"]);
+        let (field, cx) = cx.add_window_view(|_, cx| TextField::new("", cx));
+        cx.write_to_clipboard(ClipboardItem::new_string("before".into()));
+        field.update_in(cx, |f, window, cx| {
+            f.masked = true;
+            f.shown = true;
+            f.set_text("made-up-secret-7", cx);
+            f.sel = 0..f.text.len();
+            f.copy(&super::Copy, window, cx);
+            f.cut(&super::Cut, window, cx);
+            assert!(f.text_input_configuration(window, cx).secret);
+            assert_eq!(f.text, "made-up-secret-7");
+        });
+        let copied = cx.read_from_clipboard().and_then(|item| item.text());
+        assert_eq!(copied.as_deref(), Some("before"));
     }
 
     /// Undo after typing over a selection and pasting, by real key presses: the paste is one

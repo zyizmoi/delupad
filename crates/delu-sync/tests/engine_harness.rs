@@ -29,6 +29,8 @@ mod real_server;
 mod removal_views;
 #[path = "engine_harness/rotation.rs"]
 mod rotation;
+#[path = "engine_harness/second_folder.rs"]
+mod second_folder;
 #[path = "engine_harness/server_restore.rs"]
 mod server_restore;
 
@@ -740,16 +742,16 @@ fn round<V: Vault + Sync, R: RandomSource + Send>(
     futures::executor::block_on(engine.sync_round()).expect("round")
 }
 #[allow(clippy::too_many_arguments)]
-fn engine<'a, R: RandomSource + Send>(
+fn engine<'a, V: Vault + Sync, R: RandomSource + Send>(
     h: &'a Harness,
     secrets: &'a MemorySecretStore,
-    vault: &'a MemoryVault,
-    state: &'a MemorySyncStateStore,
+    vault: &'a V,
+    state: &'a (dyn SyncStateStore + Send + Sync),
     rng: &'a mut R,
     history: RecordingHistory,
     name: &str,
     session: VaultSession,
-) -> SyncEngine<'a, MemoryVault, R, RecordingHistory> {
+) -> SyncEngine<'a, V, R, RecordingHistory> {
     SyncEngine::new(
         &h.http,
         secrets,
@@ -1861,10 +1863,12 @@ fn unknown_manifest_version_stops_push_and_rollback_is_refused() {
     assert!(report.published.is_none());
     assert_eq!(read_text(&vault_b, "mine.md"), "mine\n", "local edit kept");
     // Rollback: pin a head the presented history does not contain.
-    let bad = delu_sync::engine::SyncState {
-        head: Some(BlobId::from_bytes([77; 16]).to_string()),
-        ..Default::default()
-    };
+    let key = format!("state/{vault_id}");
+    let stored = futures::executor::block_on(state_b.get(&key))
+        .unwrap()
+        .unwrap();
+    let mut bad: delu_sync::engine::SyncState = serde_json::from_slice(&stored).unwrap();
+    bad.head = Some(BlobId::from_bytes([77; 16]).to_string());
     let bytes = serde_json::to_vec(&bad).unwrap();
     futures::executor::block_on(state_b.put(&format!("state/{vault_id}"), &bytes)).unwrap();
     drop(eb);
@@ -1956,7 +1960,9 @@ fn unknown_manifest_field_survives_next_publish() {
     delta
         .extra
         .insert("future_field".into(), serde_json::json!({"x": 1}));
-    let m_blob = BlobId::from_bytes([22; 16]);
+    // First of all heads in id order: a merge keeps the unknown fields of that
+    // parent alone.
+    let m_blob = BlobId::from_bytes([0; 16]);
     let m_sealed = delu_crypt::seal(
         &mut seal_rng,
         ea.session().vault_key.as_bytes(),
@@ -2789,6 +2795,8 @@ fn files_in(vault: &MemoryVault) -> Vec<String> {
         .unwrap()
         .iter()
         .map(|p| p.as_str().to_owned())
+        // Each device's own mark, which is not synced.
+        .filter(|p| !p.starts_with(".delu/library/sync-mark-"))
         .collect()
 }
 
@@ -3105,4 +3113,119 @@ proptest::proptest! {
         }
         proptest::prop_assert_eq!(synced, [true, true]);
     }
+}
+
+/// A device syncs ten notes from one folder, then opens the same copy in a second folder with
+/// its key, as "Use key…" there does: the app has one state store per device, keyed by the
+/// Library ID. `kept` is how many of the notes the second folder holds; the first of them is
+/// an older text. Returns that folder's round and what the other device holds after it.
+fn open_in_a_second_folder(
+    kept: usize,
+    fresh_state: bool,
+) -> (Result<(), String>, Vec<(String, String)>) {
+    let h = Harness::new();
+    let mut s = Stores::new();
+    let names = notes(10);
+    for path in &names {
+        seed(&s.vault_a, path, format!("the note {path}\n").as_bytes());
+    }
+    let mut client_a = h.client(&s.secrets_a, &mut s.rng_a, "Laptop");
+    let mut created = create_sync(&mut client_a);
+    let session_b = pair_b(
+        &h,
+        &s.secrets_a,
+        &s.secrets_b,
+        &mut s.rng_a,
+        &mut s.rng_b,
+        &mut created.session,
+    );
+    let vault_id = created.session.vault_id;
+    let mut a = engine(
+        &h,
+        &s.secrets_a,
+        &s.vault_a,
+        &s.state_a,
+        &mut s.rng_a,
+        RecordingHistory::default(),
+        "Laptop",
+        created.session,
+    );
+    round(&mut a);
+    let mut other = engine(
+        &h,
+        &s.secrets_b,
+        &s.vault_b,
+        &s.state_b,
+        &mut s.rng_b,
+        RecordingHistory::default(),
+        "Phone",
+        session_b,
+    );
+    round(&mut other);
+    h.wait_a_minute();
+
+    let second = MemoryVault::new();
+    for (i, path) in names.iter().take(kept).enumerate() {
+        let old = if i == 0 { "an older " } else { "the " };
+        seed(&second, path, format!("{old}note {path}\n").as_bytes());
+    }
+    let mut rng = LcgRandom::new(33);
+    let mut client = h.client(&s.secrets_a, &mut rng, "Laptop");
+    let session =
+        futures::executor::block_on(client.recover(vault_id, &created.recovery_key)).expect("key");
+    let empty = MemorySyncStateStore::new();
+    let state = if fresh_state { &empty } else { &s.state_a };
+    let mut moved = engine(
+        &h,
+        &s.secrets_a,
+        &second,
+        state,
+        &mut rng,
+        RecordingHistory::default(),
+        "Laptop",
+        session,
+    );
+    let result = futures::executor::block_on(moved.sync_round())
+        .map(|_| ())
+        .map_err(|e| format!("{e:?}"));
+    round(&mut other);
+    let held = names
+        .iter()
+        .map(|path| (path.clone(), read_text(&s.vault_b, path)))
+        .collect();
+    (result, held)
+}
+
+fn assert_the_other_device_lost_nothing(held: &[(String, String)]) {
+    let gone: Vec<&str> = held
+        .iter()
+        .filter(|(path, text)| !text.contains(&format!("the note {path}")))
+        .map(|(path, _)| path.as_str())
+        .collect();
+    assert!(
+        gone.is_empty(),
+        "lost or replaced on the other device: {gone:?}"
+    );
+}
+
+/// The control: a device that starts with nothing remembered keeps every note everywhere.
+#[test]
+fn review_a_first_round_with_nothing_remembered_loses_nothing() {
+    let (result, held) = open_in_a_second_folder(6, true);
+    assert_eq!(result, Ok(()));
+    assert_the_other_device_lost_nothing(&held);
+}
+
+#[test]
+fn review_a_second_folder_with_some_of_the_notes_deletes_none() {
+    let (result, held) = open_in_a_second_folder(6, false);
+    assert_eq!(result, Ok(()));
+    assert_the_other_device_lost_nothing(&held);
+}
+
+#[test]
+fn review_an_empty_second_folder_is_not_a_mass_delete() {
+    let (result, held) = open_in_a_second_folder(0, false);
+    assert_eq!(result, Ok(()));
+    assert_the_other_device_lost_nothing(&held);
 }

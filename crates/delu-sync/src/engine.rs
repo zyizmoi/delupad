@@ -276,6 +276,21 @@ pub struct LocalIndex {
     pub modified_ms: i64,
 }
 
+/// Which folder a saved [`SyncState`] is the record of. The state store holds
+/// one per device and Library ID, and a device may show the same synced copy
+/// in another folder, a copy of one, or an older backup of one: taken for
+/// that folder's record, every file it lacks would read as deleted.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FolderMark {
+    /// Random, made when the folder was first synced here; the journal's
+    /// records carry it.
+    pub id: String,
+    /// Random, new with every save, and written into the folder before it.
+    pub stamp: String,
+    /// [`Vault::place`] at the last save.
+    pub place: Option<String>,
+}
+
 /// Persisted per-vault engine state (`state/<vault>` in the state store).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SyncState {
@@ -285,6 +300,9 @@ pub struct SyncState {
     /// so there is no migration.
     #[serde(default)]
     pub version: u32,
+    /// The folder this is the record of; in any other, nothing is remembered.
+    #[serde(default)]
+    pub folder: FolderMark,
     /// Change-feed cursor, stored verbatim (§7.4: opaque to clients).
     pub cursor: String,
     /// Pinned head manifest id (rollback detection, §7.4).
@@ -347,6 +365,7 @@ impl Default for SyncState {
     fn default() -> Self {
         Self {
             version: STATE_VERSION,
+            folder: FolderMark::default(),
             cursor: "0".into(),
             head: None,
             applied: None,
@@ -450,6 +469,13 @@ pub struct UploadJournal {
     /// mirror only, never serialized).
     #[serde(skip)]
     pub base: u64,
+}
+
+/// A journal record as stored, with the folder it was written for.
+#[derive(Debug, Serialize, Deserialize)]
+struct JournalEntry {
+    folder: String,
+    record: JournalRecord,
 }
 
 /// One durable journal record (RC6 append-only journal): one small
@@ -851,6 +877,9 @@ pub async fn listed_devices(
     Ok(state.roster)
 }
 
+/// The one key that is not a vault's: see `SyncEngine::mark_path`.
+const MARK_NAME_KEY: &str = "folder-mark-name";
+
 fn state_key(vault: delu_crypt::VaultId) -> String {
     format!("state/{vault}")
 }
@@ -967,6 +996,9 @@ pub struct SyncEngine<'a, V: Vault + Sync, R: RandomSource + Send, H: HistoryHoo
     /// [`EngineError::MassDeletePaused`]): set after the user
     /// confirms an empty-library delete.
     allow_mass_delete: bool,
+    /// The [`FolderMark::id`] of the saved record, once it is known to be
+    /// this folder's.
+    folder: Option<String>,
 }
 
 impl<'a, V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'a, V, R, H> {
@@ -1004,6 +1036,7 @@ impl<'a, V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'a,
             lost: BTreeMap::new(),
             scan_rehashed: false,
             allow_mass_delete: false,
+            folder: None,
         }
     }
 
@@ -1029,27 +1062,70 @@ impl<'a, V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'a,
         )?)
     }
 
-    async fn load_state(&self) -> Result<SyncState, EngineError> {
-        let mut state = match self
+    /// The record as stored, whichever folder it is of.
+    async fn stored_state(&self) -> Result<SyncState, EngineError> {
+        let Some(bytes) = self
             .state_store
             .get(&state_key(self.session.vault_id))
             .await?
-        {
-            Some(bytes) => {
-                let state: SyncState =
-                    serde_json::from_slice(&bytes).map_err(|_| EngineError::BadState)?;
-                // Older layout (RC2 decision 4): treated as absent, a
-                // fresh first sync. Nothing has shipped; no migration.
-                // A NEWER build's state (FM9) is refused, never
-                // overwritten by this older build.
-                match state.version.cmp(&STATE_VERSION) {
-                    std::cmp::Ordering::Greater => Err(EngineError::BadState),
-                    std::cmp::Ordering::Equal => Ok(state),
-                    std::cmp::Ordering::Less => Ok(SyncState::default()),
-                }
-            }
-            None => Ok(SyncState::default()),
-        }?;
+        else {
+            return Ok(SyncState::default());
+        };
+        let state: SyncState = serde_json::from_slice(&bytes).map_err(|_| EngineError::BadState)?;
+        // Older layout (RC2 decision 4): treated as absent, a fresh first
+        // sync. Nothing has shipped; no migration. A NEWER build's state
+        // (FM9) is refused, never overwritten by this older build.
+        match state.version.cmp(&STATE_VERSION) {
+            std::cmp::Ordering::Greater => Err(EngineError::BadState),
+            std::cmp::Ordering::Equal => Ok(state),
+            std::cmp::Ordering::Less => Ok(SyncState::default()),
+        }
+    }
+
+    /// The file in the folder that holds [`FolderMark::stamp`], named by a
+    /// random id kept beside this device's records (a new key or identity
+    /// leaves it): a folder another tool copies between two devices keeps
+    /// both marks apart. Under `.delu/library/` it is neither synced nor in
+    /// git. `None` before this device has marked a folder.
+    async fn mark_path(&self) -> Result<Option<VaultPath>, EngineError> {
+        let Some(device) = self.state_store.get(MARK_NAME_KEY).await? else {
+            return Ok(None);
+        };
+        let device = std::str::from_utf8(&device).map_err(|_| EngineError::BadState)?;
+        VaultPath::new(format!(".delu/library/sync-mark-{device}"))
+            .map(Some)
+            .map_err(|_| EngineError::BadState)
+    }
+
+    /// Whether `state` was last saved for this folder: the folder is at the
+    /// path the record was saved at and holds the stamp saved with it. A folder
+    /// moved, renamed or copied is new to this device, so its first sync keeps
+    /// both sides.
+    async fn is_this_folder(&self, state: &SyncState) -> Result<bool, EngineError> {
+        let stamp = state.folder.stamp.as_bytes();
+        if stamp.is_empty() || state.folder.place != self.vault.place() {
+            return Ok(false);
+        }
+        let Some(path) = self.mark_path().await? else {
+            return Ok(false);
+        };
+        match self.vault.read(&path).await {
+            Ok(mark) => Ok(mark.split(|b| *b == b'\n').any(|line| line == stamp)),
+            Err(PortError::NotFound(_)) => Ok(false),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    /// What is remembered of this folder: the saved record when it is this
+    /// folder's, else nothing but the device list, which is the server's.
+    async fn load_state(&self) -> Result<SyncState, EngineError> {
+        let mut state = self.stored_state().await?;
+        if self.folder.is_none() && !self.is_this_folder(&state).await? {
+            return Ok(SyncState {
+                roster: state.roster,
+                ..SyncState::default()
+            });
+        }
         // FM12: the scan timestamp also lives under its own key, so an
         // idle round can advance it without rewriting the full state.
         if let Ok(Some(bytes)) = self.state_store.get(&scan_key(self.session.vault_id)).await
@@ -1061,9 +1137,74 @@ impl<'a, V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'a,
         Ok(state)
     }
 
+    fn token(&mut self) -> Result<String, EngineError> {
+        let mut bytes = [0u8; 16];
+        self.rng.fill(&mut bytes)?;
+        Ok(hex_encode(&bytes))
+    }
+
+    /// Makes the saved record this folder's before anything of this folder is
+    /// written to it or to the journal. Another folder's is forgotten.
+    async fn claim(&mut self) -> Result<String, EngineError> {
+        if let Some(id) = &self.folder {
+            return Ok(id.clone());
+        }
+        let stored = self.stored_state().await?;
+        if self.is_this_folder(&stored).await? {
+            self.folder = Some(stored.folder.id.clone());
+            return Ok(stored.folder.id);
+        }
+        let id = self.token()?;
+        self.folder = Some(id.clone());
+        self.state_store
+            .delete(&scan_key(self.session.vault_id))
+            .await?;
+        let fresh = SyncState {
+            roster: stored.roster,
+            ..SyncState::default()
+        };
+        // No stamp of the record being forgotten goes into this folder.
+        self.write_state(fresh, None).await?;
+        Ok(id)
+    }
+
+    /// Writes a new stamp into the folder, then stores `state` with it.
+    /// `before` is the stamp of this folder's record being replaced: the
+    /// folder holds both, so a stop between the two writes leaves the record
+    /// that is there still this folder's.
+    async fn write_state(
+        &mut self,
+        mut state: SyncState,
+        before: Option<String>,
+    ) -> Result<(), EngineError> {
+        state.folder = FolderMark {
+            id: self.folder.clone().unwrap_or_default(),
+            stamp: self.token()?,
+            place: self.vault.place(),
+        };
+        let mut mark = state.folder.stamp.clone();
+        if let Some(before) = before {
+            mark.push('\n');
+            mark.push_str(&before);
+        }
+        let bytes = serde_json::to_vec(&state).map_err(|_| EngineError::BadState)?;
+        if self.state_store.get(MARK_NAME_KEY).await?.is_none() {
+            let name = self.token()?;
+            self.state_store.put(MARK_NAME_KEY, name.as_bytes()).await?;
+        }
+        let path = self.mark_path().await?.ok_or(EngineError::BadState)?;
+        self.vault.write(&path, mark.as_bytes()).await?;
+        self.state_store
+            .put(&state_key(self.session.vault_id), &bytes)
+            .await?;
+        Ok(())
+    }
+
     /// Saves the full state, skipping the write when nothing but the
     /// scan timestamp changed (RC6: idle rounds write nothing).
     async fn save_state(&mut self, state: &SyncState) -> Result<(), EngineError> {
+        let id = self.claim().await?;
+        let mut before = None;
         // FM12: persist an advanced scan timestamp under its own key
         // when this round rehashed files, even when the full state is
         // unchanged (settled idle rounds write nothing).
@@ -1085,7 +1226,6 @@ impl<'a, V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'a,
                 self.scan_rehashed = false;
             }
         }
-        let bytes = serde_json::to_vec(state).map_err(|_| EngineError::BadState)?;
         if let Some(existing) = self
             .state_store
             .get(&state_key(self.session.vault_id))
@@ -1095,14 +1235,14 @@ impl<'a, V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'a,
             let mut current = state.clone();
             previous.last_scan_ms = 0;
             current.last_scan_ms = 0;
+            let replaced = std::mem::take(&mut previous.folder);
+            current.folder = FolderMark::default();
             if previous == current {
                 return Ok(());
             }
+            before = (replaced.id == id).then_some(replaced.stamp);
         }
-        self.state_store
-            .put(&state_key(self.session.vault_id), &bytes)
-            .await?;
-        Ok(())
+        self.write_state(state.clone(), before).await
     }
 
     /// Saves state, then compacts the journal to its live records
@@ -1119,6 +1259,15 @@ impl<'a, V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'a,
     /// Replays the append-only journal into its mirror (RC6).
     async fn load_journal(&self) -> Result<UploadJournal, EngineError> {
         let mut mirror = UploadJournal::default();
+        // Records written for another folder say nothing about this one.
+        let folder = if let Some(id) = &self.folder {
+            Some(id.clone())
+        } else {
+            let stored = self.stored_state().await?;
+            self.is_this_folder(&stored)
+                .await?
+                .then_some(stored.folder.id)
+        };
         // FM2: the journal is advisory — a bad counter or unparseable
         // record is dropped and the round replans, never a permanent
         // "sync state is malformed" loop. (A torn tail sits above the
@@ -1154,8 +1303,10 @@ impl<'a, V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'a,
             else {
                 continue;
             };
-            if let Ok(record) = serde_json::from_slice::<JournalRecord>(&bytes) {
-                mirror.apply_record(record);
+            if let Ok(entry) = serde_json::from_slice::<JournalEntry>(&bytes)
+                && folder.as_ref() == Some(&entry.folder)
+            {
+                mirror.apply_record(entry.record);
             }
         }
         mirror.base = base;
@@ -1167,16 +1318,20 @@ impl<'a, V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'a,
     /// the record lands at `seq`, then the counter advances past it. A
     /// crash between the two leaves an orphan the replay ignores.
     async fn append_journal(
-        &self,
+        &mut self,
         journal: &mut UploadJournal,
         record: JournalRecord,
     ) -> Result<(), EngineError> {
-        let bytes = serde_json::to_vec(&record).map_err(|_| EngineError::BadState)?;
+        let entry = JournalEntry {
+            folder: self.claim().await?,
+            record,
+        };
+        let bytes = serde_json::to_vec(&entry).map_err(|_| EngineError::BadState)?;
         let seq = journal.seq;
         self.state_store
             .put(&journal_log_key(self.session.vault_id, seq), &bytes)
             .await?;
-        journal.apply_record(record);
+        journal.apply_record(entry.record);
         journal.seq = seq + 1;
         self.state_store
             .put(
@@ -1195,7 +1350,7 @@ impl<'a, V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'a,
     /// any window replays a consistent range: old records plus any
     /// appended live duplicates (replay is idempotent), or live
     /// records only — a pending sealed manifest is never lost.
-    async fn compact_journal(&self, journal: &mut UploadJournal) -> Result<(), EngineError> {
+    async fn compact_journal(&mut self, journal: &mut UploadJournal) -> Result<(), EngineError> {
         let live_intents: Vec<ApplyIntent> = journal
             .apply_intents
             .iter()

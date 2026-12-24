@@ -726,6 +726,8 @@ fn ls(vault: &MemoryVault) -> Vec<String> {
         .unwrap()
         .iter()
         .map(|p| p.as_str().to_string())
+        // Each device's own mark, which is not synced.
+        .filter(|p| !p.starts_with(".delu/library/sync-mark-"))
         .collect()
 }
 
@@ -4191,6 +4193,11 @@ fn x13_rollback_still_detected_after_the_pin_moved() {
     record["cursor"] = serde_json::json!("0");
     let bytes = serde_json::to_vec(&record).unwrap();
     futures::executor::block_on(state_c.put(&format!("state/{vault_id}"), &bytes)).unwrap();
+    // And the name of its mark in the folder, without which the record is no folder's.
+    let name = futures::executor::block_on(state_b.get("folder-mark-name"))
+        .unwrap()
+        .expect("a mark name");
+    futures::executor::block_on(state_c.put("folder-mark-name", &name)).unwrap();
     h.withhold_after(h.seq_of(&vault_id, &BlobId::from_bytes([10; 16])));
     drop(eb);
     let session_c = reload_session(&h, &secrets_b, &mut rng_b, &vault_id, "Phone");

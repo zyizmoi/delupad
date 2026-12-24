@@ -335,20 +335,6 @@ pub(crate) fn key_start_over_sentence(date: &str) -> String {
     )
 }
 
-/// The recovery key's page, printed or saved: all three things the Use key
-/// sheet asks for, and what to do with them.
-pub(crate) fn recovery_page(server: &str, library: &str, key: &str) -> [String; 7] {
-    [
-        "Delu Sync recovery key".to_owned(),
-        format!("Recovery key: {key}"),
-        format!("Server: {server}"),
-        format!("Library ID: {library}"),
-        "Keep this page away from your devices. Whoever has it can open your synced notes, sign out your devices and delete the synced copy.".to_owned(),
-        "If a device is stolen: in Delupad, open Settings \u{203a} Sync and choose Remove, or Use key if you have no other device.".to_owned(),
-        "Delupad keeps no copy of this key.".to_owned(),
-    ]
-}
-
 /// The Remove sheet's line about devices this one cannot give the new key to,
 /// which go with the removal. None when there are none.
 pub(crate) fn removed_too_sentence(names: &[&str]) -> Option<String> {
@@ -466,15 +452,6 @@ mod tests {
             two.starts_with("Pixel and Studio will be removed too"),
             "{two}"
         );
-    }
-
-    #[test]
-    fn the_page_holds_all_three() {
-        let page = recovery_page("https://sync.example", "ABCD EFGH", "KEY-1").join("\n");
-        for part in ["https://sync.example", "ABCD EFGH", "KEY-1"] {
-            assert!(page.contains(part), "{page}");
-        }
-        assert!(page.contains("delete the synced copy"), "{page}");
     }
 
     #[test]

@@ -183,6 +183,24 @@ impl SyncPrefs {
 }
 
 impl SyncPrefs {
+    /// These settings with every typed text that holds a recovery key left
+    /// empty.
+    fn without_keys(&self) -> Self {
+        let mut clean = self.clone();
+        for typed in [
+            &mut clean.remote,
+            &mut clean.user,
+            &mut clean.device,
+            &mut clean.delu_server_own,
+            &mut clean.delu_vault_origin,
+        ] {
+            if super::recovery_page::holds_a_key(typed) {
+                typed.clear();
+            }
+        }
+        clean
+    }
+
     /// The device name conflict copies carry.
     pub(crate) fn device_name(&self) -> String {
         let d = self.device.trim();
@@ -315,8 +333,10 @@ pub(crate) fn forget_for_test() {
     }
 }
 
-/// Saves `next`.
+/// Saves `next`. No text that holds a recovery key is kept, whatever box
+/// put it there.
 pub(crate) fn put(next: &SyncPrefs) -> std::io::Result<()> {
+    let next = &next.without_keys();
     #[cfg(test)]
     let next = &{
         TEST_SAVED_MEANING.with(|c| c.set(Some(next.meaning_search)));
@@ -428,5 +448,26 @@ mod tests {
         p.device = "  laptop ".into();
         p.user = "me".into();
         assert_eq!((p.device_name().as_str(), p.user_name()), ("laptop", "me"));
+    }
+
+    #[test]
+    fn no_typed_text_that_holds_a_recovery_key_is_kept() {
+        let key = delu_crypt::RecoveryKey::from_bytes([7; 16]).to_string();
+        let page = format!("Recovery key: {key}");
+        let typed = SyncPrefs {
+            remote: key.clone(),
+            user: page.clone(),
+            device: page.clone(),
+            delu_server_own: key.clone(),
+            delu_vault_origin: page,
+            ..SyncPrefs::default()
+        };
+        assert_eq!(typed.without_keys(), SyncPrefs::default());
+        let plain = SyncPrefs {
+            device: "Studio Mac".into(),
+            delu_server_own: "https://sync.example.com".into(),
+            ..SyncPrefs::default()
+        };
+        assert_eq!(plain.without_keys(), plain);
     }
 }
