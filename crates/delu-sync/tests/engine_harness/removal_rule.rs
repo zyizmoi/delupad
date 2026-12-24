@@ -329,11 +329,14 @@ impl Case {
                 .as_ref()
                 .map_or_else(|e| format!("{e:?}"), |()| "ok".into())
         ));
-        // After a restore, a device added since may be left out by those that
+        // After a restore, a device added since may be signed out by those that
         // had not merged, and one that never saw it may meet a key it signed.
         // Both are told to be added again.
         let add_again = match &result {
             Err(EngineError::Client(ClientError::Crypto(delu_crypt::Error::NotWrapped))) => {
+                d >= self.restored_at
+            }
+            Err(EngineError::Client(ClientError::Rejected { code, .. })) if code == "revoked" => {
                 d >= self.restored_at
             }
             Err(EngineError::Client(ClientError::UnfamiliarSigner)) => {
