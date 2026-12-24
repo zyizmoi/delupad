@@ -1436,22 +1436,6 @@ pub(crate) fn failure_of_engine(error: &delu_sync::engine::EngineError) -> DeluF
         EngineError::Rollback => DeluFailure::ServerWentBack,
         EngineError::NotListed => DeluFailure::Other("Sync once, then remove the device.".into()),
         EngineError::RecoveryKeyDiffers { .. } => DeluFailure::Other(error.to_string()),
-        EngineError::UnnamedDevices => DeluFailure::Other(
-            "Another device turned up. Check the names here, then press Remove device again."
-                .into(),
-        ),
-        EngineError::MassDeletePaused { deletes, .. } => DeluFailure::MassDeletePaused(*deletes),
-        EngineError::RootRefused => DeluFailure::RootRefused,
-        EngineError::Crypto(delu_crypt::Error::UnknownVersion(_))
-        | EngineError::Manifest(delu_sync::manifest::ManifestError::UnknownVersion(_)) => {
-            DeluFailure::UpdateNeeded
-        }
-        EngineError::Manifest(_)
-        | EngineError::Crypto(_)
-        | EngineError::Graph(_)
-        | EngineError::Planner(_)
-        | EngineError::MissingContent { .. }
-        | EngineError::BlobHashMismatch { .. } => DeluFailure::Other(UNREADABLE.to_owned()),
         other => DeluFailure::Other(other.to_string()),
     }
 }
@@ -1804,7 +1788,8 @@ pub(crate) enum EngineCall {
     Remove(Vec<RemovedDevice>),
 }
 
-/// Runs `call` and returns the devices it lists (none for the other calls).
+/// Runs `call` and returns the devices it lists, or for `Merge` and `Remove`
+/// those the server signed out. A list by fingerprint, with no names.
 pub(crate) async fn engine_call(
     ports: &Ports,
     secrets: &(dyn SecretStore + Send + Sync),
@@ -1846,20 +1831,19 @@ pub(crate) async fn engine_call(
         session,
         false,
     );
-    match call {
-        EngineCall::Merge => engine.merge_with_server().await.map(|()| Vec::new()),
-        EngineCall::ReturnedDevices => engine.returned_devices().await,
-        EngineCall::Unlisted(gone) => Ok(engine
-            .unlisted_devices(&gone)
-            .await?
-            .into_iter()
-            .map(|fingerprint| RemovedDevice {
-                fingerprint,
-                name: String::new(),
-            })
-            .collect()),
-        EngineCall::Remove(gone) => engine.remove_devices(&gone).await.map(|()| Vec::new()),
-    }
+    let fingerprints = match call {
+        EngineCall::ReturnedDevices => return engine.returned_devices().await,
+        EngineCall::Merge => engine.merge_with_server().await?,
+        EngineCall::Unlisted(gone) => engine.unlisted_devices(&gone).await?,
+        EngineCall::Remove(gone) => engine.remove_devices(&gone).await?,
+    };
+    Ok(fingerprints
+        .into_iter()
+        .map(|fingerprint| RemovedDevice {
+            fingerprint,
+            name: String::new(),
+        })
+        .collect())
 }
 
 // ---------------------------------------------------------------------------
