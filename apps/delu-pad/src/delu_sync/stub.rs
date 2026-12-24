@@ -606,20 +606,10 @@ impl Workspace {
         cx.notify();
     }
 
-    /// The sync sections of Settings, in their web state: git sync stays
-    /// desktop-only (no CORS, no folder watching in a page); Delu Sync is the
-    /// shared group, over this build's OPFS and wrapped-secret adapters.
-    pub(crate) fn sync_groups(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    /// Git sync's place in Settings, in its web state: desktop-only (no CORS, no
+    /// folder watching in a page).
+    pub(crate) fn git_sync_groups(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         super::ui::ensure_ui(cx);
-        // A reload that lands on Settings never opens a document, so the
-        // library-open kick may not have fired: try it here too (guarded
-        // inside by the started-for root, so renders do not re-run it).
-        if self.sync.native.delu_started_for.is_none() && self.dsync_effective_root().is_some() {
-            cx.spawn(async move |this, cx| {
-                let _ = this.update(cx, |w, cx| w.web_dsync_kick(cx));
-            })
-            .detach();
-        }
         let row = crate::settings::row_named(
             "Sync with a remote",
             Some(
@@ -633,16 +623,6 @@ impl Workspace {
             "sync-row-title",
         )
         .into_any_element();
-        if super::gate::sync_off() {
-            let delu_row = super::ui::coming_soon_row("Delu Sync", super::ui::DELU_SYNC_OFF_DESC);
-            return vec![
-                crate::settings::group("group-sync", Some("Sync"), vec![row, delu_row])
-                    .into_any_element(),
-            ];
-        }
-        vec![
-            crate::settings::group("group-sync", Some("Sync"), vec![row]).into_any_element(),
-            self.dsync_group(cx),
-        ]
+        vec![crate::settings::group("group-sync", Some("Sync"), vec![row]).into_any_element()]
     }
 }

@@ -33,8 +33,7 @@ fn now_secs() -> u64 {
     crate::clock::unix_ms() / 1000
 }
 
-/// Which Delu Sync sheet (mockup sections 2-8) is open, if any. Sheets draw as
-/// cards inside the Delu Sync group, so Settings itself stays put.
+/// Which Delu Sync sheet (mockup sections 2-8) is open, if any.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum DeluSheet {
     #[default]
@@ -86,6 +85,8 @@ pub(crate) struct SyncUi {
     pub(crate) delu_delete: Entity<TextField>,
     pub(crate) advanced_open: bool,
     pub(crate) sheet: DeluSheet,
+    /// The way out of the sheet last drawn, to see it change under the keyboard.
+    pub(crate) framed: Option<&'static str>,
     pub(crate) join_phase: JoinPhase,
     pub(crate) recover_phase: RecoverPhase,
     pub(crate) kept_recovery: bool,
@@ -291,6 +292,7 @@ pub(crate) fn ensure_ui(cx: &mut Context<Workspace>) {
         delu_delete,
         advanced_open: false,
         sheet: DeluSheet::None,
+        framed: None,
         join_phase: JoinPhase::Form,
         recover_phase: RecoverPhase::Form,
         kept_recovery: false,
@@ -374,6 +376,21 @@ pub(crate) fn coming_soon_row(title: &'static str, desc: &'static str) -> AnyEle
     .into_any_element()
 }
 
+/// "This device's name": one row and one saved name, on the Sync page and among git sync's
+/// rows. The join sheet draws the field itself, so under it the row shows the words.
+pub(crate) fn device_name_row(id: &'static str, cx: &App) -> AnyElement {
+    let ui = cx.global::<SyncUi>();
+    div()
+        .w_full()
+        .debug_selector(|| "sync-device-name".into())
+        .child(row_pub(
+            "This device's name",
+            super::dsync_ui::DEVICE_NAME_DESC,
+            super::dsync_ui::page_field(id, &ui.device, 160., ui.sheet == DeluSheet::Join, cx),
+        ))
+        .into_any_element()
+}
+
 /// The wall clock in Unix seconds, for Delu Sync status lines.
 pub(crate) fn now_secs_pub() -> u64 {
     now_secs()
@@ -443,18 +460,41 @@ impl Workspace {
         .detach();
     }
 
-    /// The sync and earlier-note-search sections of Settings (Vault and files).
+    /// Settings › Sync: Delu Sync.
+    pub(crate) fn sync_page(&self, cx: &mut Context<Self>) -> AnyElement {
+        ensure_ui(cx);
+        // A reload that lands on Settings never opens a document, so the
+        // library-open kick may not have fired: try it here too (guarded
+        // inside by the started-for root, so renders do not re-run it).
+        #[cfg(target_family = "wasm")]
+        if self.sync.native.delu_started_for.is_none() && self.dsync_effective_root().is_some() {
+            cx.spawn(async move |this, cx| {
+                let _ = this.update(cx, |w, cx| w.web_dsync_kick(cx));
+            })
+            .detach();
+        }
+        // Git sync's rows are in General. To move them here, call
+        // `git_sync_groups` as the last group here instead of there.
+        div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(px(crate::design::geo().section_gap))
+            .child(self.dsync_group(cx))
+            .into_any_element()
+    }
+
+    /// Git sync's rows, with the files of the library that sync did not take.
     #[cfg(not(target_family = "wasm"))]
-    pub(crate) fn sync_groups(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub(crate) fn git_sync_groups(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         ensure_ui(cx);
         if super::gate::sync_off() {
-            return self.sync_groups_off(cx);
+            return self.git_sync_groups_off(cx);
         }
         let ui = cx.global::<SyncUi>();
-        let (remote, user, device, token, editing) = (
+        let (remote, user, token, editing) = (
             ui.remote.clone(),
             ui.user.clone(),
-            ui.device.clone(),
             ui.token.clone(),
             ui.editing_token,
         );
@@ -549,12 +589,10 @@ impl Workspace {
                             .on_click(cx.listener(|w, _, window, cx| w.sync_choose_ssh_key(window, cx)))),
                 ));
             }
-            let in_sheet = cx.global::<SyncUi>().sheet == DeluSheet::Join;
-            rows.push(row(
-                "This device's name",
-                super::dsync_ui::DEVICE_NAME_DESC,
-                super::dsync_ui::page_field("sync-device", &device, 160., in_sheet, cx),
-            ));
+            // The Sync page has the row already, and a field is drawn once.
+            if self.settings_page != crate::settings::Page::Sync {
+                rows.push(device_name_row("sync-device", cx));
+            }
             let line = match &self.sync.status {
                 Status::Failed(why) => why.clone(),
                 _ if p.last_sync_secs > 0 => format!(
@@ -622,7 +660,7 @@ impl Workspace {
                 )),
             ));
         }
-        let mut groups = vec![
+        vec![
             crate::settings::group("group-sync", Some("Sync"), rows).into_any_element(),
             div()
                 .w_full()
@@ -635,23 +673,18 @@ impl Workspace {
                     "Sync also copies what Delu keeps about your notes: its questions, your replies, links between notes and any voice transcripts from older versions."
                 })
                 .into_any_element(),
-        ];
-        groups.push(self.dsync_group(cx));
-        groups
+        ]
     }
 
-    /// The sync sections while the gate holds (beta builds): git sync and
-    /// Delu Sync as greyed “Coming soon” rows, and the refused-files fact,
-    /// which is about the library, not about sync. No live control is built.
+    /// Git sync's rows while the gate holds (beta builds): a greyed “Coming
+    /// soon” row, and the refused-files fact, which is about the library, not
+    /// about sync. No live control is built.
     #[cfg(not(target_family = "wasm"))]
-    pub(crate) fn sync_groups_off(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let mut rows = vec![
-            coming_soon_row(
-                "Sync with a remote",
-                "Off: sync sends nothing. On: after two idle minutes and when you quit, this folder is sent to the git host you name.",
-            ),
-            coming_soon_row("Delu Sync", DELU_SYNC_OFF_DESC),
-        ];
+    fn git_sync_groups_off(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let mut rows = vec![coming_soon_row(
+            "Sync with a remote",
+            "Off: sync sends nothing. On: after two idle minutes and when you quit, this folder is sent to the git host you name.",
+        )];
         if !self.refused.is_empty() {
             let n = self.refused.len();
             rows.push(row(

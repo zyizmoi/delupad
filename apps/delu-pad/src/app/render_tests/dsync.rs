@@ -5,7 +5,7 @@ use super::a11y::{listen, said};
 use super::{draw, open_files, open_page};
 use crate::app::Workspace;
 use crate::delu_sync::dsync::DeluFailure;
-use gpui::{Entity, TestAppContext, VisualTestContext};
+use gpui::{Entity, Role, TestAppContext, VisualTestContext};
 
 /// The sync prefs cache is process-global, so these tests (which set and
 /// async-read prefs) must not run concurrently with each other.
@@ -87,7 +87,7 @@ fn every_sheet_says_what_it_is_and_what_it_offers(cx: &mut TestAppContext) {
         .expect("library root");
     delu_prefs(true, &root);
     let _ = crate::delu_sync::prefs::update(|p| p.delu_vault_origin = ORIGIN.into());
-    open_page(&ws, cx, "settings", false);
+    open_page(&ws, cx, "sync", false);
     let sheets: [(u8, &[&str]); 13] = [
         (0, &["Delu Sync", "Not now", "Turn on Delu Sync"]),
         (
@@ -200,7 +200,7 @@ fn the_settings_rows_say_what_sync_is_doing(cx: &mut TestAppContext) {
         });
     };
     delu_prefs(false, &root);
-    open_page(&ws, cx, "settings", false);
+    open_page(&ws, cx, "sync", false);
     // A row's button is read as the row's title, then its own words.
     assert_says(cx, &ws, &["Turn on Delu Sync, Turn on Delu Sync"]);
     delu_prefs(true, &root);
@@ -245,7 +245,7 @@ fn turn_on_with_no_server_typed_opens_no_sheet(cx: &mut TestAppContext) {
         .expect("library root");
     delu_prefs(false, &root);
     let _ = crate::delu_sync::prefs::update(|p| p.delu_vault_id = String::new());
-    open_page(&ws, cx, "settings", false);
+    open_page(&ws, cx, "sync", false);
     draw(cx, &ws, (1100., 820.));
     ws.update(cx, |w: &mut Workspace, cx| w.dsync_turn_on_begin(cx));
     cx.run_until_parked();
@@ -277,7 +277,7 @@ fn delete_then_turn_on_reaches_consent(cx: &mut TestAppContext) {
         p.delu_deleting = true;
         p.delu_server_own = "https://sync.example.com".into();
     });
-    open_page(&ws, cx, "settings", false);
+    open_page(&ws, cx, "sync", false);
     draw(cx, &ws, (1100., 820.));
     ws.update(cx, |w: &mut Workspace, cx| w.dsync_turn_on_begin(cx));
     // The cancel attempt runs on the background executor; under parallel
@@ -309,7 +309,7 @@ fn turn_on_asks_again_until_the_first_sync_is_accepted(cx: &mut TestAppContext) 
         .expect("library root");
     delu_prefs(false, &root);
     let _ = crate::delu_sync::prefs::update(|p| p.delu_consent_pending = 1);
-    open_page(&ws, cx, "settings", false);
+    open_page(&ws, cx, "sync", false);
     draw(cx, &ws, (1100., 820.));
     for _ in 0..2 {
         ws.update(cx, |w: &mut Workspace, cx| w.dsync_turn_on_begin(cx));
@@ -336,7 +336,7 @@ fn a_restored_server_stop_says_why_and_what_to_press(cx: &mut TestAppContext) {
         .read_with(cx, |w, _| w.sync_library_root())
         .expect("library root");
     delu_prefs(true, &root);
-    open_page(&ws, cx, "settings", false);
+    open_page(&ws, cx, "sync", false);
     let back = delu_sync::client::RemovedDevice {
         fingerprint: "abc".into(),
         name: "Pixel 9".into(),
@@ -587,7 +587,7 @@ mod restored_server {
     use crate::delu_sync::ui::SyncUi;
     use crate::leak_check::{Watch, watch};
 
-    fn server() -> FakeHttp {
+    pub(super) fn server() -> FakeHttp {
         let now = i64::try_from(crate::time::now_ms()).expect("now");
         FakeHttp {
             server: Arc::new(Mutex::new(FakeServer {
@@ -711,7 +711,7 @@ mod restored_server {
                 p.delu_vault_origin = ORIGIN.into();
                 p.delu_consent_pending = 0;
             });
-            open_page(&self.ws, self.cx, "settings", false);
+            open_page(&self.ws, self.cx, "sync", false);
         }
 
         fn sync(&mut self) {
@@ -1396,7 +1396,7 @@ mod restored_server {
         });
         assert!(sign_drawn(&mut app));
         app.ws.update(app.cx, |w, cx| {
-            w.open_settings(crate::settings::Page::General, cx)
+            w.open_settings(crate::settings::Page::Sync, cx)
         });
         app.press("delu-gone-off");
         assert_eq!(stop(&app), None);
@@ -1418,7 +1418,7 @@ mod restored_server {
         pause(false);
         assert!(sign_drawn(&mut app));
         app.ws.update(app.cx, |w, cx| {
-            w.open_settings(crate::settings::Page::General, cx)
+            w.open_settings(crate::settings::Page::Sync, cx)
         });
         app.press("delu-removed-off");
         assert_eq!(stop(&app), None);
@@ -1471,7 +1471,7 @@ mod restored_server {
                 assert!(app.cx.debug_bounds("sync-strip").is_some(), "{why:?}");
                 // And Settings draws its row for it.
                 app.ws.update(app.cx, |w, cx| {
-                    w.open_settings(crate::settings::Page::General, cx)
+                    w.open_settings(crate::settings::Page::Sync, cx)
                 });
                 for size in [(1100., 820.), (390., 844.)] {
                     draw(app.cx, &app.ws, size);
@@ -1522,6 +1522,11 @@ mod restored_server {
             draw(app.cx, &app.ws, size);
             assert!(
                 app.ws.read_with(app.cx, |w, _| w.view == View::Settings),
+                "{sign}"
+            );
+            assert_eq!(
+                app.ws.read_with(app.cx, |w, _| w.settings_page),
+                crate::settings::Page::Sync,
                 "{sign}"
             );
             let row = app.cx.debug_bounds("sync-stop-row").expect("the row");
@@ -1710,7 +1715,7 @@ mod restored_server {
             let app = App::open(cx);
             delu_prefs(false, &app.root);
             let _ = prefs::update(|p| p.delu_vault_id = String::new());
-            open_page(&app.ws, app.cx, "settings", false);
+            open_page(&app.ws, app.cx, "sync", false);
             draw(app.cx, &app.ws, (1100., 820.));
             app
         }
@@ -1930,8 +1935,6 @@ mod restored_server {
         fn a_shared_field_is_drawn_once(cx: &mut TestAppContext) {
             let _serial = serial_guard();
             let mut app = unset(cx);
-            // Git sync on: its group has the name's row too.
-            let _ = prefs::update(|p| p.enabled = true);
             let focus = |app: &mut App<'_>, field: fn(&SyncUi) -> &Entity<TextField>| {
                 app.cx.update(|window, cx| {
                     let field = field(cx.global::<SyncUi>()).clone();
@@ -2241,7 +2244,7 @@ mod restored_server {
                 CreationGate::Secret(SERVER_SECRET.to_owned());
             delu_prefs(false, &app.root);
             let _ = prefs::update(|p| p.delu_vault_id = String::new());
-            open_page(&app.ws, app.cx, "settings", false);
+            open_page(&app.ws, app.cx, "sync", false);
             draw(app.cx, &app.ws, (1100., 820.));
 
             // The server's address and secret, typed and entered as a person does.
@@ -2794,5 +2797,438 @@ mod restored_server {
                 assert_eq!(read(".assets/phone.png").as_deref(), Some("phone picture"));
             }
         }
+    }
+}
+
+/// Every sheet, by the number `dsync_show_for_test` knows it by.
+const SHEETS: [u8; 15] = [0, 1, 3, 4, 5, 7, 8, 9, 10, 11, 12, 13, 14, 15, 18];
+
+/// A window on Settings, Sync, with Delu Sync on, its server and its secrets in memory.
+fn on_the_sync_page(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext) {
+    let (ws, cx) = open_files(cx, &[("Plan".to_owned(), "# Plan\n\nWords.\n".to_owned())]);
+    cx.run_until_parked();
+    let http = restored_server::server();
+    ws.update(cx, |w: &mut Workspace, _| {
+        w.sync.native.delu_ports = Some(crate::delu_sync::dsync::Ports {
+            http: std::sync::Arc::new(http),
+            clock: crate::delu_sync::dsync::PlatformClock::default(),
+        });
+        w.sync.native.delu_secrets =
+            Some(std::sync::Arc::new(delu_ports::MemorySecretStore::new()));
+    });
+    let root = ws
+        .read_with(cx, |w, _| w.sync_library_root())
+        .expect("library root");
+    delu_prefs(true, &root);
+    let _ = crate::delu_sync::prefs::update(|p| p.delu_vault_origin = ORIGIN.into());
+    open_page(&ws, cx, "sync", false);
+    (ws, cx)
+}
+
+fn open_sheet(cx: &mut VisualTestContext) -> crate::delu_sync::ui::DeluSheet {
+    cx.update(|_, cx| cx.global::<crate::delu_sync::ui::SyncUi>().sheet)
+}
+
+fn set_busy(ws: &Entity<Workspace>, cx: &mut VisualTestContext, busy: bool) {
+    cx.update(|_, cx| cx.global_mut::<crate::delu_sync::ui::SyncUi>().busy = busy);
+    ws.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+}
+
+fn bounds(cx: &mut VisualTestContext, name: &'static str) -> gpui::Bounds<gpui::Pixels> {
+    cx.debug_bounds(name)
+        .unwrap_or_else(|| panic!("{name} is not drawn"))
+}
+
+/// A key down and up: a focused button is clicked on the release.
+fn key(cx: &mut VisualTestContext, name: &'static str) {
+    cx.simulate_keystrokes(name);
+    let keystroke = gpui::Keystroke::parse(name).expect("a keystroke");
+    cx.update(|window, cx| {
+        window.dispatch_event(
+            gpui::InputEvent::to_platform_input(gpui::KeyUpEvent { keystroke }),
+            cx,
+        );
+    });
+    cx.run_until_parked();
+}
+
+/// Every name a screen reader is given on the page, on a desktop and on a phone.
+fn names_at_both_sizes(cx: &mut VisualTestContext, ws: &Entity<Workspace>) -> [Vec<String>; 2] {
+    [(1100., TALL), (390., TALL)].map(|size| {
+        listen(cx, ws, size);
+        said(cx).into_iter().map(|node| node.name).collect()
+    })
+}
+
+/// Slice 1: every Delu Sync row has left General; git sync's rows have not.
+#[gpui::test]
+fn general_has_no_delu_sync_row(cx: &mut TestAppContext) {
+    let _serial = serial_guard();
+    let (ws, cx) = on_the_sync_page(cx);
+    for gated in [false, true] {
+        crate::delu_sync::gate::set_for_test(Some(gated));
+        ws.update(cx, |w, cx| {
+            w.open_settings(crate::settings::Page::General, cx)
+        });
+        for names in names_at_both_sizes(cx, &ws) {
+            assert!(
+                names.iter().any(|n| n.starts_with("Sync with a remote")),
+                "git sync stays in General: {names:#?}"
+            );
+            assert!(
+                !names.iter().any(|n| n.contains("Delu Sync")),
+                "gated {gated}: {names:#?}"
+            );
+        }
+        for row in ["delu-sync-enabled", "delu-sync-now", "delu-advanced"] {
+            assert!(cx.debug_bounds(row).is_none(), "{row} is in General");
+        }
+    }
+    crate::delu_sync::gate::set_for_test(None);
+}
+
+/// Slice 1: in a release, where sync is off, the page is the "Coming soon" row alone.
+#[gpui::test]
+fn with_sync_off_the_sync_page_is_the_coming_soon_row_alone(cx: &mut TestAppContext) {
+    let _serial = serial_guard();
+    let (ws, cx) = on_the_sync_page(cx);
+    crate::delu_sync::gate::set_for_test(Some(true));
+    ws.update(cx, |_, cx| cx.notify());
+    for names in names_at_both_sizes(cx, &ws) {
+        assert!(names.iter().any(|n| n == "Delu Sync"), "{names:#?}");
+        assert!(
+            !names.iter().any(|n| n.starts_with("Sync with a remote")),
+            "{names:#?}"
+        );
+    }
+    assert!(cx.debug_bounds("sync-coming-soon").is_some());
+    for row in [
+        "delu-sync-enabled",
+        "delu-sync-now",
+        "delu-advanced",
+        "delu-turn-on",
+        "delu-join-open",
+    ] {
+        assert!(cx.debug_bounds(row).is_none(), "{row} is live");
+    }
+    crate::delu_sync::gate::set_for_test(None);
+}
+
+/// Slice 1: what leads to sync's settings leads to the new page: the sign beside a note,
+/// and on the web the page's address.
+#[gpui::test]
+fn links_to_sync_settings_open_the_sync_page(cx: &mut TestAppContext) {
+    use crate::settings::Page;
+    let _serial = serial_guard();
+    let (ws, cx) = on_the_sync_page(cx);
+    ws.update(cx, |w, cx| w.open_settings(Page::General, cx));
+    draw(cx, &ws, (1100., 820.));
+    ws.update(cx, |w, cx| w.dsync_show_why(cx));
+    cx.run_until_parked();
+    assert_eq!(ws.read_with(cx, |w, _| w.settings_page), Page::Sync);
+    assert_eq!(
+        crate::nav_history::settings_page_from_hash("#/settings/sync"),
+        Some(Some(Page::Sync))
+    );
+}
+
+/// With git sync on, the device's name is on the Sync page and among git sync's rows: one
+/// name, one field drawn a frame.
+#[gpui::test]
+fn the_device_name_is_on_the_sync_page_and_with_git_sync_in_general(cx: &mut TestAppContext) {
+    let _serial = serial_guard();
+    let (ws, cx) = on_the_sync_page(cx);
+    let root = ws
+        .read_with(cx, |w, _| w.sync_library_root())
+        .expect("library root");
+    // No remote, so git sync has nowhere to send anything.
+    let _ = crate::delu_sync::prefs::update(|p| {
+        p.enabled = true;
+        p.root = root.to_string_lossy().into_owned();
+        p.remote = String::new();
+        p.delu_keep_both = true;
+    });
+    for page in [crate::settings::Page::Sync, crate::settings::Page::General] {
+        ws.update(cx, |w, cx| {
+            w.sync_poke();
+            w.open_settings(page, cx);
+        });
+        for size in [(1100., TALL), (390., TALL)] {
+            draw(cx, &ws, size);
+            let rows = cx.update(|window, _| {
+                window
+                    .debug_bounds_all()
+                    .iter()
+                    .filter(|(name, _)| name == "sync-device-name")
+                    .count()
+            });
+            assert_eq!(rows, 1, "{page:?} at {size:?}");
+        }
+    }
+}
+
+/// Slice 2: at 320 and at 390 no box and no button of any sheet passes the window's edge.
+#[gpui::test]
+fn no_box_or_button_of_a_sync_sheet_passes_the_edge(cx: &mut TestAppContext) {
+    let _serial = serial_guard();
+    let (ws, cx) = on_the_sync_page(cx);
+    cx.update(|window, _| window.activate_a11y_for_test());
+    for which in SHEETS {
+        for (w, h) in [(320., 640.), (390., 844.)] {
+            show(&ws, cx, which);
+            draw(cx, &ws, (w, h));
+            draw(cx, &ws, (w, h));
+            let card = bounds(cx, "delu-sync-sheet");
+            let inside = |left: gpui::Pixels, right: gpui::Pixels| {
+                left >= card.left() - gpui::px(0.5) && right <= card.right() + gpui::px(0.5)
+            };
+            assert!(
+                card.left() >= gpui::px(0.) && card.right() <= gpui::px(w + 0.5),
+                "sheet {which} at {w}: {card:?}"
+            );
+            let (tree, scale) = cx.update(|window, _| {
+                (
+                    window.a11y_tree_for_test().expect("a tree was sent"),
+                    window.scale_factor(),
+                )
+            });
+            let node = |id| tree.nodes.iter().find(|(n, _)| *n == id).map(|(_, n)| n);
+            let mut under: Vec<_> = tree
+                .nodes
+                .iter()
+                .filter(|(_, n)| matches!(n.role(), Role::Dialog | Role::AlertDialog))
+                .flat_map(|(_, n)| n.children().to_vec())
+                .collect();
+            let mut controls = 0;
+            while let Some(id) = under.pop() {
+                let Some(found) = node(id) else { continue };
+                under.extend_from_slice(found.children());
+                if !matches!(
+                    found.role(),
+                    Role::Button | Role::Switch | Role::TextInput | Role::PasswordInput
+                ) {
+                    continue;
+                }
+                let at = found.bounds().expect("a control has bounds");
+                controls += 1;
+                assert!(
+                    inside(
+                        gpui::px(at.x0 as f32 / scale),
+                        gpui::px(at.x1 as f32 / scale)
+                    ),
+                    "sheet {which} at {w}: {:?} {at:?} passes {card:?}",
+                    found.label()
+                );
+            }
+            assert!(controls > 0, "sheet {which}: no button was read");
+            // The boxes around the text, which are wider than the text inside them.
+            let boxes: Vec<_> = cx.update(|window, _| {
+                window
+                    .debug_bounds_all()
+                    .iter()
+                    .filter(|(name, _)| name == "sync-sheet-box")
+                    .map(|(_, b)| *b)
+                    .collect()
+            });
+            for b in boxes {
+                assert!(
+                    inside(b.left(), b.right()),
+                    "sheet {which} at {w}: a box {b:?} passes {card:?}"
+                );
+            }
+            close(&ws, cx);
+        }
+    }
+}
+
+/// Slice 2: a sheet with three lines to say is as tall as they are, on a phone too.
+#[gpui::test]
+fn a_short_sync_sheet_is_no_taller_than_its_content(cx: &mut TestAppContext) {
+    let _serial = serial_guard();
+    let (ws, cx) = on_the_sync_page(cx);
+    for which in [7, 8, 12, 18] {
+        for size in [(390., 844.), (1280., 800.)] {
+            show(&ws, cx, which);
+            draw(cx, &ws, size);
+            draw(cx, &ws, size);
+            let card = bounds(cx, "delu-sync-sheet").size.height;
+            let body = bounds(cx, "sync-sheet-body").size.height;
+            let content = bounds(cx, "sync-sheet-content").size.height;
+            let foot = bounds(cx, "sync-sheet-foot").size.height;
+            assert!(
+                (body - content).abs() <= gpui::px(0.5),
+                "sheet {which} at {size:?}: the body {body:?} is not its content {content:?}"
+            );
+            // Besides them only the phone's handle and top line.
+            let rest = card - body - foot;
+            assert!(
+                rest >= gpui::px(0.) && rest <= gpui::px(16.),
+                "sheet {which} at {size:?}: {rest:?} of empty sheet"
+            );
+            close(&ws, cx);
+        }
+    }
+}
+
+/// Slice 2: a long sheet on a low phone takes 85 % at most; its body scrolls and its
+/// buttons stay.
+#[gpui::test]
+fn a_long_sync_sheet_scrolls_its_body_and_keeps_its_buttons(cx: &mut TestAppContext) {
+    let _serial = serial_guard();
+    let (ws, cx) = on_the_sync_page(cx);
+    show(&ws, cx, 1);
+    draw(cx, &ws, (320., 480.));
+    draw(cx, &ws, (320., 480.));
+    let card = bounds(cx, "delu-sync-sheet");
+    assert!(card.size.height <= gpui::px(480. * 0.85 + 0.5), "{card:?}");
+    assert!(bounds(cx, "sync-sheet-foot").bottom() <= gpui::px(480.5));
+    assert!(
+        bounds(cx, "sync-sheet-content").size.height > bounds(cx, "sync-sheet-body").size.height
+    );
+}
+
+/// Slice 2: on a desktop the buttons stand at the right, the way out first; on a phone they
+/// are as wide as the sheet, the action on top.
+#[gpui::test]
+fn a_sync_sheets_buttons_are_right_on_a_desktop_and_stacked_on_a_phone(cx: &mut TestAppContext) {
+    let _serial = serial_guard();
+    let (ws, cx) = on_the_sync_page(cx);
+    show(&ws, cx, 12);
+    draw(cx, &ws, (1280., 800.));
+    draw(cx, &ws, (1280., 800.));
+    let card = bounds(cx, "delu-sync-sheet");
+    let (out, action) = (
+        bounds(cx, "delu-remove-cancel"),
+        bounds(cx, "delu-remove-confirm"),
+    );
+    assert_eq!(card.size.width, gpui::px(480.));
+    assert!(out.right() < action.left(), "{out:?} {action:?}");
+    assert!((card.right() - action.right() - gpui::px(24.)).abs() <= gpui::px(0.5));
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    let card = bounds(cx, "delu-sync-sheet");
+    let (out, action) = (
+        bounds(cx, "delu-remove-cancel"),
+        bounds(cx, "delu-remove-confirm"),
+    );
+    assert!(action.bottom() <= out.top(), "{out:?} {action:?}");
+    for button in [out, action] {
+        assert!(
+            (button.size.width - (card.size.width - gpui::px(40.))).abs() <= gpui::px(0.5),
+            "{button:?} in {card:?}"
+        );
+    }
+    assert!(
+        (card.bottom() - gpui::px(844.)).abs() <= gpui::px(0.5),
+        "{card:?}"
+    );
+}
+
+/// A sheet that lets a device in or deletes starts on its way out, and ↩ never presses its
+/// action unless the keyboard is on the button.
+#[gpui::test]
+fn a_sheet_that_needs_care_starts_on_the_way_out_and_enter_never_presses_its_action(
+    cx: &mut TestAppContext,
+) {
+    use crate::delu_sync::ui::{DeluSheet, SyncUi};
+    let _serial = serial_guard();
+    let (ws, cx) = on_the_sync_page(cx);
+    for which in [4, 12, 13, 18] {
+        show(&ws, cx, which);
+        draw(cx, &ws, (1100., 820.));
+        key(cx, "enter");
+        assert_eq!(
+            open_sheet(cx),
+            DeluSheet::None,
+            "sheet {which}: ↩ was Cancel"
+        );
+        assert!(
+            !cx.update(|_, cx| cx.global::<SyncUi>().busy),
+            "sheet {which}"
+        );
+    }
+    // ↩ in the box that arms Delete.
+    show(&ws, cx, 13);
+    ws.update(cx, |_, cx| {
+        let field = cx.global::<SyncUi>().delu_delete.clone();
+        field.update(cx, |f, cx| f.set_text("DELETE", cx));
+    });
+    draw(cx, &ws, (1100., 820.));
+    let at = bounds(cx, "sync-sheet-box").center();
+    cx.simulate_click(at, gpui::Modifiers::none());
+    key(cx, "enter");
+    assert_eq!(open_sheet(cx), DeluSheet::DeleteVault);
+    assert!(cx.update(|_, cx| {
+        let ui = cx.global::<SyncUi>();
+        !ui.busy && ui.delu_error.is_none()
+    }));
+    // The keyboard can still do all of it: Tab to the action, then ↩. There is no session
+    // on this device, so the delete stops at its own error, with nothing sent.
+    close(&ws, cx);
+    show(&ws, cx, 13);
+    draw(cx, &ws, (1100., 820.));
+    key(cx, "tab");
+    key(cx, "enter");
+    assert!(cx.update(|_, cx| cx.global::<SyncUi>().delu_error.is_some()));
+}
+
+/// Escape, Back and the system Back do what the way out does, nothing while it is disabled,
+/// and never go to the page behind.
+#[gpui::test]
+fn back_and_escape_leave_a_sync_sheet_only_as_its_way_out_does(cx: &mut TestAppContext) {
+    use crate::app::View;
+    use crate::delu_sync::ui::DeluSheet;
+    use crate::settings::Page;
+    let _serial = serial_guard();
+    let (ws, cx) = on_the_sync_page(cx);
+    let here = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
+        assert_eq!(
+            ws.read_with(cx, |w, _| (w.view, w.settings_page)),
+            (View::Settings, Page::Sync)
+        );
+    };
+    let back = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
+        ws.update_in(cx, |w, window, cx| w.android_back(window, cx));
+        cx.run_until_parked();
+    };
+    let size = (390., 844.);
+    // The join sheet: Escape, Escape from inside a box, and Back.
+    show(&ws, cx, 5);
+    draw(cx, &ws, size);
+    key(cx, "escape");
+    assert_eq!(open_sheet(cx), DeluSheet::None);
+    here(&ws, cx);
+    show(&ws, cx, 5);
+    draw(cx, &ws, size);
+    draw(cx, &ws, size);
+    let at = bounds(cx, "sync-sheet-box").center();
+    cx.simulate_click(at, gpui::Modifiers::none());
+    key(cx, "escape");
+    assert_eq!(open_sheet(cx), DeluSheet::None, "Escape in a box");
+    here(&ws, cx);
+    show(&ws, cx, 5);
+    draw(cx, &ws, size);
+    back(&ws, cx);
+    assert_eq!(open_sheet(cx), DeluSheet::None);
+    here(&ws, cx);
+    // Busy: Cancel is disabled, so nothing closes and nothing goes back.
+    for (which, sheet) in [(1, DeluSheet::Recovery), (12, DeluSheet::RemoveDevice)] {
+        show(&ws, cx, which);
+        set_busy(&ws, cx, true);
+        draw(cx, &ws, size);
+        key(cx, "escape");
+        back(&ws, cx);
+        cx.simulate_click(
+            gpui::point(gpui::px(20.), gpui::px(20.)),
+            gpui::Modifiers::none(),
+        );
+        cx.run_until_parked();
+        assert_eq!(open_sheet(cx), sheet, "a busy sheet was left");
+        here(&ws, cx);
+        set_busy(&ws, cx, false);
+        back(&ws, cx);
+        assert_eq!(open_sheet(cx), DeluSheet::None);
+        here(&ws, cx);
     }
 }

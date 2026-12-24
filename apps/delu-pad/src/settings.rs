@@ -1598,6 +1598,8 @@ pub enum Page {
     General,
     Appearance,
     Reader,
+    /// Delu Sync.
+    Sync,
     /// Read-only links to notes, from the person's own server.
     #[cfg(not(target_family = "wasm"))]
     Sharing,
@@ -1619,6 +1621,7 @@ impl Page {
             Page::General => "General",
             Page::Appearance => "Appearance",
             Page::Reader => "Delu AI",
+            Page::Sync => "Sync",
             #[cfg(not(target_family = "wasm"))]
             Page::Sharing => "Sharing",
             #[cfg(feature = "voice")]
@@ -1635,6 +1638,7 @@ impl Page {
             Page::General => "Opening, saving, searching, writing and your folders.",
             Page::Appearance => "Theme, fonts and size. The preview shows your choice.",
             Page::Reader => "Delupad asks questions about your writing. It never writes for you.",
+            Page::Sync => "The same notes on all your devices, through your own server.",
             #[cfg(not(target_family = "wasm"))]
             Page::Sharing => {
                 "Links to your notes, from your own server. Anyone with a link can read the note."
@@ -1656,6 +1660,7 @@ pub(crate) const NAV: &[Option<Page>] = &[
     Some(Page::General),
     Some(Page::Appearance),
     Some(Page::Reader),
+    Some(Page::Sync),
     #[cfg(not(target_family = "wasm"))]
     Some(Page::Sharing),
     #[cfg(feature = "voice")]
@@ -4402,6 +4407,7 @@ impl Workspace {
             let body = match page {
                 Page::General => self.general_page(cx),
                 Page::Appearance => self.appearance_page(cx),
+                Page::Sync => self.sync_page(cx),
                 Page::Shortcuts => self.shortcut_settings(cx),
                 #[cfg(not(target_family = "wasm"))]
                 Page::Sharing => self.sharing_page(cx),
@@ -5343,7 +5349,7 @@ impl Workspace {
             )
             .into_any_element(),
         ];
-        groups.extend(self.sync_groups(cx));
+        groups.extend(self.git_sync_groups(cx));
         groups.extend(self.cli_group(cx));
         groups.push(group("group-library", None, vec![
                 row(tr("回收站", "Trash"), Some(crate::localized_format!("删除的文档保留 {} 天后自动清除。", "Deleted notes are kept for {} days.", self.store.trash_days()).into()),
