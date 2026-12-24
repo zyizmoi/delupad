@@ -151,6 +151,229 @@ fn commits_cover_new_edited_and_deleted_files_but_not_temporary_ones() {
     assert!(!other.exists(".delu-tmp-123"));
 }
 
+/// What Delupad keeps for this device alone, where its settings folder lies inside the library
+/// (Android, `DELU_HOME`) and beside the notes anywhere.
+const LOCAL: &[&str] = &[
+    ".delu/library/delu-sync.json",
+    ".delu/library/delu-sync-state/journal/01VAULT/seq",
+    ".delu/library/preferences.json",
+    ".delu/library/graph/abc/vectors.bin",
+    ".delu/identity.jsonl",
+    ".delu/move-records.jsonl",
+    ".delu/pending/01ABC.txt",
+];
+
+/// What the last commit on the remote's `main` holds, by path.
+fn in_git(remote: &TempDir) -> Vec<String> {
+    let repo = git2::Repository::open_bare(remote.path()).unwrap();
+    let tree = repo
+        .revparse_single("main")
+        .unwrap()
+        .peel_to_tree()
+        .unwrap();
+    let mut paths = Vec::new();
+    tree.walk(git2::TreeWalkMode::PreOrder, |root, entry| {
+        if entry.kind() == Some(git2::ObjectType::Blob) {
+            paths.push(format!("{root}{}", entry.name().unwrap()));
+        }
+        git2::TreeWalkResult::Ok
+    })
+    .unwrap();
+    paths.sort();
+    paths
+}
+
+#[test]
+fn the_apps_own_state_is_never_committed() {
+    let remote = bare();
+    let d = Device::new("laptop", &remote);
+    d.write("a.md", "# A\n");
+    d.write(".delu/annotations/n1.jsonl", "");
+    for p in LOCAL {
+        d.write(p, "mine\n");
+    }
+    d.sync(0);
+    assert_eq!(
+        in_git(&remote),
+        [".delu/annotations/n1.jsonl", ".gitattributes", "a.md"]
+    );
+}
+
+/// What an earlier version did: every file in the folder committed, the app's own among them, and
+/// sent. Returns the commit.
+fn commit_everything_and_push(d: &Device) -> git2::Oid {
+    let repo = git2::Repository::open(d.dir.path()).unwrap();
+    let mut index = repo.index().unwrap();
+    index
+        .add_all(["*"], git2::IndexAddOption::DEFAULT, None)
+        .unwrap();
+    index.write().unwrap();
+    let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let time = git2::Time::new(1_796_000_000, 0);
+    let sig = git2::Signature::new("tablet", "delu-pad@localhost", &time).unwrap();
+    let parent = repo.head().ok().map(|h| h.peel_to_commit().unwrap());
+    let parents: Vec<&git2::Commit<'_>> = parent.iter().collect();
+    let id = repo
+        .commit(
+            Some("HEAD"),
+            &sig,
+            &sig,
+            "Update from tablet",
+            &tree,
+            &parents,
+        )
+        .unwrap();
+    repo.find_remote("origin")
+        .unwrap()
+        .push(&["+refs/heads/main:refs/heads/main"], None)
+        .unwrap();
+    id
+}
+
+#[test]
+fn state_an_earlier_version_committed_leaves_git_and_stays_on_disk() {
+    let remote = bare();
+    let d = Device::new("laptop", &remote);
+    d.write("a.md", "# A\n");
+    for p in LOCAL {
+        d.write(p, "mine\n");
+    }
+    let old = commit_everything_and_push(&d);
+    assert!(in_git(&remote).iter().any(|p| p == LOCAL[0]));
+    // The app starts again, as the new version.
+    let d = Device {
+        vault: GitVault::open_or_init(d.dir.path(), GitConfig::new("laptop")).unwrap(),
+        dir: d.dir,
+    };
+    d.sync(10);
+    assert_eq!(in_git(&remote), [".gitattributes", "a.md"]);
+    for p in LOCAL {
+        assert_eq!(d.read(p), "mine\n", "{p}");
+    }
+    // One commit on top: nothing earlier is rewritten.
+    let repo = git2::Repository::open_bare(remote.path()).unwrap();
+    let head = repo
+        .revparse_single("main")
+        .unwrap()
+        .peel_to_commit()
+        .unwrap();
+    assert_eq!(head.parent_ids().collect::<Vec<_>>(), [old]);
+}
+
+#[test]
+fn another_devices_own_files_in_the_remote_are_never_written_here() {
+    let remote = bare();
+    let old = Device::new("tablet", &remote);
+    old.write("a.md", "# A\n");
+    for p in LOCAL {
+        old.write(p, "theirs\n");
+    }
+    commit_everything_and_push(&old);
+
+    // A new device with preferences of its own, and none of the rest.
+    let b = Device::new("phone", &remote);
+    b.write(".delu/library/preferences.json", "mine\n");
+    b.sync(10);
+    assert_eq!(b.read("a.md"), "# A\n");
+    assert_eq!(b.read(".delu/library/preferences.json"), "mine\n");
+    for p in LOCAL {
+        assert!(
+            !b.exists(p) || *p == ".delu/library/preferences.json",
+            "{p}"
+        );
+    }
+    assert_eq!(in_git(&remote), [".gitattributes", "a.md"]);
+}
+
+#[test]
+fn an_earlier_version_changing_its_state_never_brings_it_back() {
+    let remote = bare();
+    let old = Device::new("tablet", &remote);
+    old.write("a.md", "# A\n");
+    old.write(".delu/library/preferences.json", "theirs\n");
+    commit_everything_and_push(&old);
+    let b = Device::new("phone", &remote);
+    b.write(".delu/library/preferences.json", "mine\n");
+    b.sync(1);
+
+    // The earlier version goes on from its own commit, and the two have diverged.
+    old.write(".delu/library/preferences.json", "theirs, changed\n");
+    old.write("b.md", "# B\n");
+    commit_everything_and_push(&old);
+    b.write("c.md", "# C\n");
+    b.sync(20);
+    assert_eq!(b.read(".delu/library/preferences.json"), "mine\n");
+    assert_eq!(b.read("b.md"), "# B\n");
+    assert_eq!(in_git(&remote), [".gitattributes", "a.md", "b.md", "c.md"]);
+}
+
+#[test]
+fn a_persons_own_gitignore_still_counts_and_cannot_bring_state_in() {
+    let remote = bare();
+    let d = Device::new("laptop", &remote);
+    d.write(".gitignore", "private/\n!.delu/library/preferences.json\n");
+    d.write("private/diary.md", "not for the host\n");
+    d.write(".delu/library/preferences.json", "mine\n");
+    d.write("a.md", "# A\n");
+    d.sync(0);
+    assert_eq!(in_git(&remote), [".gitattributes", ".gitignore", "a.md"]);
+}
+
+/// The `.gitignore` of a new library says what the one list says, in git's words.
+#[test]
+fn the_librarys_gitignore_agrees_with_the_list() {
+    const FOLDERS: &[&str] = &[
+        "",
+        "meta/",
+        "meta/dev1/",
+        "meta/dev1.tmp/",
+        "trash/",
+        "trash/9f2/",
+        "themes/",
+        "history/9f2/",
+        "local/dev1/",
+        "delu-sync-state/journal/",
+        "graph/abc/",
+    ];
+    const NAMES: &[&str] = &[
+        "format.json",
+        ".gitignore",
+        "07.json",
+        "07.md",
+        "index.json",
+        "index.json.v5",
+        "preferences.json",
+        "a.corrupt-1",
+        "a.tmp",
+        "dev1.json.single",
+        ".DS_Store",
+        "Thumbs.db",
+        ".delu-tmp-1-0",
+        "a.md.delu-part",
+    ];
+    let dir = tempfile::tempdir().unwrap();
+    let repo = git2::Repository::init(dir.path()).unwrap();
+    // Not the ignore list of whoever runs the test.
+    let none = dir.path().join("no-excludes");
+    repo.config()
+        .unwrap()
+        .set_str("core.excludesfile", none.to_str().unwrap())
+        .unwrap();
+    let library = dir.path().join(".delu/library");
+    fs::create_dir_all(&library).unwrap();
+    fs::write(library.join(".gitignore"), delu_annot::library_gitignore()).unwrap();
+    for folder in FOLDERS {
+        for name in NAMES {
+            let path = format!(".delu/library/{folder}{name}");
+            assert_eq!(
+                repo.is_path_ignored(&path).unwrap(),
+                !delu_sync::is_synced(&path),
+                "{path}"
+            );
+        }
+    }
+}
+
 #[test]
 fn an_empty_folder_and_no_remote_are_handled() {
     let dir = tempfile::tempdir().unwrap();
