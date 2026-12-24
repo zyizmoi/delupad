@@ -77,6 +77,8 @@ struct FakeServer {
     refuse_manifests: Option<(u16, &'static str)>,
     /// Removals (`POST /epochs`) fail while set.
     refuse_removals: bool,
+    /// Recover (`POST /devices/recovery`) fails while set.
+    refuse_recovery: bool,
     /// A dishonest server: these are shown as the key records, whatever the
     /// store holds.
     shown_records: Option<Vec<Vec<u8>>>,
@@ -324,6 +326,13 @@ impl HttpClient for FakeHttp {
                     body: br#"{"error":{"code":"internal_error","message":"boom"}}"#.to_vec(),
                 });
             }
+            if guard.refuse_recovery && method == "POST" && path.ends_with("/devices/recovery") {
+                return Ok(HttpResponse {
+                    status: 500,
+                    headers: vec![],
+                    body: br#"{"error":{"code":"internal_error","message":"boom"}}"#.to_vec(),
+                });
+            }
             if method_is_removal && let Some(hook) = guard.before_removal.take() {
                 hook(&mut guard.store);
             }
@@ -525,6 +534,7 @@ impl Harness {
             delay: None,
             refuse_manifests: None,
             refuse_removals: false,
+            refuse_recovery: false,
             shown_records: None,
             summaries: 0,
             broken: Vec::new(),
