@@ -257,6 +257,8 @@ What this does not cover:
 
 #### Limits
 
+What a stolen device that is still added can do, and the design that ends it: [sync-hostile-device.md](sync-hostile-device.md).
+
 Only a dishonest or restored server gets a removed device further than this.
 
 1. Until a device hears of the removal, the removed device working with a dishonest server can still feed it changes. Words it adds that way can spread to the other devices once that device hears. Its cuts and deletions do not.
