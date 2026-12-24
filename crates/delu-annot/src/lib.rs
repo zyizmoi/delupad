@@ -4,6 +4,9 @@
 //! All offsets are counted in Unicode scalar values (`char`s) of the note text.
 //! Nothing here reads the clock, files or randomness: callers pass time and IDs.
 //!
+//! The crate also holds what a library's files are to a sync ([`is_synced`], [`library_gitignore`]):
+//! it is what the document engine and both syncs already share.
+//!
 //! ```
 //! use delu_annot::{Anchor, Located, locate};
 //!
@@ -22,6 +25,7 @@ mod format;
 mod log;
 mod model;
 mod raw;
+mod synced;
 mod text;
 
 pub use anchor::{
@@ -41,4 +45,5 @@ pub use model::{
     NoteId, Reply, ReplyId, Severity, SourceQuote, State,
 };
 pub use raw::{IdField, merge_jsonl};
+pub use synced::{is_synced, library_gitignore};
 pub use text::{block_hash, quote_in_text, quote_spans, same_block};

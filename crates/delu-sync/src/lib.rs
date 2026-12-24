@@ -67,8 +67,8 @@ mod resolve;
 mod rotation;
 pub mod shared;
 mod strategy;
-mod synced;
 mod words;
+pub use delu_annot::is_synced;
 pub use detect::{ConflictCopy, ConflictSource, detect_conflict_copy};
 pub use diff3::merge_words;
 pub use error::Error;
@@ -79,7 +79,6 @@ pub use resolve::{
     apply_clash_action, find_clashes, find_conflicts, is_property_pair, resolve_conflict,
 };
 pub use strategy::{MergeStrategy, classify, conflict_copy_name, gitattributes};
-pub use synced::is_synced;
 pub use words::{MAX_TOKENS, WordKind, WordOp, word_diff, word_token_ranges};
 
 /// Merges two copies of `.delu/format.json`: the larger epoch wins.
