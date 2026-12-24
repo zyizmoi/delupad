@@ -165,7 +165,7 @@ fn every_sheet_says_what_it_is_and_what_it_offers(cx: &mut TestAppContext) {
             28,
             &["Delete the synced copy?", "Cancel", "Delete synced copy"],
         ),
-        (29, &["Use your recovery key", "Cancel", "Start over"]),
+        (29, &["Start over on this server?", "Cancel", "Start over"]),
         // A delete running: the copy is kept first, devices are chosen after.
         (30, &["Cancel", "Keep the synced copy"]),
         (10, &["Checking your recovery key\u{2026}", "Cancel"]),
@@ -1583,6 +1583,8 @@ mod restored_server {
             });
             for why in [
                 DeluFailure::Revoked,
+                DeluFailure::KeyOwed { full: false },
+                DeluFailure::RecoveredElsewhere,
                 DeluFailure::ServerWentBack,
                 DeluFailure::UnknownDevice,
                 DeluFailure::VaultGone,
@@ -1848,7 +1850,10 @@ mod restored_server {
         use futures::executor::block_on;
         use gpui::{Entity, TestAppContext};
 
-        use super::{App, create, serial_guard, with_client};
+        use super::{App, create, serial_guard, set_stop, stop, with_client};
+        use crate::app::render_tests::draw;
+        use crate::delu_sync::dsync::DeluFailure;
+        use crate::delu_sync::model::Status;
         use crate::delu_sync::prefs;
         use crate::delu_sync::ui::{DeluSheet, RecoverPhase, SyncUi};
         use crate::input::TextField;
@@ -1924,6 +1929,87 @@ mod restored_server {
             with_client(&app.http, &laptop_secrets, "Laptop", |c| {
                 block_on(c.list_devices(&laptop.identity, laptop.vault_id)).expect("still in")
             });
+        }
+
+        /// A library bound to its copy whose device was removed.
+        fn removed(app: &mut App<'_>) -> VaultSession {
+            let secrets = app.secrets.clone();
+            let (session, _) = create_with_key(app, &secrets);
+            app.bind(session.vault_id);
+            set_stop(Some(DeluFailure::Revoked), &app.root);
+            draw(app.cx, &app.ws, (1100., 820.));
+            session
+        }
+
+        /// The way back that deletes nothing comes before the two others.
+        #[gpui::test]
+        fn a_removed_device_is_offered_its_way_back_first(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = App::open(cx);
+            let session = removed(&mut app);
+            let tops = ["delu-use-key", "delu-key-start-over", "delu-removed-off"]
+                .map(|name| app.cx.debug_bounds(name).expect(name).top());
+            assert!(tops[0] < tops[1] && tops[1] < tops[2], "{tops:?}");
+            app.press("delu-use-key");
+            assert_eq!(phase(&mut app), (DeluSheet::Recover, RecoverPhase::Form));
+            // The server and the library are known: only the key is asked for.
+            let (library, key) = app.cx.update(|_, cx| {
+                let ui = cx.global::<SyncUi>();
+                (
+                    ui.delu_vault.read(cx).text.clone(),
+                    ui.delu_recovery.read(cx).text.clone(),
+                )
+            });
+            assert_eq!(library, session.vault_id.to_string());
+            assert!(key.is_empty());
+        }
+
+        #[gpui::test]
+        fn start_over_is_a_step_of_its_own(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = App::open(cx);
+            removed(&mut app);
+            app.press("delu-key-start-over");
+            let open = app.cx.update(|_, cx| {
+                let ui = cx.global::<SyncUi>();
+                (ui.sheet, ui.start_over_by_key)
+            });
+            assert_eq!(open, (DeluSheet::StartOver, true));
+            draw(app.cx, &app.ws, (1100., 820.));
+            assert!(app.cx.debug_bounds("delu-start-over-key").is_some());
+            assert!(app.cx.debug_bounds("delu-rec-keep").is_none());
+        }
+
+        /// The key used, and a full server takes no new one: the page says so,
+        /// nothing reads as done, and "Try again" finishes it.
+        #[gpui::test]
+        fn a_waiting_recover_says_so_and_offers_try_again(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = App::open(cx);
+            let laptop = MemorySecretStore::new();
+            let (session, key) = create_with_key(&app, &laptop);
+            tick(&app);
+            bound_and_off(&mut app, &session);
+            app.press("delu-recover-open");
+            set(&mut app, |ui| &ui.delu_recovery, &key);
+            app.press("delu-rec-go");
+            tick(&app);
+            app.http.server.lock().unwrap().refuse_manifests = Some((507, "storage_full"));
+            app.press("delu-rec-keep");
+            tick(&app);
+            app.press("delu-consent-yes");
+            app.cx.run_until_parked();
+            assert_eq!(stop(&app), Some(DeluFailure::KeyOwed { full: true }));
+            let status = app.status();
+            assert!(!matches!(status, Status::Synced(_)), "{status:?}");
+            draw(app.cx, &app.ws, (1100., 820.));
+            assert!(app.cx.debug_bounds("delu-owed-start-over").is_some());
+            app.http.server.lock().unwrap().refuse_manifests = None;
+            tick(&app);
+            app.press("delu-try-again");
+            app.cx.run_until_parked();
+            app.assert_synced();
+            assert_eq!(stop(&app), None);
         }
 
         /// A quit before the first-sync yes leaves no round to change the key:
@@ -5557,14 +5643,20 @@ fn a_long_sync_sheet_scrolls_its_body_and_keeps_its_buttons(cx: &mut TestAppCont
     }
 }
 
-/// A removal a server refuses (a full one, say) has a way round: the recovery key.
+/// A removal a server refuses (a full one, say) has a way round: the recovery
+/// key, which deletes nothing. Where that key was saved on the device, only a
+/// new copy shuts it out.
 #[gpui::test]
 fn the_remove_sheet_offers_the_recovery_key(cx: &mut TestAppContext) {
     let _serial = serial_guard();
     let (ws, cx) = on_the_sync_page(cx);
     show(&ws, cx, 12);
-    assert_says(cx, &ws, &["Use recovery key\u{2026}"]);
+    assert_says(cx, &ws, &["Use recovery key\u{2026}", "Start over\u{2026}"]);
     press(cx, &ws, "delu-use-key");
+    assert_eq!(open_sheet(cx), crate::delu_sync::ui::DeluSheet::Recover);
+    close(&ws, cx);
+    show(&ws, cx, 12);
+    press(cx, &ws, "delu-key-start-over");
     assert_eq!(open_sheet(cx), crate::delu_sync::ui::DeluSheet::StartOver);
     assert!(cx.update(|_, cx| {
         cx.global::<crate::delu_sync::ui::SyncUi>()

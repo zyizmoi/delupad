@@ -1177,6 +1177,8 @@ impl CreationCheck {
 
 const CREATION_OFF: &str = "This server does not take new copies.";
 
+const SERVER_FULL: &str = "Your sync server is full.";
+
 // ---------------------------------------------------------------------------
 // Failures, in the mockup's plain sentences
 // ---------------------------------------------------------------------------
@@ -1197,6 +1199,14 @@ pub(crate) enum DeluFailure {
     Expired,
     /// This device was removed from the vault.
     Revoked,
+    /// The recovery key was used here and the key change it owes is not made:
+    /// this device only reads (§7.2).
+    KeyOwed {
+        /// The server has no room for it.
+        full: bool,
+    },
+    /// The recovery key was used on another device since it was used here.
+    RecoveredElsewhere,
     /// This device's clock is more than five minutes out.
     ClockSkew,
     /// The server could not be reached.
@@ -1279,6 +1289,8 @@ impl DeluFailure {
     pub(crate) fn needs_you(&self) -> bool {
         match self {
             Self::Revoked
+            | Self::KeyOwed { .. }
+            | Self::RecoveredElsewhere
             | Self::ServerWentBack
             | Self::UnknownDevice
             | Self::VaultGone
@@ -1327,6 +1339,17 @@ impl DeluFailure {
             Self::Revoked => format!(
                 "This device was removed from Delu Sync on {host}. It can no longer sync. Files already on this device are unchanged."
             ),
+            Self::KeyOwed { full } => {
+                let why = "Your other devices are signed out, but the synced copy still has its old key. Until that changes, this device only reads.";
+                if *full {
+                    format!("{SERVER_FULL} {why}")
+                } else {
+                    why.to_owned()
+                }
+            }
+            Self::RecoveredElsewhere => {
+                "Your recovery key was used on another device. Use it here to sync again.".to_owned()
+            }
             Self::ClockSkew => {
                 "This device's clock looks wrong. Check the date and time, then sync again."
                     .to_owned()
@@ -1495,7 +1518,10 @@ pub(crate) fn failure_of_client(
             "rate_limited" => DeluFailure::RateLimited {
                 retry_after_secs: *retry_after_secs,
             },
-            "storage_full" => DeluFailure::Other("Your sync server is full.".into()),
+            "storage_full" => DeluFailure::Other(SERVER_FULL.into()),
+            "recover_waiting" => DeluFailure::Other(
+                "Finish using your recovery key on the other device first, or use it here.".into(),
+            ),
             "daily_limit" => DeluFailure::DailyLimit,
             "server_limit" => DeluFailure::ServerLimit,
             _ => DeluFailure::Other(format!(
@@ -1511,6 +1537,7 @@ pub(crate) fn failure_of_client(
         ClientError::Crypto(delu_crypt::Error::BadSignature) => DeluFailure::UncheckedKey,
         ClientError::Crypto(delu_crypt::Error::NotWrapped) => DeluFailure::LeftOut,
         ClientError::UnfamiliarSigner => DeluFailure::NewSigner,
+        ClientError::RecoveredElsewhere => DeluFailure::RecoveredElsewhere,
         ClientError::OldServer => DeluFailure::OldServer,
         ClientError::Crypto(delu_crypt::Error::Authentication) if recovering => {
             DeluFailure::WrongRecoveryKey
@@ -1563,6 +1590,24 @@ pub(crate) fn failure_of_engine(error: &delu_sync::engine::EngineError) -> DeluF
         | EngineError::MissingContent { .. }
         | EngineError::BlobHashMismatch { .. } => DeluFailure::Other(UNREADABLE.to_owned()),
         other => DeluFailure::Other(other.to_string()),
+    }
+}
+
+/// Whether the server refused because a Recover's key change is not made.
+pub(crate) fn refused_for_recover(error: &delu_sync::client::ClientError) -> bool {
+    matches!(
+        error,
+        delu_sync::client::ClientError::Rejected { code, .. } if code == "recover_waiting"
+    )
+}
+
+/// Why the key change a Recover owes is not made, as the screens say it.
+pub(crate) fn failure_of_owed(owed: delu_sync::engine::KeyOwed) -> DeluFailure {
+    use delu_sync::engine::KeyOwed;
+    match owed {
+        KeyOwed::ServerFull => DeluFailure::KeyOwed { full: true },
+        KeyOwed::RecoveredElsewhere => DeluFailure::RecoveredElsewhere,
+        _ => DeluFailure::KeyOwed { full: false },
     }
 }
 

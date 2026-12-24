@@ -261,9 +261,14 @@ pub(crate) fn remove_sentence(name: &str) -> String {
     )
 }
 
-/// The Remove sheet's smaller last line: the app cannot know where the
-/// recovery key was saved, and a server may refuse a removal.
-pub(crate) const RECOVERY_KEY_THERE: &str = "If your recovery key is saved on that device, or removing fails (a full server, say), use the key instead: it makes a new synced copy from the notes here and deletes the old one, gone after 7 days.";
+/// The Remove sheet's way on when the server will not take the removal.
+pub(crate) const REMOVE_FAILS: &str =
+    "If removing fails (a full server, say), use your recovery key.";
+
+/// The Remove sheet's line for a device that may hold the recovery key: whoever
+/// has it can use it too, so only a new copy shuts them out.
+pub(crate) const KEY_SAVED_THERE: &str =
+    "If your recovery key is saved on that device, start over instead.";
 
 /// How long a deleted copy stays on the server (`sync-protocol.md` §7.5).
 pub(crate) const GRACE_MS: i64 = 7 * 24 * 60 * 60 * 1000;
@@ -331,7 +336,7 @@ pub(crate) fn opening_keeps_it(date: &str) -> String {
 /// The sheet that makes a new copy and deletes the old one with its key.
 pub(crate) fn key_start_over_sentence(date: &str) -> String {
     format!(
-        "This makes a new synced copy from the notes on this device, then deletes the old one with your recovery key: it is gone on {date}, and only the old key can cancel that. Your notes stay on every device. Your other devices must be added again, and you get a new recovery key."
+        "Makes a new synced copy from the notes on this device. The copy your other devices use is gone on {date}, and they must be added again."
     )
 }
 
@@ -467,10 +472,10 @@ mod tests {
         for said in [
             delete_sentence("sync.example", date),
             key_delete_sentence(date),
-            key_start_over_sentence(date),
         ] {
             assert!(said.contains(date) && said.contains("cancel"), "{said}");
         }
+        assert!(key_start_over_sentence(date).contains(date));
         assert!(opening_keeps_it(date).contains(date));
         assert!(who_can_cancel(true).contains("recovery key"));
     }

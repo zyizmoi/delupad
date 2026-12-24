@@ -989,6 +989,9 @@ fn dsync_offscreen() {
         use crate::delu_sync::dsync::{DeluFailure, DeluStop};
         match screen.as_str() {
             "removed" => Some(DeluFailure::Revoked),
+            "key-owed" => Some(DeluFailure::KeyOwed { full: false }),
+            "key-owed-full" => Some(DeluFailure::KeyOwed { full: true }),
+            "recovered-elsewhere" => Some(DeluFailure::RecoveredElsewhere),
             "mass-paused" => Some(DeluFailure::MassDeletePaused(12)),
             "went-back" | "went-back-removed" => Some(DeluFailure::ServerWentBack),
             "unknown-device" => Some(DeluFailure::UnknownDevice),
@@ -1106,6 +1109,9 @@ fn dsync_offscreen() {
             | "went-back"
             | "went-back-removed"
             | "unknown-device"
+            | "key-owed"
+            | "key-owed-full"
+            | "recovered-elsewhere"
             | "server-full"
             | "vault-gone"
     ) {

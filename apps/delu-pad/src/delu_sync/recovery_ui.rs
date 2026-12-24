@@ -729,7 +729,10 @@ impl Workspace {
                         q.delu_delete_at = 0;
                         q.delu_delete_by_key = false;
                         q.delu_newer_missing = session.newer_missing;
+                        // What stopped the device this was is over.
+                        q.delu_stop = None;
                     });
+                    w.sync.native.delu_stopped = false;
                     w.dsync_ask_first_sync(2, cx);
                 }
                 Err(e) => {

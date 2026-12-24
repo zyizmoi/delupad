@@ -243,11 +243,19 @@ pub(super) fn grace_from_now() -> i64 {
         .saturating_add(super::model::GRACE_MS)
 }
 
-/// The way round a removal that cannot be made: a new copy, the old one
-/// deleted with the recovery key.
+/// The way back that deletes nothing: the sheet that chooses who stays.
 fn use_key_button(cx: &Context<Workspace>) -> AnyElement {
     crate::settings::button("delu-use-key", "Use recovery key\u{2026}")
         .debug_name("delu-use-key")
+        .on_click(cx.listener(|w, _, _, cx| w.dsync_recover_open(cx)))
+        .into_any_element()
+}
+
+/// A new synced copy from these notes, the old one deleted with the recovery
+/// key: for when that key was saved on a device that must be shut out.
+fn key_start_over_button(cx: &Context<Workspace>) -> AnyElement {
+    crate::settings::button("delu-key-start-over", "Start over\u{2026}")
+        .debug_name("delu-key-start-over")
         .on_click(cx.listener(|w, _, _, cx| w.dsync_key_start_over_open(cx)))
         .into_any_element()
 }
@@ -603,11 +611,15 @@ impl Workspace {
                 "This device was removed".to_owned(),
                 Some(
                     format!(
-                        "Another device removed this device from Delu Sync. It can no longer sync with {host}. Files already on this device are unchanged, and this device can still read them. To sync again, add it from a device that is still in. If you did not remove it yourself, use your recovery key."
+                        "It can no longer sync with {host}. The notes on it are unchanged. Add it again from another device, or use your recovery key."
                     )
                     .into(),
                 ),
-                vec![use_key_button(cx), off.into_any_element()],
+                vec![
+                    use_key_button(cx),
+                    key_start_over_button(cx),
+                    off.into_any_element(),
+                ],
             );
             rows.push(self.dsync_stop_anchor(row, cx));
         }
@@ -721,6 +733,32 @@ impl Workspace {
                     | DeluFailure::LeftOut
                     | DeluFailure::NewSigner),
                 ) => buttons_row(why.sentence(&host), None, vec![add_again_button(cx)]),
+                // A round set this, so the notes here have been read: a new
+                // copy made from them lacks nothing.
+                Some(why @ DeluFailure::KeyOwed { .. }) => {
+                    let off = busy || p.delu_paused;
+                    let again = crate::settings::button("delu-try-again", "Try again")
+                        .debug_name("delu-try-again")
+                        .disabled(off)
+                        .on_click(cx.listener(|w, _, _, cx| w.dsync_run(cx)))
+                        .into_any_element();
+                    let over =
+                        crate::settings::button("delu-owed-start-over", "Start over\u{2026}")
+                            .debug_name("delu-owed-start-over")
+                            .disabled(off)
+                            .on_click(cx.listener(|w, _, _, cx| w.dsync_start_over_open(cx)))
+                            .into_any_element();
+                    buttons_row(
+                        super::notice::NOT_SYNCING.to_owned(),
+                        Some(why.sentence(&host).into()),
+                        vec![again, over],
+                    )
+                }
+                Some(why @ DeluFailure::RecoveredElsewhere) => buttons_row(
+                    super::notice::NOT_SYNCING.to_owned(),
+                    Some(why.sentence(&host).into()),
+                    vec![use_key_button(cx)],
+                ),
                 _ => {
                     let now = Button::outline("delu-sync-now")
                         .debug_name("delu-sync-now")
@@ -1124,8 +1162,10 @@ impl Workspace {
                 let add_again = super::model::removed_too_sentence(&names);
                 let mut body = vec![ink(super::model::remove_sentence(&name)).into_any_element()];
                 body.extend(add_again.map(|line| ink(line).into_any_element()));
-                body.push(dim(super::model::RECOVERY_KEY_THERE).into_any_element());
+                body.push(dim(super::model::REMOVE_FAILS).into_any_element());
                 body.push(use_key_button(cx));
+                body.push(dim(super::model::KEY_SAVED_THERE).into_any_element());
+                body.push(key_start_over_button(cx));
                 body.extend(err_el);
                 Some(SheetContent {
                     step: None,
@@ -1171,11 +1211,7 @@ impl Workspace {
                 Some(SheetContent {
                     step: None,
                     pinned: self.dsync_folder_lines(self.sync_library_root()),
-                    title: if by_key {
-                        "Use your recovery key".into()
-                    } else {
-                        "Start over on this server?".into()
-                    },
+                    title: "Start over on this server?".into(),
                     description: None,
                     careful: true,
                     body,
@@ -2877,6 +2913,9 @@ impl Workspace {
                     report.clashes.iter().map(|c| c.path.clone()).collect();
                 self.sync.last_clash_paths.sort();
                 self.sync.last_clash_paths.dedup();
+                // A Recover whose key change is not made: the round only
+                // read.
+                let owed = report.key_owed.map(super::dsync::failure_of_owed);
                 // A change the server would not take still waits here: say why
                 // and try again, further apart. Never "Synced".
                 let waiting = report
@@ -2885,6 +2924,7 @@ impl Workspace {
                 // Nor while nothing of the other devices can be read.
                 let unreadable = report.nothing_read.then_some(DeluFailure::NothingReadable);
                 let told = match &waiting {
+                    _ if owed.is_some() => owed,
                     Some(why) if why.needs_you() => waiting.clone(),
                     _ => unreadable.or_else(|| waiting.clone()),
                 };
@@ -3173,8 +3213,17 @@ impl Workspace {
                 Err(e) => {
                     crate::logging::write(&format!("Delu Sync add-device failed: {e}"));
                     let _ = this.update(cx, |w, cx| {
-                        let sentence = super::dsync::failure_of_client(&e, false)
-                            .sentence(&prefs::get().delu_host());
+                        // This device may be the one that owes the key: then
+                        // it is its own Recover to finish.
+                        let why = match w.dsync_stop() {
+                            Some(owed @ DeluFailure::KeyOwed { .. })
+                                if super::dsync::refused_for_recover(&e) =>
+                            {
+                                owed
+                            }
+                            _ => super::dsync::failure_of_client(&e, false),
+                        };
+                        let sentence = why.sentence(&prefs::get().delu_host());
                         let ui = cx.global_mut::<SyncUi>();
                         ui.busy = false;
                         if ui.poll_gen == stamp && ui.sheet == from {
