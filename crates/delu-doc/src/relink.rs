@@ -999,12 +999,7 @@ impl Store {
         locked: bool,
         pre: Option<(String, Document)>,
     ) {
-        #[cfg(test)]
-        crate::store::BEFORE_RELINK.with(|h| {
-            if let Some(f) = h.borrow_mut().as_mut() {
-                f();
-            }
-        });
+        crate::store::step("relink");
         let k = c.id.as_str();
         if !self.index.contains_key(k) {
             return;
@@ -1056,6 +1051,7 @@ impl Store {
             }
         }
         let path = self.path(k);
+        crate::store::step("rewrite");
         let written = super::write_atomic_then(&path, plan.out.as_bytes(), false);
         match written {
             Ok(()) => {
@@ -1165,10 +1161,10 @@ mod tests {
         };
         let saved = std::rc::Rc::new(std::cell::Cell::new(0usize));
         let stuck = std::rc::Rc::new(std::cell::Cell::new(false));
-        crate::store::BEFORE_RELINK.with(|h| {
+        crate::store::STEP.with(|h| {
             let (saved, stuck) = (saved.clone(), stuck.clone());
-            *h.borrow_mut() = Some(Box::new(move || {
-                if stuck.get() {
+            *h.borrow_mut() = Some(Box::new(move |step| {
+                if stuck.get() || step != "relink" {
                     return;
                 }
                 ask.send(saved.get()).unwrap();
@@ -1181,7 +1177,7 @@ mod tests {
             }));
         });
         s.rename(&note, "Renamed").unwrap();
-        crate::store::BEFORE_RELINK.with(|h| *h.borrow_mut() = None);
+        crate::store::STEP.with(|h| *h.borrow_mut() = None);
         let _ = window.join();
         assert!(
             !stuck.get(),
@@ -1225,6 +1221,298 @@ mod tests {
                 .map(|(a, b)| ((*a).to_string(), (*b).to_string()))
                 .collect(),
         )
+    }
+
+    /// A library of `files` (path, text), listed once.
+    fn library(name: &str, files: &[(&str, &str)]) -> (std::path::PathBuf, crate::store::Store) {
+        let dir = crate::test_dir::test_dir(&format!("fdl-test-note-move-{name}"));
+        for (rel, text) in files {
+            let path = dir.join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+        let mut s = crate::store::Store::open_at(dir.clone()).unwrap();
+        s.list();
+        (dir, s)
+    }
+
+    fn id_at(s: &mut crate::store::Store, rel: &str) -> String {
+        s.list()
+            .into_iter()
+            .find(|e| e.meta.rel == rel)
+            .unwrap_or_else(|| panic!("no {rel}"))
+            .id
+    }
+
+    /// Runs `run`; `act` runs each time the move reaches a step, with the step's name and how
+    /// many came before it.
+    fn acting<T>(mut act: impl FnMut(&str, usize) + 'static, run: impl FnOnce() -> T) -> T {
+        let mut at = 0;
+        crate::store::STEP.with(|h| {
+            *h.borrow_mut() = Some(Box::new(move |step| {
+                act(step, at);
+                at += 1;
+            }));
+        });
+        let out = run();
+        crate::store::STEP.with(|h| *h.borrow_mut() = None);
+        out
+    }
+
+    /// Another program adds `words` to the file at `path`, when it is there.
+    fn append(path: &Path, words: &str) -> bool {
+        use std::io::Write as _;
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(path)
+            .and_then(|mut f| f.write_all(words.as_bytes()))
+            .is_ok()
+    }
+
+    /// `rename` in a window, or (`held`) inside a batch, which holds the library's lock for all of it.
+    fn renamed(s: &mut crate::store::Store, id: &str, title: &str, held: bool) {
+        if held {
+            s.batch(|s| s.rename(id, title).map(|_| ()))
+                .unwrap()
+                .unwrap();
+        } else {
+            s.rename(id, title).unwrap();
+        }
+    }
+
+    /// Another program writes into a page after its links were worked out and before they are
+    /// written: its words stay, and the links still follow.
+    #[test]
+    fn words_written_before_a_link_is_rewritten_are_kept() {
+        for held in [false, true] {
+            let (dir, mut s) = library(
+                &format!("rewrite-{held}"),
+                &[
+                    ("Plan.md", "plan\n"),
+                    ("Links.md", "see [plan](Plan.md)\n\n[[Plan]]\n"),
+                ],
+            );
+            let plan = id_at(&mut s, "Plan.md");
+            let links = dir.join("Links.md");
+            let other = links.clone();
+            let mut done = false;
+            acting(
+                move |step, _| {
+                    if step == "rewrite" && !done {
+                        done = append(&other, "typed elsewhere\n");
+                    }
+                },
+                || renamed(&mut s, &plan, "Roadmap", held),
+            );
+            assert_eq!(
+                std::fs::read_to_string(&links).unwrap(),
+                "see [plan](Roadmap.md)\n\n[[Roadmap]]\ntyped elsewhere\n",
+                "held: {held}"
+            );
+        }
+    }
+
+    /// Another program writes into a page as the rename's files are about to move: the rewrite of
+    /// its links is made from what it says then.
+    #[test]
+    fn words_written_as_a_note_is_renamed_are_kept() {
+        for held in [false, true] {
+            let (dir, mut s) = library(
+                &format!("arrive-{held}"),
+                &[("Plan.md", "plan\n"), ("Links.md", "see [plan](Plan.md)\n")],
+            );
+            let plan = id_at(&mut s, "Plan.md");
+            let links = dir.join("Links.md");
+            let other = links.clone();
+            acting(
+                move |step, _| {
+                    if step == "arrive" {
+                        append(&other, "typed elsewhere\n");
+                    }
+                },
+                || renamed(&mut s, &plan, "Roadmap", held),
+            );
+            assert_eq!(
+                std::fs::read_to_string(&links).unwrap(),
+                "see [plan](Roadmap.md)\ntyped elsewhere\n",
+                "held: {held}"
+            );
+        }
+    }
+
+    /// A moved page another program wrote into is read again: its links and pictures are still the
+    /// ones it had from the folder it left, though the new folder has files of the same names.
+    #[test]
+    fn a_moved_pages_links_are_read_from_the_folder_it_left() {
+        let (dir, mut s) = library(
+            "old-folder",
+            &[
+                ("A/Page.md", "![p](p.png)\n\n[x](x.md)\n"),
+                ("A/p.png", "png"),
+                ("A/x.md", "x\n"),
+                ("Sub/p.png", "theirs"),
+                ("Sub/keep.md", "keep\n"),
+            ],
+        );
+        let page = id_at(&mut s, "A/Page.md");
+        let sub = id_at(&mut s, "Sub");
+        let old = dir.join("A/Page.md");
+        acting(
+            move |step, _| {
+                if step == "arrive" {
+                    append(&old, "\ntyped elsewhere\n");
+                }
+            },
+            || s.set_parent(&page, Some(&sub)).unwrap(),
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.join("Sub/Page.md")).unwrap(),
+            "![p](../A/p.png)\n\n[x](../A/x.md)\n\ntyped elsewhere\n"
+        );
+    }
+
+    /// A page that stays follows a picture in a folder that is renamed, read after the folder moved.
+    #[test]
+    fn a_picture_in_a_renamed_folder_is_followed() {
+        for held in [false, true] {
+            let (dir, mut s) = library(
+                &format!("picture-{held}"),
+                &[
+                    ("Page.md", "![p](Pics/p.png)\n\n[n](Pics/n.md)\n"),
+                    ("Pics/p.png", "png"),
+                    ("Pics/n.md", "n\n"),
+                ],
+            );
+            let pics = id_at(&mut s, "Pics");
+            renamed(&mut s, &pics, "Art", held);
+            assert_eq!(
+                std::fs::read_to_string(dir.join("Page.md")).unwrap(),
+                "![p](Art/p.png)\n\n[n](Art/n.md)\n",
+                "held: {held}"
+            );
+        }
+    }
+
+    /// A folder's page is renamed: the folder and the page move one after the other, and every
+    /// link into and out of them reads right afterwards; renaming it back gives the same bytes.
+    #[test]
+    fn a_folder_and_its_page_renamed_together_keep_their_links() {
+        let blank = |title: &str| crate::model::Document {
+            title: crate::model::RichText::plain(title),
+            icon: None,
+            cover: None,
+            blocks: vec![crate::model::Block::text("")],
+            front: None,
+        };
+        let (dir, mut s) = library("folder-note", &[]);
+        let plan = s.create_from(&blank("Plan")).unwrap();
+        s.create_child(&plan, &blank("Child"), true).unwrap();
+        let child = "[plan](Plan.xml)\n\n![p](p.png)\n\n[out](../Out.md)\n";
+        let out = "[plan](Plan/Plan.xml)\n\n[c](Plan/Child.md) [[Child]]\n";
+        std::fs::write(dir.join("Plan/Child.md"), child).unwrap();
+        std::fs::write(dir.join("Plan/p.png"), "png").unwrap();
+        std::fs::write(dir.join("Out.md"), out).unwrap();
+        s.list();
+        let read = |rel: &str| std::fs::read_to_string(dir.join(rel)).unwrap();
+        s.rename(&plan, "Road").unwrap();
+        assert_eq!(
+            read("Road/Child.md"),
+            "[plan](Road.xml)\n\n![p](p.png)\n\n[out](../Out.md)\n"
+        );
+        assert_eq!(
+            read("Out.md"),
+            "[plan](Road/Road.xml)\n\n[c](Road/Child.md) [[Child]]\n"
+        );
+        s.rename(&plan, "Plan").unwrap();
+        assert_eq!(read("Plan/Child.md"), child);
+        assert_eq!(read("Out.md"), out);
+    }
+
+    /// Another program at each step of a rename and of a move into a folder: it adds to the page
+    /// that moves and to one that links to it. Every word is still there and every link follows.
+    #[test]
+    fn another_program_at_any_step_of_a_move_loses_no_words() {
+        for (held, into) in [(false, false), (false, true), (true, false), (true, true)] {
+            for n in 0.. {
+                let (dir, mut s) = library(
+                    &format!("each-step-{held}-{into}-{n}"),
+                    &[
+                        ("Plan.md", "[me](Plan.md)\n"),
+                        ("Links.md", "see [plan](Plan.md)\n"),
+                        ("Sub/keep.md", "keep\n"),
+                    ],
+                );
+                let plan = id_at(&mut s, "Plan.md");
+                let sub = id_at(&mut s, "Sub");
+                let new = if into { "Sub/Plan.md" } else { "Roadmap.md" };
+                let (here, there, links) =
+                    (dir.join("Plan.md"), dir.join(new), dir.join("Links.md"));
+                let got_there = std::rc::Rc::new(std::cell::Cell::new(false));
+                let seen = got_there.clone();
+                acting(
+                    move |_, at| {
+                        if at == n {
+                            seen.set(true);
+                            assert!(append(&links, "beside\n"));
+                            assert!(append(&there, "inside\n") || append(&here, "inside\n"));
+                        }
+                    },
+                    || match (into, held) {
+                        (false, _) => renamed(&mut s, &plan, "Roadmap", held),
+                        (true, false) => {
+                            s.set_parent(&plan, Some(&sub)).unwrap();
+                        }
+                        (true, true) => {
+                            s.batch(|s| s.set_parent(&plan, Some(&sub)).map(|_| ()))
+                                .unwrap()
+                                .unwrap();
+                        }
+                    },
+                );
+                if !got_there.get() {
+                    assert!(n >= 5, "the move names its steps: {n}");
+                    break;
+                }
+                let case = format!("held {held}, into {into}, step {n}");
+                let (own, linked) = if into {
+                    ("[me](Plan.md)\n", "see [plan](Sub/Plan.md)\n")
+                } else {
+                    ("[me](Roadmap.md)\n", "see [plan](Roadmap.md)\n")
+                };
+                let read = |p: &Path| std::fs::read_to_string(p).unwrap();
+                assert_eq!(read(&dir.join(new)), format!("{own}inside\n"), "{case}");
+                assert_eq!(
+                    read(&dir.join("Links.md")),
+                    format!("{linked}beside\n"),
+                    "{case}"
+                );
+            }
+        }
+    }
+
+    /// Another program takes the name a move picked before the file gets there: its file stays,
+    /// and the note stays where it was.
+    #[test]
+    fn a_file_made_at_the_name_a_move_picked_is_not_replaced() {
+        let (dir, mut s) = library("taken", &[("Plan.md", "mine\n"), ("Sub/keep.md", "keep\n")]);
+        let plan = id_at(&mut s, "Plan.md");
+        let sub = id_at(&mut s, "Sub");
+        let there = dir.join("Sub/Plan.md");
+        let other = there.clone();
+        let moved = acting(
+            move |step, _| {
+                if step == "arrive" {
+                    std::fs::write(&other, "theirs\n").unwrap();
+                }
+            },
+            || s.set_parent(&plan, Some(&sub)),
+        );
+        assert!(moved.is_err());
+        assert_eq!(std::fs::read_to_string(there).unwrap(), "theirs\n");
+        assert_eq!(
+            std::fs::read_to_string(dir.join("Plan.md")).unwrap(),
+            "mine\n"
+        );
     }
 
     #[test]

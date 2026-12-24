@@ -5405,6 +5405,7 @@ impl Store {
         for (id, to) in moves {
             let from = self.abs(&self.index[id].rel);
             let dest = self.abs(to);
+            step("arrive");
             let r = (|| -> Result<()> {
                 if let Some(p) = dest.parent() {
                     crate::vfs::create_dir_all(p)?;
@@ -5454,8 +5455,10 @@ impl Store {
             })
             .collect();
         derive_tree(&mut self.index);
+        step("order");
         self.follow_folder_order(&named, &named_dirs);
         self.keep_emptied(left);
+        step("index");
         let saved = self.save_index();
         // The links that follow, including those read before the move: a file at a time, each under a
         // lock of its own when the caller has let go of the library's (`deferring`: a rename, a move,
@@ -9686,10 +9689,25 @@ thread_local! {
     pub(crate) static AFTER_WALK: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
     /// Times `load_meta` took the device files in again.
     pub(crate) static META_LOADS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    /// Run before a rename follows its links into each file (`relink_one`), where this thread holds
-    /// no lock: what another window does there, however fast or slow the machine is.
-    pub(crate) static BEFORE_RELINK: std::cell::RefCell<Option<Box<dyn FnMut()>>> =
+    /// Run at each step of a move (`step`): a test acts there as another window or program would,
+    /// however fast or slow the machine is.
+    pub(crate) static STEP: std::cell::RefCell<Option<Box<dyn FnMut(&str)>>> =
         const { std::cell::RefCell::new(None) };
+}
+
+/// Each write of a move names itself here first (`docs/spec/note-move.md`). Tests act at a step
+/// (`STEP`); the app does nothing.
+pub(crate) fn step(_name: &str) {
+    #[cfg(test)]
+    {
+        // Taken out while it runs: it may itself move something.
+        if let Some(mut f) = STEP.with(|h| h.borrow_mut().take()) {
+            f(_name);
+            STEP.with(|h| {
+                h.borrow_mut().get_or_insert(f);
+            });
+        }
+    }
 }
 
 #[cfg(not(test))]
