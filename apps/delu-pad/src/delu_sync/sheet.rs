@@ -28,19 +28,22 @@ pub(super) struct WayOut {
     pub(super) id: &'static str,
     pub(super) label: &'static str,
     pub(super) disabled: bool,
-    /// The only button of a sheet that has nothing left to ask ("Open library").
-    pub(super) primary: bool,
     pub(super) press: fn(&mut Workspace, &mut Context<Workspace>),
 }
 
 /// What one sheet says.
 pub(super) struct SheetContent {
+    /// Which step of how many this is ("2 of 3"), above the title.
+    pub(super) step: Option<&'static str>,
     pub(super) title: SharedString,
     pub(super) description: Option<SharedString>,
     /// The action needs care (it lets a device in, or deletes): the keyboard starts on the way
     /// out and the sheet is announced as an alert.
     pub(super) careful: bool,
     pub(super) body: Vec<AnyElement>,
+    /// What the action waits on: kept with the buttons, so a sheet that
+    /// scrolls never shows a grey button and hides why.
+    pub(super) pinned: Option<AnyElement>,
     pub(super) action: Option<Button>,
 }
 
@@ -95,14 +98,15 @@ pub(super) fn frame(
         id,
         label,
         disabled,
-        primary,
         press,
     } = way_out;
     let SheetContent {
+        step,
         title,
         description,
         careful,
         body,
+        pinned,
         action,
     } = content;
     let button_size = if phone {
@@ -110,38 +114,26 @@ pub(super) fn frame(
     } else {
         ButtonSize::Sm
     };
-    let mut out = if primary {
-        Button::primary(id)
-    } else {
-        Button::outline(id)
-    }
-    .debug_name(id)
-    .sized(button_size)
-    .label(label)
-    .disabled(disabled)
-    .on_click(cx.listener(move |w, _, _, cx| press(w, cx)));
+    let mut out = Button::outline(id)
+        .debug_name(id)
+        .sized(button_size)
+        .label(label)
+        .disabled(disabled)
+        .on_click(cx.listener(move |w, _, _, cx| press(w, cx)));
     if careful {
         out = out.autofocus();
     }
     let mut buttons = vec![out];
     buttons.extend(action.map(|action| action.sized(button_size)));
-    let foot = div()
-        .debug_selector(|| "sync-sheet-foot".into())
-        .flex_none()
+    let buttons = div()
         .flex()
         .gap(px(8.))
-        .px(px(side))
         .map(|d| {
             if phone {
                 // The action is drawn on top; the keyboard still meets the way out first.
-                let foot = if keyboard > 0. {
-                    insets::GAP
-                } else {
-                    insets::foot(20.)
-                };
-                d.flex_col_reverse().pt(px(10.)).pb(px(foot))
+                d.flex_col_reverse()
             } else {
-                d.flex_wrap().justify_end().pt(px(12.)).pb(px(24.))
+                d.flex_wrap().justify_end()
             }
         })
         .children(
@@ -149,6 +141,27 @@ pub(super) fn frame(
                 .into_iter()
                 .map(|button| button.when(phone, |b| b.w_full().min_w_0().overflow_hidden())),
         );
+    let foot = div()
+        .debug_selector(|| "sync-sheet-foot".into())
+        .flex_none()
+        .flex()
+        .flex_col()
+        .gap(px(12.))
+        .px(px(side))
+        .map(|d| {
+            if phone {
+                let foot = if keyboard > 0. {
+                    insets::GAP
+                } else {
+                    insets::foot(20.)
+                };
+                d.pt(px(10.)).pb(px(foot))
+            } else {
+                d.pt(px(12.)).pb(px(24.))
+            }
+        })
+        .children(pinned)
+        .child(buttons);
 
     let title_el = div()
         .text_size(px(if phone { 19. } else { 18. }))
@@ -159,6 +172,14 @@ pub(super) fn frame(
         .flex()
         .flex_col()
         .gap(px(4.))
+        .children(step.map(|step| {
+            div()
+                .font_family(crate::theme::MONO_FONT)
+                .text_size(px(11.))
+                .line_height(px(14.))
+                .text_color(delu::color(Token::Ink3))
+                .child(step)
+        }))
         .child(title_el)
         .children(description.map(|text| {
             div()

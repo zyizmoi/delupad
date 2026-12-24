@@ -13,7 +13,8 @@ use delu_crypt::{
 };
 use delu_ports::{RandomSource, SequenceRandomSource};
 use delu_sync_server::{
-    CreationGate, DeviceRecord, Limits, MemoryStore, Request, Response, ServerConfig, Store, handle,
+    CreationGate, DeviceRecord, Limits, MemoryStore, PairingState, Request, Response, ServerConfig,
+    Store, handle,
 };
 use ed25519_dalek::SigningKey;
 
@@ -465,7 +466,7 @@ fn create_vault_gate_and_duplicate_impl<S: TestServer>() {
     let resp = closed.create(&mut creator);
     assert_eq!(
         (resp.status, error_code(&resp).as_str()),
-        (403, "creation_closed")
+        (403, "creation_off")
     );
     assert!(closed.peek(|s, v| s.vault(&v)).is_none());
 
@@ -508,7 +509,7 @@ fn create_vault_gate_and_duplicate_impl<S: TestServer>() {
     let resp = empty.call(&req);
     assert_eq!(
         (resp.status, error_code(&resp).as_str()),
-        (403, "creation_closed")
+        (403, "creation_off")
     );
     assert!(empty.peek(|s, v| s.vault(&v)).is_none());
 
@@ -516,7 +517,7 @@ fn create_vault_gate_and_duplicate_impl<S: TestServer>() {
     // with no signature, and writes nothing.
     for (gate, secret, want) in [
         (CreationGate::Open, None, (204, "")),
-        (CreationGate::Closed, None, (403, "creation_closed")),
+        (CreationGate::Closed, None, (403, "creation_off")),
         (
             CreationGate::Secret("s3cret".into()),
             None,
@@ -535,7 +536,7 @@ fn create_vault_gate_and_duplicate_impl<S: TestServer>() {
         (
             CreationGate::Secret(String::new()),
             Some(""),
-            (403, "creation_closed"),
+            (403, "creation_off"),
         ),
     ] {
         let mut server = Harness::<S>::new(gate);
@@ -1634,6 +1635,164 @@ fn pairing_expires_impl<S: TestServer>() {
     );
 }
 
+/// Opens a session and, as the new device, sends the first message of the
+/// digit exchange when `msg_a` is given.
+fn open_session<S: TestServer>(h: &mut Harness<S>, a: &mut Client, msg_a: Option<&[u8]>) -> String {
+    let path = h.vpath("/pairings");
+    let req = a.signed_at("POST", &path, b"{}", h.now_ms);
+    let pairing_id = json(&h.call(&req))["pairing_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    if let Some(msg_a) = msg_a {
+        let body = serde_json::json!({ "pake_msg_a": b64(msg_a) })
+            .to_string()
+            .into_bytes();
+        let path = h.vpath(&format!("/pairings/{pairing_id}/join"));
+        assert_eq!(h.call(&Client::unsigned("POST", &path, &body)).status, 200);
+    }
+    pairing_id
+}
+
+fn status_and_code(resp: &Response) -> (u16, String) {
+    (resp.status, error_code(resp))
+}
+
+// Reason: one black-box scenario, both sides ending a session and a stranger trying.
+#[allow(
+    clippy::too_many_lines,
+    reason = "one black-box scenario, both sides ending a session and a stranger trying"
+)]
+fn either_side_ends_a_pairing_and_a_stranger_learns_nothing_impl<S: TestServer>() {
+    let mut h = Harness::<S>::new(CreationGate::Open);
+    let mut a = Client::new(1);
+    h.create_open(&mut a);
+    let unknown = (404, "not_found".to_string());
+    let msg_a: &[u8] = b"the new device's first message";
+    let proof = b64(msg_a);
+    let leave = |proof: &str| {
+        serde_json::json!({ "proof": proof })
+            .to_string()
+            .into_bytes()
+    };
+    let reason = |why: &str| {
+        serde_json::json!({ "reason": why })
+            .to_string()
+            .into_bytes()
+    };
+
+    // The adding device ends it: the digits did not match.
+    let id = open_session(&mut h, &mut a, Some(msg_a));
+    let end = h.vpath(&format!("/pairings/{id}/end"));
+    let resp = h.call(&Client::unsigned("POST", &end, &reason("digits")));
+    assert_eq!(resp.status, 401, "only an enrolled device signs it");
+    let mut stranger = Client::new(9);
+    let req = stranger.signed_at("POST", &end, &reason("digits"), h.now_ms);
+    assert_eq!(h.call(&req).status, 401);
+    for bad in ["stopped", "because", ""] {
+        let req = a.signed_at("POST", &end, &reason(bad), h.now_ms);
+        assert_eq!(h.call(&req).status, 400, "{bad}");
+    }
+    let req = a.signed_at("POST", &end, &reason("digits"), h.now_ms);
+    let resp = h.call(&req);
+    assert_eq!(resp.status, 200);
+    assert_eq!(json(&resp)["reason"], "digits");
+
+    // Twice is harmless, and the first reason stands.
+    let req = a.signed_at("POST", &end, &reason("refused"), h.now_ms);
+    let resp = h.call(&req);
+    assert_eq!(resp.status, 200);
+    assert_eq!(json(&resp)["reason"], "digits");
+
+    // Both sides are told.
+    let get = h.vpath(&format!("/pairings/{id}"));
+    let req = a.signed_at("GET", &get, b"", h.now_ms);
+    let resp = h.call(&req);
+    assert_eq!(json(&resp)["status"], "ended");
+    assert_eq!(json(&resp)["reason"], "digits");
+    let poll = h.vpath(&format!("/pairings/{id}/join-status"));
+    let told = h.vpath(&format!("/pairings/{id}/join-status?proof={proof}"));
+    let resp = h.call(&Client::unsigned("GET", &told, b""));
+    assert_eq!(json(&resp)["status"], "ended");
+    assert_eq!(json(&resp)["reason"], "digits");
+
+    // Anyone else reads what an unknown session reads, and nothing more is taken.
+    let wrong = h.vpath(&format!(
+        "/pairings/{id}/join-status?proof={}",
+        b64(b"guess")
+    ));
+    for path in [&poll, &wrong] {
+        let resp = h.call(&Client::unsigned("GET", path, b""));
+        assert_eq!(status_and_code(&resp), unknown, "{path}");
+    }
+    let hello = h.vpath(&format!("/pairings/{id}/hello"));
+    let resp = h.call(&Client::unsigned("GET", &hello, b""));
+    assert_eq!(status_and_code(&resp), unknown);
+    let join = h.vpath(&format!("/pairings/{id}/join"));
+    let body = serde_json::json!({ "sealed": b64(b"second guess") })
+        .to_string()
+        .into_bytes();
+    let resp = h.call(&Client::unsigned("POST", &join, &body));
+    assert_eq!(status_and_code(&resp), unknown);
+    let approve = h.vpath(&format!("/pairings/{id}/approve"));
+    let req = a.signed_at("POST", &approve, b"{}", h.now_ms);
+    assert_eq!(status_and_code(&h.call(&req)), unknown);
+
+    // The new device stops: proved by what it sent, never by the id alone.
+    let id = open_session(&mut h, &mut a, Some(msg_a));
+    let path = h.vpath(&format!("/pairings/{id}/join/end"));
+    let missing = h.vpath(&format!(
+        "/pairings/{}/join/end",
+        delu_crypt::PairingId::from_bytes([200; 16])
+    ));
+    let wrong = h.call(&Client::unsigned("POST", &path, &leave(&b64(b"guess"))));
+    assert_eq!(status_and_code(&wrong), unknown);
+    let resp = h.call(&Client::unsigned("POST", &missing, &leave(&proof)));
+    assert_eq!(resp.body, wrong.body, "a wrong proof reads like no session");
+    for _ in 0..2 {
+        let resp = h.call(&Client::unsigned("POST", &path, &leave(&proof)));
+        assert_eq!(resp.status, 200);
+        assert_eq!(json(&resp)["reason"], "stopped");
+    }
+    let get = h.vpath(&format!("/pairings/{id}"));
+    let req = a.signed_at("GET", &get, b"", h.now_ms);
+    assert_eq!(json(&h.call(&req))["reason"], "stopped");
+
+    // Nobody has joined: only the adding device can end it.
+    let id = open_session(&mut h, &mut a, None);
+    let path = h.vpath(&format!("/pairings/{id}/join/end"));
+    let resp = h.call(&Client::unsigned("POST", &path, &leave("")));
+    assert_eq!(status_and_code(&resp), unknown);
+    let end = h.vpath(&format!("/pairings/{id}/end"));
+    let req = a.signed_at("POST", &end, &reason("refused"), h.now_ms);
+    assert_eq!(h.call(&req).status, 200);
+
+    // A device already added is not taken back.
+    let id = open_session(&mut h, &mut a, Some(msg_a));
+    let pairing: PairingId = id.parse().unwrap();
+    h.peek(move |s, v| {
+        let mut record = s.pairing(&v, &pairing).unwrap();
+        record.state = PairingState::Approved;
+        s.update_pairing(record).unwrap();
+    });
+    let end = h.vpath(&format!("/pairings/{id}/end"));
+    let req = a.signed_at("POST", &end, &reason("refused"), h.now_ms);
+    assert_eq!(h.call(&req).status, 409);
+
+    // Out of time, an ended session is an unknown one to both sides.
+    let id = open_session(&mut h, &mut a, Some(msg_a));
+    let end = h.vpath(&format!("/pairings/{id}/end"));
+    let req = a.signed_at("POST", &end, &reason("refused"), h.now_ms);
+    assert_eq!(h.call(&req).status, 200);
+    h.now_ms += 600_001;
+    let path = h.vpath(&format!("/pairings/{id}/join/end"));
+    let resp = h.call(&Client::unsigned("POST", &path, &leave(&proof)));
+    assert_eq!(status_and_code(&resp), unknown);
+    let told = h.vpath(&format!("/pairings/{id}/join-status?proof={proof}"));
+    let resp = h.call(&Client::unsigned("GET", &told, b""));
+    assert_eq!(status_and_code(&resp), unknown);
+}
+
 // Reason: one black-box scenario scripted start to finish (slot fetch, enrol, forgery, expiry), as above.
 #[allow(
     clippy::too_many_lines,
@@ -2486,6 +2645,7 @@ conformance! {
     wrong_scope_device_is_refused: wrong_scope_device_is_refused_impl,
     pairing_happy_path_forged_wrap_and_wrong_secret: pairing_happy_path_forged_wrap_and_wrong_secret_impl,
     pairing_expires: pairing_expires_impl,
+    either_side_ends_a_pairing_and_a_stranger_learns_nothing: either_side_ends_a_pairing_and_a_stranger_learns_nothing_impl,
     recovery_flow_slot_holder_enrols_nobody: recovery_flow_slot_holder_enrols_nobody_impl,
     clock_skew_answer_shape_and_order: clock_skew_answer_shape_and_order_impl,
     a_long_history_is_read_at_once: a_long_history_is_read_at_once_impl,

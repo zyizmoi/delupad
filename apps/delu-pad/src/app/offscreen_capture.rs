@@ -861,12 +861,13 @@ fn note_page_offscreen() {
 /// Delu Sync native-frame captures for side-by-side mockup comparisons
 /// (review M4: evidence from the real native screens, not the web preview).
 /// macOS only, inert unless `DSYNC_SHOT` names a PNG. Env: `DSYNC_SCREEN`
-/// (off, off-advanced, no-server, on, on-advanced, git-warning, removed, went-back,
+/// (off, on, git-warning, removed, went-back,
 /// went-back-removed, unknown-device, server-full, mass-paused, vault-gone,
 /// sign and sign-library (the "Not syncing" sign on a note, and on a phone's
-/// library), consent, recovery,
-/// add, approve, join, join-waiting, join-done, consent-join, recover,
-/// recover-working, recover-done, consent-recover, remove, delete, start-over; general and
+/// library), server,
+/// server-password, sends, recovery (the three steps of set-up),
+/// add, add-by-hand, add-wrong-digits, approve, join, join-pasted, join-by-hand, join-waiting, consent-join (the last step), recover,
+/// recover-working, consent-recover, remove, delete, start-over; general and
 /// delu-ai, the page's neighbours; a `gated-` before a page draws it as a release does, with
 /// sync off),
 /// `DSYNC_SIZE` WxH (default 1100x820), `DSYNC_LOOK` light|dark (default dark).
@@ -958,8 +959,20 @@ fn dsync_offscreen() {
         .update(|app| ws0.read(app).sync_library_root())
         .map(|r| r.to_string_lossy().into_owned())
         .unwrap_or_else(|| lib.to_string_lossy().into_owned());
-    // Off, off-advanced and no-server are the unbound states: no vault, no server typed.
-    let unbound = matches!(screen.as_str(), "off" | "off-advanced" | "no-server");
+    // The page while off, and the steps of set-up drawn over it: no vault yet.
+    let setting_up = matches!(screen.as_str(), "server-password" | "sends" | "recovery");
+    let unbound = setting_up
+        || matches!(
+            screen.as_str(),
+            "off"
+                | "server"
+                | "join"
+                | "join-pasted"
+                | "join-by-hand"
+                | "join-waiting"
+                | "consent-join"
+                | "consent-recover"
+        );
     let on = !unbound && screen != "vault-gone";
     // What waits for the person, as a round would have saved it.
     let stop = {
@@ -982,6 +995,9 @@ fn dsync_offscreen() {
     // the damaged-state sentence over the mockup's Synced line).
     ws0.update(&mut cx, |w, _cx| {
         w.sync.native.delu_started_for = Some(lib.clone());
+        // Step 3's key is made as the app makes it, kept in memory only.
+        w.sync.native.delu_secrets =
+            Some(std::sync::Arc::new(delu_ports::MemorySecretStore::new()));
     });
     let _ = crate::delu_sync::prefs::update(|p| {
         p.delu_last_sync_secs = crate::time::now_ms() / 1000 - 180;
@@ -1000,7 +1016,11 @@ fn dsync_offscreen() {
         p.delu_paused = false;
         p.delu_keep_both = false;
         p.delu_deleting = screen == "delete";
-        p.delu_server_own = String::new();
+        p.delu_server_own = if setting_up {
+            "https://sync.example.com".into()
+        } else {
+            String::new()
+        };
         p.delu_stop = stop.clone();
         if screen == "git-warning" {
             p.enabled = true;
@@ -1070,8 +1090,7 @@ fn dsync_offscreen() {
     }
     if matches!(
         screen.as_str(),
-        "on" | "on-advanced"
-            | "git-warning"
+        "on" | "git-warning"
             | "removed"
             | "mass-paused"
             | "went-back"
@@ -1084,33 +1103,32 @@ fn dsync_offscreen() {
         cx.run_until_parked();
     }
     let which: Option<u8> = match screen.as_str() {
-        "consent" => Some(0),
+        "server" => Some(0),
+        "server-password" => Some(16),
+        "sends" => Some(19),
         "recovery" => Some(1),
         "add" => Some(3),
+        "add-by-hand" => Some(20),
+        "add-wrong-digits" => Some(21),
         "approve" => Some(4),
         _ => None,
     };
     let which = which.or(match screen.as_str() {
         "join" => Some(5),
+        "join-pasted" => Some(22),
+        "join-by-hand" => Some(6),
         "join-waiting" => Some(7),
-        "join-done" => Some(8),
         "consent-join" => Some(14),
         "recover" => Some(9),
         "recover-working" => Some(10),
-        "recover-done" => Some(11),
         "consent-recover" => Some(15),
         "remove" => Some(12),
         "delete" => Some(13),
         "start-over" => Some(18),
-        "on-advanced" | "off-advanced" => Some(16),
         _ => None,
     });
     if let Some(which) = which {
         ws.update(&mut cx, |w, cx| w.dsync_show_for_test(cx, which));
-    }
-    if screen == "no-server" {
-        // Turn on pressed with the server field empty: the row's one-line stop.
-        ws.update(&mut cx, |w, cx| w.dsync_turn_on_begin(cx));
     }
     if screen == "went-back-removed" {
         ws.update(&mut cx, |w, cx| {
