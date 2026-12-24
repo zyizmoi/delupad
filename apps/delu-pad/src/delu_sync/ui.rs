@@ -62,7 +62,6 @@ pub(crate) enum JoinPhase {
     /// Asked, and waiting to be approved: the fingerprint this device shows,
     /// which the other one shows too.
     Waiting([u8; 16]),
-    Done,
 }
 
 /// Why the invite on the Add a device sheet is no good any more.
@@ -81,7 +80,6 @@ pub(crate) enum RecoverPhase {
     #[default]
     Form,
     Working,
-    Done,
     Failed,
 }
 

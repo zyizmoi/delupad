@@ -866,8 +866,8 @@ fn note_page_offscreen() {
 /// sign and sign-library (the "Not syncing" sign on a note, and on a phone's
 /// library), server,
 /// server-password, sends, recovery (the three steps of set-up),
-/// add, add-by-hand, add-wrong-digits, approve, join, join-pasted, join-by-hand, join-waiting, join-done, consent-join, recover,
-/// recover-working, recover-done, consent-recover, remove, delete, start-over; general and
+/// add, add-by-hand, add-wrong-digits, approve, join, join-pasted, join-by-hand, join-waiting, consent-join (the last step), recover,
+/// recover-working, consent-recover, remove, delete, start-over; general and
 /// delu-ai, the page's neighbours; a `gated-` before a page draws it as a release does, with
 /// sync off),
 /// `DSYNC_SIZE` WxH (default 1100x820), `DSYNC_LOOK` light|dark (default dark).
@@ -964,7 +964,14 @@ fn dsync_offscreen() {
     let unbound = setting_up
         || matches!(
             screen.as_str(),
-            "off" | "server" | "join" | "join-pasted" | "join-by-hand"
+            "off"
+                | "server"
+                | "join"
+                | "join-pasted"
+                | "join-by-hand"
+                | "join-waiting"
+                | "consent-join"
+                | "consent-recover"
         );
     let on = !unbound && screen != "vault-gone";
     // What waits for the person, as a round would have saved it.
@@ -1108,11 +1115,9 @@ fn dsync_offscreen() {
         "join-pasted" => Some(22),
         "join-by-hand" => Some(6),
         "join-waiting" => Some(7),
-        "join-done" => Some(8),
         "consent-join" => Some(14),
         "recover" => Some(9),
         "recover-working" => Some(10),
-        "recover-done" => Some(11),
         "consent-recover" => Some(15),
         "remove" => Some(12),
         "delete" => Some(13),

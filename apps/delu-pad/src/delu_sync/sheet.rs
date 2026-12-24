@@ -28,8 +28,6 @@ pub(super) struct WayOut {
     pub(super) id: &'static str,
     pub(super) label: &'static str,
     pub(super) disabled: bool,
-    /// The only button of a sheet that has nothing left to ask ("Open library").
-    pub(super) primary: bool,
     pub(super) press: fn(&mut Workspace, &mut Context<Workspace>),
 }
 
@@ -100,7 +98,6 @@ pub(super) fn frame(
         id,
         label,
         disabled,
-        primary,
         press,
     } = way_out;
     let SheetContent {
@@ -117,16 +114,12 @@ pub(super) fn frame(
     } else {
         ButtonSize::Sm
     };
-    let mut out = if primary {
-        Button::primary(id)
-    } else {
-        Button::outline(id)
-    }
-    .debug_name(id)
-    .sized(button_size)
-    .label(label)
-    .disabled(disabled)
-    .on_click(cx.listener(move |w, _, _, cx| press(w, cx)));
+    let mut out = Button::outline(id)
+        .debug_name(id)
+        .sized(button_size)
+        .label(label)
+        .disabled(disabled)
+        .on_click(cx.listener(move |w, _, _, cx| press(w, cx)));
     if careful {
         out = out.autofocus();
     }

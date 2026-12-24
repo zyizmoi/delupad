@@ -162,6 +162,29 @@ pub(super) fn pair(term: &'static str, width: f32, value: Div) -> Div {
     })
 }
 
+/// What leaves this device, what the server can still tell, and what it never
+/// gets: step 2 of set-up, and the last step of joining and recovering.
+pub(super) fn what_is_sent() -> Div {
+    let fact = |term, text: &'static str| {
+        div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(px(12.))
+            .child(Separator::new())
+            .child(pair(term, 104., ink(text)))
+    };
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(12.))
+        .text_size(px(13.))
+        .child(fact("Sent", "Everything in this library except version history: notes, files, Delu\u{2019}s questions, your replies, links and any voice transcripts. It is locked on this device first. Only your devices and your recovery key can open it."))
+        .child(fact("The server can tell", "How big the locked pieces are, when and from which internet address they come, how many devices you have and which one sent what."))
+        .child(fact("It never gets", "Anything it can read: no words, no names of notes or devices, no key, no email."))
+}
+
 /// The page while this device has no synced copy: the three ways in, and where
 /// to get a server. `first` is what waits for the person, if anything.
 pub(super) fn off_page(first: Vec<AnyElement>, cx: &mut Context<Workspace>) -> AnyElement {
@@ -408,26 +431,8 @@ impl Workspace {
         let ui = cx.global::<SyncUi>();
         let busy = ui.busy;
         let error = ui.delu_error.clone();
-        let fact = |term, text: &'static str| {
-            div()
-                .w_full()
-                .flex()
-                .flex_col()
-                .gap(px(12.))
-                .child(Separator::new())
-                .child(pair(term, 104., ink(text)))
-        };
-        let facts = div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .gap(px(12.))
-            .text_size(px(13.))
-            .child(fact("Sent", "Everything in this library except version history: notes, files, Delu\u{2019}s questions, your replies, links and any voice transcripts. It is locked on this device first. Only your devices and your recovery key can open it."))
-            .child(fact("The server can tell", "How big the locked pieces are, when and from which internet address they come, how many devices you have and which one sent what."))
-            .child(fact("It never gets", "Anything it can read: no words, no names of notes or devices, no key, no email."));
         let mut body = vec![
-            facts.into_any_element(),
+            what_is_sent().into_any_element(),
             dim("None of your notes are sent until the last step.").into_any_element(),
         ];
         body.extend(error.map(|why| alert(why.into(), None).into_any_element()));

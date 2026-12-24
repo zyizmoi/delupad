@@ -270,34 +270,34 @@ pub(crate) fn removed_too_sentence(names: &[&str]) -> Option<String> {
 
 /// How a merge at join ends. A note changed on one side only takes that change, so it does not
 /// promise two versions of every note that differs.
-const BOTH_KEPT: &str = "and keeps both versions where it cannot choose for you.";
+const DIFFERS: &str = "differs: both versions are kept inside the note, and you choose";
+const DIFFER: &str = "differ: both versions are kept inside the note, and you choose";
 
-/// What the consent sheet says about the notes a joining device shares with the synced copy,
-/// before its first sync. None when there are none.
-pub(crate) fn join_preview_sentence(same: usize, differ: usize) -> Option<String> {
+/// What the last step says about the notes a new device shares with the synced
+/// copy, before its first sync: the line over the counts, then each count with
+/// what happens to those notes. None when there are none.
+pub(crate) fn shared_notes(
+    same: usize,
+    differ: usize,
+) -> Option<(String, Vec<(usize, &'static str)>)> {
     let head = match same + differ {
         0 => return None,
-        1 => "1 note here is also in the synced copy.".to_owned(),
-        total => format!("{total} notes here are also in the synced copy."),
+        1 => "1 note here is in the synced copy too.".to_owned(),
+        total => format!("{total} notes here are in the synced copy too."),
     };
-    let rest = match (same, differ) {
-        (1, 0) => "It is the same and stays as it is.".to_owned(),
-        (_, 0) => "They are the same and stay as they are.".to_owned(),
-        (0, 1) => format!("It differs. The first sync merges it, {BOTH_KEPT}"),
-        (0, _) => format!("They differ. The first sync merges them, {BOTH_KEPT}"),
-        _ => {
-            let same = match same {
-                1 => "1 is the same and stays as it is.".to_owned(),
-                n => format!("{n} are the same and stay as they are."),
-            };
-            let differ = match differ {
-                1 => "1 differs. The first sync merges it".to_owned(),
-                n => format!("{n} differ. The first sync merges them"),
-            };
-            format!("{same} {differ}, {BOTH_KEPT}")
-        }
-    };
-    Some(format!("{head} {rest}"))
+    let counts = [
+        (
+            same,
+            "is the same and stays as it is",
+            "are the same and stay as they are",
+        ),
+        (differ, DIFFERS, DIFFER),
+    ]
+    .into_iter()
+    .filter(|(n, ..)| *n > 0)
+    .map(|(n, one, many)| (n, if n == 1 { one } else { many }))
+    .collect();
+    Some((head, counts))
 }
 
 #[cfg(test)]
@@ -305,28 +305,25 @@ mod tests {
     use super::*;
 
     #[test]
-    fn join_preview_sentences() {
-        assert_eq!(join_preview_sentence(0, 0), None);
+    fn shared_notes_are_counted_by_what_happens_to_them() {
+        assert_eq!(shared_notes(0, 0), None);
         assert_eq!(
-            join_preview_sentence(9, 3).unwrap(),
-            "12 notes here are also in the synced copy. 9 are the same and stay as they are. \
-             3 differ. The first sync merges them, and keeps both versions where it cannot choose \
-             for you."
+            shared_notes(9, 3),
+            Some((
+                "12 notes here are in the synced copy too.".to_owned(),
+                vec![(9, "are the same and stay as they are"), (3, DIFFER)],
+            ))
         );
         assert_eq!(
-            join_preview_sentence(1, 1).unwrap(),
-            "2 notes here are also in the synced copy. 1 is the same and stays as it is. \
-             1 differs. The first sync merges it, and keeps both versions where it cannot choose \
-             for you."
+            shared_notes(0, 1),
+            Some((
+                "1 note here is in the synced copy too.".to_owned(),
+                vec![(1, DIFFERS)],
+            ))
         );
         assert_eq!(
-            join_preview_sentence(0, 1).unwrap(),
-            "1 note here is also in the synced copy. It differs. The first sync merges it, and \
-             keeps both versions where it cannot choose for you."
-        );
-        assert_eq!(
-            join_preview_sentence(2, 0).unwrap(),
-            "2 notes here are also in the synced copy. They are the same and stay as they are."
+            shared_notes(1, 0).map(|(_, counts)| counts),
+            Some(vec![(1, "is the same and stays as it is")])
         );
     }
 
