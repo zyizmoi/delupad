@@ -2349,6 +2349,18 @@ pub(crate) fn write_file_with_layout(
     opts: &Options,
     layout: &delu_md::NoteLayout<'_>,
 ) -> Export {
+    // A property's clash is one only under front matter: where the last key goes while one stands
+    // (the title's, when the file's name comes to say it), the block stays, empty.
+    let emptied = (front.trim_start_matches('\u{feff}').is_empty()
+        && matches!(
+            doc.blocks.first().map(|b| &b.kind),
+            Some(BlockKind::Clash(c)) if c.is_property()
+        ))
+    .then(|| {
+        let eol = front_eol(layout);
+        format!("{front}---{eol}---{eol}")
+    });
+    let front = emptied.as_deref().unwrap_or(front);
     let opts = Options {
         in_place: true,
         file: true,

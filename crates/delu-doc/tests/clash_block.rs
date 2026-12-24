@@ -759,6 +759,57 @@ fn a_rename_keeps_a_propertys_clash_as_yaml() {
     assert_eq!(out, renamed.replace("End.", "End. More."));
 }
 
+/// A title that two devices changed is the front matter's only key: a rename to a title the file's
+/// name says takes the key, and the block stays, so the other version is still a clash.
+#[test]
+fn a_propertys_clash_keeps_its_front_matter_when_the_last_key_goes() {
+    let note = |title: &str| format!("---\ntitle: \"{title}\"\n---\n\nWords.\n");
+    let merged = merged(
+        &note("Old: one"),
+        &note("Longer: name"),
+        &note("Other: two"),
+    );
+    let pair = "<!-- delu-clash -->\ntitle: \"Other: two\"\n<!-- /delu-clash -->";
+    assert!(merged.contains(pair), "{merged:?}");
+    for eol in ["\n", "\r\n"] {
+        let dir = delu_doc::test_dir::test_dir("delu-clash-emptied");
+        std::fs::write(dir.join("Seed.md"), "Words.\n").unwrap();
+        let mut store = Store::open_at(dir.clone()).unwrap();
+        let id = store.list()[0].id.clone();
+        let mut doc = store.load_for_edit(&id, false).unwrap();
+        doc.title = delu_doc::model::RichText::plain("Longer: name");
+        store.save_editor(&id, &doc).unwrap();
+        let file = |store: &mut Store| dir.join(&store.list()[0].meta.rel);
+        let held = file(&mut store);
+        drop(store);
+        std::fs::write(&held, merged.replace('\n', eol)).unwrap();
+
+        let mut store = Store::open_at(dir.clone()).unwrap();
+        let id = store.list()[0].id.clone();
+        let mut core = Core::new(store.load_for_edit(&id, false).unwrap());
+        core.doc.title = delu_doc::model::RichText::plain("Short name");
+        store.save_editor(&id, &core.doc.clone()).unwrap();
+        let out = std::fs::read_to_string(file(&mut store)).unwrap();
+        let want = format!("---\n---\n{pair}\n\nWords.\n");
+        assert_eq!(out, want.replace('\n', eol));
+        let again = Core::new(store.load_for_edit(&id, false).unwrap());
+        assert!(
+            matches!(&again.doc.blocks[0].kind, BlockKind::Clash(c) if c.is_property()),
+            "{:?}",
+            again.doc.blocks
+        );
+        // The other version can still be taken.
+        let clash = &delu_sync::find_clashes(&out)[0];
+        let taken =
+            delu_sync::apply_clash_action(&out, clash, delu_sync::ClashAction::UseOther, true);
+        assert_eq!(
+            taken,
+            "---\ntitle: \"Other: two\"\n---\n\nWords.\n".replace('\n', eol)
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
 /// What a random note is made of: words, whole pairs and pairs damaged by hand, anywhere.
 #[derive(Debug, Clone, Copy)]
 enum Piece {
