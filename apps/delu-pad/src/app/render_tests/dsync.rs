@@ -2853,6 +2853,8 @@ mod restored_server {
             let said = heard(&mut app);
             assert!(said.iter().any(|n| n == "sync.example.com"), "{said:#?}");
             assert!(!said.iter().any(|n| n == "Library ID"), "{said:#?}");
+            let found = "Server address, Library ID and key found.";
+            assert!(said.iter().any(|n| n == found), "{said:#?}");
             app.press("delu-rec-go");
             assert_eq!(sheet(&mut app), (DeluSheet::Consent, None));
             assert_eq!(prefs::get().delu_vault_id, library);
@@ -3001,8 +3003,8 @@ mod restored_server {
             });
             open_page(&app.ws, app.cx, "sync", false);
             app.press("delu-recover-open");
-            let page =
-                format!("Server address: {ORIGIN}\nLibrary ID: {library}\nRecovery key: {key}\n");
+            // This device has its server: the page's line for it is not needed.
+            let page = format!("Library ID: {library}\nRecovery key: {key}\n");
             assert_eq!(paste_page(&mut app, &page), (DeluSheet::Recover, None));
             app.press("delu-rec-go");
             assert_eq!(sheet(&mut app), (DeluSheet::Consent, None));

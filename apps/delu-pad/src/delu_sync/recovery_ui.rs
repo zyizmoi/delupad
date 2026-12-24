@@ -188,7 +188,10 @@ impl Workspace {
         let ui = cx.global_mut::<SyncUi>();
         ui.recover_phase = RecoverPhase::Form;
         ui.recover_by_hand = says.is_some() && !known;
-        ui.recover_host = host.filter(|_| says.is_none());
+        // A device that has its server needs none from the page.
+        ui.recover_host = host
+            .or_else(|| bound.then(|| p.delu_host()))
+            .filter(|_| says.is_none());
         ui.delu_error = says;
         cx.notify();
     }
@@ -239,7 +242,7 @@ impl Workspace {
                     ink("Opening the synced copy\u{2026}").into_any_element(),
                     dim("\u{2713} Recovery key checked on this device").into_any_element(),
                     dim(format!(
-                        "Downloading encrypted notes from {} \u{b7} First sync",
+                        "Downloading encrypted notes from {}",
                         prefs::get().delu_host()
                     ))
                     .into_any_element(),
@@ -284,6 +287,14 @@ impl Workspace {
         } else {
             let help = match error {
                 Some(why) => alert(why.into(), None),
+                // A paste that filled the form says that it was whole.
+                None if ui.recover_host.is_some() => {
+                    dim(if prefs::get().delu_vault_origin.trim().is_empty() {
+                        "Server address, Library ID and key found."
+                    } else {
+                        "Library ID and key found."
+                    })
+                }
                 None => dim("Paste the whole text of your recovery file."),
             };
             let page = paste_box(
