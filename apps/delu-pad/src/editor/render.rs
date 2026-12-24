@@ -5,7 +5,7 @@ use super::core::{self, Pos, TITLE, Unit};
 use super::drag::{Flow, Shift};
 use super::text::{RichTextElement, SharedLayoutCache, TextSpec};
 use super::text_drag::HeldInk;
-use super::view::{BoundsMap, Editor, LabelWhich, Menu};
+use super::view::{BoundsMap, Editor, Menu};
 use crate::design::motion;
 use crate::editor_theme::{self as theme, Theme, craft};
 use crate::editor_ui::{TipExt, icon};
@@ -48,7 +48,7 @@ pub(super) struct Frame {
     selected: Rc<HashSet<BlockId>>,
     /// The block selection `selected` was computed for.
     sel: Option<core::BlockSel>,
-    focused: bool,
+    pub(super) focused: bool,
 }
 
 /// The item range whose distinct glyphs have been prepared in the window's atlas.

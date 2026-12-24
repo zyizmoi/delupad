@@ -202,6 +202,24 @@ impl Editor {
     }
 }
 
+#[cfg(test)]
+impl Editor {
+    /// Every line the clash block `id` draws, its other versions' as well.
+    pub(crate) fn clash_words(&mut self, id: BlockId) -> Vec<String> {
+        self.refresh_clashes();
+        let Some(BlockKind::Clash(clash)) = self.core.block(id).map(|b| &b.kind) else {
+            return Vec::new();
+        };
+        let drawn = self.drawn_clash(id, clash);
+        let others = drawn.others.iter().flat_map(|(_, blocks)| blocks);
+        let mut words = Vec::new();
+        for block in drawn.words.iter().chain(others) {
+            words.push(block.text.text.clone());
+        }
+        words
+    }
+}
+
 impl R<'_> {
     /// A clash block: the note's own reading, under it each pair's other version behind a margin
     /// line, and the focus ring round all of it while the caret stands on it.
