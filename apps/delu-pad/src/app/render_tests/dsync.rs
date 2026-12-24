@@ -297,6 +297,9 @@ fn the_settings_rows_say_what_sync_is_doing(cx: &mut TestAppContext) {
             "Off on this device. Nothing is sent or fetched. Your other devices go on syncing.",
         ],
     );
+    // No round: there is no server here, and one that failed would make this the "Not
+    // syncing" row.
+    ws.update(cx, |w: &mut Workspace, _| w.sync.native.delu_stopped = true);
     delu_prefs(true, &root);
     redraw(&ws, cx);
     // A row's button is read as the row's title, then its own words.
@@ -2219,7 +2222,7 @@ mod restored_server {
             let _serial = serial_guard();
             let mut app = App::open(cx);
             let session = create(&app.http, &app.secrets);
-            app.write(".dropbox", "");
+            std::fs::create_dir(app.root.join(".git")).expect("another tool's folder");
             app.bind(session.vault_id);
             let said = heard(&mut app);
             for words in [
