@@ -776,6 +776,12 @@ fn a_click_on_a_clash_rings_it_and_enter_opens_the_choices(cx: &mut TestAppConte
     keys(&ws, cx, "escape");
     assert!(cx.debug_bounds("clash-keep-mine").is_none(), "closed");
     assert!(cx.debug_bounds("clash-ring").is_some(), "the ring stays");
+    keys(&ws, cx, "escape");
+    let selected = ws.read_with(cx, |w, cx| {
+        let ed = w.editor.as_ref().expect("the note").read(cx);
+        ed.core.in_block_mode()
+    });
+    assert!(selected, "Esc again takes the block whole");
     assert_eq!(stored(&ws, cx, &id), CLASH_LIVE);
     set_test_level(None);
 }

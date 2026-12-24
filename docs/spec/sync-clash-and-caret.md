@@ -195,15 +195,16 @@ enum Part {
 - It has no text of its own, so every rule for pictures applies: it is never split, joined or typed in.
 - `raw` is the only copy of the text. The versions are read into blocks when drawn, and kept with the drawn row as other rows are.
 - A lone marker with no partner is left as the words it is: no block is made of it. A clash inside a clash is one block; its choices act on the outer pair, and the kept text is read again.
-- A pair between two list items (the merge writes one when both sides changed an item) is a block between the items; it counts in a numbered list as your item would.
+- A pair with no divider anywhere but straight after the front matter is left as words too. The merge does not write that form there, and a choice on it could delete its words.
+- A pair between two list items (the merge writes one when both sides changed an item) is a block between the items. In a numbered list the items after it take the numbers written in the file.
 - What walks a note's blocks reads the versions out of `raw`: links and pictures still follow a rename or move, and only a part where one changed is written again. Words are counted as before.
 - The XML form of a note (recovery copies, older libraries) holds the block as its bytes in one element.
 
-**Deleted:** in `core.rs` the token scan and its cache (`clash_cache`, `clash_maybe`), `in_clash_pair_block`, `inline_pair_ranges`, `clash_expand_range`, `clash_clamp_pos_dir`, `expand_over_inline_tokens` and their calls in about 20 edit paths; in `view.rs` the pair maps and `SentenceSeg`; in `render.rs` `clash_sentence_el` and `clash_token_plain_div`; the per-pair lists in `ClashInfo` that are looked up by position in the note.
+**Deleted:** in `core.rs` the token scan and its cache (`clash_cache`, `clash_maybe`), `in_clash_pair_block`, `inline_pair_ranges`, `clash_expand_range`, `clash_clamp_pos_dir`, `expand_over_inline_tokens` and their calls in about 20 edit paths; in `view.rs` the pair maps and `SentenceSeg`; in `render.rs` `clash_sentence_el` and `clash_token_plain_div`.
 
-**Kept:** making pasted and typed markers harmless, copy without markers, Find skipping a clash.
+**Kept:** making pasted and typed markers harmless, copy without markers, Replace skipping a clash. The per-pair lists in `ClashInfo`, looked up by a pair's position in the note, stay until slice 2 changes how a version is told.
 
-**Added:** the clash arm in `backspace`, `delete_forward` and Enter (ring, or tell the view to open the choices); one drawing function for all forms, used by the page, the phone and Review.
+**Added:** the clash arm in `backspace`, `delete_forward` and Enter (ring, or tell the view to open the choices); one drawing function for all forms, used by the page and the phone.
 
 ### 4.2 One change, mapped through
 

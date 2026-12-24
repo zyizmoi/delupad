@@ -3642,6 +3642,9 @@ impl Editor {
             // Vim: Esc goes back to Normal, never into a block selection.
             self.discard_marked();
             self.vim.enter_normal(&mut self.core);
+        } else if let Some(clash) = self.core.clash_at_caret() {
+            // A clash on the ring is one thing to take whole (sync-clash-and-caret.md §2.2).
+            self.core.select_block(clash);
         }
         // Nothing open and nothing selected: Esc returns to the caret and stops there (DESIGN.md
         // §7: "Close the top layer, then return to the caret"), it does not select a block.
