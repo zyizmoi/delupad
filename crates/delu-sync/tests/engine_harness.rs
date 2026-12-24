@@ -3171,8 +3171,18 @@ fn open_in_a_second_folder(
     }
     let mut rng = LcgRandom::new(33);
     let mut client = h.client(&s.secrets_a, &mut rng, "Laptop");
+    // Every device stays ticked, so that the other one carries on.
+    let found =
+        futures::executor::block_on(client.look(vault_id, &created.recovery_key)).expect("looks");
+    let stays: Vec<_> = found
+        .devices
+        .into_iter()
+        .flatten()
+        .filter_map(|device| device.entry)
+        .collect();
     let session =
-        futures::executor::block_on(client.recover(vault_id, &created.recovery_key)).expect("key");
+        futures::executor::block_on(client.recover(vault_id, &created.recovery_key, &stays))
+            .expect("key");
     let empty = MemorySyncStateStore::new();
     let state = if fresh_state { &empty } else { &s.state_a };
     let mut moved = engine(
@@ -3186,7 +3196,8 @@ fn open_in_a_second_folder(
         session,
     );
     let result = futures::executor::block_on(moved.sync_round())
-        .map(|_| ())
+        // The key change the Recover owes is made, so the round also sends.
+        .map(|report| assert_eq!(report.key_owed, None))
         .map_err(|e| format!("{e:?}"));
     round(&mut other);
     let held = names
