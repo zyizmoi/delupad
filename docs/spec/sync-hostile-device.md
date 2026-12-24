@@ -12,12 +12,12 @@ What was asked for: whoever holds the recovery key can always get rid of the lib
 
 **With the four rules below it is true of everything our server decides**, in this form:
 
-> With the recovery key, one request deletes the synced copy for good, and one request signs out every other device. Nothing an added device did can refuse either request or undo it.
+> With the recovery key, one request deletes the synced copy for good, and one request signs out every other device the person does not keep. Nothing an added device did can refuse either request or undo it, unless the person keeps the thief's device.
 
 It cannot be had in full. What stays outside it:
 
 1. **Cloudflare's free day.** Anyone who knows the server's address, added or not, can spend the account's 100,000 requests. The server then answers nobody until midnight UTC. The wait is up to a day, and a flood can start again at midnight. The way out is the Cloudflare account ([below](#cloudflares-daily-allowance)). On your own server, a full disk is the same kind of limit.
-2. **One device by name.** The key signs out *all* others, and the person adds their own again. To remove one device and keep the rest, use the ordinary Remove, which a thief who fights back can block.
+2. **A thief the person keeps.** The key signs out every device the person does not tick (decided 24 December 2026). Ticking the stolen one keeps it.
 3. **Without the key there is no promise against a thief who fights back.** Any device may remove any other, so the first one wins. Remove and Delete do work against a thief who does nothing special, which is the usual theft.
 4. **What the thief has already read** stays read, and notes they changed or deleted before being signed out stay changed in the synced copy.
 5. **A recovery key saved on the stolen device** makes the thief equal to the person. Whoever acts first wins.
@@ -81,9 +81,9 @@ On the paid plan there is no daily stop, and the owner pays for the flood.
 The key's signing half is already on the server (`enrol_pub`, set when the library is made; no route changes it). Two requests use it, each signed over a fresh challenge under its own label:
 
 - **Delete now** (new: `POST …/recovery-delete`). Drops the whole database in one step, whether the library is active or being deleted. There are no 7 days and no cancel. It writes no row first, so it needs no room. [Cloudflare lets a full database delete](https://developers.cloudflare.com/durable-objects/platform/limits/). If the storage fails, the answer is an error and never "deleted".
-- **Recover** (`POST …/devices/recovery`, changed). In one transaction it removes every other device, every open invite and every held-back root, adds this device, and makes the library active again if a delete was under way. Sending it again for the same device answers the same.
+- **Recover** (`POST …/devices/recovery`, changed). It carries the list of devices that stay, inside what the key signs. In one transaction it removes every device not named, every open invite and every held-back root, adds this device, which always stays, and makes the library active again if a delete was under way. Sending it again for the same device answers the same. This is rule 2's "every device that does not stay goes", and one piece of code on the server does both.
 
-After Recover this device is alone, so nobody can race it. It then starts a new history with a new key, as any removal does.
+With nothing kept, this device is alone, so nobody can race it. It then starts a new history with a new key, as any removal does. A thief that was kept stays an added device and gets the new key with the others: that is the price of the choice.
 
 Two things must not stand in front of these routes:
 
@@ -96,11 +96,13 @@ A thief can spoil what Recover then reads, with a false key record or too many o
 
 The hold exists so that a device being removed cannot keep the removal out of date by sending changes. It costs a table, two exceptions in the signature check, and both H1a and H1b. The same end is reached without storing anything:
 
-- `POST epochs` keeps its list of devices that **stay**. **Every other device goes**, named or not.
+- `POST epochs` keeps its list of devices that **stay**. **Every other device goes**, named or not, and the reply says which went.
 - The request is out of date only if a device that stays sent a newer change (`changes_arrived`). What a leaving device sends does not count. The server records which device sent each change, from the signed request and not from the file's own text, which a thief could forge.
-- A removal has to remove at least one added device.
+- The caller has to be among those that stay.
 
-`held`, `HOLD_MS`, `removal_pending`, `devices_changed` and the app's "a device turned up, look again" loop are deleted.
+`held`, `HOLD_MS`, `removal_pending`, `devices_changed` and the app's "a device turned up, look again" loop are deleted. A removal is never refused for a device nobody named, and never silent about one: if a device other than the chosen one went, the result says "1 other device was signed out too. Add it again if it is yours.", and it is gone from the list.
+
+**No "must remove somebody" rule.** An earlier draft refused a removal that named no added device. It breaks Merge and sync: a server is backed up; a phone is added; the phone is removed, so the key changes; the server is restored to the backup, which has never heard of the phone and is back on the key the phone holds; Merge and sync removes the phone again and names only it, every added device stays. The rule would refuse, and the key would never change. A thief gets past the rule by adding a device first, so it only slows them, and it would be a second behaviour that shows only on a full library. The last 20 MB for delete, cancel and Recover, and the limit per device, are what hold.
 
 **The price.** What a leaving device sent in the seconds between the last read and the removal is not in the new history. It stays in that device's own files, and a device that had already taken it keeps both texts (§7.2, rule 3). Likewise, a device added in those same seconds has to be added again. Nothing is deleted on any device.
 
@@ -135,18 +137,13 @@ The check sits in one place, after the signature and before the replay record, a
 | The thief spends the shared limits | 4 |
 | Too many key records | 4 slows it; Delete now does not read them |
 
-The reviewer's five rules: the one scale is kept (3). "A delete is never held" and "hold only added devices" fall away with the hold. The cap is kept (4). "Only added names past the ceiling" becomes "a removal removes somebody", always.
+The reviewer's five rules: the one scale is kept (3). "A delete is never held" and "hold only added devices" fall away with the hold. The cap is kept (4). "Only added names past the ceiling" is dropped (rule 2).
 
 ## 3. Who may cancel an ordinary delete
 
-The owner decides. The server keeps which device asked (one column), and the answer is one comparison in `cancel_delete`. Rule 1 does not depend on it: Recover cancels any delete, and Delete now cannot be cancelled.
+**Decided, 24 December 2026: any added device can cancel an ordinary delete, as today.** Only the recovery key's Delete now is beyond cancelling. Rule 1 does not depend on it: Recover cancels any delete too.
 
-| Answer | What it leaves open |
-|---|---|
-| **Only the device that asked, or the recovery key** (recommended) | If a thief deletes, only the key stops it. Without the key the synced copy is gone in 7 days, and the notes on each device stay. If the person's own asking device is lost, the key is needed too |
-| Any added device, as today | A thief undoes every ordinary delete. A person without the key cannot get rid of the library except in Cloudflare or on their own server |
-
-The first loses at worst a copy of notes the person still has. The second leaves notes readable by the thief.
+What it leaves open: a thief can undo every ordinary delete. A person without the recovery key cannot get rid of the synced copy except in Cloudflare or on their own server.
 
 ## 4. How others do it
 
@@ -173,12 +170,14 @@ Words follow [sync-settings.md](sync-settings.md): "synced copy", "added", "reco
 1. Settings › Sync › Devices › the stolen one › **Remove**. "It can no longer sync or read anything new. It keeps what it already has."
 2. Only if that fails, or this device was removed: the same place offers **Use recovery key…**. It makes a new synced copy from the notes on this device and deletes the old one at once. "Your other devices must be added again. You get a new recovery key."
 
+If the thief deleted the synced copy and the person has the key, Use key cancels the delete.
+
 If the recovery key was saved on the stolen device, go straight to step 2. The Remove sheet already says so and gets the button.
 
 **You have no other device left**
 
 1. On a new device: Settings › Sync › **Use key**. Type the server address, the Library ID and the recovery key.
-2. "This signs out every other device, the stolen one too. Add your own again afterwards."
+2. **Keep these devices**: the devices added now, with nothing ticked. Names come from the device list; one that is not in it is shown as unknown. Every device left unticked is signed out, the stolen one too. If the list cannot be read, all go, and it says so.
 
 **If the server is out for the day:** "Your sync server has used up today's allowance. Try again after 01:00, or delete the server in your Cloudflare account." The app shows midnight UTC in local time.
 
@@ -204,15 +203,17 @@ One worker each, in this order. In each, the named tests are written first and s
    - `a_delete_the_storage_refused_is_not_called_done` **w**
    - `a_signature_to_add_a_device_does_not_delete`, and the reverse; a wrong key; an expired challenge.
 2. **Recover signs out the others** (server).
-   - `recover_leaves_one_device_whatever_was_added`: H1c's 512 devices, 16 invites, a held-back root; afterwards the thief gets `revoked` on every route.
+   - `recover_leaves_one_device_whatever_was_added`: H1c's 512 devices, 16 invites, a held-back root, nothing kept; afterwards the thief gets `revoked` on every route.
+   - `recover_keeps_only_the_devices_named`
    - `recover_stops_a_thiefs_delete`
    - `recover_sent_twice_answers_the_same`
-3. **No hold** (server, `delu-sync`).
+3. **No hold** (server, `delu-sync`). Built.
    - `a_thief_sending_changes_does_not_delay_its_removal`: a change from the thief between the read and the removal: 201.
-   - `a_device_not_named_goes_too`: H1c with one removal.
+   - `a_device_not_named_goes_too`: more devices than one removal can name, gone with one removal.
    - `a_change_from_a_device_that_stays_still_makes_it_stale`
+   - `a_removal_that_leaves_the_caller_out_is_refused`
    - `a_refused_removal_writes_no_row`: H1a, 3,178 times, same size.
-   - `a_removal_of_nobody_is_refused`: H1b step 2.
+   - `removals_of_nobody_do_not_stop_the_delete`, and in the SQL store `removals_of_nobody_until_refused_leave_the_delete`: H1b, then the person's delete: 200.
    - `what_a_leaving_device_sent_last_is_never_deleted_elsewhere` (engine harness).
 4. **One scale, limits per device, 32 devices** (server).
    - `a_thief_cannot_use_the_last_slice` **w**: H1b in full with devices the thief adds, then the person's delete: 200.
@@ -220,12 +221,11 @@ One worker each, in this order. In each, the named tests are written first and s
    - `the_33rd_device_is_refused_and_recover_is_not`
    - `a_page_of_records_reads_a_page`; `old_bad_signature_rows_go`.
    - Property test: any sequence of device calls leaves the database at or under 980 MB plus the last slice's own rows.
-5. **Who may cancel** (server), after the owner's answer.
-   - `a_thief_cannot_cancel_the_persons_delete`, or, for the other answer, `any_added_device_cancels`; both with `delete_now_cannot_be_cancelled`.
-6. **The client** (`delu-sync`). Calls for Delete now and Recover, the new history after Recover, Recover opening what it can.
+5. **Who may cancel** (server). No change to the rule: one test, `any_added_device_cancels`. Slice 1 adds `delete_now_cannot_be_cancelled` with its route.
+6. **The client** (`delu-sync`). Calls for Delete now and Recover (with the devices to keep), the new history after Recover, Recover opening what it can.
    - `recover_opens_the_library_up_to_the_last_good_record`: a false record, and more than 32 MiB of them.
    - `recover_then_starts_a_new_key`; `start_over_with_the_key_makes_the_new_copy_first`.
-7. **The app and the guide.** The two ways in section 5, the recovery page with address and Library ID, [sync-server.md](../sync-server.md). Drawn first. Tests: the page holds all three; a failed Remove offers the key; the daily limit names a local time.
+7. **The app and the guide.** The two ways in section 5 and the Keep these devices list, the recovery page with address and Library ID, [sync-server.md](../sync-server.md). Drawn first. Tests: the page holds all three; a failed Remove offers the key; the daily limit names a local time.
 
 Slices 1 and 2 alone make the promise true on the server. Sync stays off in released builds until 7 is in, so no old library or older server has to be handled. sync-protocol.md §7.2 and §7.5 change with each slice.
 
@@ -240,6 +240,6 @@ Slices 1 and 2 alone make the promise true on the server. Sync stays off in rele
 
 ## For the owner
 
-1. **Who may cancel an ordinary delete?** Recommended: only the device that asked, or the recovery key.
-2. **May deleting with the recovery key be final at once, with no 7 days?** Recommended: yes. Any delay is time in which something can go wrong, and the notes on the devices stay.
-3. **May using the recovery key sign out every other device, always?** Recommended: yes, with one line saying so before the press. The cost: a person who uses the key while their other devices are fine has to add those again.
+1. **Who may cancel an ordinary delete?** Decided 24 December 2026: any added device, as today. Only Delete now is beyond cancelling.
+2. **May deleting with the recovery key be final at once, with no 7 days?** Open. Recommended: yes. Any delay is time in which something can go wrong, and the notes on the devices stay.
+3. **Does using the recovery key sign out every other device, always?** Decided 24 December 2026: no, the person chooses which devices stay, and none is ticked to begin with. The price: a kept thief stays.
