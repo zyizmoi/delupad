@@ -2922,6 +2922,15 @@ mod restored_server {
                 paste_page(&mut app, &page(&key[..20])),
                 says("That key has a typing mistake. Check it against your page.")
             );
+            // The wrong key stays in its box, to be compared with the page.
+            let boxed = app.cx.update(|_, cx| {
+                cx.global::<SyncUi>()
+                    .delu_recovery
+                    .read(cx)
+                    .text
+                    .to_string()
+            });
+            assert_eq!(boxed, key[..20]);
             app.press("delu-rec-go");
             assert_eq!(prefs::get().delu_vault_id, "", "opened with no key");
 
@@ -3243,6 +3252,169 @@ mod restored_server {
             assert!(!saved.contains(&key), "the key was saved");
         }
 
+        /// Ten notes synced from the open folder: the copy, its key, the notes.
+        fn ten_synced<'a>(
+            cx: &'a mut TestAppContext,
+        ) -> (App<'a>, VaultSession, String, Vec<(String, String)>) {
+            let files: Vec<(String, String)> = (0..10)
+                .map(|i| (format!("Note {i:02}"), format!("the note {i}\n")))
+                .collect();
+            let mut app = App::open_with(cx, &files);
+            let (session, key) = with_client(&app.http, &app.secrets, "Laptop", |c| {
+                let mut prepared = block_on(c.prepare_vault()).expect("prepare");
+                block_on(c.commit_create(&mut prepared)).expect("commit");
+                (prepared.session, prepared.recovery_key.to_string())
+            });
+            app.bind(session.vault_id);
+            app.sync();
+            app.assert_synced();
+            (app, session, key, files)
+        }
+
+        /// A folder of its own with these notes, shown in the window.
+        fn another_folder(app: &mut App<'_>, holds: &[(String, String)]) -> std::path::PathBuf {
+            let dir = delu_doc::test_dir::test_dir("delu-folder");
+            std::fs::create_dir_all(&dir).expect("dir");
+            for (name, text) in holds {
+                std::fs::write(dir.join(format!("{name}.md")), text).expect("note");
+            }
+            let first = app.ws.update(app.cx, |w, _| {
+                let key = w.store.add_folder(&dir).expect("added");
+                w.entries.set(w.store.list());
+                let note = w.entries.iter().find(|e| e.top == key);
+                note.expect("listed").id.clone()
+            });
+            app.ws
+                .update_in(app.cx, |w, window, cx| w.open(&first, window, cx));
+            app.cx.run_until_parked();
+            open_page(&app.ws, app.cx, "sync", false);
+            app.ws
+                .read_with(app.cx, |w, _| w.sync_library_root())
+                .expect("the folder shown")
+        }
+
+        /// "Use key…" with the whole page, then "Start syncing".
+        fn use_key(app: &mut App<'_>, vault: VaultId, key: &str) {
+            app.press("delu-recover-open");
+            let page =
+                format!("Server address: {ORIGIN}\nLibrary ID: {vault}\nRecovery key: {key}\n");
+            assert_eq!(paste_page(app, &page), (DeluSheet::Recover, None));
+            app.press("delu-rec-go");
+            app.press("delu-consent-yes");
+            app.cx.run_until_parked();
+        }
+
+        /// A note the folder lacked has come to it, so it was not taken for
+        /// deleted.
+        fn assert_holds_all(folder: &std::path::Path, files: &[(String, String)]) {
+            let gone: Vec<&str> = files
+                .iter()
+                .filter(|(name, _)| !folder.join(format!("{name}.md")).exists())
+                .map(|(name, _)| name.as_str())
+                .collect();
+            assert!(gone.is_empty(), "taken for deleted: {gone:?}");
+        }
+
+        /// The mark the sync left in `root`: its file name and what it holds.
+        fn mark(root: &std::path::Path) -> (std::ffi::OsString, Vec<u8>) {
+            let dir = root.join(".delu/library");
+            let name = std::fs::read_dir(&dir)
+                .expect("the library's own folder")
+                .filter_map(Result::ok)
+                .map(|entry| entry.file_name())
+                .find(|name| name.to_string_lossy().starts_with("sync-mark-"))
+                .expect("a mark");
+            let held = std::fs::read(dir.join(&name)).expect("mark");
+            (name, held)
+        }
+
+        /// "Join…" in a second folder: the notes it lacks come to it, and are
+        /// not deleted from the other device.
+        #[gpui::test]
+        fn joining_in_a_second_folder_deletes_nothing(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let (mut app, mut session, _, files) = ten_synced(cx);
+            let other = MemorySecretStore::new();
+            let theirs = pair(&app.http, &app.secrets, &mut session, &other, "Other");
+            let mut invite = Invite {
+                secrets: other,
+                ctx: PairContext {
+                    vault_id: theirs.vault_id,
+                    pairing_id: PairingId::from_bytes([0; 16]),
+                },
+                session: theirs,
+                approver: None,
+            };
+            invite.again(&app);
+            let folder = another_folder(&mut app, &files[..6]);
+            join_open(&mut app);
+            copy(&mut app, &invite.line());
+            app.press("delu-invite-paste");
+            type_into(&mut app, |ui| &ui.delu_code, "4829 1357", false);
+            app.press("delu-join-go");
+            invite.approve(&app);
+            pass(&mut app);
+            app.press("delu-consent-yes");
+            app.cx.run_until_parked();
+            assert_eq!(prefs::get().delu_root, folder.to_string_lossy());
+            assert_holds_all(&folder, &files);
+        }
+
+        /// "Turn on sync" in a second folder makes a new copy. The first copy,
+        /// opened again in a third, is not read against the first folder's
+        /// record.
+        #[gpui::test]
+        fn the_first_copy_opened_again_elsewhere_deletes_nothing(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let (mut app, session, key, files) = ten_synced(cx);
+            another_folder(&mut app, &[("Own".to_owned(), "its own\n".to_owned())]);
+            ask(&mut app, ORIGIN);
+            app.press("delu-sends-next");
+            keep(&mut app);
+            app.press("delu-rec-finish");
+            assert_ne!(
+                prefs::get().delu_vault_id,
+                session.vault_id.to_string(),
+                "no new copy"
+            );
+
+            let folder = another_folder(&mut app, &files[..6]);
+            use_key(&mut app, session.vault_id, &key);
+            assert_eq!(prefs::get().delu_vault_id, session.vault_id.to_string());
+            assert_holds_all(&folder, &files);
+        }
+
+        /// The folder put back from a backup made before its last round: what
+        /// was added since is not deleted.
+        #[gpui::test]
+        fn a_folder_put_back_from_a_backup_deletes_nothing(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let (mut app, _, _, mut files) = ten_synced(cx);
+            let (name, then) = mark(&app.root);
+            app.write("Added.md", "added since\n");
+            app.sync();
+            app.assert_synced();
+            std::fs::remove_file(app.root.join("Added.md")).expect("restore");
+            std::fs::write(app.root.join(".delu/library").join(name), then).expect("restore");
+            app.sync();
+            files.push(("Added".to_owned(), String::new()));
+            assert_holds_all(&app.root.clone(), &files);
+        }
+
+        /// A copy of the folder, its hidden files too, opened while the
+        /// original is still there.
+        #[gpui::test]
+        fn a_copy_of_the_folder_opened_beside_it_deletes_nothing(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let (mut app, session, key, files) = ten_synced(cx);
+            let folder = another_folder(&mut app, &files[2..]);
+            let (name, held) = mark(&app.root);
+            std::fs::create_dir_all(folder.join(".delu/library")).expect("dir");
+            std::fs::write(folder.join(".delu/library").join(name), held).expect("copy");
+            use_key(&mut app, session.vault_id, &key);
+            assert_holds_all(&folder, &files);
+        }
+
         /// Review: "Use key" in a second folder that holds some of the notes. The
         /// other device keeps all of them.
         #[gpui::test]
@@ -3400,7 +3572,7 @@ mod restored_server {
             let mut app = App::open(cx);
             let session = create(&app.http, &app.secrets);
             app.bind(session.vault_id);
-            let says = "Sync works with one folder on this device. Work stops syncing; its notes stay here.";
+            let says = "Sync works with one folder on this device. \u{201c}Work\u{201d} stops syncing; its notes stay here.";
             type Open = fn(&mut Workspace, &mut gpui::Context<Workspace>);
             let sheets: [Open; 3] = [
                 Workspace::dsync_join_open,

@@ -80,9 +80,21 @@ pub(super) enum Fault {
     Wrong,
 }
 
+/// A key as a paste had it, which does not read: shown in its box, to be
+/// compared with the page, and nowhere else.
+#[derive(PartialEq, Eq)]
+pub(super) struct Mistyped(pub(super) String);
+
+impl std::fmt::Debug for Mistyped {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Mistyped")
+    }
+}
+
 /// What a paste gave, part by part. The key's `Debug` shows none of it.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Pasted {
+    pub(super) mistyped: Option<Mistyped>,
     pub(super) server: Result<String, Fault>,
     pub(super) library: Result<VaultId, Fault>,
     pub(super) key: Result<RecoveryKey, Fault>,
@@ -132,6 +144,30 @@ impl Pasted {
 /// Whether `text` is a page, or lines off one, rather than one value.
 pub(super) fn has_labels(text: &str) -> bool {
     [SERVER, LIBRARY, KEY].iter().any(|l| text.contains(l))
+}
+
+/// Whether `text` holds a recovery key, or lines off the page that has one.
+/// No such text is ever saved, whatever box it was put in.
+pub(super) fn holds_a_key(text: &str) -> bool {
+    if has_labels(text) {
+        return true;
+    }
+    // The key's 28 characters as neighbouring words: grouped, spaced or whole.
+    let words: Vec<&str> = text
+        .split(|c: char| c == '-' || c.is_whitespace())
+        .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric()))
+        .filter(|w| !w.is_empty())
+        .collect();
+    (0..words.len()).any(|from| {
+        let mut run = String::new();
+        for word in words.iter().skip(from) {
+            run.push_str(word);
+            if run.len() >= 28 {
+                break;
+            }
+        }
+        RecoveryKey::parse(&run).is_ok()
+    })
 }
 
 /// What follows `label`, up to the next label or the end of its line, or the
@@ -184,8 +220,12 @@ pub(super) fn read(text: &str) -> Option<Pasted> {
         Some(id) if !id.is_empty() => super::dsync::parse_vault_id(&id).map_err(|_| Fault::Wrong),
         _ => Err(Fault::Missing),
     };
+    let mut mistyped = None;
     let key = match after(text, KEY).map(|v| words_up_to(v, 28)) {
-        Some(key) if !key.is_empty() => RecoveryKey::parse(&key).map_err(|_| Fault::Wrong),
+        Some(key) if !key.is_empty() => RecoveryKey::parse(&key).map_err(|_| {
+            mistyped = Some(Mistyped(key));
+            Fault::Wrong
+        }),
         Some(_) => Err(Fault::Missing),
         // The older file, or the key alone: a word of its own.
         None => RecoveryKey::parse(text)
@@ -196,14 +236,22 @@ pub(super) fn read(text: &str) -> Option<Pasted> {
             })
             .ok_or_else(|| {
                 // Grouped as a key is, so one was meant.
-                let meant = text.split_whitespace().any(|w| w.matches('-').count() == 6);
-                if meant { Fault::Wrong } else { Fault::Missing }
+                let meant = text
+                    .split_whitespace()
+                    .find(|w| w.matches('-').count() == 6);
+                mistyped = meant.map(|w| Mistyped(w.to_owned()));
+                if meant.is_some() {
+                    Fault::Wrong
+                } else {
+                    Fault::Missing
+                }
             }),
     };
     if !has_labels(text) && key == Err(Fault::Missing) {
         return None;
     }
     Some(Pasted {
+        mistyped,
         server,
         library,
         key,
@@ -312,10 +360,55 @@ mod tests {
         let fours = in_fours(&library.to_string());
         assert_eq!(said(good.replace(&fours, &fours[..10])), WRONG_LIBRARY);
         assert_eq!(said(good.replace(&key(), &key()[..20])), MISTYPED_KEY);
+        let wrong = read(&good.replace(&key(), &key()[..20])).expect("a page");
+        assert_eq!(wrong.mistyped, Some(Mistyped(key()[..20].to_owned())));
+        assert!(!format!("{wrong:?}").contains(&key()[..20]));
         assert_eq!(
             said(good.replace(&key(), "")),
             "The paste has no recovery key. Type it below."
         );
+    }
+
+    proptest! {
+        /// However a key sits in a box, the text counts as holding it.
+        #[test]
+        fn a_key_is_seen_in_any_text(
+            bytes in any::<[u8; 16]>(),
+            before in "([a-zA-Z]{1,8} ){0,3}",
+            after in "( [a-zA-Z.]{1,8}){0,3}",
+        ) {
+            let key = RecoveryKey::from_bytes(bytes).to_string();
+            for key in [
+                key.clone(),
+                key.to_lowercase(),
+                key.replace('-', ""),
+                key.replace('-', " "),
+                format!("\"{key}\"."),
+            ] {
+                let text = format!("{before}{key}{after}");
+                prop_assert!(holds_a_key(&text), "{text}");
+            }
+        }
+    }
+
+    #[test]
+    fn what_a_box_usually_holds_is_not_a_key() {
+        for text in [
+            "",
+            "My laptop",
+            "https://sync.example.com:8443",
+            "git@github.com:you/notes.git",
+            "https://github.com/you/my-long-notes-repository-name.git",
+            "ghp_example7e42F292c6912E7710c838347Ae17",
+            "01J8Z3M5-KQ7R-9TVB-2C4D-6F8G0H1J3K5M",
+        ] {
+            assert!(!holds_a_key(text), "{text}");
+        }
+        assert!(holds_a_key(&page(
+            "https://sync.example",
+            VaultId::from_bytes([1; 16]),
+            "cut short"
+        )));
     }
 
     #[test]

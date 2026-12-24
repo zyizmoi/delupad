@@ -105,11 +105,13 @@ pub(super) fn password_box(ui: &SyncUi) -> AnyElement {
     )
 }
 
-/// The setup password as typed, when the box is up and holds one.
+/// The setup password as typed, when the box is up and holds one. A recovery
+/// key put there is neither sent nor saved.
 pub(super) fn typed_password(cx: &App) -> Option<String> {
     let ui = cx.global::<SyncUi>();
     let text = ui.delu_secret.read(cx).text.trim().to_owned();
-    (ui.secret_wanted && !text.is_empty()).then_some(text)
+    (ui.secret_wanted && !text.is_empty() && !super::recovery_page::holds_a_key(&text))
+        .then_some(text)
 }
 
 /// Saves a setup password the server has taken, for that server alone.

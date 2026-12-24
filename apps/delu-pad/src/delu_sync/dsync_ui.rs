@@ -1598,7 +1598,7 @@ impl Workspace {
         }
         let name = std::path::Path::new(&p.delu_root).file_name()?;
         let says = format!(
-            "Sync works with one folder on this device. {} stops syncing; its notes stay here.",
+            "Sync works with one folder on this device. \u{201c}{}\u{201d} stops syncing; its notes stay here.",
             name.to_string_lossy()
         );
         Some(ink(says).into_any_element())
@@ -3338,7 +3338,7 @@ impl Workspace {
                 let page = super::recovery_page::Page {
                     server: &server,
                     library: "7K2Q4M9X8T3A6BPDK5R92W7C9H",
-                    key: "7K2Q-4M9X-8T3A-6BPD-K5R9-2W7C-9H3F",
+                    key: &delu_crypt::RecoveryKey::from_bytes([7; 16]).to_string(),
                 };
                 return self.dsync_recover_pasted(&page.file(), cx);
             }

@@ -12,7 +12,7 @@ use super::dsync::{id_says, parse_vault_id, platform_random};
 use super::dsync_ui::{dim, ink, sheet_server_box};
 use super::invite_ui::{Doing, at_start, link, paste_box, paste_button, says};
 use super::prefs;
-use super::recovery_page::{self, Fault, MISTYPED_KEY, NOT_A_PAGE, Page};
+use super::recovery_page::{self, Fault, MISTYPED_KEY, Mistyped, NOT_A_PAGE, Page};
 use super::setup_ui::{alert, box_alert, box_label, in_fours};
 use super::sheet::{SheetContent, labelled, sheet_box};
 use super::ui::{DeluSheet, RecoverPhase, SyncUi};
@@ -185,6 +185,9 @@ impl Workspace {
             put(&vault_field, library, cx);
         }
         put(&key_field, pasted.key.map(|key| key.to_string()), cx);
+        if let Some(Mistyped(as_pasted)) = pasted.mistyped {
+            key_field.update(cx, |f, cx| f.set_text(&as_pasted, cx));
+        }
         let ui = cx.global_mut::<SyncUi>();
         ui.recover_phase = RecoverPhase::Form;
         ui.recover_by_hand = says.is_some() && !known;

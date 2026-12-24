@@ -4639,6 +4639,71 @@ mod flow_tests {
         );
     }
 
+    /// The web build's folder goes through the same check: a copy of it is
+    /// not read against the first folder's record.
+    #[test]
+    fn a_copy_of_the_web_folder_deletes_nothing() {
+        let h = Harness::new(CreationGate::Open);
+        let a = Device::new();
+        let mut rng = XorShift(7);
+        let mut prepared = {
+            let mut client = a.client(&h, &mut rng, None, "web");
+            futures::executor::block_on(client.prepare_vault()).expect("prepare")
+        };
+        let vault_id = prepared.session.vault_id;
+        {
+            let mut client = a.client(&h, &mut rng, None, "web");
+            futures::executor::block_on(client.commit_create(&mut prepared)).expect("commit");
+        }
+        let round = |folder: &std::path::Path, rng: &mut XorShift| {
+            let session =
+                futures::executor::block_on(a.client(&h, rng, None, "web").load_session(vault_id))
+                    .expect("load")
+                    .expect("session");
+            let vault = super::VfsVault::new(folder.to_path_buf());
+            let mut engine = SyncEngine::new(
+                &h.http,
+                &a.secrets,
+                &vault,
+                &a.state,
+                &h.clock,
+                rng,
+                NoopHistory,
+                ClientConfig {
+                    server_origin: ORIGIN.into(),
+                    device_name: "web".into(),
+                    creation_secret: None,
+                },
+                session,
+                false,
+            );
+            futures::executor::block_on(engine.sync_round()).expect("round");
+        };
+        let names: Vec<String> = (0..10).map(|i| format!("Note {i:02}.md")).collect();
+        let first = delu_doc::test_dir::test_dir("delu-web-first");
+        std::fs::create_dir_all(&first).expect("dir");
+        for name in &names {
+            std::fs::write(first.join(name), name).expect("note");
+        }
+        round(&first, &mut rng);
+
+        // A copy with two notes fewer, the hidden mark copied too.
+        let copy = delu_doc::test_dir::test_dir("delu-web-copy");
+        std::fs::create_dir_all(copy.join(".delu/library")).expect("dir");
+        for name in &names[2..] {
+            std::fs::write(copy.join(name), name).expect("note");
+        }
+        for entry in std::fs::read_dir(first.join(".delu/library")).expect("mark") {
+            let entry = entry.expect("entry");
+            let to = copy.join(".delu/library").join(entry.file_name());
+            std::fs::copy(entry.path(), to).expect("copy");
+        }
+        round(&copy, &mut rng);
+        for name in &names {
+            assert!(copy.join(name).exists(), "{name} taken for deleted");
+        }
+    }
+
     /// Rate-limit advice: a 300-note first sync converges under a synthetic
     /// 110-PUTs-per-minute throttle (429 + Retry-After, clock advanced a
     /// minute per window) without starving — journal progress is kept, so
