@@ -7,12 +7,20 @@
 //! The log is the `log` records at the level the app keeps, and the lines of `logging::write`.
 //! Only made-up secrets go in here. A secret made while the test runs (a sync key, a pairing code)
 //! is added as it is learned: [`Watch::bytes`] and [`Watch::shown`].
+//!
+//! A writer's names and words are no secret from their own files, but they stay out of the log,
+//! which people attach to bug reports. `let log = leak_check::watch_log(&[NAME, SENTENCE]);`
+//! searches only what was written to the log, after `delu_core::scrub_log`, and
+//! [`LogWatch::wrote`] shows that the line under test was written at all.
 
 use std::path::Path;
 use std::sync::{Mutex, Once};
 
 /// Every line logged since the first watch of this process.
 static LOG: Mutex<Vec<u8>> = Mutex::new(Vec::new());
+
+/// The same lines as the app writes them: scrubbed.
+static WRITTEN: Mutex<Vec<u8>> = Mutex::new(Vec::new());
 
 /// Shorter than this, a secret would be found by chance.
 const SHORTEST: usize = 6;
@@ -25,13 +33,23 @@ impl log::Log for Capture {
     }
     fn log(&self, record: &log::Record<'_>) {
         logged(&format!("{} {}", record.target(), record.args()));
+        wrote(&crate::logging::record_line(record));
     }
     fn flush(&self) {}
 }
 
-/// Keeps one logged line.
+/// Keeps one logged line, as the code asked for it.
 pub(crate) fn logged(line: &str) {
-    let mut log = LOG
+    keep(&LOG, line);
+}
+
+/// Keeps one line as it went to the log.
+pub(crate) fn wrote(line: &str) {
+    keep(&WRITTEN, line);
+}
+
+fn keep(log: &Mutex<Vec<u8>>, line: &str) {
+    let mut log = log
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     log.extend_from_slice(line.as_bytes());
@@ -97,6 +115,49 @@ pub(crate) fn watch(secrets: &[&str]) -> Watch {
             .map(|s| ((*s).to_owned(), s.as_bytes().to_vec()))
             .collect(),
     )
+}
+
+/// Names and words that may not be written to the log: see [`watch_log`].
+#[must_use = "the search runs when this is dropped, at the end of the test"]
+pub(crate) struct LogWatch(Vec<String>);
+
+/// Watches the written log for these made-up names and words until the end of the test.
+pub(crate) fn watch_log(words: &[&str]) -> LogWatch {
+    assert!(!words.is_empty(), "name the words to look for");
+    for word in words {
+        assert!(word.len() >= SHORTEST, "too short to search for: {word}");
+    }
+    capture();
+    LogWatch(words.iter().map(|w| (*w).to_owned()).collect())
+}
+
+impl LogWatch {
+    /// Whether a line holding `part` was written. A test that only finds no name could be one
+    /// that logged nothing.
+    pub(crate) fn wrote(&self, part: &str) -> bool {
+        written_holds(part.as_bytes())
+    }
+}
+
+impl Drop for LogWatch {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            return;
+        }
+        let found: Vec<&String> = self
+            .0
+            .iter()
+            .filter(|w| written_holds(w.as_bytes()))
+            .collect();
+        assert!(found.is_empty(), "written to the log: {found:?}");
+    }
+}
+
+fn written_holds(needle: &[u8]) -> bool {
+    let log = WRITTEN
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    holds(&log, needle)
 }
 
 impl Watch {
@@ -244,6 +305,20 @@ mod tests {
             let said = failed.downcast_ref::<String>().cloned().unwrap_or_default();
             assert!(said.contains(&file.display().to_string()), "{said}");
         }
+    }
+
+    /// A name in an error chain and a quoted sentence, by both roads into the log. They are
+    /// looked for in what was written, so this fails if a road stops scrubbing.
+    #[test]
+    fn a_name_and_a_sentence_are_not_written() {
+        const NAME: &str = "Made-up resignation letter";
+        const SENTENCE: &str = "I have been meaning to say this for a year";
+        let log = watch_log(&[NAME, SENTENCE]);
+        let path = format!("/Users/someone/Notes/{NAME}.md");
+        crate::logging::write(&format!("Could not read the note: reading {path}: denied"));
+        log::warn!("unknown entry {SENTENCE:?}");
+        assert!(log.wrote("Could not read the note: reading <name>.md: denied"));
+        assert!(log.wrote("unknown entry \"…\""));
     }
 
     #[test]

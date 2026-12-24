@@ -1,6 +1,10 @@
 //! A log file installed before anything else starts, so a failed launch still
 //! leaves a trace: the Windows build has no console for `eprintln!`. Paths stay
 //! `PathBuf` end to end (wide APIs on Windows), never UTF-8 or ANSI strings.
+//!
+//! People attach the log to bug reports, so every message goes through
+//! [`delu_core::scrub_log`] here, on the way out: [`write`] for the app's own lines and
+//! [`message`] for the `log` records of each platform's logger.
 #![allow(
     unsafe_code,
     reason = "backtrace capture and message boxes: libc and Win32 calls with no safe wrapper"
@@ -155,10 +159,6 @@ fn open_private(p: &std::path::Path) -> std::io::Result<File> {
 /// slice) or the `Debug` of a value (an `unwrap` on an `Err`), so its text is not safe to
 /// keep. The length is enough to tell panics apart; a hash is left out because a short
 /// text can be guessed back from it.
-#[cfg_attr(
-    target_family = "wasm",
-    expect(dead_code, reason = "native-only: the browser build never reaches it")
-)]
 pub fn panic_summary(location: Option<(&str, u32, u32)>, payload: Option<&str>) -> String {
     let at = location.map_or_else(
         || "unknown location".to_owned(),
@@ -169,10 +169,6 @@ pub fn panic_summary(location: Option<(&str, u32, u32)>, payload: Option<&str>) 
 }
 
 /// [`panic_summary`] for a live panic.
-#[cfg_attr(
-    target_family = "wasm",
-    expect(dead_code, reason = "native-only: the browser build never reaches it")
-)]
 pub fn redacted_panic(info: &std::panic::PanicHookInfo<'_>) -> String {
     let p = info.payload();
     let text = p
@@ -185,6 +181,16 @@ pub fn redacted_panic(info: &std::panic::PanicHookInfo<'_>) -> String {
     )
 }
 
+/// A record's message as it may be written: without a writer's names and words.
+pub fn message(r: &log::Record) -> String {
+    delu_core::scrub_log(&r.args().to_string())
+}
+
+/// A record's whole line. Only the message is scrubbed: the level and target are the code's own.
+pub fn record_line(r: &log::Record) -> String {
+    format!("{} {}: {}", r.level(), r.target(), message(r))
+}
+
 #[cfg(not(target_family = "wasm"))]
 struct Logger;
 
@@ -195,10 +201,57 @@ impl log::Log for Logger {
     }
     fn log(&self, r: &log::Record) {
         if self.enabled(r.metadata()) {
-            write(&format!("{} {}: {}", r.level(), r.target(), r.args()));
+            write_scrubbed(&record_line(r));
         }
     }
     fn flush(&self) {}
+}
+
+#[cfg(target_family = "wasm")]
+#[wasm_bindgen::prelude::wasm_bindgen]
+extern "C" {
+    #[wasm_bindgen::prelude::wasm_bindgen(js_namespace = console, js_name = error)]
+    fn console_error(s: &str);
+    #[wasm_bindgen::prelude::wasm_bindgen(js_namespace = console, js_name = warn)]
+    fn console_warn(s: &str);
+    #[wasm_bindgen::prelude::wasm_bindgen(js_namespace = console, js_name = log)]
+    fn console_log(s: &str);
+}
+
+/// The browser's logger: the console, in place of GPUI's, which writes messages as they are.
+#[cfg(target_family = "wasm")]
+struct Console;
+
+#[cfg(target_family = "wasm")]
+impl log::Log for Console {
+    fn enabled(&self, _: &log::Metadata) -> bool {
+        true
+    }
+    fn log(&self, r: &log::Record) {
+        let line = record_line(r);
+        match r.level() {
+            log::Level::Error => console_error(&line),
+            log::Level::Warn => console_warn(&line),
+            _ => console_log(&line),
+        }
+    }
+    fn flush(&self) {}
+}
+
+/// Takes the `log` records. Call before `gpui_platform::web_init`, which sets the level and whose
+/// own logger is then refused.
+#[cfg(target_family = "wasm")]
+pub fn init_web() {
+    let _ = log::set_logger(&Console);
+}
+
+/// Panics in the console without their message, which can quote a note. Call after
+/// `gpui_platform::web_init`, whose hook prints the message; a debug build keeps that one.
+#[cfg(target_family = "wasm")]
+pub fn redact_web_panics() {
+    if !cfg!(debug_assertions) {
+        std::panic::set_hook(Box::new(|info| console_error(&redacted_panic(info))));
+    }
 }
 
 /// Opens the log (trimmed when large), captures `log` records (GPUI's
@@ -227,7 +280,8 @@ pub fn init() {
     let _ = log::set_logger(&Logger).map(|()| log::set_max_level(log::LevelFilter::Info));
     let default = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
-        write(&format!(
+        // Redacted already, and a backtrace's source paths are the developer's.
+        write_scrubbed(&format!(
             "PANIC {}\n{}\n{}",
             redacted_panic(info),
             std::backtrace::Backtrace::force_capture(),
@@ -243,7 +297,8 @@ pub fn init() {
     let exe = std::env::current_exe()
         .map(|p| p.display().to_string())
         .unwrap_or_default();
-    write(&format!(
+    // As it is: which install ran is no part of the library.
+    write_scrubbed(&format!(
         "start Delupad {} ({exe})",
         crate::buildinfo::display()
     ));
@@ -308,10 +363,17 @@ fn frames() -> String {
     )
 }
 
-/// One line to the log file and stderr.
+/// One message to the log file and stderr, without names and words from the library.
 pub fn write(line: &str) {
     #[cfg(test)]
     crate::leak_check::logged(line);
+    write_scrubbed(&delu_core::scrub_log(line));
+}
+
+/// Writes a line as it stands: only for one that holds nothing of the writer's.
+fn write_scrubbed(line: &str) {
+    #[cfg(test)]
+    crate::leak_check::wrote(line);
     eprintln!("{line}");
     let Some(f) = FILE.get() else { return };
     let Ok(mut f) = f.lock() else { return };
@@ -375,6 +437,20 @@ mod tests {
         assert!(enabled("gpui::platform", log::Level::Warn));
         assert!(!enabled("gpui::platform", log::Level::Info));
         assert!(!enabled("delu-pad", log::Level::Info));
+    }
+
+    #[test]
+    fn a_record_is_scrubbed_but_keeps_its_level_and_target() {
+        let line = record_line(
+            &log::Record::builder()
+                .args(format_args!(
+                    "reading /Users/someone/Notes/Made up.md: denied"
+                ))
+                .level(log::Level::Warn)
+                .target("delu_doc::store")
+                .build(),
+        );
+        assert_eq!(line, "WARN delu_doc::store: reading <name>.md: denied");
     }
 
     #[test]
@@ -446,8 +522,9 @@ mod tests {
 /// exit code 1.
 #[cfg(not(target_family = "wasm"))]
 pub fn fatal(what: &str, err: &anyhow::Error) -> ! {
-    write(&format!(
-        "ERROR {what}: {err:#} (log: {})",
+    write_scrubbed(&format!(
+        "ERROR {what}: {} (log: {})",
+        delu_core::scrub_log(&format!("{err:#}")),
         path().display()
     ));
     #[cfg(target_os = "windows")]

@@ -309,15 +309,32 @@ pub fn write_export(out: &Export, path: &Path, library: &Path) -> anyhow::Result
     Ok(missing)
 }
 
-/// What of `blocks` a Markdown file can keep, for pasting into one: 高亮块
-/// and 分栏 give way to what they hold; attachments, 倒计时,
-/// 子页面列表 and unknown blocks are left out, and so are inline 提醒,
+/// What of `blocks` a Markdown file can keep, for pasting into one: callouts and toggles read from
+/// Markdown and columns stay whole, a 高亮块 and a column on its own give way to what they hold;
+/// attachments, 倒计时, 子页面列表 and unknown blocks are left out, and so are inline 提醒,
 /// buttons and file cards.
 pub fn keepable(blocks: Vec<Block>) -> Vec<Block> {
+    kept(blocks, false)
+}
+
+/// [`keepable`] for a table cell, which a Markdown file writes as the words of its blocks, one
+/// under the other: whatever holds blocks gives way to them, so that no word is left behind.
+pub fn keepable_in_cell(blocks: Vec<Block>) -> Vec<Block> {
+    kept(blocks, true)
+}
+
+fn kept(blocks: Vec<Block>, cell: bool) -> Vec<Block> {
     let mut out = vec![];
     for mut b in blocks {
         match &mut b.kind {
-            BlockKind::Callout { .. } | BlockKind::Grid | BlockKind::Column { .. } => {
+            BlockKind::Grid if !cell => {
+                for column in &mut b.children {
+                    column.children = kept(std::mem::take(&mut column.children), false);
+                }
+                out.push(b);
+                continue;
+            }
+            BlockKind::Callout { md: None, .. } | BlockKind::Grid | BlockKind::Column { .. } => {
                 if !b.text.text.is_empty() {
                     out.push(Block {
                         kind: BlockKind::Text,
@@ -325,7 +342,7 @@ pub fn keepable(blocks: Vec<Block>) -> Vec<Block> {
                         ..b.clone()
                     });
                 }
-                out.extend(keepable(b.children));
+                out.extend(kept(b.children, cell));
                 continue;
             }
             BlockKind::File(_)
@@ -334,7 +351,7 @@ pub fn keepable(blocks: Vec<Block>) -> Vec<Block> {
             | BlockKind::Raw { .. } => continue,
             BlockKind::Table(t) => {
                 for c in t.rows.iter_mut().flatten() {
-                    c.blocks = keepable(std::mem::take(&mut c.blocks));
+                    c.blocks = kept(std::mem::take(&mut c.blocks), true);
                 }
             }
             _ => {}
@@ -355,8 +372,17 @@ pub fn keepable(blocks: Vec<Block>) -> Vec<Block> {
         for r in objects.into_iter().rev() {
             b.text.replace(r, &RichText::default());
         }
-        b.children = keepable(std::mem::take(&mut b.children));
-        out.push(b);
+        let children = kept(std::mem::take(&mut b.children), cell);
+        if cell {
+            // (a quote or a callout has no words of its own)
+            if b.kind.has_text() || children.is_empty() {
+                out.push(b);
+            }
+            out.extend(children);
+        } else {
+            b.children = children;
+            out.push(b);
+        }
     }
     out
 }
@@ -5248,7 +5274,7 @@ mod tests {
         assert!(
             !out.contains("<time")
                 && !out.contains("<callout")
-                && !out.contains("<grid")
+                && out.contains("<grid")
                 && !out.contains("<countdown"),
             "{out}"
         );
@@ -5276,6 +5302,34 @@ mod tests {
             out.matches("<p>").count(),
             "{md}"
         );
+    }
+
+    /// A toggle, a callout and columns copied from a Markdown note are pasted as they were; in a
+    /// table cell, which holds lines of words alone, every word stays.
+    #[test]
+    fn a_pasted_toggle_stays_one_and_a_cell_keeps_its_words() {
+        let src = "> [!note]- Head\n> hidden\n> - item\n>   - under\n\n> [!columns]\n> > [!column]\n> > left\n>\n> > [!column]\n> > right\n\n> said\n\n- one\n    - two\n";
+        let blocks = parse_file(src, "", None).blocks;
+        let write = |blocks: Vec<Block>| {
+            let doc = Document {
+                blocks,
+                ..Default::default()
+            };
+            write_file(&doc, "", None)
+        };
+        assert_eq!(write(keepable(blocks.clone())), write(blocks.clone()));
+
+        let mut page = parse_file("| a | b |\n| --- | --- |\n| c | d |\n", "", None).blocks;
+        let BlockKind::Table(t) = &mut page[0].kind else {
+            panic!("a table");
+        };
+        t.rows[1][0].blocks = keepable_in_cell(blocks);
+        let saved = write(page);
+        for word in [
+            "Head", "hidden", "item", "under", "left", "right", "said", "one", "two",
+        ] {
+            assert_eq!(saved.matches(word).count(), 1, "{word}: {saved}");
+        }
     }
 
     #[test]

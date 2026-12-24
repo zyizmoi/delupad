@@ -1196,18 +1196,9 @@ impl Render for TouchLayer {
             if self.clip && selection::fit(&slots, vw).0 > vw - 2. * selection::EDGE {
                 slots = selection::bar_slots(self.format_open, self.link_open, attach_armed, false);
             }
-            if self.ed.read(cx).touch_selection_is_title_only() {
-                // Highlight and Note would do nothing on a title-only selection (they act
-                // on body blocks); do not offer dead controls. Copy, Copy all and Aa stay.
-                slots.retain(|s| {
-                    !matches!(
-                        s,
-                        selection::BarSlot::Item(BarItem::Highlight | BarItem::Note)
-                    )
-                });
-                while matches!(slots.first(), Some(selection::BarSlot::Sep)) {
-                    slots.remove(0);
-                }
+            let ed = self.ed.read(cx);
+            if ed.starts_in_title() {
+                slots = selection::for_title(slots, ed.in_title());
             }
             let (w, tight) = selection::fit(&slots, vw);
             // The bar's bounds: the editor's own viewport (below the phone top bar,
@@ -1353,7 +1344,7 @@ impl Render for TouchLayer {
                 pressed: self.check.press.get() == Some(super::CheckSpot::Toolbar),
                 paint: Some(self.check.toolbar.clone()),
             };
-            // what has nothing to take back, or nothing to put again, draws dim
+            // a field's keys follow its own history; the note's, what its caret can take
             let dim: Vec<ToolKey> = match self.writing_field(window, cx) {
                 Some(field) => {
                     let (undo, redo) = field.read(cx).history_ends();
@@ -1362,8 +1353,10 @@ impl Render for TouchLayer {
                         .filter_map(|(none, key)| none.then_some(key))
                         .collect()
                 }
-                None if self.ed.read(cx).core.can_undo() => Vec::new(),
-                None => vec![ToolKey::Undo],
+                None => {
+                    let ed = self.ed.read(cx);
+                    toolbar::dimmed(ed.core.can_undo(), ed.starts_in_title(), ed.in_title())
+                }
             };
             let safe = super::insets::safe();
             let bar = div()

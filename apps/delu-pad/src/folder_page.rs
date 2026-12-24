@@ -1813,7 +1813,7 @@ impl Workspace {
                 crate::settings::tr("无法保存文件夹视图", "Could not save the folder view"),
                 cx,
             );
-            eprintln!("Could not save the folder view: {e}");
+            crate::logging::write(&format!("Could not save the folder view: {e}"));
         }
     }
 

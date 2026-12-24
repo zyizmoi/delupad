@@ -82,10 +82,14 @@ pub(crate) fn sync_once(
         match history.finish_sync_removed(now_ms) {
             Ok(report) => {
                 for (id, why) in &report.failed {
-                    eprintln!("[delu-sync] sync-removed pass failed for {id}: {why}");
+                    crate::logging::write(&format!(
+                        "[delu-sync] sync-removed pass failed for {id}: {why}"
+                    ));
                 }
             }
-            Err(e) => eprintln!("[delu-sync] sync-removed pass failed: {e}"),
+            Err(e) => {
+                crate::logging::write(&format!("[delu-sync] sync-removed pass failed: {e}"));
+            }
         }
         history.fit_budget();
     }

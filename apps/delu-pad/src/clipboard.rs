@@ -15,9 +15,11 @@ pub struct FakeClipboard {
 
 pub static FAKE_CLIPBOARD: std::sync::Mutex<Option<FakeClipboard>> = std::sync::Mutex::new(None);
 
-/// The last Copy as Markdown that left pictures behind: its text, and its blocks (DocxXML) for a
-/// paste back here. One copy, held in memory only, so no path of this device reaches the system
-/// clipboard (which on the web and Android carries text alone).
+/// The last copy or cut of blocks: the text it put on the system clipboard, and its blocks
+/// (DocxXML) for a paste back here. The web and Android clipboards carry that text alone, and
+/// Copy as Markdown writes text alone everywhere; where the clipboard carries the blocks itself,
+/// the paste reads those. One copy, held in memory only, so no path of this device reaches the
+/// system clipboard.
 struct Remembered {
     text: String,
     xml: String,
@@ -57,10 +59,30 @@ pub(crate) fn remember(text: &str, blocks: Vec<delu_doc::model::Block>, cx: &mut
         blocks,
         ..Default::default()
     };
+    hold(text, delu_doc::docxml::serialize(&doc), cx);
+}
+
+/// A copy with no words is not told apart from an empty clipboard: nothing is held for it.
+fn hold(text: &str, xml: String, cx: &mut gpui::App) {
+    if text.is_empty() {
+        return forget(cx);
+    }
     cx.set_global(Remembered {
         text: text.replace("\r\n", "\n"),
-        xml: delu_doc::docxml::serialize(&doc),
+        xml,
     });
+}
+
+/// Puts our copy of `blocks` on the system clipboard ([`copied`]) and holds it, so that a paste of
+/// the same text gives the blocks back where the clipboard kept the text alone.
+pub(crate) fn write(
+    text: String,
+    xml: String,
+    blocks: &[delu_doc::model::Block],
+    cx: &mut gpui::App,
+) {
+    hold(&text, xml.clone(), cx);
+    cx.write_to_clipboard(copied(text, xml, blocks));
 }
 
 /// Something else was copied.

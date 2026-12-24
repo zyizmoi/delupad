@@ -337,16 +337,30 @@ fn probe_keystore() {
     );
 }
 
+/// The target of the panic report, which logcat takes as it stands.
+const PANIC_TARGET: &str = "delu_panic";
+
 #[unsafe(no_mangle)]
 fn android_main(app: AndroidApp) {
     android_logger::init_once(
         android_logger::Config::default()
             .with_tag("delu")
-            .with_max_level(log::LevelFilter::Info),
+            .with_max_level(log::LevelFilter::Info)
+            .format(|f, r| {
+                let module = r.module_path().unwrap_or_default();
+                // The panic report is redacted where it is made. The title ledger of a local
+                // trial build (`delu_ime_counters`) exists to show a test note's title.
+                if r.target() == PANIC_TARGET || (cfg!(delu_ime_counters) && r.target() == "delu") {
+                    write!(f, "{module}: {}", r.args())
+                } else {
+                    write!(f, "{module}: {}", crate::logging::message(r))
+                }
+            }),
     );
     std::panic::set_hook(Box::new(|info| {
         // Redacted: a panic message can quote note text, and logcat is readable by adb.
         log::error!(
+            target: PANIC_TARGET,
             "PANIC {}\n{}",
             crate::logging::redacted_panic(info),
             std::backtrace::Backtrace::force_capture()
