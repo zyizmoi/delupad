@@ -1,0 +1,594 @@
+//! Every merge writes only whole clash pairs: named cases, and random three-way
+//! merges over notes with every kind of block.
+//!
+//! `DELU_MERGE_SEEDS=20000` runs the full sweep; `DELU_MERGE_SEED=17` runs one.
+
+// Reason: short names keep the generator and the three sides readable.
+#![allow(clippy::many_single_char_names)]
+
+use std::collections::BTreeSet;
+use std::fmt::Write as _;
+
+use delu_sync::{
+    CLASH_ALSO, CLASH_CLOSE, CLASH_OPEN, ClashAction, apply_clash_action, check_clash_pairs,
+    find_clashes, is_property_pair, merge_markdown,
+};
+
+const NAMES: (&str, &str) = ("laptop", "phone");
+
+/// A linear congruential generator: the same seed gives the same notes.
+struct Rng(u64);
+
+impl Rng {
+    fn below(&mut self, n: usize) -> usize {
+        self.0 = self
+            .0
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        usize::try_from((self.0 >> 33) % n.max(1) as u64).unwrap_or(0)
+    }
+}
+
+/// Words no two places share, so a test can tell whose a word is.
+struct Words(u32);
+
+impl Words {
+    fn one(&mut self) -> String {
+        self.0 += 1;
+        format!("w{}", self.0)
+    }
+
+    fn some(&mut self, rng: &mut Rng) -> String {
+        let n = 2 + rng.below(4);
+        (0..n).map(|_| self.one()).collect::<Vec<_>>().join(" ")
+    }
+
+    /// A sentence; some share common words, as real ones do.
+    fn sentence(&mut self, rng: &mut Rng) -> String {
+        let words = self.some(rng);
+        match rng.below(4) {
+            0 => format!("The {words} of it."),
+            _ => format!("{words}."),
+        }
+    }
+}
+
+#[derive(Clone)]
+enum Block {
+    Heading(String),
+    Para(Vec<String>),
+    List(Vec<String>),
+    Quote(Vec<String>),
+    Table(Vec<String>),
+    Code(Vec<String>),
+    /// An old block pair, its two versions.
+    Pair(String, String),
+}
+
+impl Block {
+    fn new(rng: &mut Rng, words: &mut Words) -> Self {
+        let lines = |rng: &mut Rng, words: &mut Words| -> Vec<String> {
+            (0..=rng.below(3)).map(|_| words.some(rng)).collect()
+        };
+        match rng.below(10) {
+            0 => Self::Heading(words.some(rng)),
+            1 => {
+                let mut items = lines(rng, words);
+                if rng.below(3) == 0 {
+                    items[0] = format!("{}\n  - {}", items[0], words.some(rng));
+                }
+                Self::List(items)
+            }
+            2 => Self::Quote(lines(rng, words)),
+            3 => Self::Table(lines(rng, words)),
+            4 => Self::Code(lines(rng, words)),
+            _ => Self::Para((0..=rng.below(3)).map(|_| words.sentence(rng)).collect()),
+        }
+    }
+
+    fn render(&self) -> String {
+        match self {
+            Self::Heading(t) => format!("## {t}"),
+            Self::Para(s) => s.join(" "),
+            Self::List(items) => items
+                .iter()
+                .map(|i| format!("- {i}"))
+                .collect::<Vec<_>>()
+                .join("\n"),
+            Self::Quote(lines) => lines
+                .iter()
+                .map(|l| format!("> {l}"))
+                .collect::<Vec<_>>()
+                .join("\n"),
+            Self::Table(rows) => {
+                let mut out = "| a | b |\n| - | - |".to_string();
+                for row in rows {
+                    let _ = write!(out, "\n| {row} | x |");
+                }
+                out
+            }
+            Self::Code(lines) => format!("```\n{}\n```", lines.join("\n")),
+            Self::Pair(a, b) => {
+                format!("{CLASH_OPEN}\n{a}\n\n{CLASH_ALSO}\n{b}\n{CLASH_CLOSE}")
+            }
+        }
+    }
+
+    /// The lines of a block that is made of lines.
+    fn lines_mut(&mut self) -> Option<&mut Vec<String>> {
+        match self {
+            Self::Para(v) | Self::List(v) | Self::Quote(v) | Self::Table(v) | Self::Code(v) => {
+                Some(v)
+            }
+            Self::Heading(_) | Self::Pair(..) => None,
+        }
+    }
+}
+
+#[derive(Clone, Default)]
+struct Note {
+    title: Option<String>,
+    mood: Option<String>,
+    tags: Vec<String>,
+    /// An old property pair: the other device's title.
+    also_title: Option<String>,
+    blocks: Vec<Block>,
+}
+
+impl Note {
+    fn new(rng: &mut Rng, words: &mut Words) -> Self {
+        let front = rng.below(4) == 0;
+        let mut note = Self {
+            title: front.then(|| words.one()),
+            mood: (front && rng.below(2) == 0).then(|| words.one()),
+            tags: if front { vec![words.one()] } else { Vec::new() },
+            also_title: (front && rng.below(8) == 0).then(|| words.one()),
+            blocks: (0..rng.below(6)).map(|_| Block::new(rng, words)).collect(),
+        };
+        if rng.below(6) == 0 {
+            let at = rng.below(note.blocks.len() + 1);
+            let pair = Block::Pair(words.sentence(rng), words.sentence(rng));
+            note.blocks.insert(at, pair);
+        }
+        if rng.below(12) == 0 {
+            let (a, b) = (words.sentence(rng), words.sentence(rng));
+            let inline = format!("{CLASH_OPEN}{a}{CLASH_ALSO}{b}{CLASH_CLOSE}");
+            note.blocks
+                .push(Block::Para(vec![words.sentence(rng), inline]));
+        }
+        note
+    }
+
+    fn render(&self) -> String {
+        let mut head = String::new();
+        if let Some(t) = &self.title {
+            let _ = writeln!(head, "title: {t}");
+        }
+        if let Some(m) = &self.mood {
+            let _ = writeln!(head, "mood: {m}");
+        }
+        if !self.tags.is_empty() {
+            let _ = writeln!(head, "tags: [{}]", self.tags.join(", "));
+        }
+        let body = self
+            .blocks
+            .iter()
+            .map(Block::render)
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        let body = if body.is_empty() { body } else { body + "\n" };
+        if head.is_empty() {
+            return body;
+        }
+        let also = self.also_title.as_ref().map_or_else(String::new, |t| {
+            format!("{CLASH_OPEN}\ntitle: {t}\n{CLASH_CLOSE}\n")
+        });
+        format!("---\n{head}---\n{also}\n{body}")
+    }
+
+    fn edit(&mut self, rng: &mut Rng, words: &mut Words) {
+        let n = self.blocks.len();
+        let at = rng.below(n.max(1));
+        match rng.below(14) {
+            0 => self.blocks.insert(rng.below(n + 1), Block::new(rng, words)),
+            1 if n > 0 => {
+                self.blocks.remove(at);
+            }
+            // Rewritten from nothing.
+            2 if n > 0 => self.blocks[at] = Block::new(rng, words),
+            // Split a paragraph, a list, a quote.
+            3 if n > 0 => {
+                let block = self.blocks[at].clone();
+                let mut second = block.clone();
+                if let (Some(first), Some(rest)) = (self.blocks[at].lines_mut(), second.lines_mut())
+                    && first.len() > 1
+                {
+                    let cut = 1 + rng.below(first.len() - 1);
+                    first.truncate(cut);
+                    rest.drain(..cut);
+                    self.blocks.insert(at + 1, second);
+                }
+            }
+            // Join two paragraphs.
+            4 if at + 1 < n => {
+                if let (Block::Para(a), Block::Para(b)) =
+                    (self.blocks[at].clone(), self.blocks[at + 1].clone())
+                {
+                    self.blocks[at] = Block::Para([a, b].concat());
+                    self.blocks.remove(at + 1);
+                }
+            }
+            // Move a block.
+            5 if n > 1 => {
+                let block = self.blocks.remove(at);
+                self.blocks.insert(rng.below(n), block);
+            }
+            // Change one line or sentence.
+            6 | 7 if n > 0 => {
+                let fresh = words.sentence(rng);
+                let extra = words.one();
+                let append = rng.below(2) == 0;
+                match &mut self.blocks[at] {
+                    Block::Heading(t) => *t = format!("{t} {extra}"),
+                    Block::Pair(a, b) => {
+                        let side = if rng.below(2) == 0 { a } else { b };
+                        *side = format!("{extra} {side}");
+                    }
+                    block => {
+                        if let Some(lines) = block.lines_mut()
+                            && !lines.is_empty()
+                        {
+                            let i = rng.below(lines.len());
+                            if !append {
+                                lines[i] = fresh;
+                            } else if let Some(rest) = lines[i].strip_suffix('.') {
+                                lines[i] = format!("{rest} {extra}.");
+                            } else {
+                                lines[i] = format!("{} {extra}", lines[i]);
+                            }
+                        }
+                    }
+                }
+            }
+            // Add or remove a line or sentence.
+            8 if n > 0 => {
+                let fresh = words.sentence(rng);
+                if let Some(lines) = self.blocks[at].lines_mut() {
+                    if lines.len() > 1 && rng.below(2) == 0 {
+                        lines.remove(rng.below(lines.len()));
+                    } else {
+                        lines.insert(rng.below(lines.len() + 1), fresh);
+                    }
+                }
+            }
+            // Settle an old pair.
+            9 => {
+                if let Some(block) = self
+                    .blocks
+                    .iter_mut()
+                    .find(|b| matches!(b, Block::Pair(..)))
+                    && let Block::Pair(a, b) = block.clone()
+                {
+                    *block = Block::Para(vec![if rng.below(2) == 0 { a } else { b }]);
+                }
+            }
+            10 => self.title = Some(words.one()),
+            11 => self.mood = (rng.below(3) > 0).then(|| words.one()),
+            12 => {
+                if self.tags.is_empty() || rng.below(2) == 0 {
+                    self.tags.push(words.one());
+                } else {
+                    self.tags.remove(0);
+                }
+            }
+            // Settle an old property pair.
+            13 => self.also_title = None,
+            _ => self.blocks.push(Block::new(rng, words)),
+        }
+    }
+}
+
+/// The made-up words in `text`; a mark or a common word is none.
+fn words(text: &str) -> BTreeSet<&str> {
+    text.split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| {
+            w.strip_prefix('w')
+                .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+        })
+        .collect()
+}
+
+/// `text` with every pair settled the same way.
+fn settle(mut text: String, action: ClashAction) -> String {
+    while let Some(pair) = find_clashes(&text).into_iter().next() {
+        let next = apply_clash_action(&text, &pair, action, true);
+        assert_ne!(next, text, "a pair that cannot be settled");
+        text = next;
+    }
+    text
+}
+
+/// Every rule a merge of these three must keep.
+fn check(base: &str, ours: &str, theirs: &str, label: &str) -> String {
+    let out = merge_markdown(base, ours, theirs, NAMES);
+    let text = &out.text;
+    let show = || {
+        format!(
+            "{label}\n--- base\n{base}\n--- ours\n{ours}\n--- theirs\n{theirs}\n--- merged\n{text}"
+        )
+    };
+    assert_eq!(check_clash_pairs(text), Ok(()), "{}", show());
+    for conflict in &out.conflicts {
+        let pair = text.get(conflict.range.clone()).unwrap_or_default();
+        assert!(
+            pair.starts_with(CLASH_OPEN) && pair.ends_with(CLASH_CLOSE),
+            "a region that is no pair: {pair:?}\n{}",
+            show()
+        );
+    }
+    // A version holds only its own side's words.
+    for conflict in &out.conflicts {
+        for (version, side) in [(&conflict.ours, ours), (&conflict.theirs, theirs)] {
+            assert!(
+                words(version).is_subset(&words(side)),
+                "a version with the other side's words: {version:?}\n{}",
+                show()
+            );
+        }
+    }
+    let other = merge_markdown(base, theirs, ours, (NAMES.1, NAMES.0));
+    assert_eq!(text, &other.text, "not the same bytes: {}", show());
+
+    let (b, o, t) = (words(base), words(ours), words(theirs));
+    // Words of a side that the other side did not remove.
+    let kept = |side: &BTreeSet<&str>, other: &BTreeSet<&str>| -> Vec<String> {
+        side.iter()
+            .filter(|w| other.contains(*w) || !b.contains(*w))
+            .map(ToString::to_string)
+            .collect()
+    };
+    let have = words(text);
+    for (name, list) in [("ours", kept(&o, &t)), ("theirs", kept(&t, &o))] {
+        let lost: Vec<_> = list.iter().filter(|w| !have.contains(w.as_str())).collect();
+        assert!(lost.is_empty(), "lost from {name}: {lost:?}\n{}", show());
+    }
+
+    // Settling an old pair drops one of its versions, so its words are not owed;
+    // for an old property pair, the entry in the head is the other version.
+    let mut old: BTreeSet<String> = BTreeSet::new();
+    for note in [base, ours, theirs] {
+        for p in find_clashes(note) {
+            let mut versions = format!("{} {}", p.first, p.second);
+            if is_property_pair(note, &p) {
+                versions.extend(note.lines().find(|l| l.starts_with("title:")));
+            }
+            old.extend(words(&versions).into_iter().map(ToString::to_string));
+        }
+    }
+    for (name, action, list) in [
+        ("first", ClashAction::KeepMine, kept(&o, &t)),
+        ("second", ClashAction::UseOther, kept(&t, &o)),
+    ] {
+        let settled = settle(text.clone(), action);
+        assert!(
+            !settled.contains("delu-clash"),
+            "marks left after {name}: {settled}\n{}",
+            show()
+        );
+        let have = words(&settled);
+        let lost: Vec<_> = list
+            .iter()
+            .filter(|w| !old.contains(*w) && !have.contains(w.as_str()))
+            .collect();
+        assert!(
+            lost.is_empty(),
+            "keeping the {name} version lost {lost:?}\n--- settled\n{settled}\n{}",
+            show()
+        );
+    }
+    out.text
+}
+
+fn random_case(seed: u64) {
+    let mut rng = Rng(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ 0x5eed);
+    let mut w = Words(0);
+    let base = Note::new(&mut rng, &mut w);
+    let mut sides = [base.clone(), base.clone()];
+    for side in &mut sides {
+        for _ in 0..=rng.below(4) {
+            side.edit(&mut rng, &mut w);
+        }
+    }
+    let [ours, theirs] = sides;
+    let (mut base, mut ours, mut theirs) = (base.render(), ours.render(), theirs.render());
+    if rng.below(8) == 0 {
+        for text in [&mut base, &mut ours, &mut theirs] {
+            *text = text.replace('\n', "\r\n");
+        }
+    }
+    if rng.below(8) == 0 {
+        ours.truncate(ours.trim_end().len());
+    }
+    for note in [&base, &ours, &theirs] {
+        assert_eq!(
+            check_clash_pairs(note),
+            Ok(()),
+            "bad input, seed {seed}: {note}"
+        );
+    }
+    check(&base, &ours, &theirs, &format!("seed {seed}"));
+}
+
+#[test]
+fn random_three_way_merges_write_only_whole_pairs() {
+    let env = |name: &str| std::env::var(name).ok().and_then(|v| v.parse::<u64>().ok());
+    if let Some(seed) = env("DELU_MERGE_SEED") {
+        random_case(seed);
+        return;
+    }
+    for seed in 0..env("DELU_MERGE_SEEDS").unwrap_or(2_000) {
+        random_case(seed);
+    }
+    // Moved, joined and emptied blocks that only a longer run turned up.
+    for seed in [4_031, 4_279, 6_732, 9_658, 12_975] {
+        random_case(seed);
+    }
+}
+
+fn paragraphs(list: &[&str]) -> String {
+    list.join("\n\n") + "\n"
+}
+
+#[test]
+fn a_paragraph_split_on_one_device_stays_whole_in_its_version() {
+    let base = paragraphs(&["w1 w2 w3. w4 w5 w6."]);
+    let ours = paragraphs(&["w1 w2 w3.", "w4 w5 w6."]);
+    let theirs = paragraphs(&["w1 w2 w3. w4 w7 w6."]);
+    let text = check(&base, &ours, &theirs, "split");
+    assert_eq!(
+        text,
+        format!(
+            "{CLASH_OPEN}\nw1 w2 w3.\n\nw4 w5 w6.\n{CLASH_ALSO}\nw1 w2 w3. w4 w7 w6.\n{CLASH_CLOSE}\n"
+        )
+    );
+}
+
+#[test]
+fn two_paragraphs_joined_on_one_device_stay_whole_in_its_version() {
+    let base = paragraphs(&["w1 w2 w3.", "w4 w5 w6."]);
+    let ours = paragraphs(&["w1 w2 w3. w4 w5 w6."]);
+    let theirs = paragraphs(&["w1 w2 w3.", "w4 w7 w6."]);
+    let text = check(&base, &ours, &theirs, "join");
+    assert_eq!(
+        text,
+        format!(
+            "{CLASH_OPEN}\nw1 w2 w3. w4 w5 w6.\n{CLASH_ALSO}\nw1 w2 w3.\n\nw4 w7 w6.\n{CLASH_CLOSE}\n"
+        )
+    );
+}
+
+#[test]
+fn two_paragraphs_rewritten_against_one_edit_make_one_pair() {
+    let base = paragraphs(&["w1 w2 w3.", "w4 w5 w6."]);
+    let ours = paragraphs(&["w7 w8.", "w9 w10.", "w11 w12."]);
+    let theirs = paragraphs(&["w1 w2 w3.", "w4 w13 w6."]);
+    check(&base, &ours, &theirs, "two against one");
+}
+
+#[test]
+fn a_paragraph_added_beside_a_clash_stays_outside_it() {
+    let base = paragraphs(&["w1 w2 w3."]);
+    let ours = paragraphs(&["w1 w4 w3.", "w5 w6."]);
+    let theirs = paragraphs(&["w1 w7 w3."]);
+    let text = check(&base, &ours, &theirs, "added beside");
+    assert!(
+        text.ends_with(&format!("{CLASH_CLOSE}\n\nw5 w6.\n")),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_moved_sentence_is_not_paired_by_its_number() {
+    let base = paragraphs(&["w1 w2. w3 w4. w5 w6."]);
+    let ours = paragraphs(&["w3 w4. w5 w6. w7 w8."]);
+    let theirs = paragraphs(&["w1 w9. w3 w4. w5 w6."]);
+    check(&base, &ours, &theirs, "moved sentence");
+}
+
+#[test]
+fn typing_in_a_version_while_the_other_device_settles_nests_nothing() {
+    let pair = |a: &str, b: &str| format!("{CLASH_OPEN}\n{a}\n{CLASH_ALSO}\n{b}\n{CLASH_CLOSE}\n");
+    let base = pair("w1 w2.", "w3 w4.");
+    let settled = paragraphs(&["w1 w2."]);
+    let typed = pair("w1 w2.", "w3 w4 w5.");
+    let text = check(&base, &settled, &typed, "settle against typing");
+    assert_eq!(find_clashes(&text).len(), 1, "{text}");
+}
+
+#[test]
+fn an_edit_goes_into_the_version_another_merge_wrote_it_in() {
+    // Another device merged and wrote a pair; this one had edited the text.
+    let base = paragraphs(&["w1 w2 w3.", "w4 w5 w6.", "w7 w8 w9."]);
+    let pair = |a: &str, b: &str| format!("{CLASH_OPEN}\n{a}{CLASH_ALSO}\n{b}{CLASH_CLOSE}\n\n");
+    let merged_elsewhere = paragraphs(&["w10 w11.", "w5.", "w12 w13."]);
+    let ours = pair(&base, &merged_elsewhere);
+    let theirs = paragraphs(&["w1 w2 w3.", "w4 w5 w6 w14.", "w7 w8 w9."]);
+    for (o, t) in [(&ours, &theirs), (&theirs, &ours)] {
+        let out = merge_markdown(&base, o, t, ("laptop", "phone"));
+        check_clash_pairs(&out.text).unwrap();
+        assert_eq!(
+            out.text.trim_end(),
+            pair(&theirs, &merged_elsewhere).trim_end()
+        );
+    }
+}
+
+#[test]
+fn repeated_paragraphs_do_not_stop_the_merge() {
+    // The line diff listed two changes out of order here: a debug build
+    // panicked and a release build never returned.
+    let base = paragraphs(&["w1", "w2", "w3"]);
+    let ours = paragraphs(&["w3", "w3", "w4"]);
+    let theirs = paragraphs(&["w1", "w2", "w5"]);
+    check(&base, &ours, &theirs, "repeated paragraphs");
+}
+
+#[test]
+fn two_merges_of_one_paragraph_nest_nothing() {
+    // Three devices, or two git clones: each already holds a pair of its own.
+    let base = paragraphs(&["w1 w2."]);
+    let first = check(
+        &base,
+        &paragraphs(&["w1 w3."]),
+        &paragraphs(&["w1 w4."]),
+        "a",
+    );
+    let second = check(
+        &base,
+        &paragraphs(&["w1 w3."]),
+        &paragraphs(&["w1 w5."]),
+        "b",
+    );
+    let text = check(&base, &first, &second, "two merges");
+    assert_eq!(find_clashes(&text).len(), 1, "{text}");
+}
+
+#[test]
+fn a_backtick_in_each_version_does_not_hide_the_marks() {
+    let base = paragraphs(&["Press w1 here. w2 w3."]);
+    let ours = paragraphs(&["Press `w4 here. w2 w3."]);
+    let theirs = paragraphs(&["Press `w5 here. w2 w3."]);
+    let text = check(&base, &ours, &theirs, "backtick in a sentence");
+    assert_eq!(find_clashes(&text).len(), 1, "{text}");
+}
+
+#[test]
+fn lone_backticks_in_other_paragraphs_do_not_hide_the_marks() {
+    let base = paragraphs(&["w1 ` w2.", "w3 w4.", "w5 ` w6."]);
+    let ours = base.replace("w3 w4.", "w3 w7.");
+    let theirs = base.replace("w3 w4.", "w3 w8.");
+    let text = check(&base, &ours, &theirs, "backticks around");
+    assert_eq!(find_clashes(&text).len(), 1, "{text}");
+}
+
+#[test]
+fn an_unclosed_code_block_does_not_hide_the_marks() {
+    let base = paragraphs(&["w1 w2."]);
+    let ours = paragraphs(&["```\nw3 w4"]);
+    let theirs = paragraphs(&["w5 w6."]);
+    let text = check(&base, &ours, &theirs, "unclosed fence");
+    assert_eq!(find_clashes(&text).len(), 1, "{text}");
+}
+
+#[test]
+fn both_of_two_property_clashes_can_be_settled() {
+    let note = |title: &str, mood: &str| format!("---\ntitle: {title}\nmood: {mood}\n---\n\nw9.\n");
+    let text = check(
+        &note("w1", "w2"),
+        &note("w3", "w4"),
+        &note("w5", "w6"),
+        "two keys",
+    );
+    assert_eq!(find_clashes(&text).len(), 2, "{text}");
+    assert_eq!(settle(text, ClashAction::UseOther), note("w5", "w6"));
+}
