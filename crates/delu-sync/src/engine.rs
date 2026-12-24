@@ -5421,6 +5421,18 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         self.take_notes(&mut state, &mut report, again);
         self.save_state_and_compact(&state, &mut journal).await?;
         report.head = state.head.as_ref().and_then(|h| h.parse().ok());
+        if self.session.head_manifest_id.is_none()
+            && let Some(head) = report.head
+        {
+            let mut client = Client::try_new(
+                self.http,
+                self.secrets,
+                self.clock,
+                self.config.clone(),
+                self.rng,
+            )?;
+            client.keep_anchor(&mut self.session, head).await?;
+        }
         self.blob_cache.clear();
         Ok(report)
     }

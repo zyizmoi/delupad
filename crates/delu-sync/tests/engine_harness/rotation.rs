@@ -591,6 +591,21 @@ fn recovery_follows_the_key_through_two_removals() {
     );
 }
 
+/// The head a device signs into the wrap of one it adds comes from its first
+/// round when it joined with none.
+#[test]
+fn a_device_back_by_the_recovery_key_can_add_another() {
+    let mut w = World::new(1);
+    w.write(0, "one.md", "a note\n");
+    w.round(0).expect("sent");
+    let recovered = w.recover().expect("recovered");
+    assert_eq!(w.session(recovered).head_manifest_id, None);
+    w.round(recovered).expect("reads");
+    let added = w.add(recovered);
+    w.round(added).expect("reads");
+    assert_eq!(w.read(added, "one.md"), "a note\n");
+}
+
 #[test]
 fn recovery_refuses_a_key_record_the_server_made_up() {
     let mut w = World::new(2);
