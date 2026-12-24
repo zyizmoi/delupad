@@ -901,7 +901,7 @@ impl Editor {
             f32::from(content.top()) + env.size.1
                 - env.keyboard.max(env.safe.bottom)
                 - if env.keyboard > 0. {
-                    crate::delu_mobile::toolbar::HEIGHT
+                    env.toolbar_height()
                 } else {
                     0.
                 }

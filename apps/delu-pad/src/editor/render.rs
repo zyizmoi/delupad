@@ -3614,9 +3614,18 @@ impl Editor {
             }
             return;
         };
-        // Less on a page too short to hold it either side of the line, which would push the
-        // line out of sight (a phone on its side with the keyboard up).
-        let margin = px(40.).min(((view.size.height - t.size.height) / 2.).max(px(0.)));
+        // The room kept beside the caret's line: less on a page too short to hold it either side,
+        // which would push the line out of sight, and where neither half would hold another line
+        // the line above gets it first (a phone on its side with the keyboard up).
+        let spare = (view.size.height - t.size.height).max(px(0.));
+        let margin = px(40.).min(spare / 2.);
+        let line = px(crate::editor_theme::body_line() + crate::editor_theme::block_gap());
+        let above = if spare < line * 2. {
+            line.min(spare)
+        } else {
+            margin
+        };
+        let below = margin.min(spare - above);
         // phone: the slash menu is a list docked above the keyboard; the caret line stays above it
         let dock = px(self.phone_slash_dock());
         // 打字机模式: a caret (not a selection, nor a word being composed) keeps
@@ -3629,9 +3638,9 @@ impl Editor {
                 let d = t.center().y - (view.top() + view.size.height * TYPEWRITER_LINE);
                 if d.abs() < px(1.) { px(0.) } else { d }
             }
-            Reveal::Caret if t.top() < view.top() + margin => t.top() - (view.top() + margin),
-            Reveal::Caret if t.bottom() > view.bottom() - margin - dock => {
-                (t.bottom() - (view.bottom() - margin - dock)).min(t.top() - view.top() - margin)
+            Reveal::Caret if t.top() < view.top() + above => t.top() - (view.top() + above),
+            Reveal::Caret if t.bottom() > view.bottom() - below - dock => {
+                (t.bottom() - (view.bottom() - below - dock)).min(t.top() - view.top() - above)
             }
             Reveal::Caret => px(0.),
             Reveal::At(y) => t.top() - (view.top() + px(y)),
