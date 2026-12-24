@@ -25,6 +25,14 @@ use std::fmt;
 
 use crate::strategy::free_copy_name;
 
+/// The largest file [`rescan`] copies into the mirror, in bytes. A larger one stays in the
+/// shared folder and is left alone.
+pub const PULL_SIZE_LIMIT: u64 = 64 << 20;
+
+/// How many files [`rescan`] fills the mirror to. Files past it stay in the shared folder and are
+/// left alone.
+pub const PULL_COUNT_LIMIT: usize = 50_000;
+
 /// What one file looked like: its modified time in milliseconds and its size in bytes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct Stamp {
@@ -199,6 +207,9 @@ pub trait Phone: SharedFolder {
     /// Renames the mirror's `from` to `to`, only while `to` looks like `over`, or with no `over`
     /// while there is no such file.
     fn place(&mut self, from: &str, to: &str, over: Option<Stamp>) -> bool;
+    /// Keeps the text of the mirror's `rel` in History, before the shared folder's takes its
+    /// place. False when it could not be kept.
+    fn remember(&mut self, rel: &str) -> bool;
     /// Whether two mirror files hold the same bytes.
     fn same(&mut self, a: &str, b: &str) -> bool;
     /// Removes a mirror file for good: only for a copy [`fetch`](Self::fetch) made.
@@ -218,7 +229,7 @@ pub struct Report {
     pub removed: usize,
     /// Conflict copies made.
     pub conflicts: usize,
-    /// Files left alone because they changed while this ran.
+    /// Files left alone: changed while this ran, or not copied in for their size or number.
     pub kept: usize,
     /// Changes that did not go through.
     pub failed: usize,
@@ -237,12 +248,15 @@ pub enum RescanError {
 }
 
 /// Brings the mirror and the shared folder together by carrying out [`plan`]. `remote` is the
-/// folder as just listed, `local` the mirror as just scanned (`None`: there is no mirror, and
-/// the folder is read again from nothing), `date` names conflict copies.
+/// whole folder as just listed (what a listing leaves out reads as deleted), `local` the mirror
+/// as just scanned (`None`: there is no mirror, and the folder is read again from nothing),
+/// `date` names conflict copies.
 ///
 /// # Errors
 ///
 /// [`RescanError`] when nothing was done to either side.
+// One arm per action, in the order the record is kept around them.
+#[allow(clippy::too_many_lines)]
 pub fn rescan(
     phone: &mut impl Phone,
     remote: &BTreeMap<String, Stamp>,
@@ -281,21 +295,35 @@ pub fn rescan(
         return Err(RescanError::Record);
     }
     let mut rep = Report::default();
+    let too_large = |rel: &str| remote.get(rel).is_some_and(|s| s.size > PULL_SIZE_LIMIT);
+    let mut held = local.len();
     for action in actions {
         match action {
             Action::Pull(rel) => {
+                let new = !local.contains_key(&rel);
+                // Being listed, a file left in the folder is never taken for a deleted one.
+                if too_large(&rel) || (new && held >= PULL_COUNT_LIMIT) {
+                    rep.kept += 1;
+                    continue;
+                }
                 let copy = incoming(&rel);
                 let (Some(shared), Some(landed)) = (remote.get(&rel), phone.fetch(&rel, &copy))
                 else {
                     rep.failed += 1;
                     continue;
                 };
-                // Saved here since the scan: that text is not replaced, and the next rescan
-                // sees both sides changed.
-                if phone.place(&copy, &rel, local.get(&rel).copied()) {
+                // What is replaced stays in History: the other app may have saved an old text
+                // over the one sent to it.
+                if !new && !phone.same(&copy, &rel) && !phone.remember(&rel) {
+                    phone.discard(&copy);
+                    rep.failed += 1;
+                } else if phone.place(&copy, &rel, local.get(&rel).copied()) {
                     rep.pulled += 1;
+                    held += usize::from(new);
                     manifest.set(rel, *shared, landed);
                 } else {
+                    // Saved here since the scan: that text is not replaced, and the next
+                    // rescan sees both sides changed.
                     phone.discard(&copy);
                     rep.kept += 1;
                 }
@@ -332,6 +360,10 @@ pub fn rescan(
                 }
             }
             Action::Conflict(rel) => {
+                if too_large(&rel) {
+                    rep.kept += 1;
+                    continue;
+                }
                 let theirs = incoming(&rel);
                 let (Some(shared), Some(mine), Some(_)) = (
                     remote.get(&rel),

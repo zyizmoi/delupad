@@ -35,8 +35,6 @@ final class Saf {
     };
     /** Folders other tools keep in a synced folder; they are not notes. */
     private static final Set<String> SKIP = new HashSet<>(Arrays.asList(".delu", ".git", ".stfolder", ".stversions", ".trash", ".thumbnails"));
-    private static final int MAX_ENTRIES = 50_000;
-    private static final long MAX_BYTES = 64L << 20;
 
     /** Keeps access to the picked tree across restarts (read and write). */
     static void persist(Context c, Uri tree) {
@@ -58,15 +56,17 @@ final class Saf {
     }
 
     /**
-     * One line per file: relative path, tab, document id, tab, modified ms, tab, size. Null when
-     * the provider could not list every folder (no cursor, or a listing still loading): a partial
-     * or failed listing must never read as files deleted from the shared folder.
+     * One line per file, however large and however many (what is not listed reads as deleted;
+     * delu_sync::shared decides what is copied): relative path, tab, document id, tab, modified
+     * ms, tab, size. Null when the provider could not list every folder (no cursor, or a listing
+     * still loading): a partial or failed listing must never read as files deleted from the
+     * shared folder.
      */
     static String list(Context c, String treeUri) {
         try {
             Uri tree = Uri.parse(treeUri);
             StringBuilder out = new StringBuilder();
-            walk(c.getContentResolver(), tree, DocumentsContract.getTreeDocumentId(tree), "", out, new int[] {0});
+            walk(c.getContentResolver(), tree, DocumentsContract.getTreeDocumentId(tree), "", out);
             return out.toString();
         } catch (Exception e) {
             return null;
@@ -80,7 +80,7 @@ final class Saf {
             && name.indexOf('\t') < 0 && name.indexOf('\n') < 0;
     }
 
-    private static void walk(ContentResolver r, Uri tree, String parentId, String prefix, StringBuilder out, int[] count) {
+    private static void walk(ContentResolver r, Uri tree, String parentId, String prefix, StringBuilder out) {
         Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, parentId);
         List<String[]> dirs = new ArrayList<>();
         try (Cursor q = r.query(children, COLS, null, null, null)) {
@@ -89,21 +89,19 @@ final class Saf {
             if (extras != null && extras.getBoolean(DocumentsContract.EXTRA_LOADING, false)) {
                 throw new IllegalStateException("listing still loading");
             }
-            while (q.moveToNext() && count[0] < MAX_ENTRIES) {
+            while (q.moveToNext()) {
                 String id = q.getString(0), name = q.getString(1), mime = q.getString(2);
                 if (!plainName(name) || SKIP.contains(name) || name.endsWith(".delu-part")) continue;
                 if (DocumentsContract.Document.MIME_TYPE_DIR.equals(mime)) {
                     dirs.add(new String[] {id, name});
                 } else {
                     long size = q.isNull(4) ? 0 : q.getLong(4);
-                    if (size > MAX_BYTES) continue;
                     out.append(prefix).append(name).append('\t').append(id).append('\t')
                         .append(q.isNull(3) ? 0 : q.getLong(3)).append('\t').append(size).append('\n');
-                    count[0]++;
                 }
             }
         }
-        for (String[] d : dirs) walk(r, tree, d[0], prefix + d[1] + "/", out, count);
+        for (String[] d : dirs) walk(r, tree, d[0], prefix + d[1] + "/", out);
     }
 
     /**

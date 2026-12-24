@@ -2,12 +2,16 @@
 //! `plan`, a folder another app writes, the app's mirror and its Trash, and kills at any step.
 //!
 //! The rule under test: every word a person wrote is in the shared file, the mirror (a conflict
-//! copy is a mirror file) or the Trash. The other app only adds to what it holds; one that saves
-//! an old buffer over a newer file, or puts unrelated text under a name, is not modelled.
+//! copy is a mirror file) or the Trash. In the property the other app only adds to what it holds;
+//! one that saves an old buffer over a newer file has a case of its own (ours is then in History),
+//! and one that puts unrelated text under a name is not modelled.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use delu_sync::shared::{Manifest, Phone, Sent, SharedFolder, Stamp, is_temp, rescan, write_back};
+use delu_sync::shared::{
+    Manifest, PULL_COUNT_LIMIT, PULL_SIZE_LIMIT, Phone, Sent, SharedFolder, Stamp, is_temp, rescan,
+    write_back,
+};
 use proptest::prelude::*;
 
 /// A file is the words written into it, in order.
@@ -44,6 +48,10 @@ struct World {
     /// `None`: there is no mirror directory.
     mirror: Option<Files>,
     trash: Vec<u32>,
+    /// The texts kept in History before a pull replaced them.
+    history: Vec<Vec<u32>>,
+    /// History cannot be written.
+    history_full: bool,
     /// Mirrors moved aside whole.
     aside: Vec<u32>,
     /// Words the other app destroyed itself.
@@ -347,6 +355,18 @@ impl Phone for World {
         true
     }
 
+    fn remember(&mut self, rel: &str) -> bool {
+        self.call();
+        if self.history_full || !self.step() {
+            return false;
+        }
+        let Some(f) = self.mirror.as_ref().and_then(|m| m.get(rel)) else {
+            return false;
+        };
+        self.history.push(f.words.clone());
+        true
+    }
+
     fn same(&mut self, a: &str, b: &str) -> bool {
         self.call();
         let words = |rel| self.mirror.as_ref()?.get(rel).map(|f| &f.words);
@@ -454,7 +474,7 @@ fn a_copy_never_takes_a_name_that_exists() {
 #[test]
 fn a_save_during_a_rescan_is_not_pulled_over() {
     // The save lands before each call the rescan makes in turn.
-    for at in 1..6 {
+    for at in 1..8 {
         let mut w = picked(&[A]);
         w.act(Act::Theirs(A));
         w.rescan(None, &[(at, Act::Save(A))]);
@@ -529,6 +549,79 @@ fn what_the_person_deletes_is_still_deleted() {
     w.act(Act::Delete(A));
     w.rescan(None, &[]);
     assert!(w.shared.is_empty());
+}
+
+#[test]
+fn a_stale_save_by_another_app_leaves_ours_in_history() {
+    for history_full in [false, true] {
+        let mut w = picked(&[A]);
+        let stale = words(&w.shared, "a.md");
+        w.act(Act::Save(A));
+        let ours = in_mirror(&w, "a.md");
+        w.write_back(None, &[]);
+        // The other app saves what it had read before over what was sent.
+        let file = w.stamped(stale.clone());
+        w.shared.insert("a.md".to_owned(), file);
+        w.history_full = history_full;
+        w.rescan(None, &[]);
+        if history_full {
+            // What cannot be kept is not replaced.
+            assert_eq!(in_mirror(&w, "a.md"), ours);
+            assert_eq!(w.mirror.as_ref().map(Files::len), Some(1));
+        } else {
+            assert_eq!(in_mirror(&w, "a.md"), stale);
+            assert_eq!(w.history, [ours]);
+        }
+    }
+}
+
+#[test]
+fn a_file_too_large_to_copy_in_is_left_alone() {
+    let mut w = picked(&[A]);
+    // One new in the folder, and one already here that grows past the limit there.
+    w.act(Act::Theirs(B));
+    w.act(Act::Theirs(A));
+    for f in w.shared.values_mut() {
+        f.stamp.size = PULL_SIZE_LIMIT + 1;
+    }
+    let was = in_mirror(&w, "a.md");
+    w.rescan(None, &[]);
+    w.write_back(None, &[]);
+    assert_eq!(w.shared.len(), 2);
+    assert_eq!(w.mirror.as_ref().map(Files::len), Some(1));
+    assert_eq!(in_mirror(&w, "a.md"), was);
+    // With something typed here both sides changed: nothing is fetched and each stays.
+    w.act(Act::Save(A));
+    let (ours, theirs) = (in_mirror(&w, "a.md"), words(&w.shared, "a.md"));
+    w.rescan(None, &[]);
+    w.write_back(None, &[]);
+    assert_eq!(in_mirror(&w, "a.md"), ours);
+    assert_eq!(words(&w.shared, "a.md"), theirs);
+    assert_eq!(w.mirror.as_ref().map(Files::len), Some(1));
+    assert!(w.trash.is_empty());
+}
+
+#[test]
+fn files_past_the_count_are_left_in_the_folder() {
+    let mut w = World::new();
+    for n in 0..=PULL_COUNT_LIMIT {
+        let file = w.write(Vec::new());
+        w.shared.insert(format!("{n:05}.md"), file);
+    }
+    for _ in 0..2 {
+        w.rescan(None, &[]);
+        w.write_back(None, &[]);
+        assert_eq!(w.shared.len(), PULL_COUNT_LIMIT + 1);
+        assert_eq!(w.mirror.as_ref().map(Files::len), Some(PULL_COUNT_LIMIT));
+        assert!(w.trash.is_empty());
+    }
+    // A delete here still goes through, and makes room for the one that waited.
+    let gone = w.mirror.as_mut().and_then(|m| m.remove("00000.md"));
+    w.trash.extend(gone.into_iter().flat_map(|f| f.words));
+    w.write_back(None, &[]);
+    w.rescan(None, &[]);
+    assert_eq!(w.shared.len(), PULL_COUNT_LIMIT);
+    assert_eq!(w.mirror.as_ref().map(Files::len), Some(PULL_COUNT_LIMIT));
 }
 
 #[derive(Debug, Clone)]

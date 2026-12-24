@@ -195,7 +195,7 @@ struct Tree<'a> {
     record: &'a Path,
     /// The provider's id of each file the last listing named.
     docs: BTreeMap<String, String>,
-    /// The mirror as a library, opened for the first file that goes to the Trash.
+    /// The mirror as a library, opened for the first file that goes to the Trash or History.
     library: Option<Store>,
 }
 
@@ -208,6 +208,16 @@ impl<'a> Tree<'a> {
             docs: BTreeMap::new(),
             library: None,
         }
+    }
+
+    fn library(&mut self) -> Option<&mut Store> {
+        if self.library.is_none() {
+            // Beside the window's own library on this folder: recovery copies stay for it.
+            self.library = Store::open_for_tools(self.mirror.to_path_buf())
+                .inspect_err(|e| log::warn!("android: cannot open a mirror's library: {e:#}"))
+                .ok();
+        }
+        self.library.as_mut()
     }
 }
 
@@ -316,6 +326,15 @@ impl Phone for Tree<'_> {
         stamp_of(&at) == over && std::fs::rename(from, at).is_ok()
     }
 
+    fn remember(&mut self, rel: &str) -> bool {
+        self.library().is_some_and(|library| {
+            library
+                .keep_file(rel)
+                .inspect_err(|e| log::warn!("android: cannot keep a note in History: {e:#}"))
+                .is_ok()
+        })
+    }
+
     fn same(&mut self, a: &str, b: &str) -> bool {
         let read = |rel| std::fs::read(confined(self.mirror, rel)?).ok();
         read(a).is_some_and(|a| Some(a) == read(b))
@@ -328,13 +347,7 @@ impl Phone for Tree<'_> {
     }
 
     fn trash(&mut self, rel: &str) -> bool {
-        if self.library.is_none() {
-            // Beside the window's own library on this folder: recovery copies stay for it.
-            self.library = Store::open_for_tools(self.mirror.to_path_buf())
-                .inspect_err(|e| log::warn!("android: cannot open a mirror's library: {e:#}"))
-                .ok();
-        }
-        self.library.as_mut().is_some_and(|library| {
+        self.library().is_some_and(|library| {
             library
                 .trash_file(rel)
                 .inspect_err(|e| log::warn!("android: cannot move a file to Trash: {e:#}"))

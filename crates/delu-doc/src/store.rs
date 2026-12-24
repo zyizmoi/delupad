@@ -7983,6 +7983,36 @@ impl Store {
         Ok(())
     }
 
+    /// Keep the text of the page at `rel` (under the top folder, `/` between names) as a version
+    /// in History, pinned, before another app's text takes its place. A file that is no page
+    /// (a picture) has no History.
+    ///
+    /// # Errors
+    ///
+    /// The text could not be read or kept; the file must then not be replaced.
+    pub fn keep_file(&mut self, rel: &str) -> Result<()> {
+        if self.ids_at(rel).is_empty() {
+            self.list();
+        }
+        let Some(id) = self.ids_at(rel).into_iter().next() else {
+            return Ok(());
+        };
+        let text = crate::vfs::read(self.path(&id))?;
+        let ext = if self.is_markdown(&id) { "md" } else { "xml" };
+        let now = crate::time::now_ms();
+        crate::versions::snapshot_pinned(
+            &self.history_base(),
+            &id,
+            ext,
+            &text,
+            now,
+            self.settings().history_limit(),
+            crate::versions::PinReason::Overwritten,
+        )?;
+        crate::versions::fit_budget(&self.history_base(), now);
+        Ok(())
+    }
+
     /// Put one entry in the 回收站: a document's file, or a folder with what is left in it.
     fn trash_one(&mut self, id: &str, root: Option<String>) -> Result<()> {
         self.trash_many(&[(id.to_string(), root)], false)
@@ -15721,6 +15751,24 @@ mod tests {
             "two"
         );
         assert!(s.trash_file("../out.md").is_err());
+    }
+
+    /// A page another app's text is about to replace is in History first.
+    #[test]
+    fn a_file_about_to_be_replaced_is_kept_in_history() {
+        let lib = Lib::new("keep-file");
+        let mut s = lib.open();
+        crate::vfs::write(lib.0.join("mine.md"), "my words\n").unwrap();
+        // Not listed yet: the library looks first.
+        s.keep_file("mine.md").unwrap();
+        crate::vfs::write(lib.0.join("mine.md"), "their words\n").unwrap();
+        let id = s.ids_at("mine.md").remove(0);
+        let v = s.versions(&id);
+        assert_eq!(v.len(), 1);
+        assert_eq!(s.version_text(&id, &v[0].name).unwrap(), "my words\n");
+        // A picture has no History, and is not held back for it.
+        crate::vfs::write(lib.0.join("pic.png"), "p").unwrap();
+        s.keep_file("pic.png").unwrap();
     }
 
     /// 自动删除 after the chosen days, never past `TRASH_DAYS`.
