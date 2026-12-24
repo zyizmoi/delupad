@@ -2952,12 +2952,16 @@ mod restored_server {
                 (
                     "https://other.example",
                     library,
-                    "That page is for other.example. This library is on sync.example.com.",
+                    "That page is for other.example, and this device syncs with sync.example.com. Open it on a device that has not synced before."
+                        .to_owned(),
                 ),
                 (
                     ORIGIN,
                     another,
-                    "That page is for another library. Use the page of the one this device syncs with.",
+                    format!(
+                        "That page is for library {}. Make a new library here and use the page in it.",
+                        format_fingerprint(&[5; 16])
+                    ),
                 ),
             ] {
                 let page = format!("Server address: {server} Library ID: {id} Recovery key: {key}");
@@ -2969,7 +2973,8 @@ mod restored_server {
                     });
                 });
                 app.cx.run_until_parked();
-                assert_eq!(sheet(&mut app).1.as_deref(), Some(says));
+                assert_eq!(sheet(&mut app).1.as_ref(), Some(&says));
+                assert!(!says.contains(&key), "{says}");
                 app.press("delu-rec-go");
                 assert_eq!(sheet(&mut app).0, DeluSheet::Recover, "{says}");
             }
@@ -2977,6 +2982,32 @@ mod restored_server {
             type_into(&mut app, |ui| &ui.delu_recovery, &key, true);
             app.cx.run_until_parked();
             assert_eq!(sheet(&mut app), (DeluSheet::Consent, None));
+        }
+
+        /// Slice 4: what the refusal says to do works. In a new library the
+        /// sheet asks for the whole page, and opens the library it is for.
+        #[gpui::test]
+        fn a_new_library_opens_the_page_of_another_one(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = App::open(cx);
+            let (first, _) = made_elsewhere(&app);
+            let (library, key) = made_elsewhere(&app);
+            app.bind(first);
+            // The library open now is not the one this device syncs.
+            let _ = prefs::update(|p| {
+                p.delu_enabled = false;
+                p.delu_root = "/made-up/another-library".to_owned();
+            });
+            open_page(&app.ws, app.cx, "sync", false);
+            app.press("delu-recover-open");
+            let page =
+                format!("Server address: {ORIGIN}\nLibrary ID: {library}\nRecovery key: {key}\n");
+            assert_eq!(paste_page(&mut app, &page), (DeluSheet::Recover, None));
+            app.press("delu-rec-go");
+            assert_eq!(sheet(&mut app), (DeluSheet::Consent, None));
+            let p = prefs::get();
+            assert_eq!(p.delu_vault_id, library.to_string());
+            assert_eq!(p.delu_root, app.root.to_string_lossy());
         }
 
         /// Slice 3: step 3 shows the Library ID of the copy the key opens, in fours.

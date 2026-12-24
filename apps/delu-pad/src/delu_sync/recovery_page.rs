@@ -90,18 +90,18 @@ pub(super) struct Pasted {
 
 impl Pasted {
     /// What is wrong with the paste: the parts by name, never what they hold.
-    /// A device that already knows its server and library needs neither
-    /// (`place` false).
-    pub(super) fn says(&self, place: bool) -> Option<String> {
+    /// What the device already knows, the server or the library, is not
+    /// wanted of the paste.
+    pub(super) fn says(&self, server: bool, library: bool) -> Option<String> {
         let parts = [
             (
                 "server address",
-                place.then(|| self.server.as_ref().err()).flatten(),
+                server.then(|| self.server.as_ref().err()).flatten(),
                 WRONG_SERVER,
             ),
             (
                 "Library ID",
-                place.then(|| self.library.as_ref().err()).flatten(),
+                library.then(|| self.library.as_ref().err()).flatten(),
                 WRONG_LIBRARY,
             ),
             ("recovery key", self.key.as_ref().err(), MISTYPED_KEY),
@@ -246,7 +246,7 @@ mod tests {
                 prop_assert_eq!(&pasted.server, &Ok(server.clone()));
                 prop_assert_eq!(&pasted.library, &Ok(library));
                 prop_assert_eq!(&pasted.key, &Ok(key.clone()));
-                prop_assert_eq!(pasted.says(true), None);
+                prop_assert_eq!(pasted.says(true, true), None);
             }
         }
 
@@ -262,7 +262,7 @@ mod tests {
                 text.insert_str(at, &junk);
             }
             if let Some(pasted) = read(&text) {
-                let said = format!("{:?} {:?}", pasted.says(true), pasted);
+                let said = format!("{:?} {:?}", pasted.says(true, true), pasted);
                 prop_assert!(!said.contains(&key()), "{said}");
                 prop_assert!(!said.contains(&key().replace('-', "")), "{said}");
             }
@@ -280,10 +280,15 @@ mod tests {
             let pasted = read(&text).expect("a key");
             assert_eq!(pasted.key, Ok(RecoveryKey::from_bytes(KEY_BYTES)));
             assert_eq!(
-                pasted.says(true).as_deref(),
+                pasted.says(true, true).as_deref(),
                 Some("The paste has no server address and no Library ID. Type them below.")
             );
-            assert_eq!(pasted.says(false), None);
+            assert_eq!(pasted.says(false, false), None);
+            // In another library folder the server is known, the ID is not.
+            assert_eq!(
+                pasted.says(false, true).as_deref(),
+                Some("The paste has no Library ID. Type it below.")
+            );
         }
     }
 
@@ -292,7 +297,12 @@ mod tests {
         let library = VaultId::from_bytes([1; 16]);
         let good = page("https://sync.example", library, &key());
         assert_eq!(read("shopping list"), None);
-        let said = |text: String| read(&text).expect("a page").says(true).expect("a fault");
+        let said = |text: String| {
+            read(&text)
+                .expect("a page")
+                .says(true, true)
+                .expect("a fault")
+        };
         assert_eq!(said(good.replace("https://", "ftp://")), WRONG_SERVER);
         let fours = in_fours(&library.to_string());
         assert_eq!(said(good.replace(&fours, &fours[..10])), WRONG_LIBRARY);

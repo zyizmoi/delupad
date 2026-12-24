@@ -21,16 +21,8 @@ use crate::design::Button;
 use crate::input::TextField;
 
 const TITLE: &str = "Open the synced copy with your key";
-const OTHER_LIBRARY: &str =
-    "That page is for another library. Use the page of the one this device syncs with.";
 /// Longer than a key is, however it is written: a paste around one.
 const MORE_THAN_A_KEY: usize = 40;
-
-/// Whether this device still knows which server and library the key opens.
-fn known() -> bool {
-    let p = prefs::get();
-    !p.delu_vault_origin.trim().is_empty() && !p.delu_vault_id.trim().is_empty()
-}
 
 /// Puts one part of a paste into its box. A part that reads wrong empties it,
 /// so nothing older stands in for it; one that was not there leaves it.
@@ -54,7 +46,19 @@ fn page_on_screen(cx: &App, write: fn(&Page<'_>) -> String) -> String {
 }
 
 impl Workspace {
+    /// Whether this device still knows which server and library the key opens,
+    /// for the library that is open: another one takes a page of its own.
+    fn dsync_recover_known(&self) -> bool {
+        let p = prefs::get();
+        !p.delu_vault_origin.trim().is_empty()
+            && !p.delu_vault_id.trim().is_empty()
+            && self
+                .sync_library_root()
+                .is_some_and(|root| p.delu_root == root.to_string_lossy())
+    }
+
     pub(super) fn dsync_recover_open(&mut self, cx: &mut Context<Self>) {
+        let known = self.dsync_recover_known();
         let ui = cx.global_mut::<SyncUi>();
         ui.sheet = DeluSheet::Recover;
         ui.recover_phase = RecoverPhase::Form;
@@ -63,7 +67,11 @@ impl Workspace {
         ui.delu_error = None;
         let vault = ui.delu_vault.clone();
         let secret = [ui.delu_recovery.clone(), ui.delu_page.clone()];
-        let library = prefs::get().delu_vault_id;
+        let library = if known {
+            prefs::get().delu_vault_id
+        } else {
+            String::new()
+        };
         vault.update(cx, |f, cx| f.set_text(&library, cx));
         for field in secret {
             field.update(cx, |f, cx| f.set_text("", cx));
@@ -77,7 +85,7 @@ impl Workspace {
         let ui = cx.global::<SyncUi>();
         let server = !prefs::get().delu_vault_origin.trim().is_empty()
             || !ui.delu_server_own.read(cx).text.trim().is_empty();
-        (known() || ui.recover_by_hand || ui.recover_host.is_some())
+        (self.dsync_recover_known() || ui.recover_by_hand || ui.recover_host.is_some())
             && server
             && parse_vault_id(&ui.delu_vault.read(cx).text).is_ok()
             && !ui.delu_recovery.read(cx).text.trim().is_empty()
@@ -133,24 +141,28 @@ impl Workspace {
         page_field.update(cx, |f, cx| f.set_text("", cx));
         let p = prefs::get();
         let bound = !p.delu_vault_origin.trim().is_empty();
-        let known = known();
-        // A device that already has a server and a library keeps both, and
-        // says so: neither may change where it cannot be seen.
+        let known = self.dsync_recover_known();
+        // A device keeps its one server, and a library the one it syncs with:
+        // a page for another says which it is for and where it does open.
         let other_server = pasted.server.as_ref().ok().and_then(|server| {
             let name = prefs::server_name(server)?;
             (bound && Some(&name) != prefs::server_name(&p.delu_server_origin()).as_ref())
                 .then_some(name)
         });
-        let other_library = known
-            && pasted
-                .library
-                .is_ok_and(|id| parse_vault_id(&p.delu_vault_id).ok() != Some(id));
-        let refused = match other_server {
-            Some(name) => Some(format!(
-                "That page is for {name}. This library is on {}.",
+        let other_library = pasted
+            .library
+            .ok()
+            .filter(|id| known && parse_vault_id(&p.delu_vault_id).ok() != Some(*id));
+        let refused = match (other_server, other_library) {
+            (Some(name), _) => Some(format!(
+                "That page is for {name}, and this device syncs with {}. Open it on a device that has not synced before.",
                 p.delu_host()
             )),
-            None => other_library.then(|| OTHER_LIBRARY.to_owned()),
+            (None, Some(id)) => Some(format!(
+                "That page is for library {}. Make a new library here and use the page in it.",
+                in_fours(&id.to_string())
+            )),
+            (None, None) => None,
         };
         if let Some(why) = refused {
             let ui = cx.global_mut::<SyncUi>();
@@ -159,7 +171,7 @@ impl Workspace {
             cx.notify();
             return;
         }
-        let says = pasted.says(!known);
+        let says = pasted.says(!bound, !known);
         let host = pasted
             .server
             .as_ref()
@@ -183,9 +195,10 @@ impl Workspace {
 
     /// Forgets the pasted page.
     fn dsync_recover_clear(&mut self, cx: &mut Context<Self>) {
+        let known = self.dsync_recover_known();
         let ui = cx.global::<SyncUi>();
         let mut fields = vec![ui.delu_recovery.clone(), ui.delu_page.clone()];
-        if !known() {
+        if !known {
             fields.push(ui.delu_vault.clone());
         }
         if prefs::get().delu_vault_origin.trim().is_empty() {
@@ -238,7 +251,7 @@ impl Workspace {
         let clear = crate::settings::button("delu-rec-clear", "Clear")
             .debug_name("delu-rec-clear")
             .on_click(cx.listener(|w, _, _, cx| w.dsync_recover_clear(cx)));
-        let known = known();
+        let known = self.dsync_recover_known();
         let ui = cx.global::<SyncUi>();
         let by_hand = ui.recover_by_hand;
         let error = ui.delu_error.clone();
