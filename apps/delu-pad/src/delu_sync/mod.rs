@@ -9,7 +9,8 @@
 //! * `dsync`, `dsync_ui`, `ui`: Delu Sync, one shared code path on desktop, Android and
 //!   web (slice 6); only the adapters in `web` (and their native counterparts in
 //!   `dsync`/`native`) split per platform.
-//! * `ui`: the Settings section, the status line, the conflict banner and the merge view.
+//! * `ui`: the Settings rows, the status line, the conflict banner and the merge view; `sheet`:
+//!   the one frame of the sync sheets.
 #![cfg_attr(
     target_arch = "wasm32",
     expect(
@@ -41,6 +42,7 @@ mod scan;
 mod stub;
 #[cfg(target_family = "wasm")]
 pub(crate) use stub::web_files_kept;
+mod sheet;
 pub(crate) mod ui;
 #[cfg(not(target_family = "wasm"))]
 mod watch;

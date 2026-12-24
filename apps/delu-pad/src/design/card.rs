@@ -92,6 +92,7 @@ pub struct Item {
     description: Option<SharedString>,
     description_key_hints: bool,
     disabled: bool,
+    stacked: bool,
     actions: Vec<AnyElement>,
 }
 impl Styled for Item {
@@ -113,6 +114,7 @@ impl Item {
             description: None,
             description_key_hints: false,
             disabled: false,
+            stacked: false,
             actions: vec![],
         }
     }
@@ -140,6 +142,13 @@ impl Item {
         self.disabled = on;
         self
     }
+
+    /// The control goes under the words and may be as wide as the row: a text box on a phone,
+    /// which beside them would squeeze the words into a narrow column.
+    pub fn stacked(mut self, on: bool) -> Self {
+        self.stacked = on;
+        self
+    }
 }
 impl RenderOnce for Item {
     fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
@@ -151,6 +160,7 @@ impl RenderOnce for Item {
             description,
             description_key_hints,
             disabled,
+            stacked,
             actions,
         } = self;
         let field = title.clone();
@@ -222,8 +232,12 @@ impl RenderOnce for Item {
                     .flex_wrap()
                     .items_center()
                     .gap(px(8.))
+                    .when(stacked, |d| {
+                        d.w_full().flex_col().flex_nowrap().items_stretch()
+                    })
                     .children(actions),
-            );
+            )
+            .when(stacked, |d| d.flex_wrap());
         d.style().refine(&caller);
         d
     }

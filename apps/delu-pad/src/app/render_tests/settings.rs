@@ -543,7 +543,7 @@ fn sample_pages_and_their_choice_stay_in_the_row_at_large_text(cx: &mut TestAppC
 fn the_page_title_lines_up_with_its_rows(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
     for size in [(1440., 900.), (390., 844.)] {
-        for page in [Page::General, Page::About] {
+        for page in [Page::General, Page::Sync, Page::About] {
             ws.update(cx, |w, cx| w.open_settings(page, cx));
             draw(cx, &ws, size);
             draw(cx, &ws, size);
@@ -564,6 +564,7 @@ fn phone_settings_pages_and_the_preview_stay_inside_the_window(cx: &mut TestAppC
     for page in [
         Page::General,
         Page::Appearance,
+        Page::Sync,
         Page::Shortcuts,
         Page::About,
         #[cfg(feature = "voice")]
@@ -617,10 +618,12 @@ fn settings_sync_rows_start_at_the_column_edge(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
     ws.update(cx, |w, cx| w.open_settings(Page::General, cx));
     draw(cx, &ws, (1440., 900.));
-    crate::delu_sync::gate::set_for_test(None);
     let neighbour = cx
         .debug_bounds("settings-row-title")
         .expect("a normal settings row title is drawn");
+    ws.update(cx, |w, cx| w.open_settings(Page::Sync, cx));
+    draw(cx, &ws, (1440., 900.));
+    crate::delu_sync::gate::set_for_test(None);
     let sync = cx
         .debug_bounds("sync-row-title")
         .expect("the sync row title is drawn");
@@ -630,33 +633,42 @@ fn settings_sync_rows_start_at_the_column_edge(cx: &mut TestAppContext) {
     );
 }
 
-/// M1: while the gate holds (beta builds, and Delu Sync on the web), Settings draws the
-/// greyed Coming soon sync rows and no live sync control: no enabled switches, and none of
+/// M1: while the gate holds (beta builds, and Delu Sync on the web), the Sync page draws
+/// greyed Coming soon rows and no live sync control: no enabled switches, and none of
 /// the Delu Sync buttons the live group always draws. The gate is forced, so this runs
 /// under both feature sets.
 #[gpui::test]
 fn gated_sync_rows_are_coming_soon_with_no_live_control(cx: &mut TestAppContext) {
     crate::delu_sync::gate::set_for_test(Some(true));
     let (ws, cx) = open_with_note(cx);
-    ws.update(cx, |w, cx| w.open_settings(Page::General, cx));
-    draw(cx, &ws, (1440., 900.));
-    crate::delu_sync::gate::set_for_test(None);
-    assert!(
-        cx.debug_bounds("sync-coming-soon").is_some(),
-        "the Coming soon badge is drawn while sync is gated"
-    );
-    for selector in [
-        "sync-enabled",
-        "delu-sync-enabled",
-        "delu-turn-on",
-        "delu-join-open",
-        "delu-advanced",
-    ] {
-        assert!(
-            cx.debug_bounds(selector).is_none(),
-            "{selector} must not be drawn while sync is gated"
+    for (page, coming) in [(Page::General, 0), (Page::Sync, 2)] {
+        ws.update(cx, |w, cx| w.open_settings(page, cx));
+        draw(cx, &ws, (1440., 900.));
+        let badges = cx.update(|window, _| {
+            window
+                .debug_bounds_all()
+                .iter()
+                .filter(|(name, _)| name == "sync-coming-soon")
+                .count()
+        });
+        assert_eq!(
+            badges, coming,
+            "{page:?}: Delu Sync and git sync, both on Sync"
         );
+        for selector in [
+            "sync-enabled",
+            "delu-sync-enabled",
+            "delu-turn-on",
+            "delu-join-open",
+            "delu-advanced",
+        ] {
+            assert!(
+                cx.debug_bounds(selector).is_none(),
+                "{page:?}: {selector} must not be drawn while sync is gated"
+            );
+        }
     }
+    crate::delu_sync::gate::set_for_test(None);
 }
 
 /// N7: Appearance is 460 + rest at 1440; the framed sample is to the right of the rows, with its
@@ -1748,6 +1760,7 @@ fn settings_nav_pages_with_about_as_the_footer(cx: &mut TestAppContext) {
         Page::General,
         Page::Appearance,
         Page::Reader,
+        Page::Sync,
         Page::Sharing,
         Page::Voice,
         Page::Shortcuts,
@@ -1757,6 +1770,7 @@ fn settings_nav_pages_with_about_as_the_footer(cx: &mut TestAppContext) {
         Page::General,
         Page::Appearance,
         Page::Reader,
+        Page::Sync,
         Page::Sharing,
         Page::Shortcuts,
     ];
@@ -4447,7 +4461,13 @@ fn settings_pages_fit_the_largest_text_size(cx: &mut TestAppContext) {
     draw(cx, &ws, phone);
     let mut over = vec![];
     let line = px(19.5);
-    for page in [Page::General, Page::Appearance, Page::Reader, Page::About] {
+    for page in [
+        Page::General,
+        Page::Appearance,
+        Page::Reader,
+        Page::Sync,
+        Page::About,
+    ] {
         ws.update(cx, |w, cx| w.open_settings(page, cx));
         for _ in 0..3 {
             draw(cx, &ws, phone);

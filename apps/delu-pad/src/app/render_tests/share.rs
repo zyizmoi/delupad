@@ -1262,7 +1262,7 @@ fn a_share_link_still_opens_after_start_over(cx: &mut TestAppContext) {
         });
         w.sync.native.delu_secrets = Some(secrets.clone());
     });
-    super::open_page(&rig.ws, cx, "settings", false);
+    super::open_page(&rig.ws, cx, "sync", false);
 
     press(cx, &rig.ws, "delu-start-over");
     press(cx, &rig.ws, "delu-start-over-go");
