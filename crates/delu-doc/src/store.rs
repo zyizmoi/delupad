@@ -6661,6 +6661,17 @@ impl Store {
     /// caught half written, a 画板 emptied before it is written again) keeps
     /// the baseline: the caller keeps what it shows and tries again later.
     pub fn refresh_external(&self, id: &str) -> Result<Option<Document>> {
+        self.refresh_external_if(id, |_| true)
+    }
+
+    /// [`Self::refresh_external`], asking `take` first: false answers `None` and leaves the
+    /// baseline where it is, so the change waits (the writer is at those words) and a save
+    /// meanwhile is still refused, never written over it.
+    pub fn refresh_external_if(
+        &self,
+        id: &str,
+        take: impl FnOnce(&Document) -> bool,
+    ) -> Result<Option<Document>> {
         let disk = self.read_doc_text(id)?;
         if self
             .loaded
@@ -6676,6 +6687,9 @@ impl Store {
             "The note file is empty; it may still be being written"
         );
         let doc = self.parse_doc(id, &disk)?;
+        if !take(&doc) {
+            return Ok(None);
+        }
         // What the editor showed goes into 版本历史 first: an older copy a sync service put back, a
         // file cut short, would otherwise be all there is (#488). Another program saving as it
         // is typed in (a Markdown editor) adds one every five minutes, as a sitting here does.
@@ -6805,6 +6819,11 @@ impl Store {
     /// `id`'s file as it is on disk now.
     pub fn disk_text(&self, id: &str) -> Result<String> {
         self.read_doc_text(id)
+    }
+
+    /// `text` read as `id`'s file would be, without touching the file or the baseline.
+    pub fn read_as(&self, id: &str, text: &str) -> Result<Document> {
+        self.parse_doc(id, text)
     }
 
     /// What saving `doc` would write, spliced onto the baseline the editor loaded:
