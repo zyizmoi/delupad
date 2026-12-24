@@ -212,8 +212,8 @@ The same sheet has, not as its main button, **Delete the synced copy**: it confi
 
 One worker each, in this order. In each, the named tests are written first and shown failing. "Thief" sequences run on both stores (`tests/conformance.rs`, `tests/sql_store.rs`), and those marked **w** also in local workerd.
 
-1. **Delete now** (`delu-crypt`, server). The label and signature with a test vector, the route, `VAULT_LIMITER` and its budget deleted.
-   - `the_key_deletes_a_library_a_thief_has_filled` **w**: H1a's 53 files and refused removals, INSERT and UPDATE failing, then Delete now: 200, and every route 404.
+1. **Delete with the key** (`delu-crypt`, server). The label and signature with a test vector, the route, `VAULT_LIMITER` and its budget deleted.
+   - `the_key_deletes_a_library_a_thief_has_filled` **w**: H1a's 53 files and refused removals, INSERT and UPDATE failing, then the key's delete: 200, and after the 7 days every route 404.
    - `the_key_deletes_while_a_thief_deletes_or_holds`
    - `a_stranger_cannot_spend_the_recovery_limit`: 120 slot reads from other sources in a minute, then the person's challenge: 200.
    - `a_delete_the_storage_refused_is_not_called_done` **w**
@@ -238,8 +238,8 @@ One worker each, in this order. In each, the named tests are written first and s
    - `a_page_of_records_reads_a_page`; `old_bad_signature_rows_go`.
    - Property test `only_getting_out_writes_past_the_ceiling`: any sequence of device calls leaves the database at or under 980 MB plus the last slice's own rows.
    - The last-slice tests run on the SQL store, the one that ships, and in workerd: the memory store counts only file bytes, so it has no 980 MB to fill.
-5. **Who may cancel** (server). No change to the rule: one test, `any_added_device_cancels`, built. Slice 1 adds `delete_now_cannot_be_cancelled` with its route.
-6. **The client** (`delu-sync`). Calls for Delete now and Recover (with the devices to keep), the new history after Recover, Recover opening what it can.
+5. **Who may cancel** (server). No change to the rule: one test, `any_added_device_cancels`, built. Slice 1 adds `a_delete_made_with_the_recovery_key_is_cancelled_by_no_device` with its route.
+6. **The client** (`delu-sync`). Calls for the key's delete and Recover (with the devices to keep), the new history after Recover, Recover opening what it can.
    - `recover_opens_the_library_up_to_the_last_good_record`: a false record, and more than 32 MiB of them.
    - `recover_then_starts_a_new_key`; `start_over_with_the_key_makes_the_new_copy_first`.
 7. **The app and the guide.** The two ways in section 5 and the Keep these devices list, the recovery page with address and Library ID, [sync-server.md](../sync-server.md). Drawn first. Tests: the page holds all three; a failed Remove offers the key; the daily limit names a local time.
@@ -252,11 +252,11 @@ Slices 1 and 2 alone make the promise true on the server. Sync stays off in rele
 - **A self-hosted server's full disk.** Its owner can free it or delete the folder.
 - **Clearing a thief's files** out of a library that is kept. The server cannot tell them from the person's. Start over does it.
 - **Winning the race without the key:** a primary device, votes, a delay on removals. Each brings its own way to lock the person out.
-- **More than 65,535 removals,** or a daily count of removals. Delete now covers both.
+- **More than 65,535 removals,** or a daily count of removals. The key's delete covers both.
 - **Wiping notes on the stolen device.** It would only have to stay offline. The maker's own Find and Erase does this.
 
 ## For the owner
 
-1. **Who may cancel an ordinary delete?** Decided 24 December 2026: any added device, as today. Only Delete now is beyond cancelling.
-2. **May deleting with the recovery key be final at once, with no 7 days?** Open. Recommended: yes. Any delay is time in which something can go wrong, and the notes on the devices stay.
+1. **Who may cancel an ordinary delete?** Decided 24 December 2026: any added device, as today. No device can cancel the key's delete.
+2. **May deleting with the recovery key be final at once, with no 7 days?** Decided 24 December 2026: no, it keeps the 7 days, and only the key cancels it.
 3. **Does using the recovery key sign out every other device, always?** Decided 24 December 2026: no, the person chooses which devices stay, and none is ticked to begin with. The price: a kept thief stays.
