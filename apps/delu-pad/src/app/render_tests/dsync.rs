@@ -2790,10 +2790,62 @@ mod restored_server {
                 .collect::<Vec<_>>()
                 .join(" ");
             assert!(!library.is_empty());
-            assert!(shown.iter().any(|n| *n == fours), "{fours}: {shown:#?}");
+            assert!(shown.contains(&fours), "{fours}: {shown:#?}");
         }
 
         // -- review of the set-up, add, join and compare sheets --------------------
+
+        /// What a person keeps, reads across or types is on the screen after
+        /// the real path, not only after the picture hook. The tick is pressed.
+        #[gpui::test]
+        fn review_what_a_person_keeps_or_types_is_on_screen(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let fours = |id: &str| {
+                id.as_bytes()
+                    .chunks(4)
+                    .map(String::from_utf8_lossy)
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            };
+            let mut app = unset(cx);
+            let has = |app: &mut App<'_>, what: &str| {
+                let said = heard(app);
+                assert!(said.iter().any(|n| n == what), "no {what} in {said:#?}");
+            };
+            ask(&mut app, ORIGIN);
+            app.press("delu-sends-next");
+            let key = key_shown(&mut app);
+            assert!(!key.is_empty());
+            has(&mut app, ORIGIN);
+            has(&mut app, &key);
+            app.press("delu-kept");
+            app.press("delu-rec-finish");
+            assert_eq!(sheet(&mut app), (DeluSheet::None, None));
+            app.assert_synced();
+
+            let vault = prefs::get().delu_vault_id;
+            draw(app.cx, &app.ws, (1100., 820.));
+            app.press("delu-add-device");
+            let (code, pairing) = app.cx.update(|_, cx| {
+                let ui = cx.global::<SyncUi>();
+                (ui.manual_code.clone(), ui.pairing_id_text.clone())
+            });
+            has(&mut app, &code);
+            app.press("delu-add-copy");
+            let copied = app.cx.read_from_clipboard().and_then(|item| item.text());
+            assert_eq!(
+                copied,
+                Some(format!("delupad-pair {ORIGIN} {vault} {pairing}"))
+            );
+            app.press("delu-add-by-hand");
+            has(&mut app, ORIGIN);
+            has(&mut app, &fours(&vault));
+            has(&mut app, &fours(&pairing));
+
+            let phone = Phone::ask(&mut app, vault.parse().expect("library id"));
+            let theirs = format_fingerprint(&device_fingerprint(&phone.identity.ed_pub()));
+            has(&mut app, &theirs);
+        }
 
         /// The recovery step names the library the key opens.
         #[gpui::test]
