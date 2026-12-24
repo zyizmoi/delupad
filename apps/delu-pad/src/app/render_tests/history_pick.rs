@@ -791,6 +791,7 @@ fn arrows_step_onto_a_clash_and_off(cx: &mut TestAppContext) {
     put_caret(&ws, cx, title, "Title".len());
     keys(&ws, cx, "right");
     assert_eq!(caret_block(&ws, cx), clash);
+    assert!(cx.debug_bounds("clash-ring").is_some(), "the ring");
     assert!(cx.debug_bounds("clash-keep-mine").is_none(), "no menu");
     keys(&ws, cx, "right");
     assert_eq!(caret_block(&ws, cx), tail);
@@ -1474,6 +1475,7 @@ fn a_double_click_on_a_clash_only_rings_it(cx: &mut TestAppContext) {
         });
         draw(cx, &ws, (1280., 800.));
         assert_eq!(caret_block(&ws, cx), clash_block(&ws, cx), "{click_count}");
+        assert!(cx.debug_bounds("clash-ring").is_some(), "{click_count}");
     }
     set_test_level(None);
 }

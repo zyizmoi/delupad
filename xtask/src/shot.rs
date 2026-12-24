@@ -53,6 +53,11 @@ const SHOTS: &[Shot] = &[
         needs: "DELU_NARROW_SHOTS",
     },
     Shot {
+        name: "clash",
+        test: "clash_offscreen",
+        needs: "CLASH_SHOT_DIR",
+    },
+    Shot {
         name: "mermaid-dump",
         test: "mermaid::tests::dump",
         needs: "FDL_MERMAID_DUMP",
