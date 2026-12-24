@@ -562,6 +562,27 @@ fn the_key_changes_when_everyone_stays() {
     }
 }
 
+/// The keys and the choice are one write: a device that opens with its new
+/// identity and the key from before still knows the change is owed. `before`
+/// is the identity it had, empty for a new device.
+fn assert_choice_kept(w: &mut World, device: usize, before: &str, steps: usize) {
+    let mut rng = w.rng();
+    let mut client = w.h.client(&w.devices[device].secrets, &mut rng, "Device");
+    let Ok(Some(session)) = block_on(client.load_session(w.vault_id)) else {
+        return;
+    };
+    let own = device_fingerprint_text(&session.identity.ed_pub());
+    let devices = w.h.server.lock().unwrap().store.devices(&w.vault_id);
+    let taken = own != before
+        && devices
+            .iter()
+            .any(|d| device_fingerprint_text(&d.ed_pub) == own);
+    assert!(
+        !(taken && session.epoch == 1 && session.recover.is_none()),
+        "the choice was lost, killed after {steps}"
+    );
+}
+
 /// Recover and the key change on a device that was added, or on a new one,
 /// which dies after `steps` writes and requests and starts again. The person
 /// uses the key again where the device no longer opens. Says whether it died.
@@ -577,6 +598,11 @@ fn recover_killed(enrolled: bool, steps: usize) -> bool {
         w.devices.len() - 1
     };
     let ticked = w.fingerprint(1);
+    let before = if enrolled {
+        w.fingerprint(0)
+    } else {
+        String::new()
+    };
 
     let died = {
         let fuse = Fuse(Arc::new(Mutex::new(steps)));
@@ -628,6 +654,7 @@ fn recover_killed(enrolled: bool, steps: usize) -> bool {
     };
 
     w.h.wait_a_minute();
+    assert_choice_kept(&mut w, device, &before, steps);
     // As the person would: a round where this device opens, and the key again
     // where it does not, or where nothing changed.
     let opens = {
@@ -670,5 +697,86 @@ fn recover_killed_at_every_write() {
             steps += 1;
         }
         assert!(steps > 20, "only {steps} steps were cut");
+    }
+}
+
+/// "The new key goes to this device and the ticked devices, and to nobody
+/// else." A kept device that was told nothing removes another, on a server
+/// that lets it and still lists the thief to it: its record wraps the new key
+/// to the thief. That a ticked device signed it does not make the key safe.
+#[test]
+fn a_waiting_recover_takes_no_key_that_a_device_not_ticked_is_given() {
+    // 0 is kept, 1 is a third device, 2 is the thief's.
+    let mut w = World::new(3);
+    let thief = w.fingerprint(2);
+    let thief_key = device_fingerprint(&w.session(2).identity.ed_pub());
+    let third = w.removed(1);
+    let new = w.recover_staying(&[0]).expect("recovered");
+    // The server refuses the change, so the wait goes on; the list arrives.
+    w.h.server.lock().unwrap().refuse_removals = true;
+    w.round(new).expect("reads only");
+    {
+        let mut server = w.h.server.lock().unwrap();
+        server.refuse_removals = false;
+        server
+            .store
+            .set_recovering(&w.vault_id, None)
+            .expect("opens");
+        server.extra_device = Some(thief);
+    }
+    w.round(0).expect("syncs");
+    w.with(0, |e| block_on(e.remove_devices(&[third])))
+        .expect("removes");
+    w.h.server.lock().unwrap().extra_device = None;
+    let records = w.server_records();
+    let record = KeyRecord::parse(records.last().expect("a record")).expect("record");
+    assert!(
+        record.members().any(|member| member == thief_key),
+        "the scene: the thief is given the key"
+    );
+
+    // Refusing the record or stopping are both right; taking its key is not.
+    let _ = w.round(new);
+    assert_eq!(
+        w.session(new).epoch,
+        1,
+        "the waiting device took a key the thief holds"
+    );
+}
+
+/// The removal itself makes the change first, with no round before it: a
+/// removal wraps its key to whoever the server lists.
+#[test]
+fn a_removal_with_no_round_before_it_makes_the_change_first() {
+    let mut w = World::new(2);
+    let new = w.recover_staying(&[1]).expect("recovered");
+    // A server that lets a device in during the wait; this one reads its list
+    // while the server refuses the change.
+    w.h.server
+        .lock()
+        .unwrap()
+        .store
+        .set_recovering(&w.vault_id, None)
+        .expect("opens");
+    let added = w.add(1);
+    w.round(added).expect("joins");
+    // The change is refused: once for this device's own list to arrive, then,
+    // with the server full, so that it reads the other's list and sends none
+    // over it.
+    w.h.server.lock().unwrap().refuse_removals = true;
+    w.round(new).expect("reads only");
+    w.round(new).expect("reads only");
+    w.round(added).expect("lists itself again");
+    w.h.set_full(true);
+    w.round(new).expect("reads only");
+    w.h.set_full(false);
+    w.h.server.lock().unwrap().refuse_removals = false;
+    let key = device_fingerprint(&w.session(added).identity.ed_pub());
+    let kept = w.removed(1);
+    w.with(new, |e| block_on(e.remove_devices(&[kept])))
+        .expect("removed");
+    for bytes in w.server_records() {
+        let record = KeyRecord::parse(&bytes).expect("record");
+        assert!(record.members().all(|member| member != key));
     }
 }
