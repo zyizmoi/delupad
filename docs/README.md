@@ -8,6 +8,7 @@ Start with [CONSTITUTION.md](../CONSTITUTION.md) (the core values) and [spec/BRI
 | [spec/sync-protocol.md](spec/sync-protocol.md) | The on-disk sync contract, the merge rules and Delu Sync |
 | [spec/sync-settings.md](spec/sync-settings.md) | Settings › Sync: states, words and build slices |
 | [spec/sync-clash-and-caret.md](spec/sync-clash-and-caret.md) | Design: a clash in the editor, and the caret and undo when a change arrives |
+| [spec/list-saves.md](spec/list-saves.md) | Design: a save keeps the lines of a list you did not touch |
 | [sync-server.md](sync-server.md) | Running your own Delu Sync server: start, data, TLS, backup, restore, update |
 | [architecture/ARCHITECTURE.md](architecture/ARCHITECTURE.md) | Crates, the app, the editing flow, undo and rendering |
 | [architecture/FORMAT.md](architecture/FORMAT.md) | The library layout, per-device metadata, Markdown and DocxXML files, version history |
