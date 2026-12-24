@@ -1999,7 +1999,16 @@ fn list_item_merge(
                     .filter(|i| i.depth == 0)
                     .map(|i| i.range.clone())
                     .collect();
-                (!tops.is_empty()).then_some(tops)
+                // Only what the items hold is merged. A link definition is no
+                // block: it stands beside the items, and one side's edit of it
+                // would be lost. The word merge reads the whole text.
+                let ends = std::iter::once(0).chain(tops.iter().map(|r| r.end));
+                let starts = tops.iter().map(|r| r.start).chain([text.len()]);
+                let only_items = ends.zip(starts).all(|(from, to)| {
+                    text.get(from..to)
+                        .is_some_and(|beside| beside.trim().is_empty())
+                });
+                (!tops.is_empty() && only_items).then_some(tops)
             }
             _ => None,
         }

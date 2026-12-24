@@ -1208,6 +1208,96 @@ fn two_new_sections_that_share_a_line_stay_whole() {
     }
 }
 
+/// A link definition is no block, so it goes with the list it stands above or
+/// in. The list says the same on both sides, and each side's edit of a link
+/// must stay.
+#[test]
+fn link_definitions_above_a_list_each_keep_their_edit() {
+    for base in [
+        "[a]: https://a.example/old\n[b]: https://b.example/old\n\n- milk\n- eggs\n",
+        "- milk\n\n  [a]: https://a.example/old\n  [b]: https://b.example/old\n\n- eggs\n",
+        "- milk\n- eggs\n\n[a]: https://a.example/old\n[b]: https://b.example/old\n",
+    ] {
+        let ours = base.replace("a.example/old", "a.example/new");
+        let theirs = base.replace("b.example/old", "b.example/new");
+        let out = merge_markdown(base, &ours, &theirs, NAMES).text;
+        assert!(out.contains("a.example/new"), "{out}");
+        assert!(out.contains("b.example/new"), "{out}");
+    }
+}
+
+/// Blocks, and text beside them that is no block. Each `%` becomes a word of
+/// its own.
+const SHAPES: [&str; 10] = [
+    "[%]: https://example.com/%",
+    "[%]: https://example.com/%\n[%]: https://example.com/%",
+    "<!-- % % -->",
+    "\n\n",
+    "---\n%: %\n%: %\n---",
+    "- % %\n- %\n  - % %",
+    "- %\n\n  [%]: https://example.com/%\n- % %",
+    "1. % %\n2. % %",
+    "| % | % |\n| --- | --- |\n| % | % |",
+    "% % %.",
+];
+
+/// Whether a run of letters and digits is one of the test's own words.
+fn own_word(run: &str) -> bool {
+    run.starts_with(char::is_alphabetic) && run.ends_with(|c: char| c.is_ascii_digit())
+}
+
+fn own_words(text: &str) -> BTreeSet<&str> {
+    text.split(|c: char| !c.is_alphanumeric())
+        .filter(|run| own_word(run))
+        .collect()
+}
+
+/// `line` with its word number `which`, or every one, typed over.
+fn typed_over(line: &str, which: Option<usize>, word: &str) -> String {
+    let (mut out, mut run, mut n) = (String::new(), String::new(), 0);
+    for c in line.chars().chain([' ']) {
+        if c.is_alphanumeric() {
+            run.push(c);
+            continue;
+        }
+        if own_word(&run) {
+            if which.is_none_or(|which| which == n) {
+                run = format!("{word}x{n}");
+            }
+            n += 1;
+        }
+        out.push_str(&run);
+        out.push(c);
+        run.clear();
+    }
+    out.pop();
+    out
+}
+
+/// `text` after `edits` by `side`: each types over one word of a line, or adds
+/// a line like it below.
+fn edited(text: &str, side: &str, edits: &[(usize, bool)]) -> String {
+    let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
+    for (i, (at, adds)) in edits.iter().enumerate() {
+        let with_words: Vec<usize> = (0..lines.len())
+            .filter(|&l| !own_words(&lines[l]).is_empty())
+            .collect();
+        if with_words.is_empty() {
+            break;
+        }
+        let line = with_words[at % with_words.len()];
+        let word = format!("{side}{i}");
+        if *adds {
+            let new = typed_over(&lines[line], None, &word);
+            lines.insert(line + 1, new);
+        } else {
+            let which = at / with_words.len() % own_words(&lines[line]).len();
+            lines[line] = typed_over(&lines[line], Some(which), &word);
+        }
+    }
+    lines.join("\n") + "\n"
+}
+
 /// Text that repeats, as people's does, and text a Markdown reader makes no
 /// block of.
 const SAID: [&str; 8] = [
@@ -1244,6 +1334,44 @@ fn with_added(base: &[String], added: &[(usize, String)]) -> String {
 }
 
 proptest! {
+    /// Whatever stands above, between and below lists and tables, and whether
+    /// it is a block or not: a word a side typed is in the merge, and so is
+    /// every word neither side touched.
+    #[test]
+    fn no_word_is_lost_beside_a_list_or_table(
+        shapes in prop::collection::vec((prop::sample::select(&SHAPES[..]), any::<bool>()), 1..6),
+        ours in prop::collection::vec((0..64_usize, any::<bool>()), 1..4),
+        theirs in prop::collection::vec((0..64_usize, any::<bool>()), 1..4),
+    ) {
+        let (mut base, mut n) = (String::new(), 0);
+        for (shape, tight) in shapes {
+            for c in shape.chars() {
+                if c == '%' {
+                    let _ = write!(base, "w{n}");
+                    n += 1;
+                } else {
+                    base.push(c);
+                }
+            }
+            base.push_str(if tight { "\n" } else { "\n\n" });
+        }
+        let (ours, theirs) = (edited(&base, "ours", &ours), edited(&base, "theirs", &theirs));
+        let out = merge_markdown(&base, &ours, &theirs, NAMES).text;
+        prop_assert_eq!(check_clash_pairs(&out), Ok(()), "{}", out);
+        let (was, merged) = (own_words(&base), own_words(&out));
+        let (one, two) = (own_words(&ours), own_words(&theirs));
+        for word in one.union(&two) {
+            let kept = one.contains(word) && two.contains(word);
+            if kept || !was.contains(word) {
+                prop_assert!(
+                    merged.contains(word),
+                    "lost {:?}\n--- base\n{}\n--- ours\n{}\n--- theirs\n{}\n--- merged\n{}",
+                    word, base, ours, theirs, out
+                );
+            }
+        }
+    }
+
     /// Where both sides only add, every line of either is still in the merge,
     /// however often the same text is typed.
     #[test]
