@@ -156,7 +156,7 @@ impl Workspace {
         if self.view != View::Folder {
             self.nav_capture(cx);
         }
-        self.editor = None;
+        let left = self.editor.take();
         // No note is open on a folder page: keep a half-typed note of your
         // own in its note first, then the reader's panel state leaves with
         // the note, as `reader_open` does on a switch.
@@ -176,6 +176,9 @@ impl Workspace {
         if let Some(previous) = self.current.take()
             && self.document_peers(&previous, window, cx).is_empty()
         {
+            if let Some(left) = left {
+                self.keep_undo(&previous, &left, cx);
+            }
             self.forget_loaded(&previous, cx);
         }
         if self.folder_current.as_deref() != Some(id) {

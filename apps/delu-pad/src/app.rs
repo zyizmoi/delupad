@@ -1182,6 +1182,10 @@ pub struct Workspace {
     pub entries: crate::entries::Entries,
     pub current: Option<String>,
     pub editor: Option<Entity<Editor>>,
+    /// The undo histories of the notes left last (`undo_kept.rs`).
+    pub(crate) closed_undo: delu_doc::editor::closed::ClosedHistories,
+    /// The `entries` generation `closed_undo` was last held against.
+    pub(crate) undo_listed: u64,
     pub search: Entity<TextField>,
     /// The palette's focus trap and focus give-back (a modal layer while it is open, `design/focus.rs`).
     pub(crate) palette_scope: crate::design::focus::Scope,
@@ -1744,8 +1748,10 @@ impl Workspace {
             this.reader_undos_changed(cx)
         })
         .detach();
-        // Whatever changed: another page ends the note's Undo offers.
+        // Whatever changed: another page ends the note's Undo offers, and a note that is gone
+        // keeps no undo history.
         cx.observe(&cx.entity(), |this, _, cx| {
+            this.drop_gone_undo();
             this.reader_end_undos_if_left(cx)
         })
         .detach();
@@ -2056,6 +2062,8 @@ impl Workspace {
             entries: entries.into(),
             current: None,
             editor: None,
+            closed_undo: Default::default(),
+            undo_listed: 0,
             search,
             palette_scope: crate::design::focus::Scope::new(cx).stay(),
             search_sel: None,
@@ -3251,10 +3259,14 @@ impl Workspace {
         // `bind_open_note`, once the note is the open one.
         let editor =
             cx.new(|cx| Editor::new(doc, crate::time::now(), Default::default(), window, cx));
-        // Reuse the live state, including unsaved edits and undo history.
+        // Reuse the live state, including unsaved edits and undo history: another window's, else
+        // the history this window kept when it left the note.
+        let kept = self.take_undo(id, &editor, cx);
         if let Some(peer) = self.document_peers(id, window, cx).first() {
             let core = peer.read(cx).core.clone();
             editor.update(cx, |e, cx| e.receive_document(&core, cx));
+        } else if let Some(history) = kept {
+            editor.update(cx, |e, _| e.core.give_history(history));
         }
         // 阅读位置: back to where this document was left, on its first frame.
         let top = self.store.scroll_top(id);
@@ -3451,10 +3463,13 @@ impl Workspace {
         if let Some(previous) = self.current.clone().filter(|previous| previous != id) {
             self.share_left(&previous, cx);
         }
-        if let Some(previous) = &self.current
-            && self.document_peers(previous, window, cx).is_empty()
+        if let Some(previous) = self.current.clone()
+            && self.document_peers(&previous, window, cx).is_empty()
         {
-            self.forget_loaded(previous, cx);
+            if let Some(left) = self.editor.clone() {
+                self.keep_undo(&previous, &left, cx);
+            }
+            self.forget_loaded(&previous, cx);
         }
         self.drop_restore_undo(cx);
         self.title_was = title_was;

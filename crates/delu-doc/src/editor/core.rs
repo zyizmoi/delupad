@@ -614,6 +614,11 @@ fn doc_bytes(doc: &Document) -> usize {
         n += std::mem::size_of::<Block>()
             + b.text.text.len()
             + b.text.runs.len() * std::mem::size_of::<crate::model::Run>();
+        // A link's address and an inline object's source are often longer than their run.
+        for r in &b.text.runs {
+            n += r.marks.link.as_ref().map_or(0, String::len)
+                + r.marks.inline.as_ref().map_or(0, |i| i.xml.len());
+        }
         if let BlockKind::Raw { xml, .. } = &b.kind {
             n += xml.len();
         }
@@ -631,6 +636,98 @@ impl Snapshot {
             bytes,
         }
     }
+}
+
+/// A note's undo and redo steps, taken out of its editor ([`Core::take_history`]) to be given
+/// back when the note is opened again ([`ClosedHistories`](super::closed::ClosedHistories)).
+/// Steps are only ever moved, never copied.
+#[derive(Default)]
+pub struct History {
+    undo: std::collections::VecDeque<std::sync::Arc<Snapshot>>,
+    redo: Vec<std::sync::Arc<Snapshot>>,
+}
+
+impl History {
+    /// Whether there is no step either way.
+    pub fn is_empty(&self) -> bool {
+        self.undo.is_empty() && self.redo.is_empty()
+    }
+
+    /// Rough heap size of all the steps.
+    pub fn bytes(&self) -> usize {
+        self.steps().map(|s| s.bytes).sum()
+    }
+
+    fn steps(&self) -> impl Iterator<Item = &std::sync::Arc<Snapshot>> {
+        self.undo.iter().chain(&self.redo)
+    }
+
+    /// Every file source these steps can still bring back.
+    pub fn asset_refs(&self) -> Vec<String> {
+        let mut out = vec![];
+        for s in self.steps() {
+            asset_refs_of(&s.doc, &mut out);
+        }
+        out
+    }
+
+    /// Drops the steps farthest from the note, the oldest Undo first, until the rest fits `max`.
+    pub(crate) fn trim(&mut self, max: usize) {
+        let mut total = self.bytes();
+        while total > max {
+            let old = match self.undo.pop_front() {
+                Some(s) => s,
+                None if !self.redo.is_empty() => self.redo.remove(0),
+                None => break,
+            };
+            total -= old.bytes;
+        }
+    }
+
+    /// The note was renamed: no step brings the old title, and with it the old file name, back.
+    pub(crate) fn receive_file_title(&mut self, title: &str) {
+        for snapshot in self.undo.iter_mut().chain(self.redo.iter_mut()) {
+            let snapshot = std::sync::Arc::make_mut(snapshot);
+            retitle(&mut snapshot.doc, &mut snapshot.sel, title);
+            snapshot.bytes = doc_bytes(&snapshot.doc);
+        }
+    }
+}
+
+/// Puts `title` in `doc`, keeping a caret in the title on a character of it.
+fn retitle(doc: &mut Document, sel: &mut Selection, title: &str) {
+    doc.title = RichText::plain(title);
+    for pos in [&mut sel.anchor, &mut sel.head] {
+        if pos.block == TITLE {
+            pos.offset = title
+                .grapheme_indices(true)
+                .map(|(i, _)| i)
+                .chain(std::iter::once(title.len()))
+                .take_while(|i| *i <= pos.offset)
+                .last()
+                .unwrap_or(0);
+        }
+    }
+}
+
+/// The cover, images and attachments (inline ones too) of `doc`.
+fn asset_refs_of(doc: &Document, out: &mut Vec<String>) {
+    out.extend(doc.cover.as_ref().map(|c| c.src.clone()));
+    doc.for_each_block(|b| {
+        match &b.kind {
+            BlockKind::Image { src, .. } | BlockKind::File(FileBlock { src, .. }) => {
+                out.push(src.clone())
+            }
+            _ => {}
+        }
+        out.extend(
+            b.text
+                .runs
+                .iter()
+                .filter_map(|r| r.marks.inline.as_ref().and_then(Inline::file))
+                .map(|f| f.src.clone()),
+        );
+    });
 }
 
 /// The object replacement character standing for an equation.
@@ -2133,30 +2230,29 @@ impl Core {
     /// the disk, so without these a picture deleted a moment ago — still one
     /// Undo away — would be taken as unused (#237).
     pub fn asset_refs(&self) -> Vec<String> {
-        fn take(doc: &Document, out: &mut Vec<String>) {
-            out.extend(doc.cover.as_ref().map(|c| c.src.clone()));
-            doc.for_each_block(|b| {
-                match &b.kind {
-                    BlockKind::Image { src, .. } | BlockKind::File(FileBlock { src, .. }) => {
-                        out.push(src.clone())
-                    }
-                    _ => {}
-                }
-                out.extend(
-                    b.text
-                        .runs
-                        .iter()
-                        .filter_map(|r| r.marks.inline.as_ref().and_then(Inline::file))
-                        .map(|f| f.src.clone()),
-                );
-            });
-        }
         let mut out = vec![];
-        take(&self.doc, &mut out);
+        asset_refs_of(&self.doc, &mut out);
         for s in self.undo.iter().chain(self.redo.iter()) {
-            take(&s.doc, &mut out);
+            asset_refs_of(&s.doc, &mut out);
         }
         out
+    }
+
+    /// Moves the undo and redo steps out, leaving none here.
+    pub fn take_history(&mut self) -> History {
+        self.last_edit = None;
+        History {
+            undo: std::mem::take(&mut self.undo),
+            redo: std::mem::take(&mut self.redo),
+        }
+    }
+
+    /// Gives back the steps [`Self::take_history`] moved out of the editor that last had this
+    /// note; its document is the note as that one left it.
+    pub fn give_history(&mut self, history: History) {
+        self.last_edit = None;
+        self.undo = history.undo;
+        self.redo = history.redo;
     }
 
     pub fn break_coalescing(&mut self) {
@@ -2218,27 +2314,10 @@ impl Core {
         if self.doc.title.text == title {
             return;
         }
-        let rename = |doc: &mut Document, sel: &mut Selection| {
-            doc.title = RichText::plain(title);
-            for pos in [&mut sel.anchor, &mut sel.head] {
-                if pos.block == TITLE {
-                    pos.offset = title
-                        .grapheme_indices(true)
-                        .map(|(i, _)| i)
-                        .chain(std::iter::once(title.len()))
-                        .take_while(|i| *i <= pos.offset)
-                        .last()
-                        .unwrap_or(0);
-                }
-            }
-        };
-        rename(&mut self.doc, &mut self.sel);
-        for snapshot in self.undo.iter_mut().chain(self.redo.iter_mut()) {
-            let snapshot = std::sync::Arc::make_mut(snapshot);
-            rename(&mut snapshot.doc, &mut snapshot.sel);
-            snapshot.bytes = doc_bytes(&snapshot.doc);
-        }
-        self.last_edit = None;
+        retitle(&mut self.doc, &mut self.sel, title);
+        let mut history = self.take_history();
+        history.receive_file_title(title);
+        self.give_history(history);
         self.generation += 1;
     }
 
@@ -5462,6 +5541,11 @@ impl Core {
     }
 
     fn insert_object(&mut self, kind: InlineKind) -> Option<Pos> {
+        // Refused before the selection is taken out for it.
+        let start = self.ordered().0.block;
+        if self.is_code(start) || start == TITLE {
+            return None;
+        }
         self.checkpoint(EditKind::Other);
         self.break_coalescing();
         let p = self.delete_selection_inner();
@@ -9476,6 +9560,13 @@ impl Core {
             }
             return out;
         }
+        // The title is no block: what is taken of it into the text is the first line.
+        if s.block == TITLE {
+            let words = self.doc.title.slice(s.offset..self.doc.title.len());
+            if !words.is_empty() {
+                out.push(Block::new(BlockKind::Text, words));
+            }
+        }
         let (si, ei) = (
             pos.get(&s.block).copied().unwrap_or(0),
             pos.get(&e.block).copied().unwrap_or(0),
@@ -11388,6 +11479,50 @@ mod tests {
         assert_ne!(t, b);
         assert_eq!(c.trailing_line(), t);
         assert!(xml(&c).ends_with("</pre>\n<p></p>\n"), "{}", xml(&c));
+    }
+
+    /// A copy from inside the title into the text: the blocks begin with the title's part, so
+    /// a paste that reads them has every word the text has.
+    #[test]
+    fn a_copy_from_the_title_has_its_words_in_the_blocks() {
+        let mut c = doc("<title>Green tea</title><p>Steep it.</p>");
+        let line = c.units()[1].id;
+        for (from, text, lines) in [
+            (6, "tea\nSteep", vec!["tea", "Steep"]),
+            (0, "Green tea\nSteep", vec!["Green tea", "Steep"]),
+            // at the title's end none of its words are taken
+            (9, "Steep", vec!["Steep"]),
+        ] {
+            c.sel = Selection {
+                anchor: Pos::new(TITLE, from),
+                head: Pos::new(line, 5),
+            };
+            let (copied, blocks) = c.copied().unwrap();
+            assert_eq!(copied, text);
+            let got: Vec<&str> = blocks.iter().map(|b| b.text.text.as_str()).collect();
+            assert_eq!(got, lines);
+        }
+    }
+
+    /// Nothing goes into code or the title that is no plain text, and asking takes nothing out.
+    #[test]
+    fn a_refused_insert_keeps_the_selected_words() {
+        let mut c = doc("<title>Tea</title><pre><code>let tea = 1;</code></pre>");
+        let code = c.units()[1].id;
+        for block in [code, TITLE] {
+            c.sel = Selection {
+                anchor: Pos::new(block, 0),
+                head: Pos::new(block, 3),
+            };
+            let before = c.doc.clone();
+            let link = InlineDocLink {
+                id: "a".into(),
+                title: "A".into(),
+            };
+            assert!(c.insert_doc_link(&link).is_none());
+            assert_eq!(c.doc, before);
+            assert!(!c.can_undo());
+        }
     }
 
     #[test]

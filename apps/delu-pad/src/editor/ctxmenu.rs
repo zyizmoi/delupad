@@ -214,8 +214,9 @@ impl Editor {
             MENU_PAD_Y + 5. * row_h() + 2. * SEP_H,
         );
 
-        // A title takes no link, formatting, highlight or move: none of those rows show for it.
-        let (in_title, from_title) = (self.in_title(), self.starts_in_title());
+        // The title and a code block hold plain text: no link, formatting, highlight or move
+        // of the words there, so none of those rows show for them.
+        let (plain, from_plain) = (self.in_plain_text(), self.starts_in_plain_text());
 
         match kind {
             CtxKind::Selection => {
@@ -248,7 +249,7 @@ impl Editor {
                         crate::settings::text("粘贴为纯文本"),
                         k::PastePlain,
                     ))
-                    .when(!in_title, |p| {
+                    .when(!plain, |p| {
                         p.push(fire_row(
                             cx,
                             "ctx-move-up",
@@ -280,7 +281,7 @@ impl Editor {
                         k::SelectAll,
                     ))
                     .rule()
-                    .when(self.markdown && !in_title, |p| {
+                    .when(self.markdown && !plain, |p| {
                         p.push(fire_row(
                             cx,
                             "ctx-highlight",
@@ -297,7 +298,7 @@ impl Editor {
                         ))
                         .rule()
                     })
-                    .when(!from_title, |p| {
+                    .when(!from_plain, |p| {
                         p.push(fire_row(
                             cx,
                             "ctx-link",
@@ -306,7 +307,7 @@ impl Editor {
                             k::Link,
                         ))
                     })
-                    .when(!in_title, |p| {
+                    .when(!plain, |p| {
                         p.push(fire_row(
                             cx,
                             "ctx-code",
@@ -394,7 +395,7 @@ impl Editor {
                         ));
                     }
                     p = p
-                        .when(!self.markdown, |p| {
+                        .when(!self.markdown && !plain, |p| {
                             p.push(sub_row(
                                 cx,
                                 "ctx-align",
@@ -580,7 +581,7 @@ impl Editor {
             (CtxKind::Caret | CtxKind::Title, Some(CtxSub::Insert)) => Some((
                 insert_y,
                 sub_menu("ctx-insert-sub")
-                    .when(!from_title, |m| {
+                    .when(!from_plain, |m| {
                         m.child(fire_row(
                             cx,
                             "ctx-ins-link",
@@ -603,8 +604,8 @@ impl Editor {
                         crate::settings::text("分隔线"),
                         k::InsertDivider,
                     ))
-                    // A Markdown file can't keep a reminder, nor can a title.
-                    .when(!self.markdown && !from_title, |m| {
+                    // A Markdown file can't keep a reminder, nor can a title or code.
+                    .when(!self.markdown && !from_plain, |m| {
                         m.child(fire_row(
                             cx,
                             "ctx-ins-reminder",
