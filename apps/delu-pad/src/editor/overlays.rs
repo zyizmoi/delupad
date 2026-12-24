@@ -1175,6 +1175,7 @@ impl Editor {
         let rule2 = crate::delu_theme::color(crate::delu_theme::Token::Rule2);
         let proven = self.clash_info.is_proven(ordinal);
         let deleted = self.clash_info.deleted_at(ordinal);
+        let (stays, sheet_stays) = other_stays(self.clash_info.device_at(ordinal));
         // (choice, title, the menu's line, the sheet's line, test selector)
         let rows: Vec<(ClashChoice, &str, &str, &str, &str)> = self
             .clash_info
@@ -1208,8 +1209,8 @@ impl Editor {
                     ),
                     (ClashChoice::UseThisOne, None) => (
                         "Use this one",
-                        "version below stays",
-                        "The version below stays; yours goes to History",
+                        stays.as_str(),
+                        sheet_stays.as_str(),
                         "clash-use-this-one",
                     ),
                     (ClashChoice::KeepThisOne, _) => (
@@ -3601,9 +3602,41 @@ impl Editor {
     }
 }
 
+/// What "Use this one" says of the version it keeps, the menu's line and the sheet's: the other
+/// device's, by its name where one is known.
+fn other_stays(device: &str) -> (String, String) {
+    let (short, whose) = if device == "another device" {
+        (
+            "the other version stays".to_owned(),
+            "The other version".to_owned(),
+        )
+    } else {
+        (format!("{device}'s stays"), format!("{device}'s version"))
+    };
+    (short, format!("{whose} stays; yours goes to History"))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{color_x, toolbar_widths};
+    use super::{color_x, other_stays, toolbar_widths};
+
+    #[test]
+    fn use_this_one_says_whose_version_stays() {
+        assert_eq!(
+            other_stays("Pixel"),
+            (
+                "Pixel's stays".to_owned(),
+                "Pixel's version stays; yours goes to History".to_owned()
+            )
+        );
+        assert_eq!(
+            other_stays("another device"),
+            (
+                "the other version stays".to_owned(),
+                "The other version stays; yours goes to History".to_owned()
+            )
+        );
+    }
 
     /// The bar's slots: Highlight, Note, Copy and Aa form the primary row, and the
     /// format group behind Aa keeps the colour split third from the end (Markdown open

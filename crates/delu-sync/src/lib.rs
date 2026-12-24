@@ -77,7 +77,8 @@ pub use pick::{Grain, Hunk, HunkId, Hunks, Piece, Side, compose, hunks, render};
 pub use resolve::{
     CLASH_ALSO, CLASH_CLOSE, CLASH_OPEN, CalloutConflict, ClashAction, ClashConflict, ClashFault,
     Keep, apply_clash_action, check_clash_pairs, find_clashes, find_conflicts, find_whole_clashes,
-    has_one_divider, is_property_pair, resolve_conflict,
+    has_one_divider, is_property_pair, is_property_shaped, leading_property_pairs,
+    resolve_conflict,
 };
 pub use strategy::{MergeStrategy, classify, conflict_copy_name, gitattributes};
 pub use words::{MAX_TOKENS, WordKind, WordOp, word_diff, word_token_ranges};

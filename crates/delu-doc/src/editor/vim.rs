@@ -635,7 +635,11 @@ impl VimState {
         // On a clash, what would delete or change it opens its choices (the view's).
         if core.clash_at_caret().is_some()
             && match self.pending_op {
-                Some(op) => matches!(op, Operator::Delete | Operator::Change) && ch == op.label(),
+                // `w` too: a clash has no words, and Vim takes an empty line whole.
+                Some(op) => {
+                    matches!(op, Operator::Delete | Operator::Change)
+                        && (ch == op.label() || matches!(ch, 'w' | 'W'))
+                }
                 None => matches!(ch, 'x' | 'X' | 'D' | 'C' | 'S'),
             }
         {

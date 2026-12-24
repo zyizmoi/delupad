@@ -309,7 +309,9 @@ fn a_clash_is_written_back_byte_for_byte() {
 fn vim_deletes_on_a_clash_open_its_choices() {
     use delu_doc::editor::vim::{VimKey, VimState, VimViewCmd};
     let src = paragraph();
-    for keys in ["x", "X", "D", "C", "S", "dd", "cc", "3dd", "3x"] {
+    for keys in [
+        "x", "X", "D", "C", "S", "dd", "cc", "3dd", "3x", "dw", "dW", "cw",
+    ] {
         let out = edited(&src, &|c| {
             c.sel = Selection::caret(Pos::new(clash_id(c), 0));
             let mut vim = VimState::default();
@@ -755,4 +757,146 @@ fn a_rename_keeps_a_propertys_clash_as_yaml() {
         "save failed: {saved:?}\nthe editor holds {ours:?}"
     );
     assert_eq!(out, renamed.replace("End.", "End. More."));
+}
+
+/// What a random note is made of: words, whole pairs and pairs damaged by hand, anywhere.
+#[derive(Debug, Clone, Copy)]
+enum Piece {
+    Words,
+    Linked,
+    Pair,
+    Sentence,
+    /// Its divider taken out.
+    Damaged,
+    /// Its divider taken out, and its words look like a property.
+    LooksLikeProperty,
+    LoneMark,
+}
+
+impl Piece {
+    fn lines(self, n: usize) -> String {
+        let (open, also, close) = (
+            "<!-- delu-clash -->",
+            "<!-- delu-clash-also -->",
+            "<!-- /delu-clash -->",
+        );
+        match self {
+            Piece::Words => format!("Para {n}."),
+            Piece::Linked => format!("See [[Note]] in {n}."),
+            Piece::Pair => {
+                format!(
+                    "{open}\n* one [[Note]] __ours__ [n](Essays/Note.md) {n}\n{also}\nTheirs my_file {n}.\n{close}"
+                )
+            }
+            Piece::Sentence => {
+                format!("Start {n} {open}mine{also}[[Note]] theirs{close} end {n}.")
+            }
+            Piece::Damaged => format!("{open}\nLeft alone {n}.\n{close}"),
+            Piece::LooksLikeProperty => format!("{open}\nRecipe: two eggs {n}\n{close}"),
+            Piece::LoneMark => open.to_string(),
+        }
+    }
+}
+
+fn piece() -> impl Strategy<Value = Piece> {
+    prop_oneof![
+        4 => Just(Piece::Words),
+        1 => Just(Piece::Linked),
+        1 => Just(Piece::Pair),
+        1 => Just(Piece::Sentence),
+        2 => Just(Piece::Damaged),
+        2 => Just(Piece::LooksLikeProperty),
+        1 => Just(Piece::LoneMark),
+    ]
+}
+
+/// The lines of `text` that say something, in order, are all in `out` in that order.
+fn lines_stay(text: &str, out: &str) -> bool {
+    let mut out = out.lines();
+    text.lines()
+        .filter(|l| !l.trim().is_empty())
+        .all(|line| out.any(|o| o == line))
+}
+
+proptest! {
+    /// Notes with front matter or none, pairs whole and damaged in any place: words typed, lines
+    /// removed and a linked note renamed. Every save goes through, and every line that no edit
+    /// touched stays.
+    #[test]
+    fn every_save_goes_through_and_keeps_the_lines_no_edit_touched(
+        front in any::<bool>(),
+        property in any::<bool>(),
+        pieces in prop::collection::vec(piece(), 1..7),
+        edits in prop::collection::vec((any::<prop::sample::Index>(), any::<bool>()), 0..5),
+        rename_at in proptest::option::of(0..5usize),
+    ) {
+        let head = if front { "---\nmood: calm\n---\n" } else { "" };
+        let pair = if front && property {
+            "<!-- delu-clash -->\nsummary: See [[Note]] and my_file\n<!-- /delu-clash -->\n\n"
+        } else {
+            ""
+        };
+        let mut lines: Vec<Option<String>> =
+            pieces.iter().enumerate().map(|(n, p)| Some(p.lines(n))).collect();
+        let body: Vec<&str> = lines.iter().flatten().map(String::as_str).collect();
+        let src = format!("{head}{pair}{}\n", body.join("\n\n"));
+
+        let dir = delu_doc::test_dir::test_dir("delu-clash-random");
+        std::fs::create_dir_all(dir.join("Essays")).unwrap();
+        std::fs::write(dir.join("Essays/Note.md"), "# Note\n\nThe body.\n").unwrap();
+        std::fs::write(dir.join("Today.md"), &src).unwrap();
+        let mut store = Store::open_at(dir.clone()).unwrap();
+        let list = store.list();
+        let id = |rel: &str| list.iter().find(|e| e.meta.rel == rel).unwrap().id.clone();
+        let (today, linked) = (id("Today.md"), id("Essays/Note.md"));
+        let mut core = Core::new(store.load_for_edit(&today, false).unwrap());
+        let mut pair = pair.to_string();
+        let mut renamed = false;
+        // One save after each edit, as the pauses in typing make them.
+        for (step, (which, delete)) in edits.iter().enumerate() {
+            if rename_at == Some(step) && !renamed {
+                renamed = true;
+                store.save_editor(&today, &core.doc.clone()).unwrap();
+                store.rename(&linked, "Renamed").unwrap();
+                if let Some(relinks) = store.follow_relinks(&today) {
+                    core.relink(&relinks);
+                }
+                let followed = |text: &str| {
+                    text.replace("[[Note]]", "[[Renamed]]")
+                        .replace("(Essays/Note.md)", "(Essays/Renamed.md)")
+                };
+                pair = followed(&pair);
+                for line in lines.iter_mut().flatten() {
+                    *line = followed(line);
+                }
+            }
+            let words: Vec<usize> = (0..pieces.len())
+                .filter(|&n| {
+                    matches!(pieces[n], Piece::Words)
+                        && lines[n].is_some()
+                })
+                .collect();
+            if words.is_empty() {
+                break;
+            }
+            let n = words[which.index(words.len())];
+            let said = lines[n].clone().unwrap();
+            let block = id_of(&core, &said);
+            core.sel = Selection::caret(Pos::new(block, 0));
+            if *delete {
+                core.delete_lines();
+                lines[n] = None;
+            } else {
+                core.insert_text("New ");
+                lines[n] = Some(format!("New {said}"));
+            }
+            let saved = store.save_editor(&today, &core.doc.clone());
+            let out = std::fs::read_to_string(dir.join("Today.md")).unwrap();
+            prop_assert!(saved.is_ok(), "{saved:?}\n{src:?}\n{out:?}");
+            let kept: Vec<&str> = lines.iter().flatten().map(String::as_str).collect();
+            let kept = format!("{head}{pair}{}", kept.join("\n"));
+            prop_assert!(lines_stay(&kept, &out), "{src:?}\nwanted {kept:?}\ngot {out:?}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

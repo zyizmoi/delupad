@@ -42,6 +42,9 @@ pub struct Options<'a> {
     /// Writing the file itself (not a copy to paste): what a reader would
     /// lose stays (`BLANK` for an empty paragraph, `hold_end`).
     pub file: bool,
+    /// The file has front matter above the body being written: the body's first lines are read
+    /// back as its reader will, where a property's clash may stand.
+    pub under_front: bool,
     /// A line break in a paragraph or item as `<br>`, not a backslash (`write_mirror`).
     pub br: bool,
     /// A library file's `@` mentions: the link from the file to the page or
@@ -1635,9 +1638,6 @@ fn walk_words(blocks: &mut [Block], f: &mut dyn FnMut(&str) -> Option<String>) -
     let mut changed = false;
     for b in blocks.iter_mut() {
         changed |= walk_words(&mut b.children, f);
-        if let BlockKind::Clash(c) = &mut b.kind {
-            changed |= c.edit(&mut |blocks| walk_words(blocks, f));
-        }
         if let BlockKind::Table(t) = &mut b.kind {
             for cell in t.rows.iter_mut().flatten() {
                 changed |= walk_words(&mut cell.blocks, f);
@@ -1761,7 +1761,7 @@ pub fn retarget_wiki(blocks: &mut [Block], to: &mut dyn FnMut(&str) -> Option<St
     for b in blocks.iter_mut() {
         changed |= retarget_wiki(&mut b.children, to);
         if let BlockKind::Clash(c) = &mut b.kind {
-            changed |= c.edit(&mut |blocks| retarget_wiki(blocks, to));
+            changed |= c.retarget_wikis(to);
         }
         if let BlockKind::Table(t) = &mut b.kind {
             for cell in t.rows.iter_mut().flatten() {
@@ -2352,6 +2352,7 @@ pub(crate) fn write_file_with_layout(
     let opts = Options {
         in_place: true,
         file: true,
+        under_front: !front.trim_start_matches('\u{feff}').is_empty(),
         library_dir: opts.library_dir,
         base: opts.base,
         name: opts.name,
@@ -2451,7 +2452,7 @@ pub(crate) fn write_file_with_layout(
             ]
             .into_iter()
             .map(|(strict, least, loose, fresh)| {
-                preserve(
+                let body = preserve(
                     layout,
                     file.as_deref(),
                     &pieces,
@@ -2460,14 +2461,15 @@ pub(crate) fn write_file_with_layout(
                     least,
                     loose,
                     fresh,
-                )
+                );
+                kept_apart(body, &canonical, &opts)
             })
             .find(|body| reads_as(body, &canonical, &opts))
             .unwrap_or_else(|| {
                 if reads_as(&canonical, &canonical, &opts) {
                     refusal = Some(REFUSAL_MSG.to_string());
                 }
-                preserve(
+                let body = preserve(
                     layout,
                     file.as_deref(),
                     &pieces,
@@ -2476,7 +2478,8 @@ pub(crate) fn write_file_with_layout(
                     true,
                     false,
                     0,
-                )
+                );
+                kept_apart(body, &canonical, &opts)
             });
             (body, refusal)
         }
@@ -3293,6 +3296,20 @@ fn refusal_armed() -> bool {
     false
 }
 
+/// Under front matter, a pair with one version whose first line looks like a property is read as a
+/// property's clash. Where the editor holds such lines as words (a pair damaged by hand, which an
+/// edit brought to the head of the body), a blank line inside its marks keeps them words.
+fn kept_apart(mut body: String, canonical: &str, opts: &Options) -> String {
+    if opts.under_front
+        && let Some(&at) = delu_sync::leading_property_pairs(&body)
+            .get(delu_sync::leading_property_pairs(canonical).len())
+    {
+        let eol = if body.contains("\r\n") { "\r\n" } else { "\n" };
+        body.insert_str(at, eol);
+    }
+    body
+}
+
 /// Whether `body` reads back as the blocks that were written as `canonical`.
 pub(crate) fn reads_as(body: &str, canonical: &str, opts: &Options) -> bool {
     let mut blocks = crate::paste::markdown_to_blocks(
@@ -3300,11 +3317,10 @@ pub(crate) fn reads_as(body: &str, canonical: &str, opts: &Options) -> bool {
         crate::paste::Off {
             file: true,
             alt: true,
-            // As the file's body: a pair with one version at its head is a property's clash
-            // only where front matter stands above it, and words anywhere else.
-            props: opts
-                .original
-                .is_some_and(|o| delu_md::locate(o).front_matter.is_some()),
+            // As the reader will read the file's body: a property's clash only where front
+            // matter stands above it. Lines the reader would take another way than the editor
+            // holds them are not kept as they are, but written the way the writer says them.
+            props: opts.under_front,
             ..Default::default()
         },
     );

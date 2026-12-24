@@ -97,6 +97,7 @@ In the open choices, Backspace and Delete do nothing. So Backspace held or press
 | Last | Review… | Review… | |
 
 - When it was the *other* device that deleted the paragraph, "Use this one" would read oddly. The rows are then "Keep mine" and "Delete it", and the line under your words says "Deleted on Pixel".
+- Under "Use this one" the line says whose version stays, by the device's name: "Pixel's version stays; yours goes to History" ("Pixel's stays" in the menu), and "The other version stays" when no name is known (24 December 2026).
 - "Keep both" writes the versions in the order of the file, not the order on the screen. Two devices that both keep both then write the same bytes.
 - After any choice the caret is at the end of the kept words. Settling is one undo step, and the message has Undo (frame 6).
 - The word count is worked out again after a choice. Today it is not.
@@ -195,9 +196,9 @@ enum Part {
 - It has no text of its own, so every rule for pictures applies: it is never split, joined or typed in.
 - `raw` is the only copy of the text. The versions are read into blocks when drawn, and kept with the drawn row as other rows are.
 - A lone marker with no partner is left as the words it is: no block is made of it. A clash inside a clash is one block; its choices act on the outer pair, and the kept text is read again.
-- A pair with no divider anywhere but straight after the front matter is left as words too. The merge does not write that form there, and a choice on it could delete its words.
+- A pair with no divider is a property's only in the form the merge writes it: both marks, directly under the front matter (nothing but blank lines and other such pairs between), and right under the open mark a `key:` line or a comment. Anywhere else, or holding other words, it is left as words: a choice on it could delete them. One function says this for the reader, the save's check and the merge (`delu_sync::is_property_shaped`). A hand-damaged pair whose words look like a property ("Recipe: two eggs") can come to stand under the front matter by an edit; the save then writes it with a blank line inside its marks, so it still reads as words (24 December 2026).
 - A pair between two list items (the merge writes one when both sides changed an item) is a block between the items. In a numbered list the items after it take the numbers written in the file.
-- What walks a note's blocks reads the versions out of `raw`: links and pictures still follow a rename or move, and only a part where one changed is written again. Words are counted as before.
+- What walks a note's blocks reads the versions out of `raw`: links and pictures still follow a rename or move, and only the link's own name or path is rewritten in the bytes: no version is written again. Words are counted as before.
 - The XML form of a note (recovery copies, older libraries) holds the block as its bytes in one element.
 
 **Deleted:** in `core.rs` the token scan and its cache (`clash_cache`, `clash_maybe`), `in_clash_pair_block`, `inline_pair_ranges`, `clash_expand_range`, `clash_clamp_pos_dir`, `expand_over_inline_tokens` and their calls in about 20 edit paths; in `view.rs` the pair maps and `SentenceSeg`; in `render.rs` `clash_sentence_el` and `clash_token_plain_div`.

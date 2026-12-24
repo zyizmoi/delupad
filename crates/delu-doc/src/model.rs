@@ -4,6 +4,8 @@
 use std::ops::Range;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use crate::clash::Dests;
+
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -1414,11 +1416,7 @@ impl Document {
                 }
                 walk(&mut b.children, f, changed);
                 if let BlockKind::Clash(c) = &mut b.kind {
-                    *changed |= c.edit(&mut |blocks| {
-                        let mut inner = false;
-                        walk(blocks, f, &mut inner);
-                        inner
-                    });
+                    *changed |= c.map_dests(Dests::Links, f);
                 }
                 if let BlockKind::Table(t) = &mut b.kind {
                     for row in &mut t.rows {
@@ -1499,15 +1497,7 @@ impl Document {
                         }
                     }
                     BlockKind::Clash(c) => {
-                        c.edit(&mut |blocks| {
-                            let mut changed = false;
-                            walk(blocks, &mut |s| {
-                                let new = f(s);
-                                changed |= new.is_some();
-                                new
-                            });
-                            changed
-                        });
+                        c.map_dests(Dests::Sources, f);
                     }
                     _ => {}
                 }

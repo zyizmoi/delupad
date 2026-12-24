@@ -4,9 +4,11 @@
 
 use std::ops::Range;
 
+use pulldown_cmark::{Event, LinkType, Options, Parser, Tag};
+
 use delu_sync::{
     CLASH_ALSO, CLASH_CLOSE, CLASH_OPEN, ClashAction, ClashConflict, apply_clash_action,
-    find_clashes, has_one_divider,
+    find_clashes, has_one_divider, is_property_shaped,
 };
 
 use crate::model::{Block, BlockKind, Document, RichText};
@@ -222,48 +224,113 @@ impl Clash {
         .text_with(words)
     }
 
-    /// Lets `f` change the blocks of each stretch and writes again only those it says it changed:
-    /// a link or a picture's path inside a version follows a rename as any other does.
-    pub fn edit(&mut self, f: &mut dyn FnMut(&mut Vec<Block>) -> bool) -> bool {
-        let mut ranges: Vec<Range<usize>> = vec![];
-        for part in &self.parts {
-            match part {
-                Part::Shared(r) => ranges.push(r.clone()),
-                Part::Pair { first, second } => ranges.extend([first.clone(), second.clone()]),
-            }
+    /// Gives each `[[…]]` link and embed the name `to` answers for it, in the clash's own bytes:
+    /// as a rename rewrites the file (`retarget_text`), so the editor and the file stay the same.
+    /// A version is never printed again because a link changed. Whether any changed.
+    pub(crate) fn retarget_wikis(&mut self, to: &mut dyn FnMut(&str) -> Option<String>) -> bool {
+        match crate::store::retarget_text(&self.raw, to) {
+            Some((raw, _)) => self.rewritten(&raw),
+            None => false,
         }
-        let mut raw = self.raw.to_string();
-        let mut changed = false;
-        for r in ranges.into_iter().rev() {
-            let Some(stretch) = raw.get(r.clone()) else {
+    }
+
+    /// Writes `to`'s answer over the destinations `what` names, where it gives one. Not another
+    /// byte changes. Whether any did.
+    pub(crate) fn map_dests(
+        &mut self,
+        what: Dests,
+        to: &mut dyn FnMut(&str) -> Option<String>,
+    ) -> bool {
+        let sources = what == Dests::Sources;
+        let mut edits: Vec<(Range<usize>, String)> = vec![];
+        for (event, range) in Parser::new_ext(&self.raw, Options::all()).into_offset_iter() {
+            let dest = match &event {
+                Event::Start(Tag::Link {
+                    link_type: LinkType::Inline,
+                    dest_url,
+                    ..
+                }) if !(sources && dest_url.contains("://")) => dest_url,
+                Event::Start(Tag::Image {
+                    link_type: LinkType::Inline,
+                    dest_url,
+                    ..
+                }) if sources => dest_url,
+                _ => continue,
+            };
+            let Some(new) = to(dest) else {
                 continue;
             };
-            // The marks a shared stretch may hold at its ends are a nested pair's: left alone.
-            let words = stretch.trim();
-            if words.is_empty() || words.contains(CLASH_ALSO) || words.contains(CLASH_CLOSE) {
+            let Some((at, angled)) = dest_at(&self.raw, range, dest) else {
+                continue;
+            };
+            let bare = !angled && new.contains([' ', '\n']);
+            edits.push((at, if bare { format!("<{new}>") } else { new }));
+        }
+        // A `[[…]]` link given a page of another kind (a shared page's jump) is written as a link
+        // to that; a rename's new name is [`retarget_wikis`](Self::retarget_wikis).
+        for link in delu_md::links(&self.raw) {
+            if sources || link.kind != delu_md::LinkKind::Wiki || link.embed {
                 continue;
             }
-            let from = r.start + stretch.len() - stretch.trim_start().len();
-            let mut blocks = read_blocks(words);
-            if !f(&mut blocks) {
+            let Some(inner) = self
+                .raw
+                .get(link.range.clone())
+                .and_then(|l| l.strip_prefix("[[")?.strip_suffix("]]"))
+            else {
                 continue;
+            };
+            if let Some(new) = to(&format!("delu-wiki:{inner}"))
+                && !new.starts_with("delu-wiki:")
+            {
+                let shown = link.alias.as_deref().unwrap_or(inner);
+                edits.push((link.range, format!("[{shown}]({new})")));
             }
-            let written = crate::markdown::write_file(
-                &Document {
-                    blocks,
-                    ..Default::default()
-                },
-                "",
-                None,
-            );
-            raw.replace_range(from..from + words.len(), written.trim_end_matches('\n'));
-            changed = true;
         }
-        if changed && let Some(new) = Self::read(&raw, self.property) {
-            *self = new;
+        if edits.is_empty() {
+            return false;
         }
+        edits.sort_by_key(|(at, _)| at.start);
+        let mut raw = self.raw.to_string();
+        for (at, new) in edits.into_iter().rev() {
+            raw.replace_range(at, &new);
+        }
+        self.rewritten(&raw)
+    }
+
+    /// Takes `raw`, this clash with a link's bytes changed.
+    fn rewritten(&mut self, raw: &str) -> bool {
+        let Some(new) = Self::read(raw, self.property) else {
+            return false;
+        };
+        let changed = new.raw != self.raw;
+        *self = new;
         changed
     }
+}
+
+/// Where the destination `dest` of the inline link at `link` is written in `raw`, and whether
+/// between angle brackets. None where it is written with escapes.
+fn dest_at(raw: &str, link: Range<usize>, dest: &str) -> Option<(Range<usize>, bool)> {
+    let text = raw.get(link.clone())?;
+    text.rmatch_indices("](").find_map(|(found, mark)| {
+        let after = text.get(found + mark.len()..)?;
+        let trimmed = after.trim_start();
+        let angled = trimmed.starts_with('<');
+        let written = trimmed.strip_prefix('<').unwrap_or(trimmed);
+        written.starts_with(dest).then(|| {
+            let start = link.start + text.len() - written.len();
+            (start..start + dest.len(), angled)
+        })
+    })
+}
+
+/// Which destinations [`Clash::map_dests`] asks about.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Dests {
+    /// Where links go.
+    Links,
+    /// The files it keeps: pictures, and links to local files.
+    Sources,
 }
 
 /// The action that keeps the file's first or second version of a pair.
@@ -333,7 +400,7 @@ fn shows_marks(b: &Block) -> bool {
 /// Widens every whole pair in `lines` to whole blocks of this level: `blocks`, each read from
 /// the lines its span names. A marker with no partner is left as the words it is, and so is a pair
 /// whose divider is gone: only the front matter's properties (`props`: these lines follow it)
-/// are written with one version, at the head.
+/// are written with one version, at the head, each as [`is_property_shaped`] says.
 pub(crate) fn gather(
     lines: &[&str],
     blocks: &mut Vec<Block>,
@@ -361,12 +428,13 @@ pub(crate) fn gather(
         };
         let one_version = !marked.contains(CLASH_ALSO);
         // Only blank lines and other properties stand between the front matter and a property's.
-        let at_head = props
+        let property = props
             && only_props
             && text
                 .get(end..pair.range.start)
-                .is_some_and(|between| between.trim().is_empty());
-        if !(has_one_divider(&text, &pair) || one_version && at_head) {
+                .is_some_and(|between| between.trim().is_empty())
+            && is_property_shaped(&text, &pair);
+        if !(has_one_divider(&text, &pair) || property) {
             continue;
         }
         end = pair.range.end;

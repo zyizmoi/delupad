@@ -5,6 +5,8 @@
 
 use std::ops::Range;
 
+use crate::frontmatter::is_key_line;
+
 /// What the person keeps from one conflict callout.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
@@ -103,18 +105,43 @@ fn frontmatter_close_end(text: &str) -> Option<usize> {
     None
 }
 
-/// Whether `pair` (found in `text`) is a frontmatter property pair (§3.6):
-/// no divider, and the pair sits directly after the frontmatter closing
-/// fence (only blank lines and other property pairs between). A dividerless pair anywhere else is
-/// malformed (its divider was deleted): never a property pair.
+/// Whether `pair` (found in `text`) is a frontmatter property pair (§3.6): shaped as one
+/// ([`is_property_shaped`]) and directly after the frontmatter closing fence (only blank lines and
+/// other property pairs between). Anything else is words wherever it stands, or a clash of the
+/// body's.
 pub fn is_property_pair(text: &str, pair: &ClashConflict) -> bool {
-    if !pair.second.is_empty() || pair.first.is_empty() {
-        return false;
-    }
-    let Some(range_text) = text.get(pair.range.clone()) else {
-        return false;
-    };
-    !range_text.contains(CLASH_ALSO) && in_property_place(text, pair.range.start)
+    is_property_shaped(text, pair) && in_property_place(text, pair.range.start)
+}
+
+/// Whether `pair` (found in `text`) has the shape the merge gives a property's: both marks, no
+/// divider, and right under the open mark a property's line (`key:`) or a comment of the front
+/// matter's. Where it stands is [`is_property_pair`]'s to say; a reader of a note's body alone
+/// knows that for itself. A pair whose divider was taken out by hand is words unless its first
+/// line reads as a property.
+///
+/// ```
+/// use delu_sync::{find_clashes, is_property_shaped};
+///
+/// let shaped = |text: &str| is_property_shaped(text, &find_clashes(text)[0]);
+/// assert!(shaped("<!-- delu-clash -->\nmood: calm\n<!-- /delu-clash -->"));
+/// assert!(!shaped("<!-- delu-clash -->\nLeft alone.\n<!-- /delu-clash -->"));
+/// assert!(!shaped("<!-- delu-clash -->\n\nmood: calm\n\n<!-- /delu-clash -->"));
+/// ```
+pub fn is_property_shaped(text: &str, pair: &ClashConflict) -> bool {
+    text.get(pair.range.clone())
+        .and_then(|marked| marked.strip_prefix(CLASH_OPEN))
+        .and_then(|inner| inner.strip_suffix(CLASH_CLOSE))
+        .is_some_and(is_property_entry)
+}
+
+/// Whether `inner`, all that stands between a pair's marks, is one version of a property.
+fn is_property_entry(inner: &str) -> bool {
+    !inner.contains(CLASH_ALSO)
+        && inner
+            .strip_prefix("\r\n")
+            .or_else(|| inner.strip_prefix('\n'))
+            .and_then(|entry| entry.lines().next())
+            .is_some_and(|line| line.starts_with('#') || is_key_line(line))
 }
 
 /// The head entry line for `key` inside `head` (the frontmatter block before
@@ -795,20 +822,35 @@ pub fn check_clash_pairs(text: &str) -> Result<(), ClashFault> {
 /// Whether only blank lines and other property pairs stand between the
 /// frontmatter's closing fence and `start`.
 fn in_property_place(text: &str, start: usize) -> bool {
-    let Some(between) = frontmatter_close_end(text).and_then(|end| text.get(end..start)) else {
-        return false;
-    };
-    let mut rest = between.trim_start();
-    while let Some(pair) = rest.strip_prefix(CLASH_OPEN) {
-        let Some((entry, after)) = pair.split_once(CLASH_CLOSE) else {
-            return false;
-        };
-        if entry.contains(CLASH_ALSO) {
-            return false;
-        }
+    frontmatter_close_end(text)
+        .and_then(|end| text.get(end..start))
+        .is_some_and(|between| property_run(between).1.is_empty())
+}
+
+/// The property pairs a note's body opens with, blank lines between them: the byte just past each
+/// one's open mark. Under front matter these are read as properties' clashes, not as words.
+///
+/// ```
+/// let body = "\n<!-- delu-clash -->\nmood: calm\n<!-- /delu-clash -->\n\nWords.\n";
+/// assert_eq!(delu_sync::leading_property_pairs(body), [20]);
+/// ```
+pub fn leading_property_pairs(text: &str) -> Vec<usize> {
+    property_run(text).0
+}
+
+/// [`leading_property_pairs`], and what follows them.
+fn property_run(text: &str) -> (Vec<usize>, &str) {
+    let mut found = Vec::new();
+    let mut rest = text.trim_start();
+    while let Some((inner, after)) = rest
+        .strip_prefix(CLASH_OPEN)
+        .and_then(|pair| pair.split_once(CLASH_CLOSE))
+        && is_property_entry(inner)
+    {
+        found.push(text.len() - rest.len() + CLASH_OPEN.len());
         rest = after.trim_start();
     }
-    rest.is_empty()
+    (found, rest)
 }
 
 /// Every clash pair in `text`, in order: block form, inline (sentence) form and
