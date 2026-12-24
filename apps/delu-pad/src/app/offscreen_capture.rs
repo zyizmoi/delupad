@@ -2050,7 +2050,6 @@ fn tone_sheet_offscreen() {
 #[test]
 #[ignore = "a picture tool, not a check: run it with cargo xtask shot clash"]
 fn clash_offscreen() {
-    let _leaks = crate::leak_check::watch(&[]);
     let Ok(dir_raw) = std::env::var("CLASH_SHOT_DIR") else {
         return;
     };
