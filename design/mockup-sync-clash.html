@@ -3,11 +3,14 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Delupad — Two versions, one page mockup</title>
+<title>Delupad: a clash in a note, mockup</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400..800&family=Newsreader:ital,opsz,wght@0,6..72,300..600;1,6..72,300..600&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
 <style>
+/* A clash in a note. Light and dark values are the tokens of DESIGN.md 3.1; no new colour.
+ * Frames 1 to 8 keep the numbers the code comments cite. The .md file is unchanged. */
+
 /* Two versions of the same words (owner direction 12 Dec 2026): the .md file keeps the delu-clash comment pair
  * unchanged; the editor hides the tokens and sets this device's version as
  * ordinary prose, the other version under a thin margin line in dimmer ink.
@@ -228,711 +231,66 @@ svg.i.chev{width:12px;height:12px;stroke-width:2}
   .wordmark{font-size:40px}
   .board{padding:36px 16px 56px}
 }
+
+/* ---------- revision of 24 Dec 2026: one clash is one thing on the page ---------- */
+.w1352{width:1352px}
+.w1352 .page{padding:34px 56px 40px 180px}
+.w1352 .page h1{font-family:var(--font-ui);font-weight:750;font-size:36px}
+.stack{display:grid;gap:36px;padding:8px}
+.clash{position:relative;border-radius:6px}
+/* The caret stands on the clash as it does on a picture: the keyboard focus ring, no text caret. */
+.clash.at{outline:2px solid var(--focus);outline-offset:8px}
+.clash.at>.also,.clash.at .also{border-left-color:var(--ink-3)}
+.clash.at .also-label{color:var(--ink)}
+.also-label .kbd{font:500 10.5px/1 var(--font-mono);padding:3px 5px;border:1px solid var(--rule-2);border-radius:4px;background:var(--paper);color:var(--ink-3)}
+.clash>p+p,.also-text>p+p{margin-top:18px}
+.caret{display:inline-block;width:2px;height:1.12em;vertical-align:-0.2em;margin:0 -1px;background:var(--caret)}
+.th-light{--caret:oklch(21% 0.012 70);--sel:oklch(86% 0.022 85)}
+.th-dark{--caret:oklch(88% 0.16 108);--sel:oklch(35% 0.018 80)}
+.sel{background:var(--sel)}
+.name-top{margin:0}
+.gone{color:var(--ink-3);font-family:var(--font-ui);font-size:14px}
+.mini{min-height:0}
+.mini .clash.at{outline-offset:6px}
+.clash>.also-label{margin-left:0;padding-left:0}
+.prop-also.at{outline:2px solid var(--focus);outline-offset:5px;border-radius:6px}
+.phone .also-label .kbd{display:none}
+.menu,.menu .menu-row{font-family:var(--font-ui)}
+.menu.still{position:static;margin:10px 0 0;box-shadow:none}
+.edges{grid-template-columns:repeat(2,minmax(0,1fr));gap:32px}
+.twothemes{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.edge h3.cap{font-size:15px;font-weight:700;margin-bottom:8px;color:oklch(21% 0.012 70)}
+table.t{border-collapse:collapse;font-family:var(--font-prose);font-size:16px;line-height:1.4;width:100%}
+table.t td,table.t th{border:1px solid var(--rule-2);padding:6px 10px;text-align:left;font-weight:inherit}
+table.t th{background:var(--well);font-weight:600}
+.also table.t{color:var(--ink-2)}
+.steps{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px}
+.steps .mini h4{margin:0 0 10px;font-size:12.5px;font-weight:650;color:var(--ink-3)}
+@media (max-width:1100px){.edges,.steps,.twothemes{grid-template-columns:1fr}}
 </style>
 </head>
-<body>
-<div class="board">
-  <div class="board-head">
-    <div>
-      <div class="wordmark">Two versions, <mark>one page</mark></div>
-      <p class="lede">When the same words change on two devices, Delu keeps both in the note and asks for nothing. This device&rsquo;s version reads as ordinary prose; the other sits underneath, dimmer, behind a thin margin line. Nothing acts until the writer taps its label.</p>
-    </div>
-    <ul class="decisions">
-      <li><span class="k">Display</span><span>No banner, no box, no colour. This device&rsquo;s paragraph is plain prose; the other version sits below it behind a 2&nbsp;px margin line in dimmer ink, under a small label: &ldquo;Also from Pixel &middot; 2 min ago&rdquo;.</span></li>
-      <li><span class="k">Keep mine</span><span>History snapshots first, then the file keeps only this device&rsquo;s words &mdash; the other version and the tokens go. Toast: &ldquo;Kept yours &middot; the other is in History &middot; Undo&rdquo;.</span></li>
-      <li><span class="k">Use this one</span><span>History snapshots first (this device&rsquo;s words), then the file keeps only the version shown below the label &mdash; this device&rsquo;s paragraph and the tokens go. Toast: &ldquo;Used that one &middot; yours is in History &middot; Undo&rdquo;.</span></li>
-      <li><span class="k">Keep both</span><span>Only the tokens go. Both paragraphs stay as ordinary prose, this device&rsquo;s first.</span></li>
-      <li><span class="k">Review</span><span>Opens the existing pick view (<a href="mockup-history-pick.html">mockup-history-pick.html</a>), not redrawn here. Saving snapshots first, then writes the picked words and removes the tokens.</span></li>
-      <li><span class="k">In the file</span><span>Unchanged: <code>&lt;!-- delu-clash --&gt;</code>, <code>&lt;!-- delu-clash-also --&gt;</code>, <code>&lt;!-- /delu-clash --&gt;</code> around the two versions. The editor hides them; panels below show them only so the mapping is visible.</span></li>
-      <li><span class="k">Keyboard &amp; reader</span><span>The label is a real button. Tab to it, Enter opens the menu, &uarr;&darr; move, Esc closes and returns focus to the label. Its spoken name: &ldquo;Also from Pixel, 2 minutes ago. Choose what to keep.&rdquo;</span></li>
-    </ul>
-  </div>
-
-  <!-- ============ 1. DESKTOP, PARAGRAPH, RESTING ============ -->
-  <figure class="shot">
-    <figcaption>
-      <h2>1 &middot; A paragraph changed on two devices</h2>
-      <p>Resting. This device&rsquo;s paragraph is ordinary prose. Under it, behind a 2&nbsp;px margin line, the other device&rsquo;s paragraph in slightly dimmer ink, headed by its label. The only trace at sync time is one factual status line &mdash; no banner, no red, nothing to clear.</p>
-    </figcaption>
-    <div class="stage"><div class="pair">
-
-      <div>
-        <span class="tag">Light</span>
-        <div class="win th-light" style="width:1408px;height:640px">
-          <div class="winbar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="wtitle">A street is a room without a ceiling — Umbrella Notes</span></div>
-          <div class="winbody">
-            <div class="side">
-              <div class="vault">Umbrella Notes</div>
-              <div class="search">Search or jump to…&nbsp; ⌘K</div>
-              <div class="row"><span>Today</span><span class="n">3</span></div>
-              <div class="row"><span>Inbox</span><span class="n">16</span></div>
-              <div class="row"><span>Pinned</span></div>
-              <div class="sec">Folders</div>
-              <div class="row"><span>Essays</span><span class="n">14</span></div>
-              <div class="row on"><span>A street is a room…</span></div>
-              <div class="row"><span>Ideas</span><span class="n">59</span></div>
-              <div class="row"><span>Reading notes</span><span class="n">16</span></div>
-            </div>
-            <div class="main">
-              <div class="topbar"><span>‹</span><span>›</span><span class="crumb">Essays&nbsp;&nbsp;/</span><span class="here">A street is a room without a ceiling</span><span class="sp"></span><span class="chip">Check me</span></div>
-              <div class="page" style="flex:1">
-                <h1>A street is a room without a ceiling</h1>
-                <div class="meta">draft&nbsp;&nbsp;#cities #walking&nbsp;&nbsp;edited 2 min ago</div>
-                <div class="prose">
-                  <p>The mist had settled into the dip by the bridge, and every bench along the bank was wet enough to darken a sleeve.</p>
-                  <div class="clash">
-                    <p>We talked about the maps we had folded into the side pocket.</p>
-                    <div class="also">
-                      <h4><button class="also-label" aria-label="Also from Pixel, 2 minutes ago. Choose what to keep.">Also from Pixel &middot; 2 min ago <svg class="i chev" viewBox="0 0 24 24" aria-hidden="true"><g transform="translate(12 12) scale(0.83) translate(-12 -12)"><path d="m6 9 6 6 6-6" /></g></svg></button></h4>
-                      <div class="also-text"><p>We talked about the letters we had folded into the side pocket of the bag.</p></div>
-                    </div>
-                  </div>
-                  <p>By the old mill the path turns toward the water, and the fog was lifting off the river.</p>
-                </div>
-              </div>
-              <div class="statusline"><span>Essays/A street is a room without a ceiling.md</span><span class="sp"></span><span>Merged a note changed on two devices. Both versions kept.</span></div>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <div>
-        <span class="tag">Dark</span>
-        <div class="win th-dark" style="width:1408px;height:640px">
-          <div class="winbar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="wtitle">A street is a room without a ceiling — Umbrella Notes</span></div>
-          <div class="winbody">
-            <div class="side">
-              <div class="vault">Umbrella Notes</div>
-              <div class="search">Search or jump to…&nbsp; ⌘K</div>
-              <div class="row"><span>Today</span><span class="n">3</span></div>
-              <div class="row"><span>Inbox</span><span class="n">16</span></div>
-              <div class="row"><span>Pinned</span></div>
-              <div class="sec">Folders</div>
-              <div class="row"><span>Essays</span><span class="n">14</span></div>
-              <div class="row on"><span>A street is a room…</span></div>
-              <div class="row"><span>Ideas</span><span class="n">59</span></div>
-              <div class="row"><span>Reading notes</span><span class="n">16</span></div>
-            </div>
-            <div class="main">
-              <div class="topbar"><span>‹</span><span>›</span><span class="crumb">Essays&nbsp;&nbsp;/</span><span class="here">A street is a room without a ceiling</span><span class="sp"></span><span class="chip">Check me</span></div>
-              <div class="page" style="flex:1">
-                <h1>A street is a room without a ceiling</h1>
-                <div class="meta">draft&nbsp;&nbsp;#cities #walking&nbsp;&nbsp;edited 2 min ago</div>
-                <div class="prose">
-                  <p>The mist had settled into the dip by the bridge, and every bench along the bank was wet enough to darken a sleeve.</p>
-                  <div class="clash">
-                    <p>We talked about the maps we had folded into the side pocket.</p>
-                    <div class="also">
-                      <h4><button class="also-label" aria-label="Also from Pixel, 2 minutes ago. Choose what to keep.">Also from Pixel &middot; 2 min ago <svg class="i chev" viewBox="0 0 24 24" aria-hidden="true"><g transform="translate(12 12) scale(0.83) translate(-12 -12)"><path d="m6 9 6 6 6-6" /></g></svg></button></h4>
-                      <div class="also-text"><p>We talked about the letters we had folded into the side pocket of the bag.</p></div>
-                    </div>
-                  </div>
-                  <p>By the old mill the path turns toward the water, and the fog was lifting off the river.</p>
-                </div>
-              </div>
-              <div class="statusline"><span>Essays/A street is a room without a ceiling.md</span><span class="sp"></span><span>Merged a note changed on two devices. Both versions kept.</span></div>
-            </div>
-          </div>
-        </div>
-      </div>
-
-    </div></div>
-    <div class="mdfile">
-      <h3>In the .md file <span>&mdash; the tokens the editor hides; both versions byte for byte between them</span></h3>
-<pre><span class="tk">&lt;!-- delu-clash --&gt;</span>
-<span class="vs">We talked about the maps we had folded into the side pocket.</span>
-
-<span class="tk">&lt;!-- delu-clash-also --&gt;</span>
-<span class="vs">We talked about the letters we had folded into the side pocket of the bag.</span>
-<span class="tk">&lt;!-- /delu-clash --&gt;</span></pre>
-    </div>
-  </figure>
-
-  <!-- ============ 2. DESKTOP, LABEL MENU OPEN ============ -->
-  <figure class="shot">
-    <figcaption>
-      <h2>2 &middot; The label&rsquo;s menu</h2>
-      <p>Clicking (or pressing Enter on) the label opens a small popover floating under it, over the page. &ldquo;Keep mine&rdquo; keeps this device&rsquo;s paragraph above; &ldquo;Use this one&rdquo; takes the version shown below. &ldquo;Review&rdquo; opens the pick view from frame 1 of <a href="mockup-history-pick.html">its own mockup</a> &mdash; the entry is drawn here, the view is not redrawn.</p>
-    </figcaption>
-    <div class="stage"><div class="pair">
-
-      <div>
-        <span class="tag">Light</span>
-        <div class="win th-light" style="width:1408px;height:760px">
-          <div class="winbar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="wtitle">A street is a room without a ceiling — Umbrella Notes</span></div>
-          <div class="winbody">
-            <div class="side">
-              <div class="vault">Umbrella Notes</div>
-              <div class="search">Search or jump to…&nbsp; ⌘K</div>
-              <div class="row"><span>Today</span><span class="n">3</span></div>
-              <div class="row"><span>Inbox</span><span class="n">16</span></div>
-              <div class="row"><span>Pinned</span></div>
-              <div class="sec">Folders</div>
-              <div class="row"><span>Essays</span><span class="n">14</span></div>
-              <div class="row on"><span>A street is a room…</span></div>
-              <div class="row"><span>Ideas</span><span class="n">59</span></div>
-            </div>
-            <div class="main">
-              <div class="topbar"><span>‹</span><span>›</span><span class="crumb">Essays&nbsp;&nbsp;/</span><span class="here">A street is a room without a ceiling</span><span class="sp"></span><span class="chip">Check me</span></div>
-              <div class="page" style="flex:1">
-                <h1>A street is a room without a ceiling</h1>
-                <div class="meta">draft&nbsp;&nbsp;#cities #walking&nbsp;&nbsp;edited 2 min ago</div>
-                <div class="prose">
-                  <p>The mist had settled into the dip by the bridge, and every bench along the bank was wet enough to darken a sleeve.</p>
-                  <div class="clash">
-                    <p>We talked about the maps we had folded into the side pocket.</p>
-                    <div class="also">
-                      <h4><button class="also-label" aria-expanded="true" aria-label="Also from Pixel, 2 minutes ago. Choose what to keep.">Also from Pixel &middot; 2 min ago <svg class="i chev" viewBox="0 0 24 24" aria-hidden="true"><g transform="translate(12 12) scale(0.83) translate(-12 -12)"><path d="m6 9 6 6 6-6" /></g></svg></button></h4>
-                      <div class="menu" role="menu" aria-label="Choose what to keep">
-                        <button class="menu-row on" role="menuitem">Keep mine<span class="sub">your words stay</span></button>
-                        <button class="menu-row" role="menuitem">Use this one<span class="sub">version below stays</span></button>
-                        <button class="menu-row" role="menuitem">Keep both<span class="sub">both stay</span></button>
-                        <div class="menu-sep"></div>
-                        <button class="menu-row" role="menuitem">Review&hellip;<span class="sub">pick words and sentences</span></button>
-                      </div>
-                      <div class="also-text"><p>We talked about the letters we had folded into the side pocket of the bag.</p></div>
-                    </div>
-                  </div>
-                  <p>By the old mill the path turns toward the water, and the fog was lifting off the river.</p>
-                </div>
-              </div>
-              <div class="statusline"><span>Essays/A street is a room without a ceiling.md</span><span class="sp"></span><span>Merged a note changed on two devices. Both versions kept.</span></div>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <div>
-        <span class="tag">Dark</span>
-        <div class="win th-dark" style="width:1408px;height:760px">
-          <div class="winbar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="wtitle">A street is a room without a ceiling — Umbrella Notes</span></div>
-          <div class="winbody">
-            <div class="side">
-              <div class="vault">Umbrella Notes</div>
-              <div class="search">Search or jump to…&nbsp; ⌘K</div>
-              <div class="row"><span>Today</span><span class="n">3</span></div>
-              <div class="row"><span>Inbox</span><span class="n">16</span></div>
-              <div class="row"><span>Pinned</span></div>
-              <div class="sec">Folders</div>
-              <div class="row"><span>Essays</span><span class="n">14</span></div>
-              <div class="row on"><span>A street is a room…</span></div>
-              <div class="row"><span>Ideas</span><span class="n">59</span></div>
-            </div>
-            <div class="main">
-              <div class="topbar"><span>‹</span><span>›</span><span class="crumb">Essays&nbsp;&nbsp;/</span><span class="here">A street is a room without a ceiling</span><span class="sp"></span><span class="chip">Check me</span></div>
-              <div class="page" style="flex:1">
-                <h1>A street is a room without a ceiling</h1>
-                <div class="meta">draft&nbsp;&nbsp;#cities #walking&nbsp;&nbsp;edited 2 min ago</div>
-                <div class="prose">
-                  <p>The mist had settled into the dip by the bridge, and every bench along the bank was wet enough to darken a sleeve.</p>
-                  <div class="clash">
-                    <p>We talked about the maps we had folded into the side pocket.</p>
-                    <div class="also">
-                      <h4><button class="also-label" aria-expanded="true" aria-label="Also from Pixel, 2 minutes ago. Choose what to keep.">Also from Pixel &middot; 2 min ago <svg class="i chev" viewBox="0 0 24 24" aria-hidden="true"><g transform="translate(12 12) scale(0.83) translate(-12 -12)"><path d="m6 9 6 6 6-6" /></g></svg></button></h4>
-                      <div class="menu" role="menu" aria-label="Choose what to keep">
-                        <button class="menu-row on" role="menuitem">Keep mine<span class="sub">your words stay</span></button>
-                        <button class="menu-row" role="menuitem">Use this one<span class="sub">version below stays</span></button>
-                        <button class="menu-row" role="menuitem">Keep both<span class="sub">both stay</span></button>
-                        <div class="menu-sep"></div>
-                        <button class="menu-row" role="menuitem">Review&hellip;<span class="sub">pick words and sentences</span></button>
-                      </div>
-                      <div class="also-text"><p>We talked about the letters we had folded into the side pocket of the bag.</p></div>
-                    </div>
-                  </div>
-                  <p>By the old mill the path turns toward the water, and the fog was lifting off the river.</p>
-                </div>
-              </div>
-              <div class="statusline"><span>Essays/A street is a room without a ceiling.md</span><span class="sp"></span><span>Merged a note changed on two devices. Both versions kept.</span></div>
-            </div>
-          </div>
-        </div>
-      </div>
-
-    </div></div>
-    <p class="note">The menu floats under the label over the page; Esc closes it and returns focus to the label. Writes: <b>Keep mine</b> &mdash; snapshot to History first, then the other version and tokens leave the file. <b>Use this one</b> &mdash; snapshot this device&rsquo;s words first, then this paragraph and the tokens leave, and the shown version stays. <b>Keep both</b> &mdash; only the tokens leave. <b>Review</b> &mdash; the pick view; its Save snapshots first, then writes the picked result with no tokens.</p>
-  </figure>
-
-  <!-- ============ 3. DESKTOP, SENTENCE-LEVEL ============ -->
-  <figure class="shot">
-    <figcaption>
-      <h2>3 &middot; One sentence inside a paragraph</h2>
-      <p>Same treatment, smaller span. This device&rsquo;s sentence stays in the paragraph&rsquo;s flow; the other device&rsquo;s sentence steps out directly beneath it behind the margin line, and the paragraph then carries on at full measure. One label, same four choices.</p>
-    </figcaption>
-    <div class="stage"><div class="pair">
-
-      <div>
-        <span class="tag">Light</span>
-        <div class="win th-light" style="width:1408px;height:640px">
-          <div class="winbar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="wtitle">A street is a room without a ceiling — Umbrella Notes</span></div>
-          <div class="winbody">
-            <div class="side">
-              <div class="vault">Umbrella Notes</div>
-              <div class="search">Search or jump to…&nbsp; ⌘K</div>
-              <div class="row"><span>Today</span><span class="n">3</span></div>
-              <div class="row"><span>Inbox</span><span class="n">16</span></div>
-              <div class="row"><span>Pinned</span></div>
-              <div class="sec">Folders</div>
-              <div class="row"><span>Essays</span><span class="n">14</span></div>
-              <div class="row on"><span>A street is a room…</span></div>
-              <div class="row"><span>Ideas</span><span class="n">59</span></div>
-              <div class="row"><span>Reading notes</span><span class="n">16</span></div>
-            </div>
-            <div class="main">
-              <div class="topbar"><span>‹</span><span>›</span><span class="crumb">Essays&nbsp;&nbsp;/</span><span class="here">A street is a room without a ceiling</span><span class="sp"></span><span class="chip">Check me</span></div>
-              <div class="page" style="flex:1">
-                <h1>A street is a room without a ceiling</h1>
-                <div class="meta">draft&nbsp;&nbsp;#cities #walking&nbsp;&nbsp;edited 2 min ago</div>
-                <div class="prose">
-                  <div class="sentpara">The mist had settled into the dip by the bridge, and every bench along the bank was wet enough to darken a sleeve. We talked about the maps we had folded into the side pocket.<span class="sent-also"><button class="also-label" aria-label="Also from Pixel, 2 minutes ago. Choose what to keep.">Also from Pixel &middot; 2 min ago <svg class="i chev" viewBox="0 0 24 24" aria-hidden="true"><g transform="translate(12 12) scale(0.83) translate(-12 -12)"><path d="m6 9 6 6 6-6" /></g></svg></button><br>We talked about the letters we had folded into the side pocket of the bag.</span>By the old mill the path turns toward the water, and the fog was lifting off the river.</div>
-                  <p>The ferryman kept his timetable chalked on a board by the steps, and nobody in the village had ever seen him use it.</p>
-                </div>
-              </div>
-              <div class="statusline"><span>Essays/A street is a room without a ceiling.md</span><span class="sp"></span><span>Merged a note changed on two devices. Both versions kept.</span></div>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <div>
-        <span class="tag">Dark</span>
-        <div class="win th-dark" style="width:1408px;height:640px">
-          <div class="winbar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="wtitle">A street is a room without a ceiling — Umbrella Notes</span></div>
-          <div class="winbody">
-            <div class="side">
-              <div class="vault">Umbrella Notes</div>
-              <div class="search">Search or jump to…&nbsp; ⌘K</div>
-              <div class="row"><span>Today</span><span class="n">3</span></div>
-              <div class="row"><span>Inbox</span><span class="n">16</span></div>
-              <div class="row"><span>Pinned</span></div>
-              <div class="sec">Folders</div>
-              <div class="row"><span>Essays</span><span class="n">14</span></div>
-              <div class="row on"><span>A street is a room…</span></div>
-              <div class="row"><span>Ideas</span><span class="n">59</span></div>
-              <div class="row"><span>Reading notes</span><span class="n">16</span></div>
-            </div>
-            <div class="main">
-              <div class="topbar"><span>‹</span><span>›</span><span class="crumb">Essays&nbsp;&nbsp;/</span><span class="here">A street is a room without a ceiling</span><span class="sp"></span><span class="chip">Check me</span></div>
-              <div class="page" style="flex:1">
-                <h1>A street is a room without a ceiling</h1>
-                <div class="meta">draft&nbsp;&nbsp;#cities #walking&nbsp;&nbsp;edited 2 min ago</div>
-                <div class="prose">
-                  <div class="sentpara">The mist had settled into the dip by the bridge, and every bench along the bank was wet enough to darken a sleeve. We talked about the maps we had folded into the side pocket.<span class="sent-also"><button class="also-label" aria-label="Also from Pixel, 2 minutes ago. Choose what to keep.">Also from Pixel &middot; 2 min ago <svg class="i chev" viewBox="0 0 24 24" aria-hidden="true"><g transform="translate(12 12) scale(0.83) translate(-12 -12)"><path d="m6 9 6 6 6-6" /></g></svg></button><br>We talked about the letters we had folded into the side pocket of the bag.</span>By the old mill the path turns toward the water, and the fog was lifting off the river.</div>
-                  <p>The ferryman kept his timetable chalked on a board by the steps, and nobody in the village had ever seen him use it.</p>
-                </div>
-              </div>
-              <div class="statusline"><span>Essays/A street is a room without a ceiling.md</span><span class="sp"></span><span>Merged a note changed on two devices. Both versions kept.</span></div>
-            </div>
-          </div>
-        </div>
-      </div>
-
-    </div></div>
-    <div class="mdfile">
-      <h3>In the .md file <span>&mdash; the same three tokens, inline in one line</span></h3>
-<pre>One? Two. <span class="tk">&lt;!-- delu-clash --&gt;</span><span class="vs">We talked about the maps we had folded into the side pocket.</span><span class="tk">&lt;!-- delu-clash-also --&gt;</span><span class="vs">We talked about the letters we had folded into the side pocket of the bag.</span><span class="tk">&lt;!-- /delu-clash --&gt;</span> Three stays.</pre>
-    </div>
-  </figure>
-
-  <!-- ============ 4. PHONE, RESTING ============ -->
-  <figure class="shot">
-    <figcaption>
-      <h2>4 &middot; Phone, resting</h2>
-      <p>390&nbsp;px. The label is a 48&nbsp;px touch target (drawn text is small; the hit area is the full row). Prose is 17.5&nbsp;px, the margin line and dimmed ink are unchanged, and there is no banner to dismiss before the paragraph can be read.</p>
-    </figcaption>
-    <div class="stage"><div class="pair">
-
-      <div>
-        <span class="tag">Light</span>
-        <div class="phone th-light"><div class="scr">
-          <div class="ptop"><span class="back">‹</span><span class="fold">Essays</span><span class="ttl">A street is a room…</span></div>
-          <div class="ppage">
-            <h1>A street is a room without a ceiling</h1>
-            <div class="meta">draft&nbsp;&nbsp;#cities #walking</div>
-            <div class="prose">
-              <p>The mist had settled into the dip by the bridge, and every bench along the bank was wet enough to darken a sleeve.</p>
-              <div class="clash">
-                <p>We talked about the maps we had folded into the side pocket.</p>
-                <div class="also">
-                  <h4><button class="also-label" aria-label="Also from Pixel, 2 minutes ago. Choose what to keep.">Also from Pixel &middot; 2 min ago <svg class="i chev" viewBox="0 0 24 24" aria-hidden="true"><g transform="translate(12 12) scale(0.83) translate(-12 -12)"><path d="m6 9 6 6 6-6" /></g></svg></button></h4>
-                  <div class="also-text"><p>We talked about the letters we had folded into the side pocket of the bag.</p></div>
-                </div>
-              </div>
-              <p>By the old mill the path turns toward the water, and the fog was lifting off the river.</p>
-            </div>
-          </div>
-          <div class="pdock"><span>Library</span><span>Search</span><span>Check me</span><span>More</span></div>
-        </div></div>
-      </div>
-
-      <div>
-        <span class="tag">Dark</span>
-        <div class="phone th-dark"><div class="scr">
-          <div class="ptop"><span class="back">‹</span><span class="fold">Essays</span><span class="ttl">A street is a room…</span></div>
-          <div class="ppage">
-            <h1>A street is a room without a ceiling</h1>
-            <div class="meta">draft&nbsp;&nbsp;#cities #walking</div>
-            <div class="prose">
-              <p>The mist had settled into the dip by the bridge, and every bench along the bank was wet enough to darken a sleeve.</p>
-              <div class="clash">
-                <p>We talked about the maps we had folded into the side pocket.</p>
-                <div class="also">
-                  <h4><button class="also-label" aria-expanded="false" aria-label="Also from Pixel, 2 minutes ago. Choose what to keep.">Also from Pixel &middot; 2 min ago <svg class="i chev" viewBox="0 0 24 24" aria-hidden="true"><g transform="translate(12 12) scale(0.83) translate(-12 -12)"><path d="m6 9 6 6 6-6" /></g></svg></button></h4>
-                  <div class="also-text"><p>We talked about the letters we had folded into the side pocket of the bag.</p></div>
-                </div>
-              </div>
-              <p>By the old mill the path turns toward the water, and the fog was lifting off the river.</p>
-            </div>
-          </div>
-          <div class="pdock"><span>Library</span><span>Search</span><span>Check me</span><span>More</span></div>
-        </div></div>
-      </div>
-
-    </div></div>
-  </figure>
-
-  <!-- ============ 5. PHONE, ACTION SHEET ============ -->
-  <figure class="shot">
-    <figcaption>
-      <h2>5 &middot; Phone, the label&rsquo;s sheet</h2>
-      <p>Tapping the label raises a sheet over a flat scrim: the other version quoted at the top, then the same four choices as full-width 56&nbsp;px rows (48&nbsp;px hit area minimum), each with a one-line explanation of what it writes. Cancel, or swipe down, returns to the paragraph untouched.</p>
-    </figcaption>
-    <div class="stage"><div class="pair">
-
-      <div>
-        <span class="tag">Light</span>
-        <div class="phone th-light"><div class="scr">
-          <div class="ptop"><span class="back">‹</span><span class="fold">Essays</span><span class="ttl">A street is a room…</span></div>
-          <div class="ppage">
-            <h1>A street is a room without a ceiling</h1>
-            <div class="meta">draft&nbsp;&nbsp;#cities #walking</div>
-            <div class="prose">
-              <p>The mist had settled into the dip by the bridge, and every bench along the bank was wet enough to darken a sleeve.</p>
-              <div class="clash">
-                <p>We talked about the maps we had folded into the side pocket.</p>
-                <div class="also">
-                  <h4><button class="also-label" aria-expanded="true" aria-label="Also from Pixel, 2 minutes ago. Choose what to keep.">Also from Pixel &middot; 2 min ago <svg class="i chev" viewBox="0 0 24 24" aria-hidden="true"><g transform="translate(12 12) scale(0.83) translate(-12 -12)"><path d="m6 9 6 6 6-6" /></g></svg></button></h4>
-                  <div class="also-text"><p>We talked about the letters we had folded into the side pocket of the bag.</p></div>
-                </div>
-              </div>
-            </div>
-          </div>
-          <div class="scrim"></div>
-          <div class="sheet" role="dialog" aria-label="Also from Pixel. Choose what to keep.">
-            <div class="grab"></div>
-            <h4>Also from Pixel</h4>
-            <p class="sub">2 min ago &middot; from another device</p>
-            <p class="sheet-quote">We talked about the letters we had folded into the side pocket of the bag.</p>
-            <div class="sheet-rows">
-              <button class="sheet-row"><span><span class="sr-t">Keep mine</span><span class="sr-s">Your words stay; the other goes to History</span></span><span class="go">›</span></button>
-              <button class="sheet-row"><span><span class="sr-t">Use this one</span><span class="sr-s">The version below stays; yours goes to History</span></span><span class="go">›</span></button>
-              <button class="sheet-row"><span><span class="sr-t">Keep both</span><span class="sr-s">Both versions stay, one after the other</span></span><span class="go">›</span></button>
-              <button class="sheet-row"><span><span class="sr-t">Review&hellip;</span><span class="sr-s">Pick words and sentences from both</span></span><span class="go">›</span></button>
-            </div>
-            <button class="sheet-cancel">Cancel</button>
-          </div>
-        </div></div>
-      </div>
-
-      <div>
-        <span class="tag">Dark</span>
-        <div class="phone th-dark"><div class="scr">
-          <div class="ptop"><span class="back">‹</span><span class="fold">Essays</span><span class="ttl">A street is a room…</span></div>
-          <div class="ppage">
-            <h1>A street is a room without a ceiling</h1>
-            <div class="meta">draft&nbsp;&nbsp;#cities #walking</div>
-            <div class="prose">
-              <p>The mist had settled into the dip by the bridge, and every bench along the bank was wet enough to darken a sleeve.</p>
-              <div class="clash">
-                <p>We talked about the maps we had folded into the side pocket.</p>
-                <div class="also">
-                  <h4><button class="also-label" aria-expanded="true" aria-label="Also from Pixel, 2 minutes ago. Choose what to keep.">Also from Pixel &middot; 2 min ago <svg class="i chev" viewBox="0 0 24 24" aria-hidden="true"><g transform="translate(12 12) scale(0.83) translate(-12 -12)"><path d="m6 9 6 6 6-6" /></g></svg></button></h4>
-                  <div class="also-text"><p>We talked about the letters we had folded into the side pocket of the bag.</p></div>
-                </div>
-              </div>
-            </div>
-          </div>
-          <div class="scrim"></div>
-          <div class="sheet" role="dialog" aria-label="Also from Pixel. Choose what to keep.">
-            <div class="grab"></div>
-            <h4>Also from Pixel</h4>
-            <p class="sub">2 min ago &middot; from another device</p>
-            <p class="sheet-quote">We talked about the letters we had folded into the side pocket of the bag.</p>
-            <div class="sheet-rows">
-              <button class="sheet-row"><span><span class="sr-t">Keep mine</span><span class="sr-s">Your words stay; the other goes to History</span></span><span class="go">›</span></button>
-              <button class="sheet-row"><span><span class="sr-t">Use this one</span><span class="sr-s">The version below stays; yours goes to History</span></span><span class="go">›</span></button>
-              <button class="sheet-row"><span><span class="sr-t">Keep both</span><span class="sr-s">Both versions stay, one after the other</span></span><span class="go">›</span></button>
-              <button class="sheet-row"><span><span class="sr-t">Review&hellip;</span><span class="sr-s">Pick words and sentences from both</span></span><span class="go">›</span></button>
-            </div>
-            <button class="sheet-cancel">Cancel</button>
-          </div>
-        </div></div>
-      </div>
-
-    </div></div>
-  </figure>
-
-  <!-- ============ 6. AFTER KEEP MINE ============ -->
-  <figure class="shot">
-    <figcaption>
-      <h2>6 &middot; After &ldquo;Keep mine&rdquo;</h2>
-      <p>The clean paragraph: this device&rsquo;s words, the other version and the tokens gone (History was snapshotted first). One toast, bottom centre, names where the other version went and offers Undo. &ldquo;Use this one&rdquo; instead reads &ldquo;Used that one &middot; yours is in History &middot; Undo&rdquo;. Nothing else changes on the page.</p>
-    </figcaption>
-    <div class="stage"><div class="pair">
-
-      <div>
-        <span class="tag">Light</span>
-        <div class="win th-light" style="width:1408px;height:600px">
-          <div class="winbar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="wtitle">A street is a room without a ceiling — Umbrella Notes</span></div>
-          <div class="winbody">
-            <div class="side">
-              <div class="vault">Umbrella Notes</div>
-              <div class="search">Search or jump to…&nbsp; ⌘K</div>
-              <div class="row"><span>Today</span><span class="n">3</span></div>
-              <div class="row"><span>Inbox</span><span class="n">16</span></div>
-              <div class="row"><span>Pinned</span></div>
-              <div class="sec">Folders</div>
-              <div class="row"><span>Essays</span><span class="n">14</span></div>
-              <div class="row on"><span>A street is a room…</span></div>
-              <div class="row"><span>Ideas</span><span class="n">59</span></div>
-            </div>
-            <div class="main">
-              <div class="topbar"><span>‹</span><span>›</span><span class="crumb">Essays&nbsp;&nbsp;/</span><span class="here">A street is a room without a ceiling</span><span class="sp"></span><span class="chip">Check me</span></div>
-              <div class="page" style="flex:1">
-                <h1>A street is a room without a ceiling</h1>
-                <div class="meta">draft&nbsp;&nbsp;#cities #walking&nbsp;&nbsp;edited 2 min ago</div>
-                <div class="prose">
-                  <p>The mist had settled into the dip by the bridge, and every bench along the bank was wet enough to darken a sleeve.</p>
-                  <p>We talked about the maps we had folded into the side pocket.</p>
-                  <p>By the old mill the path turns toward the water, and the fog was lifting off the river.</p>
-                </div>
-              </div>
-              <div class="toast" role="status"><span>Kept yours &middot; the other is in History</span><button>Undo</button></div>
-              <div class="statusline"><span>Essays/A street is a room without a ceiling.md</span><span class="sp"></span><span>saved</span></div>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <div>
-        <span class="tag">Dark</span>
-        <div class="win th-dark" style="width:1408px;height:600px">
-          <div class="winbar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="wtitle">A street is a room without a ceiling — Umbrella Notes</span></div>
-          <div class="winbody">
-            <div class="side">
-              <div class="vault">Umbrella Notes</div>
-              <div class="search">Search or jump to…&nbsp; ⌘K</div>
-              <div class="row"><span>Today</span><span class="n">3</span></div>
-              <div class="row"><span>Inbox</span><span class="n">16</span></div>
-              <div class="row"><span>Pinned</span></div>
-              <div class="sec">Folders</div>
-              <div class="row"><span>Essays</span><span class="n">14</span></div>
-              <div class="row on"><span>A street is a room…</span></div>
-              <div class="row"><span>Ideas</span><span class="n">59</span></div>
-            </div>
-            <div class="main">
-              <div class="topbar"><span>‹</span><span>›</span><span class="crumb">Essays&nbsp;&nbsp;/</span><span class="here">A street is a room without a ceiling</span><span class="sp"></span><span class="chip">Check me</span></div>
-              <div class="page" style="flex:1">
-                <h1>A street is a room without a ceiling</h1>
-                <div class="meta">draft&nbsp;&nbsp;#cities #walking&nbsp;&nbsp;edited 2 min ago</div>
-                <div class="prose">
-                  <p>The mist had settled into the dip by the bridge, and every bench along the bank was wet enough to darken a sleeve.</p>
-                  <p>We talked about the maps we had folded into the side pocket.</p>
-                  <p>By the old mill the path turns toward the water, and the fog was lifting off the river.</p>
-                </div>
-              </div>
-              <div class="toast" role="status"><span>Kept yours &middot; the other is in History</span><button>Undo</button></div>
-              <div class="statusline"><span>Essays/A street is a room without a ceiling.md</span><span class="sp"></span><span>saved</span></div>
-            </div>
-          </div>
-        </div>
-      </div>
-
-    </div></div>
-  </figure>
-
-  <!-- ============ 7. EDGE CASES ============ -->
-  <figure class="shot">
-    <figcaption>
-      <h2>7 &middot; Small cases</h2>
-      <p>Each case gets the same treatment at its own grain: two passages with two labels in one note; a list item whose &ldquo;also&rdquo; line hangs under the item&rsquo;s text; and a property, drawn in the properties area where the writer looks for it &mdash; this device&rsquo;s value in the row, the other device&rsquo;s value dimmed beneath it.</p>
-    </figcaption>
-    <div class="edges">
-
-      <div>
-        <span class="tag">Two in one note &middot; light</span>
-        <div class="mini th-light">
-          <h3>A street is a room without a ceiling</h3>
-          <div class="prose">
-            <div class="clash">
-              <p>We talked about the maps we had folded into the side pocket.</p>
-              <div class="also">
-                <h4><button class="also-label" aria-label="Also from Pixel, 2 minutes ago. Choose what to keep.">Also from Pixel &middot; 2 min ago <svg class="i chev" viewBox="0 0 24 24" aria-hidden="true"><g transform="translate(12 12) scale(0.83) translate(-12 -12)"><path d="m6 9 6 6 6-6" /></g></svg></button></h4>
-                <div class="also-text"><p>We talked about the letters we had folded into the side pocket of the bag.</p></div>
-              </div>
-            </div>
-            <p>The ferryman kept his timetable chalked on a board by the steps.</p>
-            <div class="clash">
-              <p>Nobody in the village had ever seen him use it.</p>
-              <div class="also">
-                <h4><button class="also-label" aria-label="Also from Laptop, yesterday. Choose what to keep.">Also from Laptop &middot; yesterday <svg class="i chev" viewBox="0 0 24 24" aria-hidden="true"><g transform="translate(12 12) scale(0.83) translate(-12 -12)"><path d="m6 9 6 6 6-6" /></g></svg></button></h4>
-                <div class="also-text"><p>Half the village doubted the timetable was ever used.</p></div>
-              </div>
-            </div>
-          </div>
-        </div>
-        <p class="edge-cap"><b>Two in one note.</b> Each keeps its own label, device and time; acting on one leaves the other untouched. No count, no total &mdash; the page just shows them where they are.</p>
-      </div>
-
-      <div>
-        <span class="tag">Two in one note &middot; dark</span>
-        <div class="mini th-dark">
-          <h3>A street is a room without a ceiling</h3>
-          <div class="prose">
-            <div class="clash">
-              <p>We talked about the maps we had folded into the side pocket.</p>
-              <div class="also">
-                <h4><button class="also-label" aria-label="Also from Pixel, 2 minutes ago. Choose what to keep.">Also from Pixel &middot; 2 min ago <svg class="i chev" viewBox="0 0 24 24" aria-hidden="true"><g transform="translate(12 12) scale(0.83) translate(-12 -12)"><path d="m6 9 6 6 6-6" /></g></svg></button></h4>
-                <div class="also-text"><p>We talked about the letters we had folded into the side pocket of the bag.</p></div>
-              </div>
-            </div>
-            <p>The ferryman kept his timetable chalked on a board by the steps.</p>
-            <div class="clash">
-              <p>Nobody in the village had ever seen him use it.</p>
-              <div class="also">
-                <h4><button class="also-label" aria-label="Also from Laptop, yesterday. Choose what to keep.">Also from Laptop &middot; yesterday <svg class="i chev" viewBox="0 0 24 24" aria-hidden="true"><g transform="translate(12 12) scale(0.83) translate(-12 -12)"><path d="m6 9 6 6 6-6" /></g></svg></button></h4>
-                <div class="also-text"><p>Half the village doubted the timetable was ever used.</p></div>
-              </div>
-            </div>
-          </div>
-        </div>
-        <p class="edge-cap"><b>Dark reads the same way.</b> The margin line and dimmed ink lift with the theme; the label stays in --ink-3 and the focus ring turns pear. Two labels, still no count and nothing to clear.</p>
-      </div>
-
-      <div>
-        <span class="tag">List item &amp; property &middot; light</span>
-        <div class="mini th-light">
-          <ul class="minilist">
-            <li>Ask the miller about the winter timetable.</li>
-            <li>Walk the bank path before the fog lifts.
-              <div class="also">
-                <h4><button class="also-label" aria-label="Also from Pixel, 2 minutes ago. Choose what to keep.">Also from Pixel &middot; 2 min ago <svg class="i chev" viewBox="0 0 24 24" aria-hidden="true"><g transform="translate(12 12) scale(0.83) translate(-12 -12)"><path d="m6 9 6 6 6-6" /></g></svg></button></h4>
-                <div class="also-text"><p>Walk the bank path after the fog lifts.</p></div>
-              </div>
-            </li>
-            <li>Borrow the hand lens from the ferry steps.</li>
-          </ul>
-          <div class="propswell" style="margin-top:18px">
-            <div class="prop-row"><span class="key">mood</span><span class="val">calm</span><span class="where">this device</span></div>
-            <div class="prop-also">
-              <span class="val">bright</span>
-              <h4><button class="also-label" aria-label="Also from Pixel, 2 minutes ago. Choose what to keep.">Also from Pixel &middot; 2 min ago <svg class="i chev" viewBox="0 0 24 24" aria-hidden="true"><g transform="translate(12 12) scale(0.83) translate(-12 -12)"><path d="m6 9 6 6 6-6" /></g></svg></button></h4>
-            </div>
-          </div>
-          <p style="font-family:var(--font-prose);font-weight:var(--prose-w);font-size:16.5px;line-height:1.5">The mist had settled into the dip by the bridge, and every bench was wet.</p>
-        </div>
-        <p class="edge-cap"><b>List item, then a property.</b> The &ldquo;also&rdquo; line hangs under the item&rsquo;s own text, aligned with the words, not the marker. Below, this device&rsquo;s <i>calm</i> stays in the row; the other value shows dimmed under its label.</p>
-      </div>
-
-      <div>
-        <span class="tag">List item &amp; property &middot; dark</span>
-        <div class="mini th-dark">
-          <ul class="minilist">
-            <li>Ask the miller about the winter timetable.</li>
-            <li>Walk the bank path before the fog lifts.
-              <div class="also">
-                <h4><button class="also-label" aria-label="Also from Pixel, 2 minutes ago. Choose what to keep.">Also from Pixel &middot; 2 min ago <svg class="i chev" viewBox="0 0 24 24" aria-hidden="true"><g transform="translate(12 12) scale(0.83) translate(-12 -12)"><path d="m6 9 6 6 6-6" /></g></svg></button></h4>
-                <div class="also-text"><p>Walk the bank path after the fog lifts.</p></div>
-              </div>
-            </li>
-            <li>Borrow the hand lens from the ferry steps.</li>
-          </ul>
-          <div class="propswell" style="margin-top:18px">
-            <div class="prop-row"><span class="key">mood</span><span class="val">calm</span><span class="where">this device</span></div>
-            <div class="prop-also">
-              <span class="val">bright</span>
-              <h4><button class="also-label" aria-label="Also from Pixel, 2 minutes ago. Choose what to keep.">Also from Pixel &middot; 2 min ago <svg class="i chev" viewBox="0 0 24 24" aria-hidden="true"><g transform="translate(12 12) scale(0.83) translate(-12 -12)"><path d="m6 9 6 6 6-6" /></g></svg></button></h4>
-            </div>
-          </div>
-          <p style="font-family:var(--font-prose);font-weight:var(--prose-w);font-size:16.5px;line-height:1.5">The mist had settled into the dip by the bridge, and every bench was wet.</p>
-        </div>
-        <p class="edge-cap"><b>Reading order.</b> A screen reader meets this device&rsquo;s value, then &ldquo;bright &mdash; also from Pixel, 2 minutes ago&rdquo;; the label button follows in Tab order.</p>
-      </div>
-
-      <div>
-        <span class="tag">In the .md file &middot; property</span>
-        <div class="mdfile" style="margin-top:0;max-width:none">
-          <h3>Frontmatter on disk</h3>
-<pre>---
-mood: calm
----
-<span class="tk">&lt;!-- delu-clash --&gt;</span>
-mood: bright
-<span class="tk">&lt;!-- /delu-clash --&gt;</span></pre>
-        </div>
-        <p class="edge-cap"><b>On disk</b> the other entry sits right after the closing fence, with no &ldquo;also&rdquo; divider &mdash; one entry, copied byte for byte. Picking the other value splices its lines into the head and removes the pair.</p>
-      </div>
-
-      <div>
-        <span class="tag">Decisions &middot; edges</span>
-        <div class="mini th-light" style="min-height:0">
-          <ul class="decisions" style="color:oklch(37% 0.012 70)">
-            <li><span class="k">Grain follows the span</span><span>Paragraph, sentence, list item, property &mdash; the dimmed block is exactly as large as the words that changed on both sides.</span></li>
-            <li><span class="k">Edit in place</span><span>Typing inside either version leaves the pair intact; the edited words are the writer&rsquo;s from that point.</span></li>
-            <li><span class="k">Broken pair</span><span>If the tokens are deleted by hand, both versions stay as ordinary prose &mdash; the same end state as Keep both. Nothing errors.</span></li>
-            <li><span class="k">Focus mode</span><span>Versions stay visible; the label fades until hover, or the caret enters the block (frame 8, below).</span></li>
-          </ul>
-        </div>
-        <p class="edge-cap"><b>Decided:</b> the desktop menu floats under the label (frame 2), and the label sits above the other version.</p>
-      </div>
-
-    </div>
-  </figure>
-
-  <!-- ============ 8. FOCUS MODE ============ -->
-  <figure class="shot">
-    <figcaption>
-      <h2>8 &middot; Focus mode: the label waits</h2>
-      <p>In focus mode the chrome goes and the label fades to a whisper &mdash; both versions stay on the page, so nothing the writer wrote is hidden. Hover the block, or put the caret in it, and the label returns at full strength; shown faded here. Tab reaches it and restores it the same way.</p>
-    </figcaption>
-    <div class="stage"><div class="pair">
-
-      <div>
-        <span class="tag">Light &middot; faded</span>
-        <div class="mini th-light" style="width:660px;max-width:100%;min-height:0">
-          <div class="prose">
-            <div class="clash">
-              <p>We talked about the maps we had folded into the side pocket.</p>
-              <div class="also">
-                <h4><button class="also-label faded" aria-label="Also from Pixel, 2 minutes ago. Choose what to keep.">Also from Pixel &middot; 2 min ago <svg class="i chev" viewBox="0 0 24 24" aria-hidden="true"><g transform="translate(12 12) scale(0.83) translate(-12 -12)"><path d="m6 9 6 6 6-6" /></g></svg></button></h4>
-                <div class="also-text"><p>We talked about the letters we had folded into the side pocket of the bag.</p></div>
-              </div>
-            </div>
-            <p>By the old mill the path turns toward the water, and the fog was lifting off the river.</p>
-          </div>
-        </div>
-      </div>
-
-      <div>
-        <span class="tag">Dark &middot; faded</span>
-        <div class="mini th-dark" style="width:660px;max-width:100%;min-height:0">
-          <div class="prose">
-            <div class="clash">
-              <p>We talked about the maps we had folded into the side pocket.</p>
-              <div class="also">
-                <h4><button class="also-label faded" aria-label="Also from Pixel, 2 minutes ago. Choose what to keep.">Also from Pixel &middot; 2 min ago <svg class="i chev" viewBox="0 0 24 24" aria-hidden="true"><g transform="translate(12 12) scale(0.83) translate(-12 -12)"><path d="m6 9 6 6 6-6" /></g></svg></button></h4>
-                <div class="also-text"><p>We talked about the letters we had folded into the side pocket of the bag.</p></div>
-              </div>
-            </div>
-            <p>By the old mill the path turns toward the water, and the fog was lifting off the river.</p>
-          </div>
-        </div>
-      </div>
-
-    </div></div>
-    <p class="note">The fade is visual only (opacity): the label stays a real button in Tab order, and focus, hover, or a caret anywhere in the block brings it back to full --ink-3. The other version&rsquo;s dimmed ink does not change in focus mode.</p>
-  </figure>
-
-  <p class="note"><b>Decided:</b> (1) the other version under a 2 px margin line in dimmed ink, label above it &mdash; no banner, box or colour, and the word &ldquo;clash&rdquo; kept out of the page itself. (2) Menu and sheet each offer four actions &mdash; Keep mine / Use this one / Keep both / Review&hellip; &mdash; each with a one-line explanation of what it writes; History snapshots before any choice that removes a version. (3) Sentence spans step out under their own line instead of interleaving. (4) A property&rsquo;s other value shows in the properties area, not at the fence. (5) In focus mode the label fades until hover, focus, or the caret enters its block. Tokens on disk are unchanged throughout &mdash; see the &ldquo;in the .md file&rdquo; panels. This board replaces the raw-token frame in <a href="mockup-history-pick.html">mockup-history-pick.html</a> when that mockup is next redrawn; that file is untouched here.</p>
-</div>
-</body>
-</html>
+<body><div class="board">
+<div class="board-head"><div><div class="wordmark">Two <mark>versions</mark></div><p class="lede">When the same words change on two devices, the note keeps both. They stand on the page as one thing. No key beside it takes any of it away, and no marker ever shows.</p></div>
+<ul class="decisions">
+<li><span class="k">One thing</span><span>The caret stands on a clash as it stands on a picture, never in it.</span></li>
+<li><span class="k">Settle it there</span><span>↵, a click or a tap opens the choices.</span></li>
+<li><span class="k">Whose words</span><span>Yours first, with no label. The other says which device it is from. If that is not known, the page does not guess.</span></li>
+<li><span class="k">Behaviour</span><span>In <code>docs/spec/sync-clash-and-caret.md</code>.</span></li>
+</ul></div>
+<figure class="shot" id="f1"><figcaption><h2>1 · A paragraph, caret elsewhere</h2><p>Your paragraph is ordinary prose. The other version hangs under it behind a 2 px line, in dimmer ink.</p></figcaption><div class="stage"><div class="stack"><div class="th-light"><span class="tag" style="color:#66615a">Light · 1352</span><div class="win w1352"><div class="winbar"><span class="dot"></span><span class="dot"></span><span class="dot"></span></div><div class="winbody"><div class="side"><div class="vault">Umbrella Notes</div><div class="search">Search or jump to… ⌘K</div><div class="row"><span>Today</span><span class="n">3</span></div><div class="row"><span>Inbox</span><span class="n">16</span></div><div class="sec">Folders</div><div class="row"><span>Essays</span><span class="n">14</span></div><div class="row on"><span>A street is a room…</span></div><div class="row"><span>Ideas</span><span class="n">59</span></div></div><div class="main"><div class="topbar"><span>‹</span><span>›</span><span class="crumb">Essays /</span><span class="here">A street is a room without a ceiling</span></div><div class="page" style="flex:1"><h1>A street is a room without a ceiling</h1><div class="meta">edited 2 min ago</div><div class="prose"><p>The mist had settled into the dip by the bridge, and every bench along the bank was wet enough to darken a sleeve.</p><div class="clash"><p>We talked about the maps we had folded into the side pocket.</p><div class="also"><button class="also-label">Also from Pixel · 2 min ago <svg class="i chev" viewBox="0 0 24 24" aria-hidden="true"><g transform="translate(12 12) scale(0.83) translate(-12 -12)"><path d="m6 9 6 6 6-6"/></g></svg></button><div class="also-text"><p>We talked about the letters we had folded into the side pocket of the bag.</p></div></div></div><p>By the old mill the path turns toward the water, and the fog was lifting off the river.<span class="caret"></span></p></div></div><div class="statusline"><span>Essays/A street is a room without a ceiling.md</span><span class="sp"></span><span>saved</span></div></div></div></div></div><div class="th-dark"><span class="tag" style="color:#66615a">Dark · 1352</span><div class="win w1352"><div class="winbar"><span class="dot"></span><span class="dot"></span><span class="dot"></span></div><div class="winbody"><div class="side"><div class="vault">Umbrella Notes</div><div class="search">Search or jump to… ⌘K</div><div class="row"><span>Today</span><span class="n">3</span></div><div class="row"><span>Inbox</span><span class="n">16</span></div><div class="sec">Folders</div><div class="row"><span>Essays</span><span class="n">14</span></div><div class="row on"><span>A street is a room…</span></div><div class="row"><span>Ideas</span><span class="n">59</span></div></div><div class="main"><div class="topbar"><span>‹</span><span>›</span><span class="crumb">Essays /</span><span class="here">A street is a room without a ceiling</span></div><div class="page" style="flex:1"><h1>A street is a room without a ceiling</h1><div class="meta">edited 2 min ago</div><div class="prose"><p>The mist had settled into the dip by the bridge, and every bench along the bank was wet enough to darken a sleeve.</p><div class="clash"><p>We talked about the maps we had folded into the side pocket.</p><div class="also"><button class="also-label">Also from Pixel · 2 min ago <svg class="i chev" viewBox="0 0 24 24" aria-hidden="true"><g transform="translate(12 12) scale(0.83) translate(-12 -12)"><path d="m6 9 6 6 6-6"/></g></svg></button><div class="also-text"><p>We talked about the letters we had folded into the side pocket of the bag.</p></div></div></div><p>By the old mill the path turns toward the water, and the fog was lifting off the river.<span class="caret"></span></p></div></div><div class="statusline"><span>Essays/A street is a room without a ceiling.md</span><span class="sp"></span><span>saved</span></div></div></div></div></div></div></div></figure>
+<figure class="shot" id="f2"><figcaption><h2>2 · Caret on it, choices open</h2><p>Arrow keys, or Backspace from the line below, bring the caret here: the focus ring, and ↵ on the label. ↵ opens the choices. Esc closes them and the ring stays.</p></figcaption><div class="stage"><div class="stack"><div class="th-light"><span class="tag" style="color:#66615a">Light · 1352</span><div class="win w1352"><div class="winbar"><span class="dot"></span><span class="dot"></span><span class="dot"></span></div><div class="winbody"><div class="side"><div class="vault">Umbrella Notes</div><div class="search">Search or jump to… ⌘K</div><div class="row"><span>Today</span><span class="n">3</span></div><div class="row"><span>Inbox</span><span class="n">16</span></div><div class="sec">Folders</div><div class="row"><span>Essays</span><span class="n">14</span></div><div class="row on"><span>A street is a room…</span></div><div class="row"><span>Ideas</span><span class="n">59</span></div></div><div class="main"><div class="topbar"><span>‹</span><span>›</span><span class="crumb">Essays /</span><span class="here">A street is a room without a ceiling</span></div><div class="page" style="flex:1"><h1>A street is a room without a ceiling</h1><div class="meta">edited 2 min ago</div><div class="prose"><p>The mist had settled into the dip by the bridge, and every bench along the bank was wet enough to darken a sleeve.</p><div class="clash at"><p>We talked about the maps we had folded into the side pocket.</p><div class="also"><button class="also-label">Also from Pixel · 2 min ago <span class="kbd">↵</span></button><div class="also-text"><p>We talked about the letters we had folded into the side pocket of the bag.</p></div></div></div><p>By the old mill the path turns toward the water, and the fog was lifting off the river.</p><p>The bench was dry by noon.</p></div></div><div class="statusline"><span>Essays/A street is a room without a ceiling.md</span><span class="sp"></span><span>saved</span></div></div></div></div></div><div class="th-light"><span class="tag" style="color:#66615a">Light · 1352</span><div class="win w1352"><div class="winbar"><span class="dot"></span><span class="dot"></span><span class="dot"></span></div><div class="winbody"><div class="side"><div class="vault">Umbrella Notes</div><div class="search">Search or jump to… ⌘K</div><div class="row"><span>Today</span><span class="n">3</span></div><div class="row"><span>Inbox</span><span class="n">16</span></div><div class="sec">Folders</div><div class="row"><span>Essays</span><span class="n">14</span></div><div class="row on"><span>A street is a room…</span></div><div class="row"><span>Ideas</span><span class="n">59</span></div></div><div class="main"><div class="topbar"><span>‹</span><span>›</span><span class="crumb">Essays /</span><span class="here">A street is a room without a ceiling</span></div><div class="page" style="flex:1"><h1>A street is a room without a ceiling</h1><div class="meta">edited 2 min ago</div><div class="prose"><p>The mist had settled into the dip by the bridge, and every bench along the bank was wet enough to darken a sleeve.</p><div class="clash at"><p>We talked about the maps we had folded into the side pocket.</p><div class="also"><button class="also-label" aria-expanded="true">Also from Pixel · 2 min ago <svg class="i chev" viewBox="0 0 24 24" aria-hidden="true"><g transform="translate(12 12) scale(0.83) translate(-12 -12)"><path d="m6 9 6 6 6-6"/></g></svg></button><div class="menu" role="menu"><button role="menuitem" class="menu-row on"><span>Keep mine</span><span class="sub">your words stay</span></button><button role="menuitem" class="menu-row"><span>Use this one</span><span class="sub">version below stays</span></button><button role="menuitem" class="menu-row"><span>Keep both</span><span class="sub">both stay</span></button><div class="menu-sep"></div><button role="menuitem" class="menu-row"><span>Review…</span><span class="sub">pick words and sentences</span></button></div><div class="also-text"><p>We talked about the letters we had folded into the side pocket of the bag.</p></div></div></div><p>By the old mill the path turns toward the water, and the fog was lifting off the river.</p><p>The bench was dry by noon.</p><p>We ate the last of the bread there.</p></div></div><div class="statusline"><span>Essays/A street is a room without a ceiling.md</span><span class="sp"></span><span>saved</span></div></div></div></div></div><div class="th-dark"><span class="tag" style="color:#66615a">Dark · 1352</span><div class="win w1352"><div class="winbar"><span class="dot"></span><span class="dot"></span><span class="dot"></span></div><div class="winbody"><div class="side"><div class="vault">Umbrella Notes</div><div class="search">Search or jump to… ⌘K</div><div class="row"><span>Today</span><span class="n">3</span></div><div class="row"><span>Inbox</span><span class="n">16</span></div><div class="sec">Folders</div><div class="row"><span>Essays</span><span class="n">14</span></div><div class="row on"><span>A street is a room…</span></div><div class="row"><span>Ideas</span><span class="n">59</span></div></div><div class="main"><div class="topbar"><span>‹</span><span>›</span><span class="crumb">Essays /</span><span class="here">A street is a room without a ceiling</span></div><div class="page" style="flex:1"><h1>A street is a room without a ceiling</h1><div class="meta">edited 2 min ago</div><div class="prose"><p>The mist had settled into the dip by the bridge, and every bench along the bank was wet enough to darken a sleeve.</p><div class="clash at"><p>We talked about the maps we had folded into the side pocket.</p><div class="also"><button class="also-label">Also from Pixel · 2 min ago <span class="kbd">↵</span></button><div class="also-text"><p>We talked about the letters we had folded into the side pocket of the bag.</p></div></div></div><p>By the old mill the path turns toward the water, and the fog was lifting off the river.</p><p>The bench was dry by noon.</p></div></div><div class="statusline"><span>Essays/A street is a room without a ceiling.md</span><span class="sp"></span><span>saved</span></div></div></div></div></div><div class="th-dark"><span class="tag" style="color:#66615a">Dark · 1352</span><div class="win w1352"><div class="winbar"><span class="dot"></span><span class="dot"></span><span class="dot"></span></div><div class="winbody"><div class="side"><div class="vault">Umbrella Notes</div><div class="search">Search or jump to… ⌘K</div><div class="row"><span>Today</span><span class="n">3</span></div><div class="row"><span>Inbox</span><span class="n">16</span></div><div class="sec">Folders</div><div class="row"><span>Essays</span><span class="n">14</span></div><div class="row on"><span>A street is a room…</span></div><div class="row"><span>Ideas</span><span class="n">59</span></div></div><div class="main"><div class="topbar"><span>‹</span><span>›</span><span class="crumb">Essays /</span><span class="here">A street is a room without a ceiling</span></div><div class="page" style="flex:1"><h1>A street is a room without a ceiling</h1><div class="meta">edited 2 min ago</div><div class="prose"><p>The mist had settled into the dip by the bridge, and every bench along the bank was wet enough to darken a sleeve.</p><div class="clash at"><p>We talked about the maps we had folded into the side pocket.</p><div class="also"><button class="also-label" aria-expanded="true">Also from Pixel · 2 min ago <svg class="i chev" viewBox="0 0 24 24" aria-hidden="true"><g transform="translate(12 12) scale(0.83) translate(-12 -12)"><path d="m6 9 6 6 6-6"/></g></svg></button><div class="menu" role="menu"><button role="menuitem" class="menu-row on"><span>Keep mine</span><span class="sub">your words stay</span></button><button role="menuitem" class="menu-row"><span>Use this one</span><span class="sub">version below stays</span></button><button role="menuitem" class="menu-row"><span>Keep both</span><span class="sub">both stay</span></button><div class="menu-sep"></div><button role="menuitem" class="menu-row"><span>Review…</span><span class="sub">pick words and sentences</span></button></div><div class="also-text"><p>We talked about the letters we had folded into the side pocket of the bag.</p></div></div></div><p>By the old mill the path turns toward the water, and the fog was lifting off the river.</p><p>The bench was dry by noon.</p><p>We ate the last of the bread there.</p></div></div><div class="statusline"><span>Essays/A street is a room without a ceiling.md</span><span class="sp"></span><span>saved</span></div></div></div></div></div></div></div></figure>
+<figure class="shot" id="f3"><figcaption><h2>3 · One sentence in a longer paragraph</h2><p>Your paragraph reads through without a break. Under it stands only the sentence that differs. The paragraph is one thing until you choose.</p></figcaption><div class="stage"><div class="stack"><div class="th-light"><span class="tag" style="color:#66615a">Light · 1352</span><div class="win w1352"><div class="winbar"><span class="dot"></span><span class="dot"></span><span class="dot"></span></div><div class="winbody"><div class="side"><div class="vault">Umbrella Notes</div><div class="search">Search or jump to… ⌘K</div><div class="row"><span>Today</span><span class="n">3</span></div><div class="row"><span>Inbox</span><span class="n">16</span></div><div class="sec">Folders</div><div class="row"><span>Essays</span><span class="n">14</span></div><div class="row on"><span>A street is a room…</span></div><div class="row"><span>Ideas</span><span class="n">59</span></div></div><div class="main"><div class="topbar"><span>‹</span><span>›</span><span class="crumb">Essays /</span><span class="here">A street is a room without a ceiling</span></div><div class="page" style="flex:1"><h1>A street is a room without a ceiling</h1><div class="meta">edited 2 min ago</div><div class="prose"><p>The mist had settled into the dip by the bridge, and every bench along the bank was wet enough to darken a sleeve.</p><div class="clash"><p>The ferryman kept his timetable chalked on a board by the steps. Nobody in the village had ever seen him use it. The board is still there.</p><div class="also"><button class="also-label">Also from Pixel · 2 min ago <svg class="i chev" viewBox="0 0 24 24" aria-hidden="true"><g transform="translate(12 12) scale(0.83) translate(-12 -12)"><path d="m6 9 6 6 6-6"/></g></svg></button><div class="also-text"><p>Half the village doubted he ever read it.</p></div></div></div><p>By the old mill the path turns toward the water, and the fog was lifting off the river.</p></div></div><div class="statusline"><span>Essays/A street is a room without a ceiling.md</span><span class="sp"></span><span>saved</span></div></div></div></div></div><div class="th-dark"><span class="tag" style="color:#66615a">Dark · 1352</span><div class="win w1352"><div class="winbar"><span class="dot"></span><span class="dot"></span><span class="dot"></span></div><div class="winbody"><div class="side"><div class="vault">Umbrella Notes</div><div class="search">Search or jump to… ⌘K</div><div class="row"><span>Today</span><span class="n">3</span></div><div class="row"><span>Inbox</span><span class="n">16</span></div><div class="sec">Folders</div><div class="row"><span>Essays</span><span class="n">14</span></div><div class="row on"><span>A street is a room…</span></div><div class="row"><span>Ideas</span><span class="n">59</span></div></div><div class="main"><div class="topbar"><span>‹</span><span>›</span><span class="crumb">Essays /</span><span class="here">A street is a room without a ceiling</span></div><div class="page" style="flex:1"><h1>A street is a room without a ceiling</h1><div class="meta">edited 2 min ago</div><div class="prose"><p>The mist had settled into the dip by the bridge, and every bench along the bank was wet enough to darken a sleeve.</p><div class="clash at"><p>The ferryman kept his timetable chalked on a board by the steps. Nobody in the village had ever seen him use it. The board is still there.</p><div class="also"><button class="also-label">Also from Pixel · 2 min ago <span class="kbd">↵</span></button><div class="also-text"><p>Half the village doubted he ever read it.</p></div></div></div><p>By the old mill the path turns toward the water, and the fog was lifting off the river.</p></div></div><div class="statusline"><span>Essays/A street is a room without a ceiling.md</span><span class="sp"></span><span>saved</span></div></div></div></div></div></div></div></figure>
+<figure class="shot" id="f4"><figcaption><h2>4 · Phone, caret elsewhere and on it</h2><p>The label is a 48 px target. A tap anywhere on the clash opens the sheet; the keyboard stays down.</p></figcaption><div class="stage"><div class="pair"><div class="th-light"><span class="tag" style="color:#66615a">Light · caret elsewhere</span><div class="phone"><div class="scr"><div class="ptop"><span class="back">‹</span><span class="fold">Essays</span><span class="ttl">A street is a room…</span></div><div class="ppage"><h1>A street is a room without a ceiling</h1><div class="meta">edited 2 min ago</div><div class="prose"><p>The mist had settled into the dip by the bridge.</p><div class="clash"><p>We talked about the maps we had folded into the side pocket.</p><div class="also"><button class="also-label">Also from Pixel · 2 min ago <svg class="i chev" viewBox="0 0 24 24" aria-hidden="true"><g transform="translate(12 12) scale(0.83) translate(-12 -12)"><path d="m6 9 6 6 6-6"/></g></svg></button><div class="also-text"><p>We talked about the letters we had folded into the side pocket of the bag.</p></div></div></div><p>By the old mill the path turns toward the water, and the fog was lifting off the river.</p></div></div><div class="pdock"><span>Library</span><span>Search</span><span>Check me</span><span>More</span></div></div></div></div><div class="th-light"><span class="tag" style="color:#66615a">Light · caret on it</span><div class="phone"><div class="scr"><div class="ptop"><span class="back">‹</span><span class="fold">Essays</span><span class="ttl">A street is a room…</span></div><div class="ppage"><h1>A street is a room without a ceiling</h1><div class="meta">edited 2 min ago</div><div class="prose"><p>The mist had settled into the dip by the bridge.</p><div class="clash at"><p>We talked about the maps we had folded into the side pocket.</p><div class="also"><button class="also-label">Also from Pixel · 2 min ago <svg class="i chev" viewBox="0 0 24 24" aria-hidden="true"><g transform="translate(12 12) scale(0.83) translate(-12 -12)"><path d="m6 9 6 6 6-6"/></g></svg></button><div class="also-text"><p>We talked about the letters we had folded into the side pocket of the bag.</p></div></div></div><p>By the old mill the path turns toward the water, and the fog was lifting off the river.</p></div></div><div class="pdock"><span>Library</span><span>Search</span><span>Check me</span><span>More</span></div></div></div></div><div class="th-dark"><span class="tag" style="color:#66615a">Dark · caret elsewhere</span><div class="phone"><div class="scr"><div class="ptop"><span class="back">‹</span><span class="fold">Essays</span><span class="ttl">A street is a room…</span></div><div class="ppage"><h1>A street is a room without a ceiling</h1><div class="meta">edited 2 min ago</div><div class="prose"><p>The mist had settled into the dip by the bridge.</p><div class="clash"><p>We talked about the maps we had folded into the side pocket.</p><div class="also"><button class="also-label">Also from Pixel · 2 min ago <svg class="i chev" viewBox="0 0 24 24" aria-hidden="true"><g transform="translate(12 12) scale(0.83) translate(-12 -12)"><path d="m6 9 6 6 6-6"/></g></svg></button><div class="also-text"><p>We talked about the letters we had folded into the side pocket of the bag.</p></div></div></div><p>By the old mill the path turns toward the water, and the fog was lifting off the river.</p></div></div><div class="pdock"><span>Library</span><span>Search</span><span>Check me</span><span>More</span></div></div></div></div><div class="th-dark"><span class="tag" style="color:#66615a">Dark · caret on it</span><div class="phone"><div class="scr"><div class="ptop"><span class="back">‹</span><span class="fold">Essays</span><span class="ttl">A street is a room…</span></div><div class="ppage"><h1>A street is a room without a ceiling</h1><div class="meta">edited 2 min ago</div><div class="prose"><p>The mist had settled into the dip by the bridge.</p><div class="clash at"><p>We talked about the maps we had folded into the side pocket.</p><div class="also"><button class="also-label">Also from Pixel · 2 min ago <svg class="i chev" viewBox="0 0 24 24" aria-hidden="true"><g transform="translate(12 12) scale(0.83) translate(-12 -12)"><path d="m6 9 6 6 6-6"/></g></svg></button><div class="also-text"><p>We talked about the letters we had folded into the side pocket of the bag.</p></div></div></div><p>By the old mill the path turns toward the water, and the fog was lifting off the river.</p></div></div><div class="pdock"><span>Library</span><span>Search</span><span>Check me</span><span>More</span></div></div></div></div></div></div></figure>
+<figure class="shot" id="f5"><figcaption><h2>5 · Phone, the sheet</h2><p>The same choices as rows.</p></figcaption><div class="stage"><div class="pair"><div class="th-light"><span class="tag" style="color:#66615a">Light</span><div class="phone"><div class="scr"><div class="ptop"><span class="back">‹</span><span class="fold">Essays</span><span class="ttl">A street is a room…</span></div><div class="ppage"><h1>A street is a room without a ceiling</h1><div class="meta">edited 2 min ago</div><div class="prose"><p>The mist had settled into the dip by the bridge.</p><div class="clash at"><p>We talked about the maps we had folded into the side pocket.</p><div class="also"><button class="also-label">Also from Pixel · 2 min ago <svg class="i chev" viewBox="0 0 24 24" aria-hidden="true"><g transform="translate(12 12) scale(0.83) translate(-12 -12)"><path d="m6 9 6 6 6-6"/></g></svg></button><div class="also-text"><p>We talked about the letters we had folded into the side pocket of the bag.</p></div></div></div></div></div><div class="scrim"></div><div class="sheet"><div class="grab"></div><h4>Also from Pixel</h4><div class="sub">2 min ago</div><div class="sheet-quote">We talked about the letters we had folded into the side pocket of the bag.</div><div class="sheet-rows"><button class="sheet-row"><span><span class="sr-t">Keep mine</span><span class="sr-s">Your words stay; the other goes to History</span></span><span class="go">›</span></button><button class="sheet-row"><span><span class="sr-t">Use this one</span><span class="sr-s">The version below stays; yours goes to History</span></span><span class="go">›</span></button><button class="sheet-row"><span><span class="sr-t">Keep both</span><span class="sr-s">Both versions stay, one after the other</span></span><span class="go">›</span></button><button class="sheet-row"><span><span class="sr-t">Review…</span><span class="sr-s">Pick words and sentences from both</span></span><span class="go">›</span></button></div><button class="sheet-cancel">Cancel</button></div><div class="pdock"><span>Library</span><span>Search</span><span>Check me</span><span>More</span></div></div></div></div><div class="th-dark"><span class="tag" style="color:#66615a">Dark</span><div class="phone"><div class="scr"><div class="ptop"><span class="back">‹</span><span class="fold">Essays</span><span class="ttl">A street is a room…</span></div><div class="ppage"><h1>A street is a room without a ceiling</h1><div class="meta">edited 2 min ago</div><div class="prose"><p>The mist had settled into the dip by the bridge.</p><div class="clash at"><p>We talked about the maps we had folded into the side pocket.</p><div class="also"><button class="also-label">Also from Pixel · 2 min ago <svg class="i chev" viewBox="0 0 24 24" aria-hidden="true"><g transform="translate(12 12) scale(0.83) translate(-12 -12)"><path d="m6 9 6 6 6-6"/></g></svg></button><div class="also-text"><p>We talked about the letters we had folded into the side pocket of the bag.</p></div></div></div></div></div><div class="scrim"></div><div class="sheet"><div class="grab"></div><h4>Also from Pixel</h4><div class="sub">2 min ago</div><div class="sheet-quote">We talked about the letters we had folded into the side pocket of the bag.</div><div class="sheet-rows"><button class="sheet-row"><span><span class="sr-t">Keep mine</span><span class="sr-s">Your words stay; the other goes to History</span></span><span class="go">›</span></button><button class="sheet-row"><span><span class="sr-t">Use this one</span><span class="sr-s">The version below stays; yours goes to History</span></span><span class="go">›</span></button><button class="sheet-row"><span><span class="sr-t">Keep both</span><span class="sr-s">Both versions stay, one after the other</span></span><span class="go">›</span></button><button class="sheet-row"><span><span class="sr-t">Review…</span><span class="sr-s">Pick words and sentences from both</span></span><span class="go">›</span></button></div><button class="sheet-cancel">Cancel</button></div><div class="pdock"><span>Library</span><span>Search</span><span>Check me</span><span>More</span></div></div></div></div></div></div></figure>
+<figure class="shot" id="f6"><figcaption><h2>6 · After “Keep mine”</h2><p>The caret goes to the end of the words you kept, so you can write on.</p></figcaption><div class="stage"><div class="stack"><div class="th-light"><span class="tag" style="color:#66615a">Light · 1352</span><div class="win w1352"><div class="winbar"><span class="dot"></span><span class="dot"></span><span class="dot"></span></div><div class="winbody"><div class="side"><div class="vault">Umbrella Notes</div><div class="search">Search or jump to… ⌘K</div><div class="row"><span>Today</span><span class="n">3</span></div><div class="row"><span>Inbox</span><span class="n">16</span></div><div class="sec">Folders</div><div class="row"><span>Essays</span><span class="n">14</span></div><div class="row on"><span>A street is a room…</span></div><div class="row"><span>Ideas</span><span class="n">59</span></div></div><div class="main"><div class="topbar"><span>‹</span><span>›</span><span class="crumb">Essays /</span><span class="here">A street is a room without a ceiling</span></div><div class="page" style="flex:1"><h1>A street is a room without a ceiling</h1><div class="meta">edited 2 min ago</div><div class="prose"><p>The mist had settled into the dip by the bridge, and every bench along the bank was wet enough to darken a sleeve.</p><p>We talked about the maps we had folded into the side pocket.<span class="caret"></span></p><p>By the old mill the path turns toward the water, and the fog was lifting off the river.</p></div></div><div class="toast" role="status"><span>Kept yours · the other is in History</span><button>Undo</button></div><div class="statusline"><span>Essays/A street is a room without a ceiling.md</span><span class="sp"></span><span>saved</span></div></div></div></div></div><div class="th-dark"><span class="tag" style="color:#66615a">Dark · 1352</span><div class="win w1352"><div class="winbar"><span class="dot"></span><span class="dot"></span><span class="dot"></span></div><div class="winbody"><div class="side"><div class="vault">Umbrella Notes</div><div class="search">Search or jump to… ⌘K</div><div class="row"><span>Today</span><span class="n">3</span></div><div class="row"><span>Inbox</span><span class="n">16</span></div><div class="sec">Folders</div><div class="row"><span>Essays</span><span class="n">14</span></div><div class="row on"><span>A street is a room…</span></div><div class="row"><span>Ideas</span><span class="n">59</span></div></div><div class="main"><div class="topbar"><span>‹</span><span>›</span><span class="crumb">Essays /</span><span class="here">A street is a room without a ceiling</span></div><div class="page" style="flex:1"><h1>A street is a room without a ceiling</h1><div class="meta">edited 2 min ago</div><div class="prose"><p>The mist had settled into the dip by the bridge, and every bench along the bank was wet enough to darken a sleeve.</p><p>We talked about the maps we had folded into the side pocket.<span class="caret"></span></p><p>By the old mill the path turns toward the water, and the fog was lifting off the river.</p></div></div><div class="toast" role="status"><span>Kept yours · the other is in History</span><button>Undo</button></div><div class="statusline"><span>Essays/A street is a room without a ceiling.md</span><span class="sp"></span><span>saved</span></div></div></div></div></div></div></div></figure>
+<figure class="shot" id="f7"><figcaption><h2>7 · Small cases</h2><p>Left, light, the caret elsewhere. Right, dark, the caret on it.</p></figcaption><div class="edges">
+<div class="edge"><h3 class="cap">In a list</h3><div class="twothemes"><div class="mini th-light"><ul class="minilist"><li>Ask the miller about the winter timetable.</li><li><div class="clash">Walk the bank path before the fog lifts.<div class="also"><button class="also-label">Also from Pixel · 2 min ago <svg class="i chev" viewBox="0 0 24 24" aria-hidden="true"><g transform="translate(12 12) scale(0.83) translate(-12 -12)"><path d="m6 9 6 6 6-6"/></g></svg></button><div class="also-text"><p>Walk the bank path after the fog lifts.</p></div></div></div></li><li>Borrow the hand lens from the ferry steps.</li></ul></div><div class="mini th-dark"><ul class="minilist"><li>Ask the miller about the winter timetable.</li><li><div class="clash at">Walk the bank path before the fog lifts.<div class="also"><button class="also-label">Also from Pixel · 2 min ago <span class="kbd">↵</span></button><div class="also-text"><p>Walk the bank path after the fog lifts.</p></div></div></div></li><li>Borrow the hand lens from the ferry steps.</li></ul></div></div><p class="edge-cap" style="max-width:none">The other item hangs under the words, not under the marker. The items around it stay ordinary text.</p></div>
+<div class="edge"><h3 class="cap">In a table</h3><div class="twothemes"><div class="mini th-light"><div class="clash"><table class="t"><tr><th>Day</th><th>Ferry</th></tr><tr><td>Monday</td><td>dusk</td></tr><tr><td>Tuesday</td><td>ten</td></tr><tr><td>Friday</td><td>noon</td></tr></table><div class="also"><button class="also-label">Also from Pixel · 2 min ago <svg class="i chev" viewBox="0 0 24 24" aria-hidden="true"><g transform="translate(12 12) scale(0.83) translate(-12 -12)"><path d="m6 9 6 6 6-6"/></g></svg></button><div class="also-text"><table class="t"><tr><th>Day</th><th>Ferry</th></tr><tr><td>Monday</td><td>dawn</td></tr></table></div></div></div></div><div class="mini th-dark"><div class="clash at"><table class="t"><tr><th>Day</th><th>Ferry</th></tr><tr><td>Monday</td><td>dusk</td></tr><tr><td>Tuesday</td><td>ten</td></tr><tr><td>Friday</td><td>noon</td></tr></table><div class="also"><button class="also-label">Also from Pixel · 2 min ago <span class="kbd">↵</span></button><div class="also-text"><table class="t"><tr><th>Day</th><th>Ferry</th></tr><tr><td>Monday</td><td>dawn</td></tr></table></div></div></div></div></div><p class="edge-cap" style="max-width:none">A clash in one cell keeps both tables in the file. Yours is drawn whole; under it, only the rows that differ.</p></div>
+<div class="edge"><h3 class="cap">A property</h3><div class="twothemes"><div class="mini th-light"><div class="propswell"><div class="prop-row"><span class="key">mood</span><span class="val">calm</span></div><div class="prop-also"><button class="also-label">Also from Pixel · 2 min ago <svg class="i chev" viewBox="0 0 24 24" aria-hidden="true"><g transform="translate(12 12) scale(0.83) translate(-12 -12)"><path d="m6 9 6 6 6-6"/></g></svg></button><br><span class="val">bright</span></div></div><div class="prose"><p>The mist had settled into the dip by the bridge.</p></div></div><div class="mini th-dark"><div class="propswell"><div class="prop-row"><span class="key">mood</span><span class="val">calm</span></div><div class="prop-also at"><button class="also-label">Also from Pixel · 2 min ago <span class="kbd">↵</span></button><br><span class="val">bright</span></div></div><div class="prose"><p>The mist had settled into the dip by the bridge.</p></div></div></div><p class="edge-cap" style="max-width:none">In the properties area, where the value is.</p></div>
+<div class="edge"><h3 class="cap">Deleted here, changed there</h3><div class="twothemes"><div class="mini th-light"><div class="prose"><p>The path turns by the mill.</p><div class="clash"><span class="gone">You deleted this paragraph.</span><div class="also"><button class="also-label">Also from Pixel · 2 min ago <svg class="i chev" viewBox="0 0 24 24" aria-hidden="true"><g transform="translate(12 12) scale(0.83) translate(-12 -12)"><path d="m6 9 6 6 6-6"/></g></svg></button><div class="also-text"><p>We talked about the letters we had folded into the side pocket of the bag.</p></div></div></div></div></div><div class="mini th-dark"><div class="prose"><p>The path turns by the mill.</p><div class="clash at"><span class="gone">You deleted this paragraph.</span><div class="also"><button class="also-label">Also from Pixel · 2 min ago <span class="kbd">↵</span></button><div class="also-text"><p>We talked about the letters we had folded into the side pocket of the bag.</p></div></div></div></div></div></div><p class="edge-cap" style="max-width:none">Two choices: “Leave it out” and “Use this one”. There is nothing to review.</p></div>
+<div class="edge"><h3 class="cap">Whose words are not known</h3><div class="twothemes"><div class="mini th-light"><div class="prose"><div class="clash"><button class="also-label">Two versions <svg class="i chev" viewBox="0 0 24 24" aria-hidden="true"><g transform="translate(12 12) scale(0.83) translate(-12 -12)"><path d="m6 9 6 6 6-6"/></g></svg></button><p>We talked about the maps we had folded into the side pocket.</p><div class="also" style="padding-top:2px"><div class="also-text"><p>We talked about the letters we had folded into the side pocket of the bag.</p></div></div></div></div></div><div class="mini th-dark"><div class="prose"><div class="clash at"><button class="also-label" aria-expanded="true">Two versions <span class="kbd">↵</span></button><p>We talked about the maps we had folded into the side pocket.</p><div class="also" style="padding-top:2px"><div class="also-text"><p>We talked about the letters we had folded into the side pocket of the bag.</p></div></div></div><div class="menu still" role="menu"><button role="menuitem" class="menu-row on"><span>Keep the first</span><span class="sub"></span></button><button role="menuitem" class="menu-row"><span>Keep the second</span><span class="sub"></span></button><button role="menuitem" class="menu-row"><span>Keep both</span><span class="sub">both stay</span></button><div class="menu-sep"></div><button role="menuitem" class="menu-row"><span>Review…</span><span class="sub">pick words and sentences</span></button></div></div></div></div><p class="edge-cap" style="max-width:none">A third device, or a file copied by another tool. No device is named and nothing is called yours.</p></div>
+</div></figure>
+<figure class="shot" id="f8"><figcaption><h2>8 · Focus mode</h2><p>The label fades until the pointer or the caret is on the clash. Both versions stay.</p></figcaption><div class="edges"><div class="edge"><h3 class="cap">Faded, and back</h3><div class="twothemes"><div class="mini th-light"><div class="prose"><div class="clash"><p>We talked about the maps we had folded into the side pocket.</p><div class="also"><button class="also-label faded">Also from Pixel · 2 min ago <svg class="i chev" viewBox="0 0 24 24" aria-hidden="true"><g transform="translate(12 12) scale(0.83) translate(-12 -12)"><path d="m6 9 6 6 6-6"/></g></svg></button><div class="also-text"><p>We talked about the letters we had folded into the side pocket of the bag.</p></div></div></div></div></div><div class="mini th-dark"><div class="prose"><div class="clash at"><p>We talked about the maps we had folded into the side pocket.</p><div class="also"><button class="also-label">Also from Pixel · 2 min ago <span class="kbd">↵</span></button><div class="also-text"><p>We talked about the letters we had folded into the side pocket of the bag.</p></div></div></div></div></div></div><p class="edge-cap" style="max-width:none">The ring and the label come back together.</p></div></div></figure>
+<figure class="shot" id="f9"><figcaption><h2>9 · Several paragraphs</h2><p>Two paragraphs against one. They are settled together.</p></figcaption><div class="stage"><div class="stack"><div class="th-light"><span class="tag" style="color:#66615a">Light · 1352</span><div class="win w1352"><div class="winbar"><span class="dot"></span><span class="dot"></span><span class="dot"></span></div><div class="winbody"><div class="side"><div class="vault">Umbrella Notes</div><div class="search">Search or jump to… ⌘K</div><div class="row"><span>Today</span><span class="n">3</span></div><div class="row"><span>Inbox</span><span class="n">16</span></div><div class="sec">Folders</div><div class="row"><span>Essays</span><span class="n">14</span></div><div class="row on"><span>A street is a room…</span></div><div class="row"><span>Ideas</span><span class="n">59</span></div></div><div class="main"><div class="topbar"><span>‹</span><span>›</span><span class="crumb">Essays /</span><span class="here">A street is a room without a ceiling</span></div><div class="page" style="flex:1"><h1>A street is a room without a ceiling</h1><div class="meta">edited 2 min ago</div><div class="prose"><p>The mist had settled into the dip by the bridge.</p><div class="clash"><p>We talked about the maps we had folded into the side pocket.</p><p>Yours had the ferry on it, and a ring from a cup.</p><div class="also"><button class="also-label">Also from Pixel · 2 min ago <svg class="i chev" viewBox="0 0 24 24" aria-hidden="true"><g transform="translate(12 12) scale(0.83) translate(-12 -12)"><path d="m6 9 6 6 6-6"/></g></svg></button><div class="also-text"><p>We never took the maps out. The letters were enough, and the path was plain.</p></div></div></div><p>By the old mill the path turns toward the water, and the fog was lifting off the river.</p></div></div><div class="statusline"><span>Essays/A street is a room without a ceiling.md</span><span class="sp"></span><span>saved</span></div></div></div></div></div><div class="th-dark"><span class="tag" style="color:#66615a">Dark · 1352</span><div class="win w1352"><div class="winbar"><span class="dot"></span><span class="dot"></span><span class="dot"></span></div><div class="winbody"><div class="side"><div class="vault">Umbrella Notes</div><div class="search">Search or jump to… ⌘K</div><div class="row"><span>Today</span><span class="n">3</span></div><div class="row"><span>Inbox</span><span class="n">16</span></div><div class="sec">Folders</div><div class="row"><span>Essays</span><span class="n">14</span></div><div class="row on"><span>A street is a room…</span></div><div class="row"><span>Ideas</span><span class="n">59</span></div></div><div class="main"><div class="topbar"><span>‹</span><span>›</span><span class="crumb">Essays /</span><span class="here">A street is a room without a ceiling</span></div><div class="page" style="flex:1"><h1>A street is a room without a ceiling</h1><div class="meta">edited 2 min ago</div><div class="prose"><p>The mist had settled into the dip by the bridge.</p><div class="clash at"><p>We talked about the maps we had folded into the side pocket.</p><p>Yours had the ferry on it, and a ring from a cup.</p><div class="also"><button class="also-label">Also from Pixel · 2 min ago <span class="kbd">↵</span></button><div class="also-text"><p>We never took the maps out. The letters were enough, and the path was plain.</p></div></div></div><p>By the old mill the path turns toward the water, and the fog was lifting off the river.</p></div></div><div class="statusline"><span>Essays/A street is a room without a ceiling.md</span><span class="sp"></span><span>saved</span></div></div></div></div></div></div></div></figure>
+<figure class="shot" id="f10"><figcaption><h2>10 · A change arrives while you write</h2><p>The other device adds a paragraph above and a word earlier in your line. The caret stays with your words, your line stays where it is on the screen, and Undo takes back only what you typed.</p></figcaption><div class="steps"><div class="mini th-light"><h4>You are here</h4><div class="prose"><p>Bravo line.</p><p>Charlie line stays here. early<span class="caret"></span></p></div></div><div class="mini th-light"><h4>A change arrives</h4><div class="prose"><p>A new paragraph above.</p><p>Bravo line.</p><p>Note: Charlie line stays here. early<span class="caret"></span></p></div></div><div class="mini th-light"><h4>You type on</h4><div class="prose"><p>A new paragraph above.</p><p>Bravo line.</p><p>Note: Charlie line stays here. early bird<span class="caret"></span></p></div></div><div class="mini th-light"><h4>Undo, twice</h4><div class="prose"><p>A new paragraph above.</p><p>Bravo line.</p><p>Note: Charlie line stays here.<span class="caret"></span></p></div></div></div><div style="height:16px"></div><div class="steps"><div class="mini th-dark"><h4>You are here</h4><div class="prose"><p>Bravo line.</p><p>Charlie line stays here. early<span class="caret"></span></p></div></div><div class="mini th-dark"><h4>A change arrives</h4><div class="prose"><p>A new paragraph above.</p><p>Bravo line.</p><p>Note: Charlie line stays here. early<span class="caret"></span></p></div></div><div class="mini th-dark"><h4>You type on</h4><div class="prose"><p>A new paragraph above.</p><p>Bravo line.</p><p>Note: Charlie line stays here. early bird<span class="caret"></span></p></div></div><div class="mini th-dark"><h4>Undo, twice</h4><div class="prose"><p>A new paragraph above.</p><p>Bravo line.</p><p>Note: Charlie line stays here.<span class="caret"></span></p></div></div></div></figure>
+</div></body></html>
