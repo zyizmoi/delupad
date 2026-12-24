@@ -212,20 +212,6 @@ fn put_back(at: &Path, to: &Path) -> std::io::Result<()> {
     }
 }
 
-/// `path` written the way `href` was: escaped when it was, its `#…` / `?…` kept (`layout::rebase_link`).
-fn written_like(href: &str, mut path: String) -> String {
-    let at = href.find(['#', '?']).unwrap_or(href.len());
-    if href[..at].contains('%') {
-        path = path
-            .replace('%', "%25")
-            .replace(' ', "%20")
-            .replace('(', "%28")
-            .replace(')', "%29");
-    }
-    path.push_str(&href[at..]);
-    path
-}
-
 fn remove_tree(p: &Path) -> std::io::Result<()> {
     if p.fs_is_dir() {
         crate::vfs::remove_dir_all(p)
@@ -647,7 +633,11 @@ impl Store {
 
     /// `from`, a file in another library (`src`), as a picture of this one: in its
     /// `.assets/` under the same name, another when that one holds something else.
-    fn copy_asset(&self, from: &Path, made: &mut HashMap<PathBuf, PathBuf>) -> Option<PathBuf> {
+    pub(super) fn copy_asset(
+        &self,
+        from: &Path,
+        made: &mut HashMap<PathBuf, PathBuf>,
+    ) -> Option<PathBuf> {
         if let Some(p) = made.get(from) {
             return Some(p.clone());
         }
@@ -945,21 +935,9 @@ impl Store {
             return Err(e);
         }
 
-        // The pages that move, read here (links as ids, pictures as paths on this computer) to be written there.
-        let docs: Vec<(String, String, Document)> = ids
-            .iter()
-            .filter(|k| {
-                let c = &self.index[*k];
-                c.folder.is_none() && c.kind.is_doc()
-            })
-            .filter_map(|k| {
-                let text = crate::vfs::read_to_string(self.path(k)).ok()?;
-                let doc = self.parse_doc(k, &text).ok()?;
-                Some((k.clone(), text, doc))
-            })
-            .collect();
-        // The pages that stay and mention or link to what moves.
-        let staying: Vec<(String, String, Document)> = self
+        // The pages that stay and mention or link to what moves, and those of the other folder that
+        // link into it: from the links as listed, their files read once everything is where it goes.
+        let staying: Vec<String> = self
             .index
             .iter()
             .filter(|(k, c)| {
@@ -974,11 +952,22 @@ impl Store {
                             .any(|h| layout::link_path(dir, h).is_some_and(|t| moved(&t).is_some()))
                 })
             })
-            .filter_map(|(k, _)| {
-                let text = crate::vfs::read_to_string(self.path(k)).ok()?;
-                let doc = self.parse_doc(k, &text).ok()?;
-                Some((k.clone(), text, doc))
+            .map(|(k, _)| k.clone())
+            .collect();
+        let going = self.abs(&m.rel);
+        let toward: Vec<String> = to
+            .index
+            .iter()
+            .filter(|(_, c)| c.folder.is_none() && !c.local() && c.kind.is_doc())
+            .filter(|(k, c)| {
+                let dir = to.abs(parent_rel(&c.rel));
+                to.parsed_as_on_disk(k).is_none_or(|p| {
+                    p.files.iter().any(|h| {
+                        layout::link_target(&dir, h).is_some_and(|t| t.starts_with(&going))
+                    })
+                })
             })
+            .map(|(k, _)| k.clone())
             .collect();
 
         // The target's index names them from here on (in memory; on disk below).
@@ -1033,67 +1022,6 @@ impl Store {
                         c.top_order = None;
                     }
                 }
-            }
-        }
-        // Each moved page as the target writes it: mentions of what moved along as paths, of what
-        // stayed by id; pictures from the source copied over; file links from where it is now.
-        let mut assets: HashMap<PathBuf, PathBuf> = HashMap::new();
-        let mut written: Vec<(String, String)> = vec![];
-        for (k, text, mut doc) in docs {
-            let (was, now_dir) = (
-                parent_rel(&self.index[&k].rel).to_string(),
-                parent_rel(&new_rel[&k]).to_string(),
-            );
-            let mut changed = doc.map_links(&mut |h| {
-                let target = layout::link_path(&was, h)?;
-                if moved(&target).is_some() {
-                    return layout::rebase_link(&was, &now_dir, h, &moved);
-                }
-                crate::paths::portable(&src_top.join(&target), &dst_top.join(&now_dir))
-                    .map(|p| written_like(h, p))
-                    .filter(|n| n != h)
-            });
-            // A Markdown page names its pictures from itself (those in the moved folder read the
-            // same), a DocxXML page from the library's top.
-            let markdown = self.is_markdown(&k);
-            doc.map_sources(|src| {
-                let at = Path::new(src);
-                if !at.fs_is_absolute() {
-                    return None;
-                }
-                let rel = crate::paths::portable_in(at, &src_top)?;
-                let new = match moved(&rel) {
-                    Some(r) => {
-                        changed |= !markdown && r != rel;
-                        dst_top.join(r)
-                    }
-                    None => {
-                        changed = true;
-                        to.copy_asset(at, &mut assets)?
-                    }
-                };
-                Some(new.to_string_lossy().into_owned())
-            });
-            changed |= doc
-                .doc_links()
-                .iter()
-                .any(|l| self.index.contains_key(&l.target));
-            if !changed {
-                continue;
-            }
-            let (out, refusal) =
-                to.serialize_doc_checked(&k, &doc, to.is_markdown(&k).then_some(text.as_str()));
-            if let Some(why) = &refusal {
-                self.warnings.push(format!(
-                    "Could not update the links in a note ({}): {why}",
-                    self.index[&k].rel
-                ));
-                continue;
-            }
-            // The page as it was stays a version; its history goes along below (#488).
-            if out != text {
-                self.keep_version(&k, &text, true, false);
-                written.push((k, out));
             }
         }
         let undo = |to: &mut Store| {
@@ -1184,15 +1112,6 @@ impl Store {
         {
             let _ = crate::store::sync_file(&f, crate::store::Flush::Full);
         }
-        for (k, out) in &written {
-            crate::store::step("links");
-            if let Err(e) = write_atomic(&to.path(k), out.as_bytes()) {
-                to.warnings.push(format!(
-                    "Could not update the links in a note ({}): {e}",
-                    new_rel[k]
-                ));
-            }
-        }
         // Another disk: the originals go, but only those that still are what was copied.
         let mut back = vec![];
         if !same_disk {
@@ -1225,10 +1144,19 @@ impl Store {
             })
             .chain(kept.iter().map(|k| self.index[k].rel.clone()))
             .collect();
+        // The moved entries by their ids in the other folder.
+        let mut arrivals: HashMap<String, PathBuf> = ids
+            .iter()
+            .map(|k| (k.clone(), self.abs(&self.index[k].rel)))
+            .collect();
         if !kept.is_empty() {
             for k in &kept {
                 if let Some(copy) = to.index.remove(k) {
-                    to.index.insert(uuid::Uuid::new_v4().to_string(), copy);
+                    let new = uuid::Uuid::new_v4().to_string();
+                    if let Some(was) = arrivals.remove(k) {
+                        arrivals.insert(new.clone(), was);
+                    }
+                    to.index.insert(new, copy);
                 }
             }
             derive_tree(&mut to.index);
@@ -1255,8 +1183,14 @@ impl Store {
             })
             .collect();
 
-        // The source lets go: its entries go (written as a deletion is), its pages
-        // that pointed at what moved point there now.
+        // Where each page of this folder was, for the mentions written before the move.
+        let mentionable: HashMap<PathBuf, String> = self
+            .index
+            .iter()
+            .filter(|(_, c)| c.folder.is_none() && !c.local())
+            .map(|(k, c)| (self.abs(&c.rel), k.clone()))
+            .collect();
+        // The source lets go: its entries go (written as a deletion is).
         let gone: HashMap<String, Meta> = ids
             .iter()
             .filter(|k| !kept.contains(*k))
@@ -1271,56 +1205,56 @@ impl Store {
         for k in gone.keys() {
             self.loaded.borrow_mut().remove(k);
         }
-        for (k, text, mut doc) in staying {
-            let dir = parent_rel(&self.index[&k].rel).to_string();
-            let mut changed = doc.map_links(&mut |h| {
-                let target = layout::link_path(&dir, h)?;
-                let r = moved(&target).filter(|_| !stayed.contains(&target))?;
-                crate::paths::portable(&dst_top.join(r), &src_top.join(&dir))
-                    .map(|p| written_like(h, p))
-                    .filter(|n| n != h)
-            });
-            // Pictures it kept in the moved folder (a DocxXML page names them from the top): where they are now.
-            doc.map_sources(|src| {
-                let at = Path::new(src);
-                let r = crate::paths::portable_in(at, &src_top)
-                    .filter(|rel| !stayed.contains(rel))
-                    .and_then(|rel| moved(&rel))?;
-                changed = true;
-                Some(dst_top.join(r).to_string_lossy().into_owned())
-            });
-            changed |= doc.doc_links().iter().any(|l| gone.contains_key(&l.target));
-            if !changed {
-                continue;
-            }
-            let (out, refusal) =
-                self.serialize_doc_checked(&k, &doc, self.is_markdown(&k).then_some(text.as_str()));
-            if let Some(why) = &refusal {
-                self.warnings.push(format!(
-                    "Could not update the links in a note ({}): {why}",
-                    self.index[&k].rel
-                ));
-                continue;
-            }
-            if out == text {
-                continue;
-            }
-            self.keep_version(&k, &text, true, false);
-            crate::store::step("links");
-            match write_atomic(&self.path(&k), out.as_bytes()) {
-                Ok(()) => {
-                    let mut loaded = self.loaded.borrow_mut();
-                    if loaded.get(&k).is_some_and(|l| *l == text) {
-                        loaded.insert(k.clone(), out);
-                    }
-                    self.parsed.remove(&k);
-                }
-                Err(e) => self.warnings.push(format!(
-                    "Could not update the links in a note ({}): {e}",
-                    self.index[&k].rel
-                )),
-            }
-        }
+        // The links follow, each file read now and written only over what was read: in the pages
+        // that arrived and those of the other folder that led here, then in the pages that stay.
+        let went = vec![relink::Shift {
+            files: HashMap::new(),
+            dirs: vec![(from.clone(), dest.clone())],
+        }];
+        let stayed: HashSet<PathBuf> = stayed.iter().map(|rel| self.abs(rel)).collect();
+        let cand = |k: &String| relink::Cand::new(k, (true, true, false), String::new());
+        let arrived = arrivals
+            .keys()
+            .filter(|k| {
+                to.index
+                    .get(*k)
+                    .is_some_and(|c| c.folder.is_none() && c.kind.is_doc())
+            })
+            .chain(&toward)
+            .map(cand)
+            .collect();
+        // (a file that stayed and has no copy there is still where it was)
+        let uncopied = stayed
+            .iter()
+            .filter(|p| {
+                p.strip_prefix(&from)
+                    .is_ok_and(|rest| dest.join(rest).fs_symlink_metadata().is_err())
+            })
+            .cloned()
+            .collect();
+        to.relink_files(
+            relink::Rewrite {
+                cands: arrived,
+                shifts: went.clone(),
+                was_at: arrivals,
+                stays: uncopied,
+                mentionable: mentionable.clone(),
+                copy_from: Some(src_top.clone()),
+                ..Default::default()
+            },
+            true,
+        );
+        let left_behind = staying.iter().chain(&kept).map(cand).collect();
+        self.relink_files(
+            relink::Rewrite {
+                cands: left_behind,
+                shifts: went,
+                stays: stayed,
+                mentionable,
+                ..Default::default()
+            },
+            true,
+        );
         crate::store::step("leave");
         // The page is in the target already: an index not written here only lists it until the next `list` finds its file gone.
         if let Err(e) = self.save_index() {
@@ -2420,6 +2354,59 @@ mod tests {
             lb.read("甲.md"),
             format!("[s]({})\n", written(&beside, &lb.0))
         );
+    }
+
+    /// A moved page's picture from its library's images is its own, though the other folder has
+    /// another by that name.
+    #[test]
+    fn a_moved_page_keeps_its_picture_beside_a_namesake_in_the_other_folder() {
+        let (la, lb) = (Lib::new("twin-a"), Lib::new("twin-b"));
+        put_file(&la, ".assets/x.png", "mine");
+        put_file(&lb, ".assets/x.png", "theirs");
+        put_file(&la, "内/甲.md", "![p](.assets/x.png)\n");
+        let (mut a, mut b) = (la.open(), lb.open());
+        let was = entry_at(&mut a, "内/甲.md");
+        let _ = b.list();
+        over(&mut a, &mut b, &was, false).unwrap();
+        let page = lb.read("甲.md");
+        let (_, at) = page.trim_end().split_once("](").unwrap();
+        assert_eq!(lb.read(at.strip_suffix(')').unwrap()), "mine", "{page}");
+        assert_eq!(lb.read(".assets/x.png"), "theirs");
+    }
+
+    /// An `![[picture]]` is found where the page was, and goes along.
+    #[test]
+    fn a_moved_page_takes_the_picture_its_embed_names() {
+        let (la, lb) = (Lib::new("embed-a"), Lib::new("embed-b"));
+        put_file(&la, "内/图/pic.png", "png");
+        put_file(&la, "内/页/甲.md", "![[pic.png]]\n");
+        let (mut a, mut b) = (la.open(), lb.open());
+        let was = entry_at(&mut a, "内/页/甲.md");
+        let _ = b.list();
+        over(&mut a, &mut b, &was, false).unwrap();
+        assert_eq!(lb.read(".assets/pic.png"), "png", "{}", lb.read("甲.md"));
+    }
+
+    /// A page that stays behind because it changed leads to the pages that went.
+    #[test]
+    fn a_page_that_stayed_behind_leads_to_what_moved() {
+        let (la, lb) = (Lib::new("left-a"), Lib::new("left-b"));
+        put_file(&la, "日/甲.md", "[乙](乙.md)\n");
+        put_file(&la, "日/乙.md", "b\n");
+        let (mut a, mut b) = (la.open(), lb.open());
+        let was = entry_at(&mut a, "日");
+        let _ = b.list();
+        let page = la.0.join("日/甲.md");
+        let _meanwhile = Meanwhile::at("compare", {
+            let token = la.0.join(".delu/library/leaving");
+            move || {
+                let token = std::fs::read_dir(&token).unwrap().next().unwrap().unwrap();
+                assert!(append(&token.path().join("日/甲.md"), "typed\n"));
+            }
+        });
+        assert!(over(&mut a, &mut b, &was, true).is_err());
+        let to = written(&lb.0.join("日/乙.md"), page.parent().unwrap());
+        assert_eq!(la.read("日/甲.md"), format!("[乙]({to})\ntyped\n"));
     }
 
     /// `path` as a file in folder `from` writes it.

@@ -14,10 +14,10 @@ use crate::markdown::{retarget_embeds, retarget_wiki, wiki_embeds};
 use crate::model::Document;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::ops::Range;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use super::{Store, layout, parent_rel};
+use super::{Store, layout};
 use crate::vfs::PathExt as _;
 
 /// The folder part of a relative path ("" at the top).
@@ -807,20 +807,25 @@ impl Cand {
     }
 }
 
-/// Where one move took the files and folders, by path.
-#[derive(Debug)]
+/// Where one move took the files and folders, by whole path.
+#[derive(Debug, Clone)]
 pub(crate) struct Shift {
-    pub(crate) files: HashMap<String, String>,
-    /// Each moved folder (its path and a `/`), and where it went.
-    pub(crate) dirs: Vec<(String, String)>,
+    pub(crate) files: HashMap<PathBuf, PathBuf>,
+    /// Each moved folder, and where it went.
+    pub(crate) dirs: Vec<(PathBuf, PathBuf)>,
 }
 
 impl Shift {
-    fn moved(&self, p: &str) -> Option<String> {
+    fn moved(&self, p: &Path) -> Option<PathBuf> {
         self.files.get(p).cloned().or_else(|| {
-            self.dirs
-                .iter()
-                .find_map(|(d, to)| p.strip_prefix(d.as_str()).map(|r| format!("{to}/{r}")))
+            self.dirs.iter().find_map(|(d, to)| {
+                let rest = p.strip_prefix(d).ok()?;
+                Some(if rest.as_os_str().is_empty() {
+                    to.clone()
+                } else {
+                    to.join(rest)
+                })
+            })
         })
     }
 }
@@ -838,8 +843,16 @@ pub(crate) struct Rewrite {
     pub(crate) stems: HashSet<String>,
     /// Where each moved file (by its path before) and what is in a moved folder goes, move after move.
     pub(crate) shifts: Vec<Shift>,
-    /// Where each moved entry was, by id.
-    pub(crate) was_at: HashMap<String, String>,
+    /// The file each moved entry was, by id.
+    pub(crate) was_at: HashMap<String, PathBuf>,
+    /// What stayed where it was though its folder moved: a link to it keeps leading there.
+    pub(crate) stays: HashSet<PathBuf>,
+    /// Pages this library's index does not have where a mention written before the move found them
+    /// (in the other top folder, or gone to it), by the file they were.
+    pub(crate) mentionable: HashMap<PathBuf, String>,
+    /// The top folder the moved pages came from, when it is another: a picture of theirs that
+    /// stayed there is copied into this one.
+    pub(crate) copy_from: Option<PathBuf>,
     /// (id, path before, path after) of what moved.
     pub(crate) gesture: Vec<(String, String, String)>,
     /// What an earlier rewrite changed in each file, when this move undoes it.
@@ -855,7 +868,10 @@ impl Rewrite {
     }
 
     /// Where the path `p` goes, if it moves: itself, or inside a folder that does.
-    pub(crate) fn moved(&self, p: &str) -> Option<String> {
+    pub(crate) fn moved(&self, p: &Path) -> Option<PathBuf> {
+        if self.stays.contains(p) {
+            return None;
+        }
         self.shifts.iter().fold(None, |at, shift| {
             shift.moved(at.as_deref().unwrap_or(p)).or(at)
         })
@@ -883,6 +899,9 @@ impl Rewrite {
         for (id, was) in later.was_at {
             self.was_at.entry(id).or_insert(was);
         }
+        self.stays.extend(later.stays);
+        self.mentionable.extend(later.mentionable);
+        self.copy_from = self.copy_from.take().or(later.copy_from);
         for (id, from, to) in later.gesture {
             match self.gesture.iter_mut().find(|g| g.0 == id) {
                 Some(g) => g.2 = to,
@@ -924,6 +943,8 @@ const REWRITE_TRIES: usize = 3;
 /// What a rewrite of the files has done so far.
 #[derive(Debug, Default)]
 pub(crate) struct Progress {
+    /// Pictures copied from another top folder: each once.
+    assets: HashMap<PathBuf, PathBuf>,
     synced: Vec<std::path::PathBuf>,
     kept: bool,
     rewrote: Vec<(String, LineEdits)>,
@@ -934,22 +955,37 @@ impl Store {
     /// `[[…]]` links are edited in the text itself, name by name (`retarget_text`); links to files, pictures
     /// and mentions are read as the file's document and written again (what a move has always done to them).
     /// The text is read as written before the move (`parse_doc_before`), though the files have moved.
-    fn relinked_text(&mut self, job: &Rewrite, c: &Cand, text: &str) -> Option<Planned> {
+    /// `assets`: the pictures copied from another top folder so far.
+    fn relinked_text(
+        &mut self,
+        job: &Rewrite,
+        c: &Cand,
+        text: &str,
+        assets: &mut HashMap<PathBuf, PathBuf>,
+    ) -> Option<Planned> {
         let k = c.id.as_str();
         let m = self.index.get(k)?;
         let markdown = self.is_markdown(k);
-        let dir = parent_rel(&m.rel).to_string();
         let here = job.was_at.contains_key(k);
-        let was = job.was_at.get(k).unwrap_or(&m.rel).clone();
-        let was_dir = parent_rel(&was);
+        let was = job
+            .was_at
+            .get(k)
+            .and_then(|p| crate::paths::portable_in(p, &self.top_dir))
+            .unwrap_or_else(|| m.rel.clone());
+        // The folder the file was in, and the one it is in: whole paths, for they may lie in two
+        // top folders.
+        let now = self.abs(&m.rel);
+        let folder = |p: &Path| p.parent().unwrap_or(&self.top_dir).to_path_buf();
+        let was_dir = folder(job.was_at.get(k).unwrap_or(&now));
+        let dir = folder(&now);
+        let moved = |p: &Path| job.moved(p);
         let mut out = text.to_string();
         let mut relinks = Relinks::default();
         let mut links = false;
         if c.files || (c.mentions && text.contains("type=\"doc\"")) {
             let mut doc = self.parse_doc_before(k, text, Some(job)).ok()?;
             let was_links = markdown.then(|| doc.links());
-            let relinked =
-                doc.map_links(&mut |h| layout::rebase_link(was_dir, &dir, h, &|p| job.moved(p)));
+            let relinked = doc.map_links(&mut |h| layout::rebase_path(&was_dir, &dir, h, &moved));
             if relinked && let Some(was) = was_links {
                 for (x, y) in was.iter().zip(doc.links()) {
                     if *x != y && !x.starts_with("delu-wiki:") {
@@ -963,11 +999,11 @@ impl Store {
             if markdown {
                 let was_pictures = doc.inline_pictures();
                 pictured = doc.map_inline_pictures(&mut |h| {
-                    let at = self.abs(&layout::link_path(was_dir, h)?);
+                    let at = layout::link_target(&was_dir, h)?;
                     if !self.path_after(&at, Some(job)).fs_exists() {
                         return None;
                     }
-                    layout::rebase_link(was_dir, &dir, h, &|p| job.moved(p))
+                    layout::rebase_path(&was_dir, &dir, h, &moved)
                 });
                 for (x, y) in was_pictures.into_iter().zip(doc.inline_pictures()) {
                     if x != y {
@@ -978,30 +1014,39 @@ impl Store {
             }
             // Pictures and attachments were read as paths on disk: what moved is elsewhere
             // now. A Markdown file writes them relative to itself, a DocxXML page to the library.
-            let (from, to, mut resourced) = (self.abs(was_dir), self.abs(&dir), false);
+            let mut resourced = false;
             doc.map_sources(|src| {
                 let at = Path::new(src);
                 if !at.fs_is_absolute() {
                     return None;
                 }
-                let new = crate::paths::portable_in(at, &self.top_dir)
-                    .and_then(|rel| job.moved(&rel))
-                    .map(|rel| self.abs(&rel));
+                let new = job.moved(at).or_else(|| {
+                    // Only a page that arrived takes a copy of what stayed where it came from.
+                    let from = job.copy_from.as_deref().filter(|_| here)?;
+                    crate::paths::portable_in(at, from)?;
+                    self.copy_asset(at, assets)
+                });
                 resourced |= if markdown {
-                    crate::paths::portable(at, &from)
-                        != crate::paths::portable(new.as_deref().unwrap_or(at), &to)
+                    crate::paths::portable(at, &was_dir)
+                        != crate::paths::portable(new.as_deref().unwrap_or(at), &dir)
                 } else {
                     new.is_some()
                 };
                 new.map(|p| p.to_string_lossy().into_owned())
             });
             let mentioned = !markdown
-                && doc.doc_links().iter().any(|l| {
-                    self.index.get(&l.target).is_some_and(|t| {
-                        layout::relative(was_dir, job.was_at.get(&l.target).unwrap_or(&t.rel))
-                            != layout::relative(&dir, &t.rel)
-                    })
-                });
+                && doc
+                    .doc_links()
+                    .iter()
+                    .any(|l| match self.index.get(&l.target) {
+                        Some(t) => {
+                            let at = self.abs(&t.rel);
+                            let was_at = job.was_at.get(&l.target).unwrap_or(&at);
+                            crate::paths::portable(was_at, &was_dir)
+                                != crate::paths::portable(&at, &dir)
+                        }
+                        None => job.mentionable.values().any(|id| *id == l.target),
+                    });
             if relinked || pictured || resourced || mentioned {
                 // A refused serialization leaves this file alone entirely and
                 // says so in the warnings (review "later"); the move itself
@@ -1111,7 +1156,10 @@ impl Store {
             let Ok(text) = crate::vfs::read_to_string(&path) else {
                 return;
             };
-            let Some(plan) = self.relinked_text(job, c, &text) else {
+            let mut assets = std::mem::take(&mut job.prog.assets);
+            let plan = self.relinked_text(job, c, &text, &mut assets);
+            job.prog.assets = assets;
+            let Some(plan) = plan else {
                 return;
             };
             self.keep_version(k, &text, true, false);

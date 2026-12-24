@@ -99,8 +99,6 @@ sums from step 3, written before the arrival; and a sum of each moved page that 
 - `relink.rs`: the unchecked write, and the `locked` case that trusts the text read before the move.
 
 New: links are worked out on whole paths (`paths::resolve`, `paths::portable`), so `Rewrite` serves both moves.
-That also mends a moved page's links that already led out of its folder, left as they are today (by reading).
-
 ## Undo and Redo
 
 A move already hands the app a `Moved`, which Undo gives back as `Wanted`. It also gets the changed lines of

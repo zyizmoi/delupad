@@ -239,12 +239,45 @@ pub(super) fn rebase_link(
 ) -> Option<String> {
     let path = link_path(from, href)?;
     let target = moved(&path).unwrap_or(path);
-    let at = href.find(['#', '?']).unwrap_or(href.len());
-    let mut new = relative(to, &target);
+    let new = relative(to, &target);
+    written_as(href, new)
+}
+
+/// What `href`, written in a file in folder `from`, points at, as a whole path.
+/// `None`: not a link to a file.
+pub(super) fn link_target(from: &Path, href: &str) -> Option<PathBuf> {
+    if !file_link(href) {
+        return None;
+    }
+    let path = crate::markdown::percent_decode(href.split(['#', '?']).next().unwrap_or(""));
+    Some(crate::paths::resolve(&path, from))
+}
+
+/// `rebase_link` on whole paths, so that `from`, `to` and the target may lie in different top
+/// folders. `None`: written the same as before, or neither the file nor its target moved.
+pub(super) fn rebase_path(
+    from: &Path,
+    to: &Path,
+    href: &str,
+    moved: &dyn Fn(&Path) -> Option<PathBuf>,
+) -> Option<String> {
+    let target = link_target(from, href)?;
+    let new = match moved(&target) {
+        Some(new) => new,
+        None if from == to => return None,
+        None => target,
+    };
+    let new = crate::paths::portable(&new, to)?;
+    written_as(href, if new == "." { String::new() } else { new })
+}
+
+/// The path `new` as the link `href` was written: `./` kept, escaped when it was, its `#…` or
+/// `?…` after it. `None`: no path, or the same text.
+fn written_as(href: &str, mut new: String) -> Option<String> {
     if new.is_empty() {
         return None;
     }
-    // Written the way it was: `./` kept, escaped when it was.
+    let at = href.find(['#', '?']).unwrap_or(href.len());
     if href.starts_with("./") && !new.starts_with("../") {
         new.insert_str(0, "./");
     }

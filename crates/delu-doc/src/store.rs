@@ -4090,17 +4090,18 @@ impl Store {
         parent_rel(rel).to_string()
     }
 
-    /// Mentions as written in a file in `dir` (relative paths) as the ids of
+    /// Mentions as written in a file in folder `dir` (relative paths) as the ids of
     /// the documents they point at; mentions of nothing in the library stay
-    /// as they are, and so do old `doc-id` ones. `was_at` says where what a move
-    /// has moved since was when the file was written.
-    fn links_to_ids(
-        &self,
-        dir: &str,
-        was_at: Option<&HashMap<String, String>>,
-        doc: &mut Document,
-    ) {
-        let mut by_rel: Option<HashMap<&str, &str>> = None;
+    /// as they are, and so do old `doc-id` ones. `job`, a move, says where what it
+    /// has moved since was when the file was written, which may be in another top folder.
+    fn links_to_ids(&self, dir: &Path, job: Option<&relink::Rewrite>, doc: &mut Document) {
+        // None: the file was in another top folder, where a path means nothing in this index.
+        let here = if dir == self.top_dir {
+            Some(String::new())
+        } else {
+            crate::paths::portable_in(dir, &self.top_dir)
+        };
+        let mut by_rel: Option<HashMap<std::borrow::Cow<'_, str>, &str>> = None;
         layout::each_inline(doc, &mut |i| {
             let Some(l) = i.doc_link().cloned() else {
                 return;
@@ -4112,20 +4113,30 @@ impl Store {
                 self.index
                     .iter()
                     .filter(|(_, m)| !m.local() && m.folder.is_none())
-                    .map(|(k, m)| {
-                        let rel = was_at.and_then(|w| w.get(k)).unwrap_or(&m.rel);
-                        (rel.as_str(), k.as_str())
+                    .filter_map(|(k, m)| {
+                        let rel = match job.and_then(|j| j.was_at.get(k)) {
+                            Some(was) => crate::paths::portable_in(was, &self.top_dir)?.into(),
+                            None => std::borrow::Cow::Borrowed(m.rel.as_str()),
+                        };
+                        Some((rel, k.as_str()))
                     })
                     .collect()
             });
-            if let Some(id) =
-                layout::resolve(dir, &href).and_then(|rel| by_rel.get(rel.as_str()).copied())
-            {
+            let found = here
+                .as_deref()
+                .and_then(|d| layout::resolve(d, &href))
+                .and_then(|rel| by_rel.get(rel.as_str()).map(|k| (*k).to_string()))
+                .or_else(|| {
+                    // (`resolve` over the top: what it refuses is no path here either)
+                    layout::resolve("", href.trim_start_matches("../"))?;
+                    let path = href.split(['#', '?']).next().unwrap_or("");
+                    job?.mentionable
+                        .get(&crate::paths::resolve(path, dir))
+                        .cloned()
+                });
+            if let Some(id) = found {
                 *i = docxml::to_inline(crate::model::InlineKind::DocLink(
-                    crate::model::InlineDocLink {
-                        id: id.to_string(),
-                        title: l.title,
-                    },
+                    crate::model::InlineDocLink { id, title: l.title },
                 ));
             }
         });
@@ -4205,15 +4216,15 @@ impl Store {
     /// The file of `id` where the move `job` found it (where it is, with none).
     fn path_before(&self, id: &str, job: Option<&relink::Rewrite>) -> PathBuf {
         match job.and_then(|j| j.was_at.get(id)) {
-            Some(rel) => self.abs(rel),
+            Some(path) => path.clone(),
             None => self.path(id),
         }
     }
 
     /// Where what the move `job` found at `path` is now.
     fn path_after(&self, path: &Path, job: Option<&relink::Rewrite>) -> PathBuf {
-        job.and_then(|j| j.moved(&crate::paths::portable_in(path, &self.top_dir)?))
-            .map_or_else(|| path.to_path_buf(), |rel| self.abs(&rel))
+        job.and_then(|j| j.moved(path))
+            .unwrap_or_else(|| path.to_path_buf())
     }
 
     /// `text` (a file's contents) as a document.
@@ -4233,11 +4244,7 @@ impl Store {
             let mut doc = docxml::parse(text)?;
             if text.contains("href=") {
                 let path = self.path_before(id, job);
-                let dir = path
-                    .parent()
-                    .and_then(|p| crate::paths::portable_in(p, &self.top_dir))
-                    .unwrap_or_default();
-                self.links_to_ids(&dir, job.map(|j| &j.was_at), &mut doc);
+                self.links_to_ids(path.parent().unwrap_or(&self.top_dir), job, &mut doc);
             }
             self.sources_here(id, &mut doc, false, job);
             return Ok(doc);
@@ -4275,10 +4282,13 @@ impl Store {
             });
         }
         // Obsidian's `![[picture.png]]` shows as the picture; the file keeps saying `![[…]]`.
-        if text.contains("![[")
-            && let Some((dir, vault)) = self.wiki_dirs(&self.path_before(id, job))
-        {
-            crate::markdown::wiki_images(&mut doc.blocks, &dir, Some(&vault));
+        if text.contains("![[") {
+            let file = self.path_before(id, job);
+            let library = Self::came_from(id, job).unwrap_or(&self.top_dir);
+            if let Some(dir) = file.parent() {
+                let vault = crate::markdown::wiki_vault(&file, Some(library), &[]);
+                crate::markdown::wiki_images(&mut doc.blocks, dir, Some(&vault));
+            }
         }
         // Images a Markdown file carries inline (#133) become assets, so the
         // page shows them and an export writes them like any other picture.
@@ -4362,6 +4372,13 @@ impl Store {
             .collect()
     }
 
+    /// The top folder page `id` was in when `job`'s move began, when that was another one.
+    fn came_from<'a>(id: &str, job: Option<&'a relink::Rewrite>) -> Option<&'a Path> {
+        job.filter(|j| j.was_at.contains_key(id))?
+            .copy_from
+            .as_deref()
+    }
+
     /// The libraries page `id` names its pictures from, innermost first: this one's top and every
     /// folder above the page holding a library of its own (`.delu/library/`). One top-level folder nested
     /// in another shares its pages with it; a page there reads and writes `.assets/x.png` the
@@ -4380,7 +4397,12 @@ impl Store {
             }
         }
         if !out.contains(&self.top_dir) {
-            out.insert(0, self.top_dir.clone());
+            // A page that came from another top folder reads its pictures from there first.
+            if Self::came_from(id, job).is_some() {
+                out.push(self.top_dir.clone());
+            } else {
+                out.insert(0, self.top_dir.clone());
+            }
         }
         out
     }
@@ -5295,10 +5317,17 @@ impl Store {
             .iter()
             .map(|(k, to)| (self.index[k].rel.clone(), to.clone()))
             .collect();
+        // The same, asked of a path from the top (`relink::Rewrite::moved` asks of a whole one).
+        let goes = |p: &str| {
+            old_rel.get(p).cloned().or_else(|| {
+                dirs.iter()
+                    .find_map(|(d, to)| p.strip_prefix(d.as_str()).map(|r| format!("{to}/{r}")))
+            })
+        };
         // Where what moves was, by id (the index says where it is, from the rename on).
-        let was_at: HashMap<String, String> = new_rel
+        let was_at: HashMap<String, PathBuf> = new_rel
             .keys()
-            .map(|k| (k.clone(), self.index[k].rel.clone()))
+            .map(|k| (k.clone(), self.abs(&self.index[k].rel)))
             .collect();
         // (id, path before, path after) of what moves: what the ledger knows a rewrite by.
         let gesture: Vec<(String, String, String)> = new_rel
@@ -5350,10 +5379,13 @@ impl Store {
             ),
             stems,
             shifts: vec![relink::Shift {
-                files: old_rel,
+                files: old_rel
+                    .iter()
+                    .map(|(from, to)| (self.abs(from), self.abs(to)))
+                    .collect(),
                 dirs: dirs
                     .iter()
-                    .map(|(d, to)| (d.clone(), (*to).to_string()))
+                    .map(|(d, to)| (self.abs(d), self.abs(to)))
                     .collect(),
             }],
             was_at,
@@ -5398,9 +5430,9 @@ impl Store {
             let files = parsed.is_none_or(|p| {
                 p.files.iter().any(|h| {
                     if here {
-                        layout::rebase_link(dir, to, h, &|p| job.moved(p)).is_some()
+                        layout::rebase_link(dir, to, h, &goes).is_some()
                     } else {
-                        layout::link_path(dir, h).is_some_and(|t| job.moved(&t).is_some())
+                        layout::link_path(dir, h).is_some_and(|t| goes(&t).is_some())
                     }
                 })
             });
@@ -5426,17 +5458,18 @@ impl Store {
         // The library as it was before the gesture, to look each `[[…]]` up in, when some file has one.
         let earlier = self.rewrites.as_ref();
         if cands.iter().any(relink::Cand::wikis) && earlier.is_none_or(|j| j.names.is_none()) {
-            job.names = Some(relink::Names::new(
-                self.index
-                    .iter()
-                    .filter(|(_, m)| m.folder.is_none() && !m.local() && !m.rel.is_empty())
-                    .map(|(k, m)| {
-                        earlier
-                            .and_then(|j| j.was_at.get(k))
-                            .unwrap_or(&m.rel)
-                            .as_str()
-                    }),
-            ));
+            let files: Vec<std::borrow::Cow<'_, str>> = self
+                .index
+                .iter()
+                .filter(|(_, m)| m.folder.is_none() && !m.local() && !m.rel.is_empty())
+                .map(|(k, m)| {
+                    earlier
+                        .and_then(|j| j.was_at.get(k))
+                        .and_then(|p| crate::paths::portable_in(p, &self.top_dir))
+                        .map_or_else(|| m.rel.as_str().into(), Into::into)
+                })
+                .collect();
+            job.names = Some(relink::Names::new(files.iter().map(AsRef::as_ref)));
         }
         job.cands = cands;
         // What the folder order names by file or title, before the files and the index change.
@@ -8912,7 +8945,7 @@ impl Store {
             .filter(|x| x.contains("type=\"doc\""))
             .and_then(|x| {
                 let mut d = docxml::parse(x).ok()?;
-                self.links_to_ids(parent_rel(&t.meta.rel), None, &mut d);
+                self.links_to_ids(&self.abs(parent_rel(&t.meta.rel)), None, &mut d);
                 Some(d)
             });
         let rel = if let Some(name) = &meta.folder {
@@ -9225,7 +9258,7 @@ impl Store {
         }
         let mut doc = docxml::parse(text)?;
         if text.contains("href=") {
-            self.links_to_ids(&self.doc_dir(id), None, &mut doc);
+            self.links_to_ids(&self.abs(&self.doc_dir(id)), None, &mut doc);
         }
         Ok(doc)
     }
