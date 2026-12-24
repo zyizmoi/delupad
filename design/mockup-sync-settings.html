@@ -323,8 +323,8 @@ const errs=[
 ['Use key','Mistyped','That key has a typing mistake. Check it against your page.'],
 ['Use key','Wrong key','That key does not open this library. Check the Library ID too.'],
 ['Add or remove a device','A recovery on another device is not finished','Finish using your recovery key on the other device first, or use it here.'],
-['Delete the old copy','Wrong key','That is not the old recovery key.'],
-['Delete the old copy','Another page pasted','That page is not for the old copy.']];
+['Delete the old copy','Wrong key','This is not the old recovery key.'],
+['Delete the old copy','Another page pasted','This page is for another synced copy.']];
 const parts=[['Default',btn('Next')+' ',fld('','https://sync.example.com')],['Hover',btn('Next','is-hover'),fld('https://'+HOST)],['Focus',btn('Next','is-focus'),fld('https://'+HOST,'','is-focus')],['Pressed',btn('Next','is-active is-hover'),fld('https://'+HOST,'','is-focus')],['Disabled',btn('Next','','disabled'),'<div class="fld dis"><input disabled value="https://'+HOST+'" aria-label="Disabled"></div>'],['Working',btn('<span class="spin"></span>Checking…','','aria-busy="true"'),fld('https://'+HOST)],['Error',btn('Next'),f('',fld('http://'+HOST),'The address must start with https://.',1).replace('<label></label>','')],['Done',btn(i('check')+'Copied'),'<div class="fld"><span class="ok">'+i('check')+HOST+'</span></div>']];
 const q=new URLSearchParams(location.search), root=document.documentElement;
 if(q.get('theme')) root.dataset.theme=q.get('theme');

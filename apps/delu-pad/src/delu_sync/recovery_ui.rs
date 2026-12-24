@@ -237,7 +237,7 @@ impl Workspace {
             (server, library)
                 if ui_old_copy.is_some() && (server.is_some() || library.is_some()) =>
             {
-                Some("That page is not for the old copy.".to_owned())
+                Some("This page is for another synced copy.".to_owned())
             }
             (Some(name), _) => Some(format!(
                 "That page is for {name}, and this device syncs with {}. Open it on a device that has not synced before.",
@@ -859,7 +859,7 @@ impl Workspace {
                         ui.recover_phase = RecoverPhase::Failed;
                         let wrong = failure_of_client(&e, true) == DeluFailure::WrongRecoveryKey;
                         ui.delu_error = Some(if wrong && ui.old_copy.is_some() {
-                            "That is not the old recovery key.".to_owned()
+                            "This is not the old recovery key.".to_owned()
                         } else {
                             says(Doing::Recovering, &e)
                         });

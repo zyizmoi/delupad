@@ -2169,7 +2169,7 @@ mod restored_server {
                 new.vault_id
             );
             typed(&mut app, |ui| &ui.delu_recovery, &page);
-            assert_says(app.cx, &app.ws, &["That page is not for the old copy."]);
+            assert_says(app.cx, &app.ws, &["This page is for another synced copy."]);
             let named = app
                 .cx
                 .update(|_, cx| cx.global::<SyncUi>().delu_vault.read(cx).text.clone());
