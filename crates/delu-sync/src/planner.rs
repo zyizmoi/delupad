@@ -13,7 +13,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::strategy::{MergeStrategy, classify, conflict_copy_name, is_own_file};
+use crate::strategy::{MergeStrategy, classify, is_own_file};
 use crate::{merge_annotation_logs, merge_format_files, merge_markdown};
 
 /// Which side of the three snapshots a text load belongs to.
@@ -138,13 +138,7 @@ fn same(a: Option<&FileState>, b: Option<&FileState>) -> bool {
 }
 
 fn free_copy_name(path: &str, names: &PlannerNames<'_>, taken: &dyn Fn(&str) -> bool) -> String {
-    let mut name = conflict_copy_name(path, names.their_device, names.date);
-    let mut n = 2;
-    while taken(&name) {
-        name = conflict_copy_name(path, &format!("{} {n}", names.their_device), names.date);
-        n += 1;
-    }
-    name
+    crate::strategy::free_copy_name(path, names.their_device, names.date, taken)
 }
 
 /// Plans `ours` and `theirs` against `base` by the §4 rules. Missing

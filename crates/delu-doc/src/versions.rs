@@ -875,6 +875,12 @@ pub fn move_to_trash(internal_dir: &Path, id: &str) {
     );
 }
 
+/// Moves a 回收站 page's snapshots from one key there to another.
+pub(crate) fn rekey_trash(internal_dir: &Path, from: &str, to: &str) {
+    let dir = trash_dir(internal_dir);
+    move_dir(&dir.join(from), &dir.join(to));
+}
+
 pub fn restore_from_trash(internal_dir: &Path, id: &str) {
     move_dir(
         &trash_dir(internal_dir).join(id),
