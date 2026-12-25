@@ -78,10 +78,8 @@ fits several notes.
 
 ## Moving a note beside its namesake
 
-Not built: the move stays refused until it has a design of its own.
-
-Today the move is refused: "That folder already has a page with this ID". A move a person asks for
-must not be refused:
+Built ([note-move.md](note-move.md)). A move a person asks for is not refused because the other
+folder has a note with the same id:
 
 - The file gets a free name, as in the Finder, and the note a new id in its new folder.
 - All that is kept under the old id goes with it: History, comments and their answers, and the links

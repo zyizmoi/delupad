@@ -51,8 +51,7 @@ fn a_failed_move_shows_one_plain_message(cx: &mut TestAppContext) {
         }
     }
     guard.thaw();
-    // The label is the folder row's title (a store-made folder's id here; a
-    // folder from disk carries its name, as in the real app's toast).
+    // The folder is named as it is on disk.
     assert_eq!(
         titles.len(),
         1,
@@ -67,6 +66,58 @@ fn a_failed_move_shows_one_plain_message(cx: &mut TestAppContext) {
     assert!(
         !message.contains("os error") && !message.contains("Moved"),
         "no error number, no success underneath: {message}"
+    );
+}
+
+/// A move out of a folder that is locked names that folder, not the one the note was to go to.
+#[cfg(unix)]
+#[gpui::test]
+fn a_move_out_of_a_locked_folder_names_it(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, "# Parking\n\nCities copy the same parking quota.\n");
+    draw(cx, &ws, (1440., 900.));
+    let id = ws.read_with(cx, |w, _| w.current.clone().expect("the note is open"));
+    let (held, other) = ws.update(cx, |w, _| {
+        let made = |w: &mut crate::app::Workspace, name| {
+            w.store
+                .create_folder(name, None)
+                .expect("the folder is made")
+        };
+        (made(w, "Held"), made(w, "Other"))
+    });
+    ws.update(cx, |w, cx| {
+        w.move_docs(std::slice::from_ref(&id), Some(held), cx)
+    });
+    cx.run_until_parked();
+    let dir = ws.read_with(cx, |w, _| {
+        w.store
+            .file_path(&w.store.key(&id))
+            .expect("the note file")
+            .parent()
+            .expect("its folder")
+            .to_path_buf()
+    });
+    assert!(dir.ends_with("Held"), "{dir:?}");
+    let mut guard = PermGuard::new();
+    guard.freeze(&dir, 0o555);
+    ws.update(cx, |w, cx| {
+        w.move_docs(std::slice::from_ref(&id), Some(other), cx)
+    });
+    let mut titles = Vec::new();
+    for _ in 0..24 {
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(500));
+        titles = cx.update(|_, cx| crate::design::toast::titles(cx));
+        if titles.iter().any(|t| t.starts_with("Couldn't")) {
+            break;
+        }
+    }
+    guard.thaw();
+    assert!(
+        titles
+            .iter()
+            .any(|t| t == "Couldn't move this note. The folder Held can't be changed."),
+        "{titles:?}"
     );
 }
 

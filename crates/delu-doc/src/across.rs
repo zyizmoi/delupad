@@ -1841,7 +1841,7 @@ impl Store {
             remove_journal(&journal_at);
             let _ = to.save_index();
             let _ = remove_tree(&to.moving_dir().join(&token));
-            return Err(e);
+            return Err(super::name_locked(e, &from, &dest));
         }
         let _ = crate::vfs::remove_dir(to.moving_dir().join(&token));
         // Another disk: the originals go, but only those that still are what was copied.
@@ -5573,6 +5573,29 @@ mod tests {
             "nothing arrived in the target"
         );
         assert!(!entry_at(&mut a, "甲.md").is_empty());
+    }
+
+    /// A note in a locked folder is refused by that folder's name, and both tops are unchanged.
+    #[cfg(unix)]
+    #[test]
+    fn move_across_out_of_a_locked_folder_names_it() {
+        use std::os::unix::fs::PermissionsExt;
+        let (la, lb) = (Lib::new("locked-a"), Lib::new("locked-b"));
+        let (mut a, mut b) = (la.open(), lb.open());
+        put_file(&la, "Held/甲.md", "# 甲\n");
+        let _ = a.list();
+        let p = entry_at(&mut a, "Held/甲.md");
+        let dir = la.0.join("Held");
+        let mode = |m| std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(m)).unwrap();
+        mode(0o555);
+        let r = a.move_across(&mut b, &p, None, Place::Before(None));
+        mode(0o755);
+        assert_eq!(
+            r.unwrap_err().to_string(),
+            "The folder Held can't be changed."
+        );
+        assert_eq!(la.read("Held/甲.md"), "# 甲\n");
+        assert!(!lb.0.join("甲.md").fs_exists(), "nothing arrived");
     }
 
     /// Undo side: moving back across carries the log home again.
