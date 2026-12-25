@@ -148,6 +148,8 @@ On the screen yours comes first, whatever the order in the file. If not known, t
 | The clash you are on is settled by the other device | The end of the kept words. Open choices close |
 | The title | The same rules |
 
+**An open pair.** A change elsewhere in the note may bring or settle another pair above this one. The ring, the open choices, a label that has the keys and the phone's sheet stay on their pair, and the sheet's pair stays in sight above it. A choice made as a change lands, before the screen shows it, settles the pair that was chosen, found by its two versions. A change to the pair itself closes its choices.
+
 **Scroll.** The line with the caret keeps its height on the screen. If the caret is out of view, the first line in view keeps its height instead. Nothing glides.
 
 **When it waits.** A change to the paragraph you are in waits while a word is being composed, or for one second after your last key, and for ten seconds at most (a composition is never cut). A change to other paragraphs does not wait. Your typing in that time is not lost or sent wrongly: a save meets the changed file, is refused, and is merged, as today. The wait covers that merge too.
@@ -155,6 +157,8 @@ On the screen yours comes first, whatever the order in the file. If not known, t
 **Phone keyboards** compose nearly every word, so on a phone the wait usually ends at the space after a word.
 
 ### 2.6 Undo
+
+Until slice 4 is built, a change that arrives empties Undo and Redo: nothing can take the other side's words out, and your own earlier typing cannot be undone either. A picture's caption being typed in keeps its own steps. From slice 4:
 
 - Undo steps through your own edits, before and after the arrival, and leaves the other device's words alone. So does redo.
 - Where your edit and the other device's touched the same words, the other device's stay, and that step does nothing. Steps that do nothing are removed, so Undo never seems dead.
@@ -215,21 +219,16 @@ enum Part {
 
 ### 4.2 One change, mapped through
 
-New module `crates/delu-doc/src/editor/arrive.rs`, no UI and no clock:
+`crates/delu-doc/src/editor/arrive.rs`, no UI and no clock:
 
 ```rust
-pub struct Arrival { ops: Vec<Op> }   // in document order
-
-enum Op {
-    Text   { block: BlockId, edits: Vec<Splice> },   // old range, new rich text
-    Set    { block: BlockId, new: Block },           // kind or marks changed, or now a clash
-    Insert { after: Place, blocks: Vec<Block> },
-    Remove { block: BlockId, to: Pos },              // where a caret in it goes
-}
+pub struct Arrival { doc, moved }   // the note as it is to stand, and where the changed blocks' places went
 
 impl Arrival {
     pub fn between(live: &Document, new: Document) -> Arrival;
     pub fn map(&self, pos: Pos, side: Side) -> Pos;
+    pub fn map_range(&self, block: BlockId, range: Range<usize>) -> Option<(BlockId, Range<usize>)>;
+    pub fn touches(&self, block: BlockId) -> bool;
 }
 
 impl Core {
@@ -237,13 +236,19 @@ impl Core {
 }
 ```
 
+Empty lines at the end of a note are not in its file, so no reading of the file has them. They are the writer's and stay after the line they followed.
+
+A write Delupad makes beside an open note (the `delu-id` line, links after a rename, a save through a nested folder) moves the save baseline only over a text the open note holds, so a change that waits is still found by the next save.
+
+The editor takes the arrived document whole, with the live ids on the blocks that are the same ones. It does not rebuild it from a list of operations: what it then holds is what arrived whatever the comparison makes of it, and the comparison only decides ids and places.
+
 `between`:
 
-1. Pairs the blocks of each level: equal ones from both ends, then equal ones in the middle by hash, then the rest in order when they are the same kind and share words. Goes into children and table cells.
-2. In a pair whose text differs, compares by words.
-3. A block that is paired keeps its id. Untouched blocks are not replaced, so their layout stays.
+1. Lists every block of each note in reading order, containers and table cells included, and pairs the equal ones: in order, then those that moved.
+2. Compares the rest by words (`similar`, as the merge does), so a place follows its words through an edit, a paragraph split in two or two joined. A lone word that two rewrites share does not carry a place across. A large stretch is compared a pair of blocks at a time, and a block of thousands of words sentence by sentence.
+3. A block that is paired keeps its id. Untouched blocks keep their positions as they were.
 
-`arrive` applies the list to the document, maps the selection, extra carets and block selection, and rebases the history. The view maps the composed range and the scroll anchor, a block id and the distance from the top of the view, instead of a row number.
+`arrive` maps the selection, extra carets and block selection, and empties the history (slice 4 carries it across instead). The view maps the composed range and the scroll anchor, a block id and the distance from the top of the view, instead of a row number.
 
 **Several windows.** `Arrival` is worked out once and given to each window that shows the note, new block ids included. A window that has drifted has its own worked out, after a version is kept, as today.
 
@@ -266,7 +271,7 @@ Then each snapshot's selection is mapped, equal neighbours are dropped, and size
 
 ### 4.4 The app
 
-- `app.rs`: `adopt_external` calls `arrive`. One gate, `can_arrive(block)`, holds the wait of 2.5 for `refresh_external` and `merge_refused_save` alike, with one timer that exists only while something waits.
+- `app.rs`: `adopt_external` calls `arrive`. One gate, `Editor::wait_for`, holds the wait of 2.5 for `refresh_external` and `merge_refused_save` alike, with one timer that exists only while something waits. A change that waits leaves the save baseline where it is, so no save can write over it; leaving the note, ⌘S and quitting merge at once.
 - `history.rs`: `open_clash_pick` takes its two sides from the clash.
 - `delu_sync/dsync.rs` and `delu_sync/engine.rs`: on a pull that brings a clash, compare with the old bytes and add the line to the local list.
 - `editor/overlays.rs`: the rows of 2.3.
@@ -281,11 +286,11 @@ The merge could write a badly formed pair: with two paragraphs changed on one de
 |---|---|
 | Per key | Nothing added. The clash checks that run in edit paths today go |
 | Memory at rest | None in a note without a clash. With one, its bytes once, instead of three marker blocks and the versions' blocks |
-| When a change arrives | One comparison over the note, then one pass over the snapshots, at most 500 and 32 MiB. Only changed blocks are copied. To be measured in slice 3: under 4 ms for a 10,000-word note with 100 steps; if a full history goes over one frame, the oldest steps are dropped, not the frame |
+| When a change arrives | One comparison over the note, then one pass over the snapshots, at most 500 and 32 MiB. Only changed blocks are copied. Under 4 ms for an ordinary change to a 10,000-word note with 100 steps (measured in slice 3: 0.2 ms); if a full history goes over one frame, the oldest steps are dropped, not the frame. A change that rewrites every paragraph takes about 6 ms and is let through: it is one frame, once, for a whole-note rewrite, and simpler code is worth more there than the difference |
 | Battery | One timer, only while a change waits |
 | Network, tokens | None |
 
-The numbers are targets. None has been measured.
+The numbers are targets. Only the arrival of a change has been measured (`benches/arrive_bench.rs`, slice 3).
 
 ## 6. Slices
 

@@ -3504,14 +3504,14 @@ fn delayed_split_merge_restores_the_seam_space_after_a_save_reader_sync_and_adop
     saved.push_str("\nAn outside paragraph.\n");
     std::fs::write(&path, saved).expect("written by another program");
     assert!(ws.update(cx, |w, cx| w.refresh_external(None, cx)));
-    let (fresh_ids, caret) = ws.read_with(cx, |w, cx| {
+    let (ids, caret) = ws.read_with(cx, |w, cx| {
         let e = w.editor.as_ref().expect("the editor").read(cx);
         let ids: Vec<_> = e.core.doc.blocks.iter().map(|b| b.id).collect();
         (ids, e.core.sel.head)
     });
     assert!(
-        !fresh_ids.contains(&bench_id),
-        "the adoption replaced the Core with fresh block ids"
+        ids.contains(&bench_id),
+        "the paragraphs that did not change keep their ids"
     );
     assert_eq!(caret.offset, 0, "caret still at the second half's start");
     assert_ne!(caret.block, bench_id);

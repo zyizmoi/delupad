@@ -32,5 +32,5 @@ pub use frontmatter::{
     identity_note_id, is_our_log_id, is_safe_note_id, is_ulid_shape, legacy_note_id, locate,
     own_line_id, remove_relation,
 };
-pub use links::{LinkKind, Tag, WikiLink, links, tags};
+pub use links::{Address, AddressForm, LinkKind, Tag, WikiLink, addresses, links, tags};
 pub use text::{escape_line_start, title, word_count};

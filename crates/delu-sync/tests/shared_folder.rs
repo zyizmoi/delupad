@@ -501,32 +501,79 @@ fn a_missing_mirror_pulls_again_and_deletes_nothing() {
     }
 }
 
-#[test]
-fn a_conflict_is_remembered_until_ours_is_sent() {
+/// Both changed `a.md`: what each wrote, before the app has looked.
+fn both_changed() -> (World, Vec<u32>, Vec<u32>) {
     let mut w = picked(&[A]);
     w.act(Act::Theirs(A));
     w.act(Act::Save(A));
-    let ours = in_mirror(&w, "a.md");
+    let (ours, theirs) = (in_mirror(&w, "a.md"), words(&w.shared, "a.md"));
+    (w, ours, theirs)
+}
+
+/// The folder holds this text under some name.
+fn shared_holds(w: &World, text: &[u32]) -> bool {
+    w.shared.values().any(|f| f.words == text)
+}
+
+#[test]
+fn a_conflict_sends_ours_once_theirs_is_in_the_folder() {
+    let (mut w, ours, theirs) = both_changed();
     w.rescan(None, &[]);
-    // Nothing of ours is sent at the conflict: the shared name keeps theirs.
-    let theirs = words(&w.shared, "a.md");
+    assert_eq!(words(&w.shared, "a.md"), ours);
+    assert_eq!(in_mirror(&w, "a.md"), ours);
+    assert_eq!(w.shared.len(), 2);
+    assert!(shared_holds(&w, &theirs), "the copy is in the folder");
+    // Both are agreed on: nothing is left to send.
+    w.write_back(None, &[]);
+    w.rescan(None, &[]);
+    assert_eq!((w.shared.len(), words(&w.shared, "a.md")), (2, ours));
+
+    // Killed at any step, the folder never stops holding theirs.
+    for (renames, kill) in (0..12).flat_map(|k| [(true, k), (false, k)]) {
+        let (mut w, _, theirs) = both_changed();
+        w.renames = renames;
+        w.rescan(Some(kill), &[]);
+        assert!(shared_holds(&w, &theirs), "renames {renames}, {kill} steps");
+        assert_eq!(w.lost(), [0u32; 0]);
+    }
+}
+
+/// At a first sync nothing says ours was typed since: it may be old text, so theirs stays.
+#[test]
+fn a_first_sync_conflict_sends_nothing_over_theirs() {
+    let (mut w, ours, theirs) = both_changed();
+    w.record.clear();
+    w.rescan(None, &[]);
     w.write_back(None, &[]);
     assert_eq!(words(&w.shared, "a.md"), theirs);
+    assert_eq!(in_mirror(&w, "a.md"), ours);
+}
+
+#[test]
+fn a_conflict_is_remembered_until_ours_is_sent() {
+    // The folder takes nothing while the conflict is found, so ours waits.
+    let conflict = || {
+        let (mut w, ours, _) = both_changed();
+        w.act(Act::Full);
+        w.rescan(None, &[]);
+        w.act(Act::Full);
+        (w, ours)
+    };
     // The other app writes again, with nothing typed here.
+    let (mut w, ours) = conflict();
     w.act(Act::Theirs(A));
+    let newer = words(&w.shared, "a.md");
     w.rescan(None, &[]);
     assert_eq!(in_mirror(&w, "a.md"), ours);
+    assert_eq!(words(&w.shared, "a.md"), ours);
+    assert!(shared_holds(&w, &newer));
     assert_eq!(w.lost(), [0u32; 0]);
     // It deletes the file: ours goes back, since it was never there.
-    let mut w2 = picked(&[A]);
-    w2.act(Act::Theirs(A));
-    w2.act(Act::Save(A));
-    let ours = in_mirror(&w2, "a.md");
-    w2.rescan(None, &[]);
-    w2.shared.remove("a.md");
-    w2.rescan(None, &[]);
-    assert_eq!(words(&w2.shared, "a.md"), ours);
-    assert_eq!(in_mirror(&w2, "a.md"), ours);
+    let (mut w, ours) = conflict();
+    w.shared.remove("a.md");
+    w.rescan(None, &[]);
+    assert_eq!(words(&w.shared, "a.md"), ours);
+    assert_eq!(in_mirror(&w, "a.md"), ours);
 }
 
 #[test]

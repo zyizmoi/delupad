@@ -1325,7 +1325,10 @@ impl Render for TouchLayer {
             self.dismissed = false;
         }
         self.kbd = kbd;
-        let show_tb = !self.dismissed && env.input.keyboard_toolbar(writing.is_some()) && kbd;
+        let show_tb = !self.dismissed
+            && env.input.keyboard_toolbar(writing.is_some())
+            && kbd
+            && env.toolbar_height() > 0.;
         // `?kbd=` stands in for a keyboard the browser does not raise: ride on it as well
         let bottom_y =
             f32::from(vis.bottom()).min(f32::from(content.top()) + env.size.1 - env.keyboard);

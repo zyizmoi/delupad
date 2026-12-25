@@ -9,6 +9,7 @@ use super::view::{Deleted, Editor, Menu};
 use crate::feishu_theme::Theme;
 use crate::model::*;
 use delu_doc::clash::Clash;
+use delu_doc::editor::arrive::Arrival;
 use gpui::*;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -35,6 +36,29 @@ struct Drawn {
     words: Vec<Block>,
     /// Each other version, with its pair's place among the note's.
     others: Vec<(usize, Vec<Block>)>,
+}
+
+#[cfg(test)]
+impl Editor {
+    /// Gives the keys to the label of pair `ordinal`, as a screen reader does.
+    pub(crate) fn test_focus_clash_label(
+        &self,
+        ordinal: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let handle = self.clash_focus.borrow().get(&ordinal).cloned();
+        handle.expect("the label is drawn").focus(window, cx);
+    }
+}
+
+/// The clash block holding pair `ordinal`, and which of its own pairs that is.
+fn holding(places: &HashMap<BlockId, usize>, ordinal: usize) -> Option<(BlockId, usize)> {
+    places
+        .iter()
+        .filter(|&(_, &first)| first <= ordinal)
+        .max_by_key(|&(_, &first)| first)
+        .map(|(&id, &first)| (id, ordinal - first))
 }
 
 /// `other` as it hangs under `words`.
@@ -111,14 +135,52 @@ impl Editor {
 
     /// The clash block pair `ordinal` is in, where it is on the page: a property's is not.
     pub(super) fn clash_block_of(&self, ordinal: usize) -> Option<BlockId> {
-        let (id, _) = self
-            .clashes
-            .places
-            .iter()
-            .filter(|(_, place)| **place <= ordinal)
-            .max_by_key(|(_, place)| **place)?;
-        let property = matches!(self.core.block(*id).map(|b| &b.kind), Some(BlockKind::Clash(c)) if c.is_property());
-        (!property).then_some(*id)
+        let (id, _) = holding(&self.clashes.places, ordinal)?;
+        let property = matches!(self.core.block(id).map(|b| &b.kind), Some(BlockKind::Clash(c)) if c.is_property());
+        (!property).then_some(id)
+    }
+
+    /// Counts the clashes of a change the note now holds; [`Self::refresh_clashes`] was called
+    /// before it. The change may bring or take another clash above a pair, so what is kept by a
+    /// pair's number (the open choices, the phone's sheet, a label's keys and where it was
+    /// painted) moves to the number the pair has now. The choices of a pair the change reached
+    /// close: they were read from it.
+    pub(super) fn follow_clashes(&mut self, arrival: &Arrival) {
+        let was = std::mem::take(&mut self.clashes).places;
+        self.refresh_clashes();
+        let places = &self.clashes.places;
+        let now = |ordinal: usize| {
+            let (id, pair) = holding(&was, ordinal)?;
+            Some((id, places.get(&id)? + pair))
+        };
+        let kept = |ordinal: usize| {
+            now(ordinal)
+                .filter(|&(id, _)| !arrival.touches(id))
+                .map(|(_, ordinal)| ordinal)
+        };
+        self.menu = match self.menu.take() {
+            Some(Menu::Clash { ordinal, selected }) => {
+                kept(ordinal).map(|ordinal| Menu::Clash { ordinal, selected })
+            }
+            menu => menu,
+        };
+        self.clash_sheet.set(
+            self.clash_sheet
+                .get()
+                .and_then(|(of, top)| Some((kept(of)?, top))),
+        );
+        // The page makes way again: what arrived may have pushed the pair under the sheet.
+        self.clash_sheet_seen = None;
+        let handles = self.clash_focus.get_mut();
+        *handles = std::mem::take(handles)
+            .into_iter()
+            .filter_map(|(of, handle)| Some((now(of)?.1, handle)))
+            .collect();
+        let mut bounds = self.clash_bounds.borrow_mut();
+        *bounds = std::mem::take(&mut *bounds)
+            .into_iter()
+            .filter_map(|(of, at)| Some((now(of)?.1, at)))
+            .collect();
     }
 
     /// Once the phone's sheet is painted, scrolls its pair into view above it: nobody chooses

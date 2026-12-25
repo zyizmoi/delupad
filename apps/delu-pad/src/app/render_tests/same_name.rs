@@ -3,7 +3,7 @@
 
 use super::draw;
 use super::editor::recovery_files_with;
-use crate::app::Workspace;
+use crate::app::{View, Workspace};
 use crate::shared_store::{SharedStore, top_row};
 use crate::store::EntryKey;
 use delu_doc::editor::core::{Pos, Selection, TITLE};
@@ -73,6 +73,31 @@ fn type_at_end(ws: &Entity<Workspace>, cx: &mut VisualTestContext, text: &str) {
         e.replace_text_in_range(None, text, window, cx);
     });
     cx.run_until_parked();
+}
+
+/// A change to the open note of one folder lands there and nowhere near the other folder's note
+/// of the same name.
+#[gpui::test]
+fn a_change_arriving_in_one_note_of_a_name_leaves_the_other_alone(cx: &mut TestAppContext) {
+    let (ws, cx, [a, b]) = two_folders(cx, |_| {});
+    let in_a = row(&ws, cx, 0, "Note 00.md");
+    click(&ws, cx, &in_a);
+    type_at_end(&ws, cx, " typed");
+    save(&ws, cx);
+    std::fs::write(b.join("Note 00.md"), "from b, changed\n").expect("another program");
+    std::fs::write(a.join("Note 00.md"), "a new top\n\nfrom a typed\n").expect("another program");
+    ws.update_in(cx, |w, window, cx| {
+        let on = window.window_handle().window_id();
+        w.refresh_external(Some(on), cx);
+    });
+    cx.run_until_parked();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(1500));
+    cx.run_until_parked();
+    type_at_end(&ws, cx, " more");
+    save(&ws, cx);
+    assert_eq!(file(&a), "a new top\n\nfrom a typed more\n");
+    assert_eq!(file(&b), "from b, changed\n");
 }
 
 fn save(ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
@@ -291,6 +316,9 @@ fn a_merge_after_a_background_save_stays_in_its_folder(cx: &mut TestAppContext) 
     });
     relist(&ws, cx);
     std::fs::write(dirs[1].join("Note 00.md"), "changed outside\n").expect("written");
+    // Past the pause a change to the paragraph being written waits for.
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(2));
     cx.run_until_parked();
     assert_eq!(file(&dirs[0]), "from a\n");
     assert!(file(&dirs[1]).contains("outside"), "{}", file(&dirs[1]));
@@ -341,4 +369,35 @@ fn a_refused_save_going_to_the_background_leaves_a_recovery_copy(cx: &mut TestAp
     ws.update_in(cx, |w, window, cx| w.flush_on_window_inactive(window, cx));
     mode(0o755).expect("writable again");
     assert!(!recovery_files_with("typed").is_empty());
+}
+
+/// Trash is one list, the last deleted first whichever folder it was in, and each row says when.
+#[gpui::test]
+fn the_trash_of_two_folders_is_newest_first_and_says_when(cx: &mut TestAppContext) {
+    let (ws, cx, _dirs) = two_folders(cx, |_| {});
+    let a = row(&ws, cx, 0, "Note 00.md");
+    let b = row(&ws, cx, 1, "Note 00.md");
+    ws.update_in(cx, |w, window, cx| {
+        w.delete_docs(&[a.id().to_string()], window, cx)
+    });
+    cx.run_until_parked();
+    ws.update(cx, |w, _| {
+        let one = w.store.list_trash().first().expect("in the Trash").clone();
+        let at = |deleted| {
+            let mut t = one.clone();
+            t.deleted = deleted;
+            t
+        };
+        w.store.merge_trash(a.folder(), vec![at(20), at(10)]);
+        let all = w.store.merge_trash(b.folder(), vec![at(30), at(5)]);
+        let order: Vec<u64> = all.iter().map(|t| t.deleted).collect();
+        assert_eq!(order, [30, 20, 10, 5]);
+    });
+    ws.update(cx, |w, cx| w.show_view(View::Trash, cx));
+    cx.run_until_parked();
+    draw(cx, &ws, DESK);
+    assert!(
+        cx.debug_bounds("trash-deleted").is_some(),
+        "no time on the row"
+    );
 }

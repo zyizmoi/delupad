@@ -5045,3 +5045,65 @@ fn phone_search_field_has_no_writing_bar(cx: &mut TestAppContext) {
     crate::delu_mobile::set_keyboard(0.);
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
+
+/// A finger never hovers, so a folder card's "+" and "…" are unseen on a phone. A tap anywhere
+/// on the card opens the folder, and makes no note.
+#[gpui::test]
+fn a_tap_anywhere_on_a_folder_card_opens_the_folder(cx: &mut TestAppContext) {
+    const PHONE: (f32, f32) = (412., 915.);
+    let _held = super::Held::new().touch_app(cx);
+    let files = [
+        ("Parking".to_owned(), "# Parking\n".to_owned()),
+        ("Essays/Drafts/One".to_owned(), "# One\n".to_owned()),
+    ];
+    let (ws, cx) = open_files(cx, &files);
+    let (essays, drafts) = ws.read_with(cx, |w, _| {
+        let folder = |title: &str| {
+            w.entries
+                .iter()
+                .find(|e| e.meta.folder.is_some() && e.title == title)
+                .map(|e| e.id.clone())
+                .expect("the folder's row")
+        };
+        (folder("Essays"), folder("Drafts"))
+    });
+    let notes = ws.read_with(cx, |w, _| w.entries.iter().count());
+    let on_essays = |cx: &mut VisualTestContext| {
+        ws.update_in(cx, |w, window, cx| {
+            w.open_folder(&essays, window, cx);
+        });
+        draw(cx, &ws, PHONE);
+    };
+    on_essays(cx);
+    let card = ws
+        .read_with(cx, |w, _| {
+            w.folder_page.folders.slots.borrow().get(&drafts).copied()
+        })
+        .expect("the Drafts card is laid out");
+    // every 20 px over the card: finer than the smallest button on it
+    let steps = |len: gpui::Pixels| {
+        (0..)
+            .map(|i| 10. + 20. * i as f32)
+            .take_while(move |v| px(*v) < len)
+    };
+    for dy in steps(card.size.height) {
+        for dx in steps(card.size.width) {
+            on_essays(cx);
+            cx.simulate_click(card.origin + point(px(dx), px(dy)), gpui::Modifiers::none());
+            cx.run_until_parked();
+            ws.read_with(cx, |w, _| {
+                assert_eq!(
+                    w.entries.iter().count(),
+                    notes,
+                    "a note was made at {dx},{dy}"
+                );
+                assert!(w.row_menu.is_none(), "a menu opened at {dx},{dy}");
+                assert_eq!(
+                    w.folder_current.as_ref(),
+                    Some(&drafts),
+                    "the folder did not open at {dx},{dy}"
+                );
+            });
+        }
+    }
+}

@@ -2060,7 +2060,7 @@ impl Workspace {
         let Ok(vault_id) = p.delu_vault_id.parse::<VaultId>() else {
             return;
         };
-        if !self.flush(cx) {
+        if !self.flush_inner(true, cx) {
             return;
         }
         self.sync.native.delu_running = true;
@@ -2139,7 +2139,7 @@ impl Workspace {
     /// H2: "Restore from the synced copy": write the base copies back over
     /// the local deletions a paused round refused, then sync normally.
     pub(crate) fn dsync_restore_mass(&mut self, cx: &mut Context<Self>) {
-        if self.sync.native.delu_running || !self.flush(cx) {
+        if self.sync.native.delu_running || !self.flush_inner(true, cx) {
             return;
         }
         let Some(root) = self.dsync_effective_root() else {
@@ -2182,7 +2182,7 @@ impl Workspace {
     /// that lands lets rounds run again; the next one sends what is new here.
     pub(super) fn dsync_server_went_back(&mut self, call: EngineCall, cx: &mut Context<Self>) {
         let merging = call == EngineCall::Merge;
-        if merging && (self.sync.native.delu_running || !self.flush(cx)) {
+        if merging && (self.sync.native.delu_running || !self.flush_inner(true, cx)) {
             return;
         }
         let p = prefs::get();
@@ -3697,7 +3697,7 @@ impl Workspace {
         ) else {
             return;
         };
-        if !self.flush(cx) {
+        if !self.flush_inner(true, cx) {
             return;
         }
         cx.global_mut::<SyncUi>().busy = true;
