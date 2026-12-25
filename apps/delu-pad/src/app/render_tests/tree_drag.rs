@@ -36,6 +36,9 @@ fn two_mains(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestCont
         std::fs::create_dir_all(dir).expect("temp library");
         std::fs::write(dir.join("Note.md"), text).expect("note");
     }
+    for name in ["One.md", "Two.md"] {
+        std::fs::write(dirs[0].join(name), "also a\n").expect("note");
+    }
     std::fs::create_dir_all(dirs[0].join("Sub")).expect("folder");
     std::fs::write(dirs[0].join("Sub/Keep.md"), "kept\n").expect("note");
     cx.update(|cx| {
@@ -560,4 +563,164 @@ fn one_undo_takes_back_every_ticked_card(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(root.join("Project/Alpha.md").exists());
     assert!(root.join("Project/Beta.md").exists());
+}
+
+/// 移动到 of `rows`, onto `into`: its writes wait until the app is next let run.
+fn move_to(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    rows: &[&EntryKey],
+    into: &EntryKey,
+) {
+    let rows: Vec<EntryKey> = rows.iter().map(|k| (*k).clone()).collect();
+    ws.update(cx, |w, cx| w.move_keys(&rows, Some(into.clone()), cx));
+}
+
+/// ⌘Z or ⌘⇧Z with the keys on the window, as after a move.
+fn history(ws: &Entity<Workspace>, cx: &mut VisualTestContext, keys: &str) {
+    cx.run_until_parked();
+    cx.update(|window, cx| ws.update(cx, |w, cx| window.focus(&w.focus, cx)));
+    cx.simulate_keystrokes(keys);
+    cx.run_until_parked();
+}
+
+/// Which of `files` are on disk under `root`.
+fn there<'a>(root: &std::path::Path, files: &[&'a str]) -> Vec<&'a str> {
+    files
+        .iter()
+        .copied()
+        .filter(|f| root.join(f).exists())
+        .collect()
+}
+
+#[gpui::test]
+fn undo_after_a_refusal_takes_back_the_notes_that_moved_and_redo_moves_them_again(
+    cx: &mut TestAppContext,
+) {
+    let (ws, cx) = library(cx, &["Alpha", "Beta", "Gamma", "Delta", "Dest/Beta"]);
+    let root = dir(&ws, cx);
+    std::fs::write(root.join("Dest/Beta.md"), "the namesake\n").expect("note");
+    let [alpha, beta, gamma, delta, dest] =
+        ["Alpha.md", "Beta.md", "Gamma.md", "Delta.md", "Dest"].map(|rel| key(&ws, cx, rel));
+    move_to(&ws, cx, &[&alpha, &beta, &gamma, &delta], &dest);
+    cx.run_until_parked();
+
+    let all = [
+        "Alpha.md",
+        "Beta.md",
+        "Gamma.md",
+        "Delta.md",
+        "Dest/Alpha.md",
+        "Dest/Beta.md",
+        "Dest/Gamma.md",
+        "Dest/Delta.md",
+    ];
+    let moved = [
+        "Beta.md",
+        "Dest/Alpha.md",
+        "Dest/Beta.md",
+        "Dest/Gamma.md",
+        "Dest/Delta.md",
+    ];
+    let back = [
+        "Alpha.md",
+        "Beta.md",
+        "Gamma.md",
+        "Delta.md",
+        "Dest/Beta.md",
+    ];
+    assert_eq!(there(&root, &all), moved);
+    assert_one_toast(cx, "Moved 3 of 4. A file with this name is already there");
+
+    history(&ws, cx, "cmd-z");
+    assert_eq!(there(&root, &all), back);
+    history(&ws, cx, "cmd-shift-z");
+    assert_eq!(there(&root, &all), moved);
+    let namesake = std::fs::read_to_string(root.join("Dest/Beta.md")).unwrap();
+    assert!(namesake.ends_with("the namesake\n"), "{namesake:?}");
+}
+
+#[gpui::test]
+fn a_move_refused_whole_offers_no_undo(cx: &mut TestAppContext) {
+    let (ws, cx) = library(cx, &["Alpha", "Beta", "Dest/Alpha", "Dest/Beta"]);
+    let [alpha, beta, dest] = ["Alpha.md", "Beta.md", "Dest"].map(|rel| key(&ws, cx, rel));
+    move_to(&ws, cx, &[&alpha, &beta], &dest);
+    cx.run_until_parked();
+    assert_one_toast(
+        cx,
+        "Couldn't move these notes. A file with this name is already there",
+    );
+    assert_eq!(undo_name(&ws, cx), None);
+}
+
+#[gpui::test]
+fn between_two_main_folders_undo_takes_back_what_went_with_a_folders_contents(
+    cx: &mut TestAppContext,
+) {
+    let (ws, cx, [a, b]) = two_mains(cx);
+    let main_b = key_in(&ws, cx, "b", "");
+    let [note, one, sub, two] =
+        ["Note.md", "One.md", "Sub", "Two.md"].map(|rel| key_in(&ws, cx, "a", rel));
+    move_to(&ws, cx, &[&note, &one, &sub, &two], &main_b);
+    cx.run_until_parked();
+
+    let all = ["Note.md", "One.md", "Sub/Keep.md", "Two.md"];
+    let gone = ["One.md", "Sub/Keep.md", "Two.md"];
+    let read = |root: &PathBuf| std::fs::read_to_string(root.join("Note.md")).unwrap();
+    assert_eq!(there(&a, &all), ["Note.md"]);
+    assert_eq!(there(&b, &all), all);
+    assert_one_toast(cx, "Moved 3 of 4. A file with this name is already there");
+
+    history(&ws, cx, "cmd-z");
+    assert_eq!(there(&a, &all), all);
+    assert_eq!(there(&b, &all), ["Note.md"]);
+    history(&ws, cx, "cmd-shift-z");
+    assert_eq!(there(&a, &all), ["Note.md"]);
+    assert_eq!(there(&b, &all[1..]), gone);
+    assert!(read(&a).ends_with("from a\n"));
+    assert!(read(&b).ends_with("from b\n"));
+}
+
+#[gpui::test]
+fn a_move_queued_behind_a_refused_one_undoes_from_where_its_pages_really_were(
+    cx: &mut TestAppContext,
+) {
+    let (ws, cx) = library(cx, &["Alpha", "Beta", "Gamma", "Dest/Beta", "Other/Keep"]);
+    let root = dir(&ws, cx);
+    let [alpha, beta, gamma, dest, other] =
+        ["Alpha.md", "Beta.md", "Gamma.md", "Dest", "Other"].map(|rel| key(&ws, cx, rel));
+    // the second is asked for before anything of the first has landed
+    move_to(&ws, cx, &[&alpha, &beta], &dest);
+    move_to(&ws, cx, &[&beta, &gamma], &other);
+    cx.run_until_parked();
+
+    let all = [
+        "Alpha.md",
+        "Beta.md",
+        "Gamma.md",
+        "Dest/Alpha.md",
+        "Dest/Beta.md",
+        "Other/Beta.md",
+        "Other/Gamma.md",
+    ];
+    assert_eq!(
+        there(&root, &all),
+        [
+            "Dest/Alpha.md",
+            "Dest/Beta.md",
+            "Other/Beta.md",
+            "Other/Gamma.md"
+        ]
+    );
+
+    history(&ws, cx, "cmd-z");
+    assert_eq!(
+        there(&root, &all),
+        ["Beta.md", "Gamma.md", "Dest/Alpha.md", "Dest/Beta.md"]
+    );
+    history(&ws, cx, "cmd-z");
+    assert_eq!(
+        there(&root, &all),
+        ["Alpha.md", "Beta.md", "Gamma.md", "Dest/Beta.md"]
+    );
 }

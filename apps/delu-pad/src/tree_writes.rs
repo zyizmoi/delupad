@@ -96,11 +96,39 @@ pub(crate) struct TreeWrites {
     batches: HashMap<u64, Batch>,
 }
 
-/// The pages of one 移动到 of several, and why those refused were.
+/// The pages of one 移动到 of several: why those refused were, and what the others wrote.
 #[derive(Default)]
 struct Batch {
     total: usize,
     reasons: Vec<String>,
+    /// What its writes so far put on disk, one change a page.
+    written: Vec<FileDelta>,
+    /// One of them did not say what it did.
+    unsure: bool,
+    /// A move was refused while it waited, so what the rows recorded cannot stand
+    /// (`keep_written_history`).
+    rewrite: bool,
+}
+
+impl Batch {
+    /// A write of `page` landed with `changes`. `across`: the top-level folders it went between,
+    /// whose changes of the page itself are the record's move between them.
+    fn wrote(&mut self, page: &str, changes: &[FileDelta], across: Option<(&str, &str)>) {
+        self.unsure |= !changes.iter().any(|c| c.id == page);
+        for c in changes {
+            if across.is_some_and(|(from, to)| c.id == page && (c.top == from || c.top == to)) {
+                continue;
+            }
+            match self
+                .written
+                .iter_mut()
+                .find(|w| w.id == c.id && w.top == c.top)
+            {
+                Some(w) => w.after = c.after.clone(),
+                None => self.written.push(c.clone()),
+            }
+        }
+    }
 }
 
 /// What to say of a 移动到 of several once all of it is written: nothing when all moved, else one
@@ -367,9 +395,15 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let reason = move_reason(e, dest);
+        // The rows recorded this page as moved, and a 移动到 queued behind may have recorded
+        // it from where it never got to.
+        for batch in self.tree_writes.batches.values_mut() {
+            batch.rewrite = true;
+        }
         match self.tree_writes.batches.get_mut(&m.history) {
             Some(batch) if m.joined => batch.reasons.push(reason),
             _ => {
+                self.forget_file_change(m.history);
                 let said = crate::localized_format!(
                     "无法移动这则笔记。{}",
                     "Couldn't move this note. {}",
@@ -380,19 +414,42 @@ impl Workspace {
         }
     }
 
-    /// The one toast of each batch with no write left waiting.
+    /// What a write of a 移动到 of several put on disk, kept until all of it has landed.
+    fn batch_wrote(
+        &mut self,
+        m: &PendingMove,
+        changes: &[FileDelta],
+        across: Option<(&str, &str)>,
+    ) {
+        if m.joined
+            && let Some(batch) = self.tree_writes.batches.get_mut(&m.history)
+        {
+            batch.wrote(&m.id, changes, across);
+        }
+    }
+
+    /// The one toast of each batch with no write left waiting, and its record of the file
+    /// history made good if a move was refused.
     fn say_batches(&mut self, cx: &mut Context<Self>) {
         let waiting = &self.tree_writes.pending;
         let mut said = vec![];
+        let mut rewritten = vec![];
         self.tree_writes.batches.retain(|history, batch| {
             let more = waiting
                 .iter()
                 .any(|w| matches!(w, TreeWrite::Move(m) if m.history == *history));
             if !more {
                 said.extend(batch_failed(batch.total, &batch.reasons));
+                if batch.rewrite {
+                    let written = (!batch.unsure).then(|| std::mem::take(&mut batch.written));
+                    rewritten.push((*history, written));
+                }
             }
             more
         });
+        for (history, written) in rewritten {
+            self.keep_written_history(history, written);
+        }
         for line in said {
             self.show_toast_kind(ToastKind::Error, &line, cx);
         }
@@ -783,12 +840,12 @@ impl Workspace {
         match result {
             Ok(()) => {
                 self.graph_paths_changed(cx);
+                self.batch_wrote(m, &changes, Some((from, to)));
                 self.cross_tree_history(m.history, from, to, &m.id, changes);
                 self.moved_open_document(&m.id, from, to, None, cx);
             }
             Err(e) => {
                 if !self.partly_moved(m.history, from, to, &e, cx) {
-                    self.forget_file_change(m.history);
                     self.reapply_pending_tree_writes();
                     let dest = top_label(to);
                     self.move_refused(m, &e, Some(&dest), cx);
@@ -814,6 +871,9 @@ impl Workspace {
             return false;
         };
         crate::logging::write(&format!("Moving a folder left some of it behind: {e}"));
+        for batch in self.tree_writes.batches.values_mut() {
+            batch.rewrite = true;
+        }
         self.forget_file_change(history);
         self.reapply_pending_tree_writes();
         self.graph_paths_changed(cx);
@@ -903,7 +963,6 @@ impl Workspace {
                 }
             }
             (TreeWrite::Move(m), Err(e)) => {
-                self.forget_file_change(m.history);
                 // Restore only hierarchy, preserving edits made while the write was pending.
                 if let Some(restored) = entries.map(|r| self.store.merge_entries(key, r)) {
                     for entry in self.entries.edit().iter_mut() {
@@ -980,6 +1039,7 @@ impl Workspace {
 
     /// What a move wrote takes the place of what the rows recorded for it.
     fn tree_move_written(&mut self, m: &PendingMove, changes: Vec<FileDelta>) {
+        self.batch_wrote(m, &changes, None);
         if m.joined {
             self.join_tree_history(m.history, changes)
         } else {
@@ -1040,6 +1100,7 @@ impl Workspace {
                 let changes = journal.take();
                 match result {
                     Ok(()) => {
+                        self.batch_wrote(m, &changes, Some((&from, &to)));
                         if !changes.is_empty() {
                             self.cross_tree_history(m.history, &from, &to, &m.id, changes);
                         }
@@ -1047,7 +1108,6 @@ impl Workspace {
                     }
                     Err(e) => {
                         if !self.partly_moved(m.history, &from, &to, &e, cx) {
-                            self.forget_file_change(m.history);
                             let dest = top_label(&to);
                             self.move_refused(m, &e, Some(&dest), cx);
                         }
@@ -1071,7 +1131,9 @@ impl Workspace {
             match (result, &write) {
                 // Nothing recorded: the writer on its way had made it; what the rows recorded stands.
                 (Ok(()), TreeWrite::Move(m)) => {
-                    if !changes.is_empty() {
+                    if changes.is_empty() {
+                        self.batch_wrote(m, &changes, None);
+                    } else {
                         self.tree_move_written(m, changes);
                     }
                 }
@@ -1100,7 +1162,6 @@ impl Workspace {
                     );
                 }
                 (Err(e), TreeWrite::Move(m)) => {
-                    self.forget_file_change(write.history());
                     let dest = self.move_dest_label(m.parent.as_deref(), &m.id);
                     self.move_refused(m, &e, dest.as_deref(), cx);
                 }

@@ -142,6 +142,32 @@ impl Workspace {
         }
     }
 
+    /// A 移动到 of several is all written and a move was refused. Its record keeps what the
+    /// writes put on disk (`written`, and the moves between top-level folders that went), so Undo
+    /// takes back those and leaves every other page where it is. `None`: a write did not say
+    /// what it did, and there is no Undo, for a wrong one is worse than none.
+    pub(crate) fn keep_written_history(&mut self, token: u64, written: Option<Vec<FileDelta>>) {
+        let Some(mut changes) = written else {
+            return self.forget_file_change(token);
+        };
+        changes.retain(|c| c.before != c.after);
+        let entries = self.file_record_entries(&changes);
+        let Some(record) = self
+            .file_history
+            .undo
+            .iter_mut()
+            .chain(self.file_history.redo.iter_mut())
+            .find(|r| r.token == token)
+        else {
+            return;
+        };
+        record.changes = changes;
+        record.entries = entries;
+        if record.changes.is_empty() && record.across.is_empty() {
+            self.forget_file_change(token);
+        }
+    }
+
     /// `confirm_tree_history` for one of several moves under one record (移动到): what
     /// this one wrote replaces what the rows recorded for the same pages; the rest stands.
     pub(crate) fn join_tree_history(&mut self, token: u64, changes: Vec<FileDelta>) {
