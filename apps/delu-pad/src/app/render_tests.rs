@@ -78,6 +78,8 @@ mod history_scrub;
 
 mod history_pick;
 
+mod keyboard_late;
+
 mod keyboard_ops;
 
 mod merge_recovery;

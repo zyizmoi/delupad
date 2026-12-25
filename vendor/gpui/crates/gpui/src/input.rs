@@ -119,6 +119,11 @@ pub trait EntityInputHandler: 'static + Sized {
         false
     }
 
+    /// See [`InputHandler::text_at_caret`] for details
+    fn text_at_caret(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> Option<u64> {
+        None
+    }
+
     /// See [`InputHandler::text_length_utf16`] for details
     fn text_length_utf16(
         &mut self,
@@ -288,6 +293,11 @@ impl<V: EntityInputHandler> InputHandler for ElementInputHandler<V> {
     fn backspace_is_a_command(&mut self, window: &mut Window, cx: &mut App) -> bool {
         self.view
             .update(cx, |view, cx| view.backspace_is_a_command(window, cx))
+    }
+
+    fn text_at_caret(&mut self, window: &mut Window, cx: &mut App) -> Option<u64> {
+        self.view
+            .update(cx, |view, cx| view.text_at_caret(window, cx))
     }
 
     fn element_bounds(&mut self, _window: &mut Window, _cx: &mut App) -> Option<Bounds<Pixels>> {

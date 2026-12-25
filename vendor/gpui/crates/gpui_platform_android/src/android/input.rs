@@ -33,23 +33,34 @@ impl TouchTracker {
 
 /// Folds a physical modifier key's press or release into `held`.
 ///
-/// delu: 0106 android-modifiers. An IME in front of the app (Gboard does this) forwards hardware
-/// keys to the text connection and may drop their meta state: after a bare `KEYCODE_CTRL_LEFT`
-/// down, `KEYCODE_Z` arrived with `meta_state == 0`, so the platform read Ctrl+Z as the letter
-/// "z" and the editor typed it. The physical modifier keys' own down and up events still arrive,
-/// so the window keeps their state and [`key_to_keystroke`] folds it into later keys that do not
-/// report their own.
+/// delu: 0106 android-modifiers. An IME in front of the app forwards hardware keys to the text
+/// connection and may drop their meta state. The physical modifier keys' own down and up events
+/// still arrive, so the window keeps their state and [`key_to_keystroke`] folds it into later
+/// keys that do not report their own.
 pub(crate) fn observe_modifiers(event: &KeyEvent, held: &mut Modifiers) {
-    observe_modifier(event.key_code(), event.action() == KeyAction::Down, held);
+    let press = KeyPress {
+        code: event.key_code(),
+        down: event.action() == KeyAction::Down,
+        meta: event.meta_state(),
+        repeat: false,
+    };
+    observe_modifier(&press, held);
 }
 
-pub(crate) fn observe_modifier(code: Keycode, down: bool, held: &mut Modifiers) {
-    match code {
+/// Ctrl and Meta chords come straight from the attached keyboard (`ImeActivity`, delu 0204), so
+/// their meta state is right: a key that carries neither lets go of one whose release was lost.
+/// Shift and Alt still pass through the input method, which may drop them.
+pub(crate) fn observe_modifier(press: &KeyPress, held: &mut Modifiers) {
+    let down = press.down;
+    match press.code {
         Keycode::CtrlLeft | Keycode::CtrlRight => held.control = down,
         Keycode::ShiftLeft | Keycode::ShiftRight => held.shift = down,
         Keycode::AltLeft | Keycode::AltRight => held.alt = down,
         Keycode::MetaLeft | Keycode::MetaRight => held.platform = down,
-        _ => {}
+        _ => {
+            held.control &= press.meta.ctrl_on();
+            held.platform &= press.meta.meta_on();
+        }
     }
 }
 
@@ -425,23 +436,37 @@ fn printable_char(code: Keycode, shift: bool) -> Option<char> {
 mod tests {
     use super::*;
 
+    fn press(code: Keycode, down: bool, meta: u32) -> KeyPress {
+        KeyPress {
+            code,
+            down,
+            meta: MetaState(meta),
+            repeat: false,
+        }
+    }
+
     #[test]
-    fn a_held_control_key_reaches_the_next_key_even_when_its_meta_state_is_empty() {
-        // Gboard forwards KEYCODE_Z after a bare KEYCODE_CTRL_LEFT down with meta_state 0.
+    fn a_held_shift_key_reaches_the_next_key_even_when_its_meta_state_is_empty() {
         let mut held = Modifiers::default();
-        observe_modifier(Keycode::CtrlLeft, true, &mut held);
-        let modifiers = merge_modifiers("z", Modifiers::default(), held);
-        assert!(modifiers.control);
-        assert!(!modifiers.shift);
-        // Shift too, for Ctrl+Shift+Z (redo).
-        observe_modifier(Keycode::ShiftLeft, true, &mut held);
-        let modifiers = merge_modifiers("z", Modifiers::default(), held);
-        assert!(modifiers.control && modifiers.shift);
-        // Releasing the keys stops the fold: the next press is a plain letter again.
-        observe_modifier(Keycode::CtrlLeft, false, &mut held);
-        observe_modifier(Keycode::ShiftLeft, false, &mut held);
-        let modifiers = merge_modifiers("z", Modifiers::default(), held);
-        assert!(!modifiers.control && !modifiers.shift);
+        observe_modifier(&press(Keycode::ShiftLeft, true, 0), &mut held);
+        observe_modifier(&press(Keycode::DpadLeft, true, 0), &mut held);
+        assert!(merge_modifiers("left", Modifiers::default(), held).shift);
+        // Releasing the key stops the fold.
+        observe_modifier(&press(Keycode::ShiftLeft, false, 0), &mut held);
+        assert!(!merge_modifiers("left", Modifiers::default(), held).shift);
+    }
+
+    /// The release of Ctrl was lost with the keyboard's old connection: Shift+End then read as
+    /// Ctrl+Shift+End, which chooses to the end of the note.
+    #[test]
+    fn a_key_without_ctrl_lets_go_of_one_whose_release_was_lost() {
+        const CTRL_ON: u32 = 0x1000;
+        let mut held = Modifiers::default();
+        observe_modifier(&press(Keycode::CtrlLeft, true, CTRL_ON), &mut held);
+        observe_modifier(&press(Keycode::Z, true, CTRL_ON), &mut held);
+        assert!(held.control, "a chord keeps it");
+        observe_modifier(&press(Keycode::MoveEnd, true, 0), &mut held);
+        assert!(!held.control);
     }
 
     #[test]
