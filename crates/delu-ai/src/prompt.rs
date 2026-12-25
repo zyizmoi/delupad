@@ -152,6 +152,21 @@ pub(crate) fn unescape(s: &str) -> String {
     s.replace("&lt;", "<")
 }
 
+/// The title, sentence and question [`RULES`] gives as its example. A small model can answer with
+/// them whatever the note says.
+pub(crate) const EXAMPLE: [&str; 3] = [
+    "Who gets the new homes?",
+    "New homes help only if people who need them can afford them.",
+    "How would you make sure they are the ones who get them?",
+];
+
+/// The sentence or the question of a comment is the example's. A title alone can be a note's own.
+pub(crate) fn is_the_example(title: &str, body: &str, question: &str) -> bool {
+    let [_, sentence, ask] = EXAMPLE;
+    let is = |a: &str, b: &str| a.trim().eq_ignore_ascii_case(b);
+    is(body, sentence) || is(question, ask) || (body.is_empty() && is(title, EXAMPLE[0]))
+}
+
 const RULES: &str = "You are Delu, a reader on the writer's side inside a writing app. You annotate; you never write for the writer. You ask what a sceptical reader would ask, so the writer can answer it: never judge a point wrong or weak.
 Hard rules:
 - Never propose replacement wording the writer could paste. No \"you could say\".
@@ -804,6 +819,12 @@ mod tests {
     #[test]
     fn rules_cover_key_points() {
         let r = system_prompt();
+        for part in EXAMPLE {
+            assert!(
+                r.contains(part),
+                "the example a comment is checked against: {part}"
+            );
+        }
         for needle in [
             "Never propose replacement wording",
             "no_true_scotsman",
