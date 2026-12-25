@@ -29,13 +29,12 @@ use delu_graph::{
 };
 use gpui::{App, AppContext as _, Context, Entity, EntityId, EventEmitter, Task, WeakEntity};
 
-#[cfg(target_family = "wasm")]
-use super::build::Step;
-use super::build::{BuildJob, Built, UpdateOutcome};
+use super::build::{BuildJob, Built, Step, UpdateOutcome};
 use super::checks::{self, Checked};
 use super::core::{ActionError, GraphCore, PickUndo, Picked};
 use super::prefs::GraphPrefs;
 use super::rules::LinkRules;
+use super::still;
 use super::usage::{UsageLedger, UsageRecord};
 use crate::delu_egress::Egress;
 use crate::delu_reader::clock::{UlidIds, now_ms};
@@ -59,6 +58,9 @@ const DECISION_DEBOUNCE: Duration = Duration::from_millis(600);
 const CACHE_FLUSH: Duration = Duration::from_secs(60);
 /// Passages a live query may return ("similar while you write" shows at most five).
 const LIVE_QUERY_K: usize = 5;
+/// Notes per step of a build off the main thread: a build that has to stop does so within one step.
+#[cfg(not(target_family = "wasm"))]
+const STEP: usize = 64;
 /// Notes per step of a build on the web (at most about 5 ms), and the pause between slices.
 #[cfg(target_family = "wasm")]
 const WEB_SLICE: usize = 12;
@@ -83,6 +85,36 @@ fn web_slice<T>(mut step: impl FnMut() -> Option<T>) -> Option<T> {
             return out;
         }
     }
+}
+
+/// One slice of a build, off the main thread. `idle`: nobody waits for it.
+#[cfg(not(target_family = "wasm"))]
+async fn slice(mut job: BuildJob, idle: bool, cx: &gpui::AsyncApp) -> (BuildJob, Step) {
+    let priority = if idle {
+        gpui::Priority::Low
+    } else {
+        gpui::Priority::default()
+    };
+    cx.background_executor()
+        .spawn_with_priority(priority, async move {
+            let step = job.step(STEP);
+            (job, step)
+        })
+        .await
+}
+
+/// One slice of a build in the browser, which has one thread.
+#[cfg(target_family = "wasm")]
+async fn slice(mut job: BuildJob, _idle: bool, _cx: &gpui::AsyncApp) -> (BuildJob, Step) {
+    let (mut done, mut total) = (0, 0);
+    let built = web_slice(|| match job.step(WEB_SLICE) {
+        Step::More { done: d, total: t } => {
+            (done, total) = (d, t);
+            None
+        }
+        Step::Done(b) => Some(b),
+    });
+    (job, built.map_or(Step::More { done, total }, Step::Done))
 }
 
 /// What the model tells the rest of the window.
@@ -188,6 +220,10 @@ pub(crate) struct GraphModel {
     annotations: (Vec<Annotation>, HashMap<String, NoteKey>),
     phase: Phase,
     building: bool,
+    /// The build that runs; it goes with the library it is for.
+    build_task: Option<Task<()>>,
+    /// The Graph or Connections was opened while a build runs: it does not stop for anything.
+    awaited: bool,
     rebuild_again: bool,
     /// Notes saved or decided on since the last build: what an update reads.
     pending: HashSet<String>,
@@ -374,6 +410,8 @@ impl GraphModel {
             annotations: (Vec::new(), HashMap::new()),
             phase: Phase::Off,
             building: false,
+            build_task: None,
+            awaited: false,
             rebuild_again: false,
             pending: HashSet::new(),
             full_next: false,
@@ -756,6 +794,7 @@ impl GraphModel {
 
     /// The Graph (or the Connections panel) was opened: bring the graph up to date even on battery.
     pub(crate) fn ensure_fresh(&mut self, cx: &mut Context<Self>) {
+        self.wait_for_build(cx);
         if self.stale || !self.dirty.is_empty() || !self.removed.is_empty() {
             self.debounce = None;
             self.dirty.clear();
@@ -854,46 +893,49 @@ impl GraphModel {
             total: spec.paths.len(),
         };
         cx.notify();
-        let job = BuildJob::new(spec);
-        #[cfg(not(target_family = "wasm"))]
-        cx.spawn(async move |this, cx| {
-            let built = cx
-                .background_executor()
-                .spawn(async move { job.run() })
-                .await;
-            let _ = this.update(cx, |m, cx| m.finish_build(built, cx));
-        })
-        .detach();
-        #[cfg(target_family = "wasm")]
-        cx.spawn(async move |this, cx| {
-            let mut job = job;
+        let mut job = BuildJob::new(spec);
+        // The index of a library just opened is made while the app is at rest, until somebody waits for it. A
+        // later build follows something the person did.
+        self.build_task = Some(cx.spawn(async move |this, cx| {
             loop {
-                let (mut done, mut total) = (0, 0);
-                let built = web_slice(|| match job.step(WEB_SLICE) {
-                    Step::More { done: d, total: t } => {
-                        (done, total) = (d, t);
-                        None
-                    }
-                    Step::Done(b) => Some(b),
-                });
-                match built {
-                    None => {
-                        let _ = this.update(cx, |m, cx| {
-                            m.phase = Phase::Building { done, total };
-                            // Index progress is news to the panel footer, not only to the model.
+                let awaited =
+                    |cx: &App| !first || this.upgrade().is_none_or(|m| m.read(cx).awaited);
+                still::rest(cx, awaited).await;
+                let idle = !cx.update(|cx| awaited(cx));
+                let (next, step) = slice(job, idle, cx).await;
+                job = next;
+                let more = this.update(cx, |m, cx| match step {
+                    Step::More { done, total } => {
+                        m.phase = Phase::Building { done, total };
+                        // Index progress is news to the panel footer, not only to the model. Off the
+                        // main thread it is over before the words could be read.
+                        #[cfg(target_family = "wasm")]
+                        {
                             cx.emit(GraphEvent::Changed);
                             cx.notify();
-                        });
-                        cx.background_executor().timer(WEB_PAUSE).await;
+                        }
+                        true
                     }
-                    Some(b) => {
-                        let _ = this.update(cx, |m, cx| m.finish_build(*b, cx));
-                        break;
+                    Step::Done(built) => {
+                        m.finish_build(*built, cx);
+                        false
                     }
+                });
+                if !more.unwrap_or(false) {
+                    break;
                 }
+                #[cfg(target_family = "wasm")]
+                cx.background_executor().timer(WEB_PAUSE).await;
             }
-        })
-        .detach();
+        }));
+    }
+
+    /// Somebody looks at what a running build is making.
+    fn wait_for_build(&mut self, cx: &mut Context<Self>) {
+        if self.building {
+            self.awaited = true;
+            still::wake(cx);
+        }
     }
 
     fn run_update(&mut self, job: super::build::UpdateJob, notes: usize, cx: &mut Context<Self>) {
@@ -917,6 +959,7 @@ impl GraphModel {
     fn finish_update(&mut self, out: UpdateOutcome, cx: &mut Context<Self>) {
         self.build_gen += 1;
         self.building = false;
+        self.awaited = false;
         let Some(core) = self.core.as_mut() else {
             return;
         };
@@ -933,6 +976,7 @@ impl GraphModel {
     fn finish_build(&mut self, built: Built, cx: &mut Context<Self>) {
         self.build_gen += 1;
         self.building = false;
+        self.awaited = false;
         let Some(core) = self.core.as_mut() else {
             return;
         };
@@ -1016,6 +1060,7 @@ impl GraphModel {
         // no index yet (the Graph opened first, as after a reload on it): lay out when it lands
         if self.core.as_ref().and_then(GraphCore::petgraph).is_none() {
             self.layout_pending = true;
+            self.wait_for_build(cx);
             return;
         }
         // A build in flight, a links-only engine awaiting its full build, or the

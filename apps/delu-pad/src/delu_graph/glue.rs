@@ -5,6 +5,7 @@ use gpui::Context;
 
 use super::core::{ActionError, PickUndo};
 use super::model::{GraphEvent, LlmHandle};
+use super::still;
 use crate::app::Workspace;
 use delu_graph::EdgeId;
 
@@ -90,6 +91,31 @@ impl Workspace {
             self.set_pref(|p| p.graph.set_ai_relations(!traces), cx);
         }
         self.reader_open_library(cx);
+    }
+
+    /// A library is in front: once the app is at rest its index is made, whatever is on screen, so that
+    /// Connections and the Graph have it when they are opened. Once per library and start.
+    pub(crate) fn graph_soon(&mut self, cx: &mut Context<Self>) {
+        self.graph_soon = Some(cx.spawn(async move |this, cx| {
+            // the window draws first
+            cx.background_executor().timer(still::REST).await;
+            still::rest(cx, |_| false).await;
+            let _ = this.update(cx, |w, cx| w.graph_at_rest(cx));
+        }));
+    }
+
+    fn graph_at_rest(&mut self, cx: &mut Context<Self>) {
+        // still being listed: `loaded` asks again
+        if self.store.loading() || self.reader_sense().low_power == Some(true) {
+            return;
+        }
+        let top = self.working_top();
+        let Some(root) = top.as_deref().and_then(|t| self.store.top_path(t)) else {
+            return;
+        };
+        if still::first(&root, cx) && self.graph.read(cx).library() != Some(root.as_path()) {
+            self.graph_open(cx);
+        }
     }
 
     fn graph_event(&mut self, ev: &GraphEvent, cx: &mut Context<Self>) {
