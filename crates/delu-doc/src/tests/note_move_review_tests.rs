@@ -174,13 +174,24 @@ fn words_set_aside_are_found_when_the_other_folder_is_gone() {
     drop((a, b));
     let away = lb.0.with_extension("away");
     crate::vfs::rename(&lb.0, &away).unwrap();
-    let _ = la.open().list();
     let a = la.open();
-    let found = visible(&la, "typed meanwhile")
-        || seen(&away).values().any(|t| t.contains("typed meanwhile"));
+    let back = la.0.join("甲.md").fs_exists() && la.read("甲.md").contains("typed meanwhile");
     let warnings = a.warnings.clone();
+    drop(a);
     crate::vfs::rename(&away, &lb.0).unwrap();
-    assert!(found, "hidden; said at the start: {warnings:?}");
+    assert!(back, "hidden; said at the start: {warnings:?}");
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.contains("甲") && !w.contains(".delu")),
+        "{warnings:?}"
+    );
+    // The record waited: with the folder back, both keep the words.
+    let (mut a, mut b) = (la.open(), lb.open());
+    let _ = (a.list(), b.list());
+    assert!(la.read("甲.md").contains("typed meanwhile"));
+    assert_eq!(lb.read("甲.md"), "first words\n");
+    assert!(records(&la).is_empty());
 }
 
 /// A record waits for an unplugged disk, and meanwhile a new note is made at the old place. When
