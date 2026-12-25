@@ -170,7 +170,7 @@ impl Workspace {
             });
         // Below the batch-bar width the header drops this icon too: at phone widths the
         // breadcrumb name wins the room (QA 45/46), and Grid/List move into the "…" menu
-        // (`folder_row_menu`), so nothing is lost.
+        // (`item_menu`), so nothing is lost.
         let display = (main >= crate::delu_mobile::size_class::BATCH_BAR_MIN).then(|| {
             icon_btn(
                 "page-view",
@@ -200,7 +200,7 @@ impl Workspace {
                 },
             )))
         });
-        // the folder's "…": its sidebar row's menu (`folder_row_menu`), 批量管理 first
+        // the folder's "…": its sidebar row's menu (`item_menu`)
         let more = {
             let (id, open) = (
                 folder.to_string(),
@@ -222,13 +222,15 @@ impl Workspace {
                         let Some(b) = w.folder_page.anchor("tb-more") else {
                             return;
                         };
-                        let (pos, corner) = hang(b, Align::End, None);
+                        let row = w.store.key(&id);
+                        let tall = crate::item_menu::height(&w.row_acts(&row, Some(TB_MORE)));
+                        let (pos, corner) = hang(b, Align::End, Some(tall));
                         let open = w
                             .row_menu
                             .as_ref()
                             .is_some_and(|m| m.from.as_deref() == Some(TB_MORE));
                         w.row_menu = (!open).then(|| crate::app::RowMenu {
-                            top: w.store.key(&id).folder().to_string(),
+                            top: row.folder().to_string(),
                             id: id.clone(),
                             pos,
                             corner,
@@ -408,7 +410,7 @@ impl Workspace {
                 act(
                     "page-batch-move",
                     "folder-input",
-                    crate::settings::text("移动到"),
+                    crate::settings::text("移动到…"),
                 )
                 .when(n > 0, |d| {
                     d.on_click(cx.listener(|w, _, window, cx| w.batch_move(window, cx)))

@@ -1072,7 +1072,7 @@ impl Editor {
                 d.rounded(px(10.))
                     .border_1()
                     .border_color(ink(Token::Rule2))
-                    .shadow(crate::delu_palette::pop_shadow())
+                    .shadow(crate::design::shadow::pop())
             })
             .when(phone, |d| d.border_t_1().border_color(ink(Token::Rule2)))
             .bg(ink(Token::Raised))

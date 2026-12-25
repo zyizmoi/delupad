@@ -78,6 +78,8 @@ mod history_scrub;
 
 mod history_pick;
 
+mod item_menus;
+
 mod keyboard_late;
 
 mod keyboard_ops;

@@ -198,6 +198,7 @@ mod fonts;
 mod gallery;
 mod getting_started;
 mod hot;
+mod item_menu;
 mod key_state;
 mod loading;
 mod local_files;

@@ -286,6 +286,8 @@ Where the app draws the window's frame itself (Linux under GNOME, and on X11), t
 | Note | 1 px `--rule-2` border + `0 1px 2px` ink at 7 % (dark 40 %) | The one open note, in-flow card, selected segment |
 | Pop | 1 px `--rule-2` border + `0 16px 40px -16px` ink at 34 % (dark 70 %) | Palette, menus, sheet, drawer, selection bar, lifted block, peek card |
 
+The blur numbers are CSS's. GPUI reads `blur_radius` as the Gaussian itself, twice as soft, so `design::shadow` hands it half, in one place; never write a shadow's numbers anywhere else.
+
 Only transient layers cast the pop shadow (the window's own frame on Linux takes its ink, above). The scrim is a flat tint. The inherited component library has a five-step ladder (`design::shadow`); see the discrepancies.
 
 ---
@@ -528,6 +530,22 @@ After an update, a card at the foot of the sidebar, under the notes list and abo
 - One card in that place. Highest first: something about the writer's own files, an update waiting for a restart, this card.
 
 Mockup: [design/mockup-whats-new.html](design/mockup-whats-new.html). Code: `changelog.rs`.
+
+### The item menu
+
+One menu for a note, a folder and a main folder, the same wherever it opens: a sidebar row, a card, a list row, a page's header, a right-click, a long press. Code: `item_menu.rs`, the one list. A place leaves out what cannot apply; it never adds, renames or moves a row.
+
+Order, a line between the groups: (New note, New folder, only where no "+" is beside it) · Rename, Move to…, Pin, Duplicate · Open in new window · Show in Finder, Copy path · Download, Convert · Delete. A main folder ends in "Remove from sidebar", which touches no file and is not red. With Option held, "Copy path" becomes "Copy relative path".
+
+- Delete is always last, after a line, in the delete colour, its icon too; the editor's "…" does the same.
+- "…" ends a row that opens a dialog. No two rows share an icon. Sentence case.
+- The menu opens under its button, and above only when there is no room below.
+
+### Folder and note cards
+
+A folder's card is flat: a `--paper-2` back with a tab, a `--raised` front, 1 px `--rule-2`, radius 14; no gradient, glow or resting shadow. Its newest note peeps out behind the front, and rises a little under the pointer. The name is 15/600, two lines before it is cut. The foot is mono 11 `--ink-3`: how many notes are inside at any depth (the sidebar's number; "Empty" for none) and when one last changed.
+
+Every card has its "…" at the top right, 8 from the edges on a note's card, 8 under the tab's line on a folder's. It is always drawn, `--ink-4` at rest and `--ink` under the pointer. Only the folder's "+" waits for the pointer.
 
 ### Other inherited components
 

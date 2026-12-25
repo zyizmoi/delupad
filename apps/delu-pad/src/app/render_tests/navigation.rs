@@ -3309,7 +3309,7 @@ fn the_view_submenu_shows_the_checked_preset_at_both_widths(cx: &mut TestAppCont
 }
 
 /// UX slice 8 (B1) + P10: the ⋯ menu is eight rows — View ▸, Find, Connections, Note…,
-/// Move to folder…, Share link…, Download as, Delete — plus Outline on a phone when the note has
+/// Move to…, Share link…, Download, Delete — plus Outline on a phone when the note has
 /// headings. Move returned so a phone (no sidebar row menu) can move a note; pin,
 /// duplicate, child, new window, copy as Markdown, print and shortcuts stay out;
 /// Copy as Markdown and Print live inside Download ▸ now (PDF/Print only where
@@ -3464,7 +3464,7 @@ fn a_linked_note_draws_no_references_foot_at_either_width(cx: &mut TestAppContex
 
 /// Follow-up on slice 7: on a phone the ⋯ submenus drill into the same
 /// panel (‹ back row on top) instead of opening beside it and overlapping the parent
-/// menu — View, then Page width inside it, and Download as alike. Esc steps back one
+/// menu — View, then Page width inside it, and Download alike. Esc steps back one
 /// level at a time, and a touch-only phone shows no shortcut keycaps in the menu.
 #[gpui::test]
 fn compact_submenus_drill_in_without_overlapping_the_parent(cx: &mut TestAppContext) {
@@ -3581,7 +3581,7 @@ fn compact_submenus_drill_in_without_overlapping_the_parent(cx: &mut TestAppCont
         "the back row returned to the View contents"
     );
     assert!(cx.debug_bounds("dm-width-panel").is_none());
-    // Download as drills the same way.
+    // Download drills the same way.
     ws.update(cx, |w, cx| {
         w.doc_sub = Some(DocSub::Download);
         cx.notify();
@@ -3591,7 +3591,7 @@ fn compact_submenus_drill_in_without_overlapping_the_parent(cx: &mut TestAppCont
     assert!(cx.debug_bounds("dm-md").is_some(), "Markdown in the panel");
     assert!(
         cx.debug_bounds("dm-view-write").is_none(),
-        "Download as replaced the View contents"
+        "Download replaced the View contents"
     );
     assert!(
         cx.debug_bounds("dm-download").is_none(),

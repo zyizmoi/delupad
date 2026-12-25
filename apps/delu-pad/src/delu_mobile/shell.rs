@@ -428,14 +428,6 @@ impl DrawerFlow {
 }
 
 impl Workspace {
-    /// The height of the row menu for `id` (what `design::hang` needs to pick a side).
-    fn row_menu_height_for(&self, row: &EntryKey) -> f32 {
-        crate::sidebar::row_menu_height(
-            crate::sidebar::ROW_ITEMS + usize::from(self.takes_children_at(row)),
-            crate::sidebar::ROW_DIVIDERS,
-        )
-    }
-
     /// Whether `row` is a library row (a note or a folder) with a menu.
     fn row_has_menu(&self, row: &EntryKey) -> bool {
         self.entry_at(row).is_some()
@@ -569,7 +561,7 @@ impl Workspace {
                     let (pos, corner) = crate::design::hang(
                         b,
                         crate::design::Align::End,
-                        Some(w.row_menu_height_for(&mid)),
+                        Some(crate::item_menu::height(&w.row_acts(&mid, None))),
                     );
                     w.open_touch_row_menu(&mid, pos, corner, window, cx);
                 }));

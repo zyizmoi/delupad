@@ -1123,10 +1123,7 @@ impl Workspace {
                         let Some(b) = lookup.borrow().get(&slot).copied() else {
                             return;
                         };
-                        let menu_h = crate::sidebar::row_menu_height(
-                            crate::sidebar::ROW_ITEMS + usize::from(w.takes_children_at(&row)),
-                            crate::sidebar::ROW_DIVIDERS,
-                        );
+                        let menu_h = crate::item_menu::height(&w.row_acts(&row, Some(&mfrom)));
                         let (pos, corner) =
                             crate::design::hang(b, crate::design::Align::Start, Some(menu_h));
                         w.row_menu = Some(RowMenu {

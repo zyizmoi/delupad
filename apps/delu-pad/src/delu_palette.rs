@@ -834,24 +834,6 @@ fn note_snippet(e: &crate::store::Entry, q: &str) -> Option<String> {
     }
 }
 
-/// The soft shadow of transient layers (design notes: one shadow recipe): 0 16 40 -16 on ink.
-pub(crate) fn pop_shadow() -> Vec<BoxShadow> {
-    let (c, a) = if crate::theme::dark() {
-        (Oklch::pct(5., 0.01, 80.), 0.7)
-    } else {
-        (Oklch::pct(21., 0.02, 70.), 0.34)
-    };
-    let mut color = c.to_hsla();
-    color.a = a;
-    vec![BoxShadow {
-        color,
-        offset: point(px(0.), px(16.)),
-        blur_radius: px(40.),
-        spread_radius: px(-16.),
-        inset: false,
-    }]
-}
-
 /// The flat tint behind a transient layer.
 pub(crate) fn scrim_color() -> Hsla {
     let (c, a) = if crate::theme::dark() {
@@ -1644,7 +1626,7 @@ impl Workspace {
                 d.border_1()
                     .border_color(ink(Token::Rule2))
                     .rounded(px(14.))
-                    .shadow(pop_shadow())
+                    .shadow(crate::design::shadow::pop())
             })
             .font_family(theme::UI_FONT)
             .text_size(px(14.))

@@ -2,7 +2,7 @@
 //! the Write / Read / Focus presets, derived from the note's reading flag and the window's
 //! focus mode, plus Page width and Keep window on top as secondary rows), then Outline on
 //! a phone, find & replace, Connections, Note… (document info, properties, version
-//! history), Move to folder…, 下载为 (PDF / Markdown / 复制为 Markdown / 打印 inside it), delete.
+//! history), Move to…, 下载 (PDF / Markdown / 复制为 Markdown / 打印 inside it), delete.
 //! Pin, duplicate, a child note, a new window, copy as Markdown, print and the
 //! shortcuts page stay reachable from the sidebar row menu, the Download submenu and the
 //! palette (`>` lists them all).
@@ -145,7 +145,7 @@ fn menu_item(
         .open(open)
 }
 
-/// 下载为's text-only items.
+/// 下载's text-only items.
 pub(crate) fn sub_item(id: &'static str, label: &'static str) -> MenuItem {
     MenuItem::new(id).label(crate::settings::label(label))
 }
@@ -1002,7 +1002,7 @@ impl Workspace {
                     Item::Download => menu_item(
                         "dm-download",
                         "export",
-                        crate::settings::text("下载为"),
+                        crate::settings::text("下载"),
                         true,
                         sub == Some(DocSub::Download),
                     )
@@ -1044,7 +1044,7 @@ impl Workspace {
                     Item::Move => menu_item(
                         "dm-move",
                         "folder-input",
-                        crate::settings::tr("移动到文件夹…", "Move to folder…"),
+                        crate::settings::text("移动到…"),
                         false,
                         false,
                     )
@@ -1069,6 +1069,7 @@ impl Workspace {
                         false,
                         false,
                     )
+                    .destructive(true)
                     .debug_selector(|| "dm-delete".into())
                     .on_hover(hover_sub(None))
                     .on_click(cx.listener(move |w, _, _, cx| w.ask_delete(&del_id, cx)))
@@ -1178,7 +1179,7 @@ impl Workspace {
                     ));
                 }
             }
-            // Level the submenu's first item with 下载为.
+            // Level the submenu's first item with 下载.
             Some(DocSub::Download) if !drilled => {
                 if let Some(top) = row_top("dm-download") {
                     subs.push((
@@ -1400,8 +1401,8 @@ pub(crate) fn loss_label(l: crate::markdown::Loss) -> &'static str {
 mod tests {
     use super::{Item, ViewPreset, items_with, view_preset};
 
-    /// Slice 8: the ⋯ menu is seven rows — View ▸, Find, Connections, Note…, Move to
-    /// folder…, Download as, Delete — plus the phone's Outline row after View ▸ when
+    /// Slice 8: the ⋯ menu is seven rows — View ▸, Find, Connections, Note…, Move to…,
+    /// Download, Delete — plus the phone's Outline row after View ▸ when
     /// the note has headings. Pin, child, new window, duplicate, copy as Markdown,
     /// print and shortcuts stay out (their homes are the sidebar row menu, Download ▸
     /// and the palette). Move is in the menu so a phone (no sidebar row menu) can

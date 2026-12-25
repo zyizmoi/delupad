@@ -3961,7 +3961,7 @@ fn move_dialog_makes_a_folder_and_selects_it(cx: &mut TestAppContext) {
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
 
-/// Sanity P10: the editor ⋯ menu's "Move to folder…" row opens the Move dialog
+/// Sanity P10: the editor ⋯ menu's "Move to…" row opens the Move dialog
 /// for the open note; at phone widths (390 and 360) the dialog fits the window
 /// with 48 px targets, and choosing a folder moves the note there.
 #[gpui::test]
@@ -3993,14 +3993,12 @@ fn phone_move_to_folder_from_the_more_menu_moves_the_note(cx: &mut TestAppContex
     });
     ws.update_in(cx, |w, window, cx| w.open(&parking, window, cx));
     draw(cx, &ws, (390., 844.));
-    // ⋯ menu -> Move to folder…
+    // ⋯ menu -> Move to…
     let more = cx.debug_bounds("doc-more").expect("the More button");
     cx.simulate_click(more.center(), gpui::Modifiers::none());
     draw(cx, &ws, (390., 844.));
     draw(cx, &ws, (390., 844.));
-    let mv = cx
-        .debug_bounds("dm-move")
-        .expect("Move to folder… in the ⋯ menu");
+    let mv = cx.debug_bounds("dm-move").expect("Move to… in the ⋯ menu");
     cx.simulate_click(mv.center(), gpui::Modifiers::none());
     cx.run_until_parked();
     draw(cx, &ws, (390., 844.));
@@ -4626,7 +4624,7 @@ fn a_phone_rename_from_the_drawer_has_a_field_in_the_row(cx: &mut TestAppContext
     click_named(cx, &ws, "sidebar-toggle");
     click_named(cx, &ws, &format!("tr-more-{folder}"));
     crate::editor::view::take_keyboard_requests();
-    click_named(cx, &ws, "fr-rename");
+    click_named(cx, &ws, "rm-rename");
     assert_rename_field(cx, &ws);
     type_name(cx, &ws, "Letters");
     assert!(ws.read_with(cx, |w, _| w.rename.is_none()));
@@ -4654,7 +4652,7 @@ fn a_phone_rename_from_the_folder_page_opens_the_drawer_on_the_row(cx: &mut Test
     cx.simulate_click(more.center(), gpui::Modifiers::none());
     draw(cx, &ws, (390., 844.));
     crate::editor::view::take_keyboard_requests();
-    click_named(cx, &ws, "fr-rename");
+    click_named(cx, &ws, "rm-rename");
     assert!(ws.read_with(cx, |w, _| w.mobile.drawer));
     assert_rename_field(cx, &ws);
     let field = ws.read_with(cx, |w, _| {

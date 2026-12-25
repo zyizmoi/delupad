@@ -2561,10 +2561,10 @@ impl Workspace {
                 d.rounded_t(px(22.))
                     .round_window_bottom()
                     .border_b_0()
-                    .shadow(crate::delu_palette::pop_shadow())
+                    .shadow(crate::design::shadow::pop())
             })
             .when(!compact, |d| {
-                d.rounded(px(14.)).shadow(crate::delu_palette::pop_shadow())
+                d.rounded(px(14.)).shadow(crate::design::shadow::pop())
             })
             .occlude()
             .font_family(crate::theme::ui_family())
@@ -3123,7 +3123,7 @@ impl Workspace {
             .border_1()
             .border_color(c(Token::Rule2))
             .bg(c(Token::Raised))
-            .shadow(crate::delu_palette::pop_shadow())
+            .shadow(crate::design::shadow::pop())
             .child(
                 div()
                     .flex()
@@ -3557,7 +3557,7 @@ impl Workspace {
                 .border_1()
                 .border_color(c(Token::Rule2))
                 .bg(c(Token::Raised))
-                .shadow(crate::delu_palette::pop_shadow());
+                .shadow(crate::design::shadow::pop());
             for (i, (tile, label)) in rows.iter().enumerate() {
                 let row = div()
                     .flex()

@@ -100,29 +100,3 @@ impl Workspace {
         }
     }
 }
-
-/// The two menu items, for a row menu (`relative`: whether 复制相对路径 is offered).
-pub(crate) fn items(
-    row: &EntryKey,
-    relative: bool,
-    cx: &Context<Workspace>,
-) -> Vec<crate::design::MenuItem> {
-    let item = |key: &'static str, label: &'static str| {
-        crate::design::MenuItem::new(key).icon("copy").label(label)
-    };
-    let (a, b) = (row.clone(), row.clone());
-    let mut out = vec![
-        item("rm-copy-path", crate::settings::tr("复制路径", "Copy Path"))
-            .on_click(cx.listener(move |w, _, _, cx| w.copy_path(&a, false, cx))),
-    ];
-    if relative {
-        out.push(
-            item(
-                "rm-copy-rel",
-                crate::settings::tr("复制相对路径", "Copy Relative Path"),
-            )
-            .on_click(cx.listener(move |w, _, _, cx| w.copy_path(&b, true, cx))),
-        );
-    }
-    out
-}

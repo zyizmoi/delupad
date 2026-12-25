@@ -9,6 +9,7 @@ mod bs;
 pub(crate) mod header;
 #[path = "thumb_text.rs"]
 mod text_preview;
+use crate::delu_theme::{self as delu, Token};
 use crate::design::Popover;
 use crate::editor::image::picture;
 use crate::model::BlockKind;
@@ -17,7 +18,7 @@ use crate::settings::display_title;
 use crate::store::{Entry, EntryKey};
 use crate::theme::Theme;
 use crate::trash::{list_header_text, row_hover, row_line};
-use crate::ui::{ROW_RADIUS, icon, ui_text};
+use crate::ui::{ROW_RADIUS, TipExt as _, icon, ui_text};
 use gpui::{prelude::FluentBuilder, *};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -25,6 +26,23 @@ use std::rc::Rc;
 
 /// A card's title steps this far right in 批量管理, past its checkbox (`geo.checkbox` and a gap).
 const CHECK_ROOM: f32 = 24.;
+/// A note card's title stops this far short of its margin, clear of the "…".
+const CARD_TOOLS_ROOM: f32 = 24.;
+/// The hover group of a card or list row: what its "…" darkens with.
+pub(crate) const CARD_GROUP: &str = "page-card";
+
+/// The buttons of a card, `top` down its face: 8 from the top and the right on a folder's card and
+/// a note's alike. Under the pointer they stand on a ground of their own, over what the card shows.
+pub(crate) fn card_tools(top: f32) -> Div {
+    div()
+        .absolute()
+        .top(px(top + 8.))
+        .right(px(8.))
+        .flex()
+        .gap(px(2.))
+        .rounded(px(crate::design::radius::SM))
+        .group_hover(CARD_GROUP, |s| s.bg(delu::color(Token::Raised)))
+}
 
 /// The optional list columns (标题 is always shown).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -1753,7 +1771,8 @@ impl Workspace {
         }
         let b = self.more_bounds.borrow().get(key).copied();
         let Some(b) = b else { return };
-        let (pos, corner) = crate::design::hang(b, crate::design::Align::End, None);
+        let tall = crate::item_menu::height(&self.row_acts(row, Some(key)));
+        let (pos, corner) = crate::design::hang(b, crate::design::Align::End, Some(tall));
         self.row_menu = Some(RowMenu {
             top: row.folder().to_string(),
             id: row.id().to_string(),
@@ -1766,6 +1785,7 @@ impl Workspace {
         cx.notify();
     }
 
+    /// The "…" of a card or a list row: always there, pale until the pointer is on its card.
     pub(crate) fn card_more(
         &self,
         e: &Entry,
@@ -1777,11 +1797,16 @@ impl Workspace {
         let open = self.row_menu.as_ref().is_some_and(|m| {
             m.id == e.id && m.top == e.top && m.from.as_deref() == Some(key.as_str())
         });
+        let (rest, full) = (delu::color(Token::Ink4), Theme::text());
         crate::design::Button::ghost(SharedString::from(key.clone()))
-            .sized(crate::design::ButtonSize::Xs)
+            .sized(crate::design::ButtonSize::Tool)
             .relative()
-            .icon("ellipsis")
+            .child(
+                crate::design::icon("ellipsis", 16., if open { full } else { rest })
+                    .group_hover(CARD_GROUP, move |s| s.text_color(full)),
+            )
             .aria_label(format!("More for {}", e.title))
+            .when(!open, |b| b.tip(crate::settings::tr("更多", "More"), None))
             .has_popup()
             .selected(open)
             .child(
@@ -2013,6 +2038,7 @@ impl Workspace {
                             let over = ws.card_drop_over(&e.id);
                             let mut row = div()
                                 .id(key.clone())
+                                .group(CARD_GROUP)
                                 .relative()
                                 .child(ws.record_card(&e.id))
                                 .children(crate::devtools::anchor_probe(format!(
@@ -2249,11 +2275,11 @@ impl Workspace {
     /// in a folder that show one (`folder_card.rs`). `pad`: its margin.
     pub(crate) fn thumb_page(&self, e: &Entry, pad: f32) -> Div {
         let thumb = self.thumb(e);
-        self.thumb_page_with(e, &thumb, pad, 0.)
+        self.thumb_page_with(e, &thumb, pad, 0., 0.)
     }
 
-    /// `indent`: room before the title for 批量管理's checkbox.
-    fn thumb_page_with(&self, e: &Entry, thumb: &Thumb, pad: f32, indent: f32) -> Div {
+    /// `before`: room ahead of the title for 批量管理's checkbox; `after`: room past it for the "…".
+    fn thumb_page_with(&self, e: &Entry, thumb: &Thumb, pad: f32, before: f32, after: f32) -> Div {
         if thumb.blocks.is_empty() && e.title.trim().is_empty() {
             div()
                 .size_full()
@@ -2284,7 +2310,8 @@ impl Workspace {
                     .items_start()
                     .gap(px(6.))
                     .mb(px(8.))
-                    .pl(px(indent))
+                    .pl(px(before))
+                    .pr(px(after))
                     .when_some(e.icon.as_ref(), |d, emoji| {
                         d.child(
                             div()
@@ -2333,12 +2360,11 @@ impl Workspace {
             .is_some_and(|m| m.id == e.id && m.top == e.top);
         let check = self.card_check(e);
         // 批量管理: the title steps aside for the checkbox, which sits on its first line.
-        let page = self.thumb_page_with(
-            e,
-            &thumb,
-            18.,
-            if check.is_some() { CHECK_ROOM } else { 0. },
-        );
+        let (before, after) = match check {
+            Some(_) => (CHECK_ROOM, 0.),
+            None => (0., CARD_TOOLS_ROOM),
+        };
+        let page = self.thumb_page_with(e, &thumb, 18., before, after);
         let arm = e.id.clone();
         // Carried away as a paper: its place stays as an empty slot of the
         // card's shape (no page, no cover), so nothing half-shows through.
@@ -2370,7 +2396,7 @@ impl Workspace {
             .min_w_0()
             .h(px(card_h))
             .relative()
-            .group("page-card")
+            .group(CARD_GROUP)
             .flex_none()
             // A loose sheet on a folder page: squircle corners, a 0.5pt
             // hairline and the faintest lift; hover darkens the hairline.
@@ -2428,7 +2454,7 @@ impl Workspace {
                     .top(px(-RING))
                     .bottom(px(-RING))
                     .when(!menu_on, |d| {
-                        d.opacity(0.).group_hover("page-card", |s| s.opacity(1.))
+                        d.opacity(0.).group_hover(CARD_GROUP, |s| s.opacity(1.))
                     })
                     .child(crate::ui::squircle_outline(
                         radius + RING,
@@ -2449,20 +2475,7 @@ impl Workspace {
                 )
             })
             .when(self.batch.is_none(), |d| {
-                d.child(
-                    div()
-                        .absolute()
-                        .top(px(8.))
-                        .right(px(8.))
-                        .when(!menu_on, |d| {
-                            d.opacity(0.).group_hover("page-card", |s| s.opacity(1.))
-                        })
-                        .child(
-                            self.card_more(e, format!("page-gmore-{}", e.id), cx)
-                                .rounded_full()
-                                .bg(Theme::bg_overlay()),
-                        ),
-                )
+                d.child(card_tools(0.).child(self.card_more(e, format!("page-gmore-{}", e.id), cx)))
             })
             .into_any_element()
     }

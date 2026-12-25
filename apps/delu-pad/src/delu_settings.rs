@@ -5330,7 +5330,7 @@ impl Workspace {
                     .border_1()
                     .border_color(ink(Token::Rule2))
                     .rounded(px(12.))
-                    .shadow(crate::delu_palette::pop_shadow())
+                    .shadow(crate::design::shadow::pop())
                     .occlude()
                     .children(rows),
             )

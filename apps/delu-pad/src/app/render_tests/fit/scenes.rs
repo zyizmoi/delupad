@@ -634,7 +634,7 @@ pub(super) fn menus() -> Vec<Scene> {
                 w.row_menu = Some(row_menu(w.store.key(&id), false, false))
             });
         })
-        .covers(&["folder-row-menu"]),
+        .covers(&["row-menu"]),
         Scene::new("menu: several notes", |ws, cx, size| {
             let id = current(ws, cx);
             draw(cx, ws, size);
@@ -879,7 +879,6 @@ pub(super) fn toasts() -> Vec<Scene> {
 
 /// Popovers and dialogs no scene draws yet: each needs a state a test cannot set up in a line.
 pub(super) const NOT_DRAWN: &[(&str, &str)] = &[
-    ("top-row-menu", "needs a second top-level folder"),
     ("reader-sentence", "opens from a reader in trouble"),
     ("reader-status-pop", "opens from a running reader"),
     (

@@ -1940,9 +1940,9 @@ fn a_phone_offers_no_path_to_show_or_copy(cx: &mut TestAppContext) {
     });
     // a note's menu, a folder's and the library's own, with what each offers on a computer
     let menus: [(&str, &[&str]); 3] = [
-        (&note, &["rm-reveal", "rm-copy-path", "rm-copy-rel"]),
-        (&folder, &["fr-reveal", "rm-copy-path", "rm-copy-rel"]),
-        (&top, &["rr-reveal", "rm-copy-path"]),
+        (&note, &["rm-reveal", "rm-copy-path"]),
+        (&folder, &["rm-reveal", "rm-copy-path"]),
+        (&top, &["rm-reveal", "rm-copy-path"]),
     ];
     for phone in [false, true] {
         crate::local_folders::hide_paths_for_test(phone);
