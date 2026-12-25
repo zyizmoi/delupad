@@ -87,34 +87,34 @@ pub(crate) fn take_keyboard_requests() -> u32 {
 pub enum ClashChoice {
     /// This device's words stay; the other version and the tokens go.
     KeepMine,
-    /// The shown (other) version stays; this device's words and the tokens go.
+    /// The other version stays; this device's words and the tokens go.
     UseThisOne,
-    /// Only the tokens go; both versions stay, this device's first.
+    /// Only the tokens go; both versions stay, in the order of the file.
     KeepBoth,
     /// Open the History pick view for the pair.
     Review,
-    /// Neutral mode only (round-2 review R2-B1): keep the version whose
-    /// label opened the menu; `first` on the event says which.
-    KeepThisOne,
+    /// Whose words are not known: the file's first version stays.
+    KeepFirst,
+    /// Whose words are not known: the file's second version stays.
+    KeepSecond,
 }
 
 impl ClashChoice {
     /// The rows of a pair one version of which is deleted: nothing to keep both of, or review.
-    pub(crate) const ONE_DELETED: [ClashChoice; 2] =
-        [ClashChoice::KeepMine, ClashChoice::UseThisOne];
+    const ONE_DELETED: [ClashChoice; 2] = [ClashChoice::KeepMine, ClashChoice::UseThisOne];
 
     /// The menu rows in drawn order.
-    pub(crate) const ALL: [ClashChoice; 4] = [
+    const ALL: [ClashChoice; 4] = [
         ClashChoice::KeepMine,
         ClashChoice::UseThisOne,
         ClashChoice::KeepBoth,
         ClashChoice::Review,
     ];
 
-    /// The neutral menu rows (orientation unproven): keep the labelled
-    /// version, keep both, or review.
-    pub(crate) const NEUTRAL: [ClashChoice; 3] = [
-        ClashChoice::KeepThisOne,
+    /// The rows where whose words are whose is not known.
+    const UNKNOWN: [ClashChoice; 4] = [
+        ClashChoice::KeepFirst,
+        ClashChoice::KeepSecond,
         ClashChoice::KeepBoth,
         ClashChoice::Review,
     ];
@@ -127,18 +127,6 @@ pub enum Deleted {
     Here,
     /// On the other device: this device's version is the one with words.
     There,
-}
-
-/// Which version's label is being drawn (round-2 review R2-B1): the other
-/// version in proven orientation, or Version A/B when unproven.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum LabelWhich {
-    /// Proven orientation: the dimmed other version's label.
-    Other,
-    /// Unproven: the first version's neutral label.
-    VersionA,
-    /// Unproven: the second version's neutral label.
-    VersionB,
 }
 
 pub enum EditorEvent {
@@ -181,8 +169,6 @@ pub enum EditorEvent {
     ClashAction {
         ordinal: usize,
         choice: ClashChoice,
-        /// Which version's label the menu came from (neutral mode).
-        first: bool,
     },
 }
 
@@ -356,11 +342,10 @@ pub enum Menu {
         offset: usize,
     },
     /// A clash pair's label menu (mockup-sync-clash frame 2); `selected` is
-    /// the keyboard-highlighted row, `first` the labelled version.
+    /// the keyboard-highlighted row.
     Clash {
         ordinal: usize,
         selected: usize,
-        first: bool,
     },
 }
 
@@ -369,34 +354,106 @@ pub type BoundsMap = Rc<RefCell<HashMap<BlockId, Bounds<Pixels>>>>;
 /// Painted bounds of clash pair labels, by pair ordinal (menu anchoring).
 pub type ClashBoundsMap = Rc<RefCell<HashMap<usize, Bounds<Pixels>>>>;
 
-/// What the clash labels say (mockup-sync-clash frames 1/7), per pair in
-/// document order, handed over by the Workspace from the sync sidecar and
-/// the local snapshot (round-1 review B1/M6): which device's words each
-/// pair's first version is, who the other device is, and when.
+/// What one clash pair's label and choices say (sync-clash-and-caret §2.3, §2.4).
+#[derive(Clone, Default, PartialEq)]
+pub struct PairInfo {
+    /// Whether the first version in the file (the head's line, for a property) is this
+    /// device's; `None` where that is not known.
+    pub mine_first: Option<bool>,
+    /// The other device's name, empty where none is known.
+    pub device: String,
+    /// When the pair came ("2 min ago"), empty where not known.
+    pub rel: String,
+    /// The two versions, in the order of the file.
+    pub versions: (String, String),
+}
+
+impl PairInfo {
+    /// Whether whose words are whose is known.
+    pub fn known(&self) -> bool {
+        self.mine_first.is_some()
+    }
+
+    /// One version says nothing and the other does not.
+    pub fn one_empty(&self) -> bool {
+        self.versions.0.trim().is_empty() != self.versions.1.trim().is_empty()
+    }
+
+    /// The side a choice takes for "mine". Where that is not known it is the file's first,
+    /// but the empty one where a version is, so that "Leave it out" leaves it out.
+    pub fn acts_first(&self) -> bool {
+        self.mine_first
+            .unwrap_or_else(|| !self.one_empty() || self.versions.0.trim().is_empty())
+    }
+
+    /// Where a version was deleted, as the rows read it: here where nobody can say.
+    pub fn deleted(&self) -> Option<Deleted> {
+        let first_empty = self.versions.0.trim().is_empty();
+        self.one_empty().then_some(match self.mine_first {
+            Some(mine_first) if mine_first != first_empty => Deleted::There,
+            _ => Deleted::Here,
+        })
+    }
+
+    /// The version the screen hangs under the note's own reading.
+    pub fn other_text(&self) -> &str {
+        if self.mine_first.unwrap_or(true) {
+            &self.versions.1
+        } else {
+            &self.versions.0
+        }
+    }
+
+    /// The other device's name, "another device" where none is known.
+    pub fn device(&self) -> &str {
+        if self.device.is_empty() {
+            "another device"
+        } else {
+            &self.device
+        }
+    }
+
+    /// The drawn label ("Also from Pixel · 2 min ago", "Two versions").
+    pub fn label(&self) -> String {
+        match (self.known(), self.rel.is_empty()) {
+            (false, _) => "Two versions".to_owned(),
+            (true, true) => format!("Also from {}", self.device()),
+            (true, false) => format!("Also from {} · {}", self.device(), self.rel),
+        }
+    }
+
+    /// What a screen reader calls the label.
+    pub fn spoken(&self) -> String {
+        let said = match (self.known(), self.rel.is_empty()) {
+            (false, _) => "Two versions".to_owned(),
+            (true, true) => format!("Also from {}", self.device()),
+            (true, false) => format!(
+                "Also from {}, {}",
+                self.device(),
+                crate::history::spoken_rel(&self.rel)
+            ),
+        };
+        format!("{said}. Choose what to keep.")
+    }
+
+    /// The choices offered, in drawn order.
+    pub(crate) fn choices(&self) -> &'static [ClashChoice] {
+        if self.one_empty() {
+            &ClashChoice::ONE_DELETED
+        } else if self.known() {
+            &ClashChoice::ALL
+        } else {
+            &ClashChoice::UNKNOWN
+        }
+    }
+}
+
+/// What the note's clash labels say, per pair in document order, handed over by the Workspace
+/// from the note and what its syncs recorded.
 #[derive(Clone, Default, PartialEq)]
 pub struct ClashInfo {
-    /// Per-pair other device display names ("another device" fallback).
-    pub devices: Vec<String>,
-    /// Per-pair relative times ("2 min ago"), empty when unknown.
-    pub rels: Vec<String>,
-    /// Per-pair spoken label names.
-    pub spokents: Vec<String>,
-    /// Per-pair orientation: `true` when the pair's first version (between
-    /// open and divider; the head entry for a property pair) is this
-    /// device's own words.
-    pub mine_first: Vec<bool>,
-    /// Per-pair orientation proof: `true` when a sidecar entry's local
-    /// snapshot proved which side is this device's (round-2 review R2-B1).
-    /// Unproven pairs draw neutral Version A/B labels and offer no
-    /// Keep mine.
-    pub proven: Vec<bool>,
-    /// Per-pair canonical device names (A = first-named, B = second) for
-    /// neutral labels when no entry proves orientation.
-    pub neutral_devices: Vec<(String, String)>,
-    /// Per pair, where a version was deleted; known only for a proven pair.
-    pub deleted: Vec<Option<Deleted>>,
-    /// Each pair's shown (other) version text, in document order.
-    pub other_texts: Vec<String>,
+    /// Each pair's label.
+    pub pairs: Vec<PairInfo>,
     /// The frontmatter property pair, if any: its other value draws in the
     /// properties area (header), not in the body (round-1 review M4).
     pub property: Option<ClashProperty>,
@@ -420,85 +477,15 @@ pub struct ClashProperty {
 }
 
 impl ClashInfo {
-    /// Other device name for `ordinal` ("another device" when unknown).
-    pub fn device_at(&self, ordinal: usize) -> &str {
-        self.devices.get(ordinal).map_or("another device", |d| {
-            if d.is_empty() {
-                "another device"
-            } else {
-                d.as_str()
-            }
-        })
-    }
-
-    /// Relative time for `ordinal` ("" when unknown).
-    pub fn rel_at(&self, ordinal: usize) -> &str {
-        self.rels.get(ordinal).map_or("", String::as_str)
-    }
-
-    /// The spoken label name for `ordinal`.
-    pub fn spoken_at(&self, ordinal: usize) -> String {
-        self.spokents
-            .get(ordinal)
-            .filter(|s| !s.is_empty())
-            .cloned()
-            .unwrap_or_else(|| {
-                format!(
-                    "Also from {}. Choose what to keep.",
-                    self.device_at(ordinal)
-                )
-            })
-    }
-
-    /// Whether pair `ordinal`'s first version is this device's own.
-    pub fn mine_first_at(&self, ordinal: usize) -> bool {
-        self.mine_first.get(ordinal).copied().unwrap_or(true)
-    }
-
-    /// Whether pair `ordinal`'s orientation was proven by a sidecar entry.
-    pub fn is_proven(&self, ordinal: usize) -> bool {
-        self.proven.get(ordinal).copied().unwrap_or(false)
-    }
-
-    /// Where a version of pair `ordinal` was deleted, if one was.
-    pub fn deleted_at(&self, ordinal: usize) -> Option<Deleted> {
-        self.deleted.get(ordinal).copied().flatten()
-    }
-
-    /// The choices pair `ordinal` offers, in drawn order.
-    pub(crate) fn choices(&self, ordinal: usize) -> &'static [ClashChoice] {
-        if !self.is_proven(ordinal) {
-            &ClashChoice::NEUTRAL
-        } else if self.deleted_at(ordinal).is_some() {
-            &ClashChoice::ONE_DELETED
-        } else {
-            &ClashChoice::ALL
-        }
-    }
-
-    /// Neutral-mode device name for one version ("another device" fallback).
-    pub fn neutral_device(&self, ordinal: usize, first: bool) -> &str {
-        self.neutral_devices
-            .get(ordinal)
-            .map_or("another device", |pair| {
-                let d = if first { &pair.0 } else { &pair.1 };
-                if d.is_empty() {
-                    "another device"
-                } else {
-                    d.as_str()
-                }
-            })
-    }
-
-    /// The drawn label text for one pair ("Also from Pixel · 2 min ago").
-    pub fn label(&self, ordinal: usize) -> String {
-        let device = self.device_at(ordinal);
-        let rel = self.rel_at(ordinal);
-        if rel.is_empty() {
-            format!("Also from {device}")
-        } else {
-            format!("Also from {device} · {rel}")
-        }
+    /// Pair `ordinal`, one nothing is known of where there is none.
+    pub fn pair(&self, ordinal: usize) -> &PairInfo {
+        static NONE: PairInfo = PairInfo {
+            mine_first: None,
+            device: String::new(),
+            rel: String::new(),
+            versions: (String::new(), String::new()),
+        };
+        self.pairs.get(ordinal).unwrap_or(&NONE)
     }
 }
 
@@ -843,9 +830,13 @@ pub struct Editor {
     pub clash_info: ClashInfo,
     /// Painted clash label bounds by pair ordinal (popover anchoring).
     pub clash_bounds: ClashBoundsMap,
+    /// The open phone sheet: its pair and its painted top.
+    pub(super) clash_sheet: std::rc::Rc<std::cell::Cell<Option<(usize, Pixels)>>>,
+    /// The sheet the page has made way for.
+    pub(super) clash_sheet_seen: Option<(usize, Pixels)>,
     /// Per-pair label focus handles, created lazily during render so Tab can
     /// reach each label (mockup-sync-clash: keyboard & reader).
-    pub(super) clash_focus: RefCell<HashMap<(usize, bool), FocusHandle>>,
+    pub(super) clash_focus: RefCell<HashMap<usize, FocusHandle>>,
     /// Phone-size window this frame (under `PHONE_MAX`): clash sheets and
     /// 48px targets instead of the desktop popover.
     pub phone: bool,
@@ -977,23 +968,13 @@ impl Editor {
     /// Opening moves focus to the editor root so arrows and Enter route
     /// through `list_menu_key` (round-1 review M2); Esc returns it to the
     /// label.
-    pub(crate) fn toggle_clash_menu(
-        &mut self,
-        ordinal: usize,
-        first: bool,
-        cx: &mut Context<Self>,
-    ) {
+    pub(crate) fn toggle_clash_menu(&mut self, ordinal: usize, cx: &mut Context<Self>) {
         match &self.menu {
-            Some(Menu::Clash {
-                ordinal: o,
-                first: f,
-                ..
-            }) if *o == ordinal && *f == first => self.menu = None,
+            Some(Menu::Clash { ordinal: o, .. }) if *o == ordinal => self.menu = None,
             _ => {
                 self.menu = Some(Menu::Clash {
                     ordinal,
                     selected: 0,
-                    first,
                 });
             }
         }
@@ -1007,26 +988,20 @@ impl Editor {
         choice: ClashChoice,
         cx: &mut Context<Self>,
     ) {
-        let first = matches!(self.menu, Some(Menu::Clash { first: true, .. }));
         self.menu = None;
-        cx.emit(EditorEvent::ClashAction {
-            ordinal,
-            choice,
-            first,
-        });
+        cx.emit(EditorEvent::ClashAction { ordinal, choice });
         cx.notify();
     }
 
-    /// The label button over a pair's other version ("Also from Pixel ·
-    /// 2 min ago ⌄", mockup-sync-clash frame 1): a real focusable button
+    /// A pair's label button ("Also from Pixel · 2 min ago ⌄" over the other
+    /// version, "Two versions ⌄" over the clash where whose is not known,
+    /// mockup-sync-clash frames 1 and 7): a real focusable button
     /// with button role and expanded state (round-1 review M3) — Tab
-    /// reaches it, Enter opens the menu, in focus mode it fades until
-    /// hover, focus, or a caret in the pair brings it back (frame 8, L2).
+    /// reaches it, Enter opens the menu. In focus mode it fades with its
+    /// paragraph, never on top of that (frame 8).
     pub(crate) fn clash_label_el(
         &self,
         ordinal: usize,
-        pair_ids: &[BlockId],
-        which: LabelWhich,
         ringed: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -1034,55 +1009,22 @@ impl Editor {
         let handle = self
             .clash_focus
             .borrow_mut()
-            .entry((ordinal, matches!(which, LabelWhich::VersionA)))
+            .entry(ordinal)
             .or_insert_with(|| cx.focus_handle().tab_stop(true))
             .clone();
-        let caret_in = pair_ids.contains(&self.core.sel.head.block);
-        let hover_in = self.handle_block().is_some_and(|h| pair_ids.contains(&h));
-        let menu_open = matches!(&self.menu, Some(Menu::Clash { ordinal: o, first: f, .. }) if *o == ordinal && *f == matches!(which, LabelWhich::VersionA));
-        let faded = self.focus_mode && !caret_in && !hover_in && !menu_open;
+        let menu_open = matches!(&self.menu, Some(Menu::Clash { ordinal: o, .. }) if *o == ordinal);
         let ink3 = crate::delu_theme::color(crate::delu_theme::Token::Ink3);
         let ink = crate::delu_theme::color(crate::delu_theme::Token::Ink);
         let bounds = self.clash_bounds.clone();
-        let (spoken, text, debug) = match which {
-            LabelWhich::Other => (
-                self.clash_info.spoken_at(ordinal),
-                self.clash_info.label(ordinal),
-                format!("clash-label-{ordinal}"),
-            ),
-            LabelWhich::VersionA => (
-                format!(
-                    "Version A, from {}. Choose what to keep.",
-                    self.clash_info.neutral_device(ordinal, true)
-                ),
-                format!(
-                    "Version A · from {}",
-                    self.clash_info.neutral_device(ordinal, true)
-                ),
-                format!("clash-label-a-{ordinal}"),
-            ),
-            LabelWhich::VersionB => (
-                format!(
-                    "Version B, from {}. Choose what to keep.",
-                    self.clash_info.neutral_device(ordinal, false)
-                ),
-                format!(
-                    "Version B · from {}",
-                    self.clash_info.neutral_device(ordinal, false)
-                ),
-                format!("clash-label-{ordinal}"),
-            ),
-        };
+        let pair = self.clash_info.pair(ordinal);
+        let (spoken, text) = (pair.spoken(), pair.label());
         let mut el = div()
-            .id(match which {
-                LabelWhich::VersionA => ("clash-label-a", ordinal),
-                _ => ("clash-label", ordinal),
-            })
+            .id(("clash-label", ordinal))
             .track_focus(&handle)
             .role(Role::Button)
             .aria_expanded(menu_open)
             .aria_label(spoken)
-            .debug_selector(move || debug.clone())
+            .debug_selector(move || format!("clash-label-{ordinal}"))
             .relative()
             .flex()
             .items_center()
@@ -1098,13 +1040,12 @@ impl Editor {
             .font_weight(gpui::FontWeight(600.))
             .text_color(ink3)
             .when(menu_open || ringed, |d| d.text_color(ink))
-            .when(faded, |d| d.opacity(0.32).hover(|s| s.opacity(1.)))
             .cursor_pointer()
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |e, _, _, cx| {
                     cx.stop_propagation();
-                    e.toggle_clash_menu(ordinal, matches!(which, LabelWhich::VersionA), cx);
+                    e.toggle_clash_menu(ordinal, cx);
                 }),
             )
             .on_key_down(cx.listener(move |e, ev: &KeyDownEvent, window, cx| {
@@ -1112,7 +1053,7 @@ impl Editor {
                     cx.stop_propagation();
                     // held, the menu opens once
                     crate::app::press_took(cx, window, crate::app::PressTook::Once);
-                    e.toggle_clash_menu(ordinal, matches!(which, LabelWhich::VersionA), cx);
+                    e.toggle_clash_menu(ordinal, cx);
                 }
             }))
             .child(text)
@@ -1498,6 +1439,8 @@ impl Editor {
             delu_props: Default::default(),
             clash_info: ClashInfo::default(),
             clash_bounds: Default::default(),
+            clash_sheet: Default::default(),
+            clash_sheet_seen: None,
             clash_focus: Default::default(),
             phone: false,
             clashes: Default::default(),
@@ -2160,20 +2103,14 @@ impl Editor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if let Some(Menu::Clash {
-            ordinal,
-            selected,
-            first,
-        }) = self.menu
-        {
-            let choices = self.clash_info.choices(ordinal);
+        if let Some(Menu::Clash { ordinal, selected }) = self.menu {
+            let choices = self.clash_info.pair(ordinal).choices();
             let count = choices.len();
             return match key {
                 ListKey::Up => {
                     self.menu = Some(Menu::Clash {
                         ordinal,
                         selected: (selected + count - 1) % count,
-                        first,
                     });
                     cx.notify();
                     true
@@ -2182,7 +2119,6 @@ impl Editor {
                     self.menu = Some(Menu::Clash {
                         ordinal,
                         selected: (selected + 1) % count,
-                        first,
                     });
                     cx.notify();
                     true
@@ -3615,11 +3551,11 @@ impl Editor {
         if self.cancel_block_drag(cx) {
             return;
         }
-        if let Some(Menu::Clash { ordinal, first, .. }) = self.menu {
+        if let Some(Menu::Clash { ordinal, .. }) = self.menu {
             self.menu = None;
             // Opened from the ring, the keys stay with the note; from a label, back to it.
             if self.core.clash_at_caret().is_none()
-                && let Some(h) = self.clash_focus.borrow().get(&(ordinal, first)).cloned()
+                && let Some(h) = self.clash_focus.borrow().get(&ordinal).cloned()
             {
                 h.focus(window, cx);
             }

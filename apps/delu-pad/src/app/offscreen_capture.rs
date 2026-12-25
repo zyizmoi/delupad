@@ -2155,7 +2155,7 @@ fn clash_offscreen() {
         )
     };
     let note = |body: String| format!("{HEAD}{BEFORE}{body}{AFTER}");
-    let notes: [(&str, String); 8] = [
+    let notes: [(&str, String); 9] = [
         ("paragraph", note(pair(MAPS, LETTERS))),
         (
             "sentence",
@@ -2189,6 +2189,7 @@ fn clash_offscreen() {
         ),
         ("deleted", note(pair("", LETTERS))),
         ("unknown", note(pair(MAPS, LETTERS))),
+        ("kept", note(pair(MAPS, LETTERS))),
         (
             "several",
             note(pair(
@@ -2198,7 +2199,7 @@ fn clash_offscreen() {
         ),
     ];
     // (picture, note, the caret on the clash, the choices open)
-    let screens: [(&str, &str, bool, bool); 18] = [
+    let screens: [(&str, &str, bool, bool); 20] = [
         ("f1-paragraph", "paragraph", false, false),
         ("f2-on-it", "paragraph", true, false),
         ("f2-choices", "paragraph", true, true),
@@ -2215,6 +2216,8 @@ fn clash_offscreen() {
         ("f7-deleted-choices", "deleted", true, true),
         ("f7-unknown", "unknown", false, false),
         ("f7-unknown-choices", "unknown", true, true),
+        ("f6-kept-mine", "kept", false, true),
+        ("f8-focus", "paragraph", false, false),
         ("f9-several", "several", false, false),
         ("f9-several-on-it", "several", true, false),
     ];
@@ -2280,6 +2283,11 @@ fn clash_offscreen() {
         cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, w < 600.));
         for (picture, of, on_it, choices) in screens {
             for dark in [false, true] {
+                // The note a choice settled is written again for the next look.
+                if of == "kept" {
+                    let (_, text) = notes.iter().find(|(n, _)| *n == of).expect("the note");
+                    std::fs::write(lib.join(format!("{of}.md")), text).expect("shot note");
+                }
                 // A window each: nothing of the last screen's menu or ring stays.
                 let handle = cx
                     .open_window(gpui::size(gpui::px(w), gpui::px(h)), |window, cx| {
@@ -2315,27 +2323,14 @@ fn clash_offscreen() {
                         let ed = ws.editor.clone().expect("the note is open");
                         window.focus(&ed.read(cx).focus.clone(), cx);
                         ed.update(cx, |e, cx| {
-                            // The labels a sync would have left behind.
-                            let proven = of != "unknown";
-                            let info = &mut e.clash_info;
-                            info.devices = vec!["Pixel".into()];
-                            info.rels = vec!["2 min ago".into()];
-                            info.spokents =
-                                vec!["Also from Pixel, 2 min ago. Choose what to keep.".into()];
-                            info.mine_first = vec![true];
-                            info.proven = vec![proven];
-                            info.deleted = vec![
-                                (of == "deleted").then_some(crate::editor::view::Deleted::Here),
-                            ];
-                            info.neutral_devices = vec![("Mac".into(), "Pixel".into())];
-                            info.other_texts = vec![String::new()];
-                            info.property =
-                                (of == "property").then(|| crate::editor::view::ClashProperty {
-                                    ordinal: 0,
-                                    key: "mood".into(),
-                                    value: "mood: bright".into(),
-                                    own: "mood: calm".into(),
-                                });
+                            // What a sync would have recorded: whose the words are.
+                            if of != "unknown" {
+                                for pair in &mut e.clash_info.pairs {
+                                    pair.mine_first = Some(true);
+                                    pair.device = "Pixel".into();
+                                    pair.rel = "2 min ago".into();
+                                }
+                            }
                             e.invalidate_clashes();
                             let units = e.core.units();
                             let at = if on_it {
@@ -2352,33 +2347,47 @@ fn clash_offscreen() {
                     .expect("the labels and the caret");
                 settle(&mut cx, &ws, any);
                 if choices {
-                    let center = cx
-                        .update_window(any, |_, window, _| window.debug_bounds("clash-label-0"))
-                        .ok()
-                        .flatten()
-                        .expect("the label is drawn")
-                        .center();
-                    for input in [
-                        PlatformInput::MouseDown(MouseDownEvent {
-                            button: MouseButton::Left,
-                            position: center,
-                            modifiers: Modifiers::default(),
-                            click_count: 1,
-                            first_mouse: false,
-                        }),
-                        PlatformInput::MouseUp(gpui::MouseUpEvent {
-                            button: MouseButton::Left,
-                            position: center,
-                            modifiers: Modifiers::default(),
-                            click_count: 1,
-                        }),
-                    ] {
-                        cx.update_window(any, |_, window, cx| {
-                            window.dispatch_event(input, cx);
-                        })
-                        .expect("a press");
-                        cx.run_until_parked();
+                    let press = |cx: &mut HeadlessAppContext, name: &'static str| {
+                        let center = cx
+                            .update_window(any, |_, window, _| window.debug_bounds(name))
+                            .ok()
+                            .flatten()
+                            .expect("it is drawn")
+                            .center();
+                        for input in [
+                            PlatformInput::MouseDown(MouseDownEvent {
+                                button: MouseButton::Left,
+                                position: center,
+                                modifiers: Modifiers::default(),
+                                click_count: 1,
+                                first_mouse: false,
+                            }),
+                            PlatformInput::MouseUp(gpui::MouseUpEvent {
+                                button: MouseButton::Left,
+                                position: center,
+                                modifiers: Modifiers::default(),
+                                click_count: 1,
+                            }),
+                        ] {
+                            cx.update_window(any, |_, window, cx| {
+                                window.dispatch_event(input, cx);
+                            })
+                            .expect("a press");
+                            cx.run_until_parked();
+                        }
+                    };
+                    press(&mut cx, "clash-label-0");
+                    settle(&mut cx, &ws, any);
+                    // Frame 6: what a choice leaves, with its message.
+                    if picture.starts_with("f6") {
+                        press(&mut cx, "clash-keep-mine");
+                        settle(&mut cx, &ws, any);
                     }
+                }
+                if picture.starts_with("f8") {
+                    handle
+                        .update(&mut cx, |ws, window, cx| ws.toggle_focus(window, cx))
+                        .expect("focus mode");
                     settle(&mut cx, &ws, any);
                 }
                 let look = if dark { "dark" } else { "light" };

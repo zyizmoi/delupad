@@ -11,7 +11,7 @@ use std::fmt::Write as _;
 
 use delu_sync::{
     CLASH_ALSO, CLASH_CLOSE, CLASH_OPEN, ClashAction, apply_clash_action, check_clash_pairs,
-    find_clashes, is_property_pair, merge_markdown,
+    find_clashes, is_property_pair, merge_markdown, own_versions,
 };
 
 const NAMES: (&str, &str) = ("laptop", "phone");
@@ -416,7 +416,28 @@ fn random_case(seed: u64) {
             "bad input, seed {seed}: {note}"
         );
     }
-    check(&base, &ours, &theirs, &format!("seed {seed}"));
+    let merged = check(&base, &ours, &theirs, &format!("seed {seed}"));
+    check_own_versions(&base, &ours, &theirs, &merged, seed);
+}
+
+/// A device never takes the other side's words for its own.
+fn check_own_versions(base: &str, ours: &str, theirs: &str, merged: &str, seed: u64) {
+    let words = |text: &str| {
+        text.split(|c: char| !c.is_ascii_alphanumeric())
+            .filter(|w| w.starts_with('w') && w[1..].bytes().all(|b| b.is_ascii_digit()))
+            .map(str::to_owned)
+            .collect::<BTreeSet<_>>()
+    };
+    for (side, other) in [(ours, theirs), (theirs, ours)] {
+        let not_mine: BTreeSet<String> = words(other).difference(&words(side)).cloned().collect();
+        for own in own_versions(side, merged, false) {
+            let wrong: Vec<_> = words(&own.mine).intersection(&not_mine).cloned().collect();
+            assert!(
+                wrong.is_empty(),
+                "seed {seed}: {wrong:?} taken for this side's\n--- base\n{base}\n--- this side\n{side}\n--- merged\n{merged}"
+            );
+        }
+    }
 }
 
 #[test]
