@@ -31,6 +31,8 @@ pub(crate) const TAB: f32 = 0.06;
 /// seen between the two.
 const PAPER_TOP: f32 = 0.16;
 const FRONT: f32 = 0.49;
+/// Its share of the card's width: what is left at the right holds the "…", clear of the note's edge.
+const PAPER_W: f32 = 0.73;
 /// The note's margin.
 const PAPER_PAD: f32 = 12.;
 /// Papers peeking out of the folder files are dropped on.
@@ -595,7 +597,7 @@ impl Workspace {
         // At rest its top shows. Under the pointer the front sinks and shows more of it: it does not
         // rise itself, or "+" and "…" would cover its title. A card held over the folder lifts it.
         let mut paper = kid.as_ref().map(|k| {
-            let (pw, ph) = (0.80 * w, 0.64 * h);
+            let (pw, ph) = (PAPER_W * w, 0.64 * h);
             let top = (PAPER_TOP - 0.06 * fx.paper.p) * h + lift;
             Paper {
                 cx: w / 2.,
@@ -673,7 +675,7 @@ impl Workspace {
                 .rounded(px(10.))
                 .overflow_hidden()
                 .p(px(PAPER_PAD))
-                .child(self.note_paper(k, 0.80 * w - 2. * PAPER_PAD, seen, window))
+                .child(self.note_paper(k, PAPER_W * w - 2. * PAPER_PAD, seen, window))
         });
         let front = {
             let pose = pose.clone();
