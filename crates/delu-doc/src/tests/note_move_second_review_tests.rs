@@ -88,6 +88,34 @@ fn a_new_file_while_the_renamed_note_is_away_gets_its_own_id() {
 // that folder's index lists it or where it was going: a note renamed there outside the app is at
 // neither, the record is removed, and the History stays behind with no note.
 
+/// The same, and the person then deletes that unknown file and empties Trash: the note's History
+/// is not that file's, and stays.
+#[test]
+fn emptying_trash_after_a_new_file_at_an_old_name_keeps_the_notes_history() {
+    let (la, aside) = (Lib::new("emptied-a"), Lib::new("emptied-b"));
+    put_file(&la, "a.md", "the note\n");
+    let mut a = la.open();
+    let was = entry_at(&mut a, "a.md");
+    a.keep_version(&was, "earlier words\n", true, true);
+    a.rename(&was, "b").unwrap();
+    let _ = a.list();
+    drop(a);
+    crate::vfs::create_dir_all(&aside.0).unwrap();
+    crate::vfs::rename(la.0.join("b.md"), aside.0.join("b.md")).unwrap();
+    put_file(&la, "a.md", "another program's file\n");
+    // The test-only check of the held index trips on a shared id, which is not what is asked.
+    crate::store::NO_HELD_CHECK.set(true);
+    let mut a = la.open();
+    let unknown = entry_at(&mut a, "a.md");
+    a.delete(&unknown, None).unwrap();
+    a.purge(&unknown).unwrap();
+    drop(a);
+    crate::vfs::rename(aside.0.join("b.md"), la.0.join("b.md")).unwrap();
+    let mut a = la.open();
+    let note = entry_at(&mut a, "b.md");
+    assert!(!a.versions(&note).is_empty(), "the note lost its History");
+}
+
 /// The move died with the files over and History still to follow. The note is then renamed in the
 /// other folder by the file manager (or on another computer). Its History must reach it.
 #[test]
