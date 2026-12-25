@@ -21,7 +21,7 @@ use crate::{
     ui::ToastKind,
 };
 use gpui::*;
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 #[cfg(feature = "devtools")]
 use std::time::Duration;
 
@@ -92,6 +92,45 @@ pub(crate) struct TreeWrites {
     epoch: u64,
     /// What waits for the queue to empty, in the order it was asked for.
     after: VecDeque<Later>,
+    /// Each 移动到 of several not all written yet, by its record of the file history.
+    batches: HashMap<u64, Batch>,
+}
+
+/// The pages of one 移动到 of several, and why those refused were.
+#[derive(Default)]
+struct Batch {
+    total: usize,
+    reasons: Vec<String>,
+}
+
+/// What to say of a 移动到 of several once all of it is written: nothing when all moved, else one
+/// line, however many were refused.
+fn batch_failed(total: usize, reasons: &[String]) -> Option<String> {
+    let first = reasons.first()?;
+    // A reason may end in the file it is about ("…already there: Sub/Note.md").
+    let kind = |r: &str| {
+        let end = [": ", "："].iter().find_map(|at| r.find(at));
+        r[..end.unwrap_or(r.len())].to_string()
+    };
+    if reasons.len() == total && reasons.iter().all(|r| kind(r) == kind(first)) {
+        let why = if reasons.iter().all(|r| r == first) {
+            first.clone()
+        } else {
+            kind(first)
+        };
+        return Some(crate::localized_format!(
+            "无法移动这些笔记。{}",
+            "Couldn't move these notes. {}",
+            why
+        ));
+    }
+    Some(crate::localized_format!(
+        "已移动 {} / {} 项。{}",
+        "Moved {} of {}. {}",
+        total.saturating_sub(reasons.len()),
+        total,
+        first
+    ))
 }
 
 /// What a writer brings back from the background.
@@ -123,7 +162,7 @@ fn plain_chain(e: &anyhow::Error) -> String {
 }
 
 /// The plain-words reason for a failed move's io error: what a person can
-/// fix, no error number (the detail goes to the log in `move_failed`).
+/// fix, no error number (the detail goes to the log in `move_reason`).
 fn io_reason(io: &std::io::Error, dest: Option<&str>) -> String {
     use std::io::ErrorKind::*;
     match io.kind() {
@@ -173,22 +212,17 @@ fn io_reason(io: &std::io::Error, dest: Option<&str>) -> String {
     }
 }
 
-/// `dest` is the destination's display name (a folder, or the top folder).
-fn move_failed(e: &anyhow::Error, dest: Option<&str>) -> String {
+/// Why a move was refused. `dest` is the destination's display name (a folder, or the top folder).
+fn move_reason(e: &anyhow::Error, dest: Option<&str>) -> String {
     crate::logging::write(&format!("Moving a note failed: {e:#}"));
     let reason = e
         .chain()
         .find_map(|c| c.downcast_ref::<std::io::Error>())
         .map(|io| io_reason(io, dest));
-    let reason = reason.unwrap_or_else(|| crate::settings::diagnostic(&e.to_string()));
-    crate::localized_format!(
-        "无法移动这则笔记。{}",
-        "Couldn't move this note. {}",
-        reason
-    )
+    reason.unwrap_or_else(|| crate::settings::diagnostic(&e.to_string()))
 }
 
-/// The last path segment of a top-folder key, for `move_failed`'s message.
+/// The last path segment of a top-folder key, for `move_reason`.
 fn top_label(to: &str) -> String {
     to.rsplit(['/', '\\']).next().unwrap_or(to).to_string()
 }
@@ -315,8 +349,53 @@ impl Workspace {
                     || !matches!(w, TreeWrite::Rename(r) if r.gesture.is_none() && r.id == *id && r.top == *top)
             });
         }
+        if let TreeWrite::Move(m) = &write
+            && m.joined
+        {
+            self.tree_writes.batches.entry(m.history).or_default().total += 1;
+        }
         self.tree_writes.pending.push_back(write);
         self.save_next_tree_write(cx);
+    }
+
+    /// A move that was refused: said now, or with the rest of its batch (`say_batches`).
+    fn move_refused(
+        &mut self,
+        m: &PendingMove,
+        e: &anyhow::Error,
+        dest: Option<&str>,
+        cx: &mut Context<Self>,
+    ) {
+        let reason = move_reason(e, dest);
+        match self.tree_writes.batches.get_mut(&m.history) {
+            Some(batch) if m.joined => batch.reasons.push(reason),
+            _ => {
+                let said = crate::localized_format!(
+                    "无法移动这则笔记。{}",
+                    "Couldn't move this note. {}",
+                    reason
+                );
+                self.show_toast_kind(ToastKind::Error, &said, cx);
+            }
+        }
+    }
+
+    /// The one toast of each batch with no write left waiting.
+    fn say_batches(&mut self, cx: &mut Context<Self>) {
+        let waiting = &self.tree_writes.pending;
+        let mut said = vec![];
+        self.tree_writes.batches.retain(|history, batch| {
+            let more = waiting
+                .iter()
+                .any(|w| matches!(w, TreeWrite::Move(m) if m.history == *history));
+            if !more {
+                said.extend(batch_failed(batch.total, &batch.reasons));
+            }
+            more
+        });
+        for line in said {
+            self.show_toast_kind(ToastKind::Error, &line, cx);
+        }
     }
 
     /// `rename_row_ahead` by id, of the notes this window means by them.
@@ -520,6 +599,8 @@ impl Workspace {
         if self.tree_writes.saving {
             return;
         }
+        // the last write of a batch may have just left the queue, however it ended
+        self.say_batches(cx);
         let Some(write) = self.tree_writes.pending.front().cloned() else {
             return self.run_after_tree_writes(cx);
         };
@@ -710,7 +791,7 @@ impl Workspace {
                     self.forget_file_change(m.history);
                     self.reapply_pending_tree_writes();
                     let dest = top_label(to);
-                    self.show_toast_kind(ToastKind::Error, &move_failed(&e, Some(&dest)), cx);
+                    self.move_refused(m, &e, Some(&dest), cx);
                 }
             }
         }
@@ -837,7 +918,7 @@ impl Workspace {
                 self.reapply_pending_tree_writes();
                 self.sync_sub_pages(cx);
                 let dest = self.move_dest_label(m.parent.as_deref(), &m.id);
-                self.show_toast_kind(ToastKind::Error, &move_failed(&e, dest.as_deref()), cx);
+                self.move_refused(m, &e, dest.as_deref(), cx);
             }
             (TreeWrite::Rename(r), result) => {
                 if result.is_ok() {
@@ -968,11 +1049,7 @@ impl Workspace {
                         if !self.partly_moved(m.history, &from, &to, &e, cx) {
                             self.forget_file_change(m.history);
                             let dest = top_label(&to);
-                            self.show_toast_kind(
-                                ToastKind::Error,
-                                &move_failed(&e, Some(&dest)),
-                                cx,
-                            );
+                            self.move_refused(m, &e, Some(&dest), cx);
                         }
                     }
                 }
@@ -1025,10 +1102,11 @@ impl Workspace {
                 (Err(e), TreeWrite::Move(m)) => {
                     self.forget_file_change(write.history());
                     let dest = self.move_dest_label(m.parent.as_deref(), &m.id);
-                    self.show_toast_kind(ToastKind::Error, &move_failed(&e, dest.as_deref()), cx);
+                    self.move_refused(m, &e, dest.as_deref(), cx);
                 }
             }
         }
+        self.say_batches(cx);
         self.entries.set(self.store.list());
         self.graph_follow_moves(was, cx);
         self.sort();
@@ -1056,5 +1134,33 @@ impl Workspace {
                 return;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::batch_failed;
+
+    #[test]
+    fn a_batch_says_its_refusals_once() {
+        let why = |reasons: &[&str]| reasons.iter().map(ToString::to_string).collect::<Vec<_>>();
+        assert_eq!(batch_failed(3, &why(&[])), None, "all moved");
+        assert_eq!(
+            batch_failed(2, &why(&["Taken.", "Taken."])).as_deref(),
+            Some("Couldn't move these notes. Taken.")
+        );
+        assert_eq!(
+            batch_failed(3, &why(&["Taken."])).as_deref(),
+            Some("Moved 2 of 3. Taken.")
+        );
+        assert_eq!(
+            batch_failed(2, &why(&["Taken: a.md", "Taken: b.md"])).as_deref(),
+            Some("Couldn't move these notes. Taken"),
+            "one reason, two files"
+        );
+        assert_eq!(
+            batch_failed(2, &why(&["Taken.", "Gone."])).as_deref(),
+            Some("Moved 0 of 2. Taken.")
+        );
     }
 }
