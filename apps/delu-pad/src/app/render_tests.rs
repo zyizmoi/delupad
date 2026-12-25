@@ -80,6 +80,8 @@ mod history_scrub;
 mod history_pick;
 
 mod item_menus;
+#[cfg(not(target_family = "wasm"))]
+mod lines;
 
 mod keyboard_late;
 

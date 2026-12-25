@@ -3,7 +3,10 @@
 //! is listed here; a new settings page, confirm, note menu, submenu, main view or welcome screen
 //! fails to compile until it has a line.
 
-use super::super::{block_with_text, draw, draw_graph_until_ready, seed_comments, select_words};
+use super::super::{
+    block_with_text, draw, draw_graph_until_ready, draw_until_graph_built, seed_comments,
+    select_words,
+};
 use super::{Library, On, Scene};
 use crate::app::{Confirm, RowMenu, View, Workspace};
 use crate::delu_graph::ui::Mode;
@@ -495,6 +498,7 @@ pub(super) fn screens() -> Vec<Scene> {
         View::Trash => "trash",
         View::Settings => "settings",
         View::Graph => "graph",
+        View::Lines => "connections page",
         View::Quick(Quick::Today | Quick::Inbox | Quick::Pinned) => "quick page",
     };
     let graph = |name: &str, mode: Mode| {
@@ -514,6 +518,13 @@ pub(super) fn screens() -> Vec<Scene> {
     let mut all = vec![
         Scene::new("note", |_, _, _| {}).prose(),
         view("default page", View::Default),
+        Scene::new("connections page", |ws, cx, size| {
+            on_ws(ws, cx, |w, _, cx| {
+                let held = w.store.key(&w.current.clone().expect("a note"));
+                w.lines_open(&held, cx);
+            });
+            draw_until_graph_built(cx, ws, size);
+        }),
         // after an update: the card at the sidebar's foot, and on the phone's library screen
         Scene::new("what's new: the card", |ws, cx, _| {
             cx.update(|_, cx| {

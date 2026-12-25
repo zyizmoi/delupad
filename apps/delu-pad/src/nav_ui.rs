@@ -332,6 +332,7 @@ impl Workspace {
         for (i, place) in rows.iter().enumerate() {
             let (ic, folder) = match place {
                 Place::Note(key) => ("doc", self.folder_of(key)),
+                Place::Lines(key) => ("dl-graph", self.folder_of(key)),
                 Place::New => ("doc", String::new()),
                 Place::Folder(_) => ("folder", String::new()),
                 Place::Default => ("file-text", String::new()),

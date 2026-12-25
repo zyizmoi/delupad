@@ -964,6 +964,17 @@ Excerpt lines are sans 12/400 in `--ink-3`, line height 16, under the label with
 
 ---
 
+### A note's Connections page
+
+"Connections" in a note's "…" menu opens the note with its connected notes beside it, and a line from the words of one to the words of the other. It is a place of its own (§10b), and it stays as it opened: what changes meanwhile shows the next time.
+
+- **Notes.** The held note is a card with a 1.5 px `--ink-3` outline. Up to six related notes are cards with the passage the line ends at; the rest are rows of one list ("20 more linked notes"). Paragraphs left out are a line that counts them ("4 paragraphs"). A note from another folder names it at its foot. The text is the note's own and is never changed here.
+- **Lines.** The Graph's colours, strokes and signs, one meaning each. At rest a card has one line, its strongest; the words of the others carry a thin underline. A line runs under its words, 9 px below the middle of the text. Where there are no words, it ends at the title.
+- **Pointing.** The lines of what is pointed at come forward and the rest steps back (lines to 16 %, notes to 42 %). The keyboard does the same with Tab. A press opens the note with those words selected. On touch the first tap points and the second opens.
+- **Kinds.** The Graph's chips, only those the note has, with their counts. Similar starts off, unless it is all there is. With nothing left it says so in the chips' words ("Links hidden · Show all").
+- **Room.** Two columns, or three when the pane is wide enough. While the page scrolls, the held note stays and its text moves so that its words are beside the others. On a phone the related notes stand inside the held note, under the words they belong to, and the lines run down its left edge.
+- **Cost.** Nothing is read or laid out before the page opens, it draws no frames at rest, and what it held goes when it is left.
+
 ## 11b. Voice capture
 
 Source: the mockup [design/mockup-voice.html](design/mockup-voice.html) with its "Try it" figure, frames in [design/voice/](design/voice/), motion in [design/motion.md](design/motion.md) (§4 "Voice capture", §5 "Delu while you speak"). Status (15 December 2026): planned. The capture is built in code behind the `voice` cargo feature and off in every shipped and dev build: no mic, shortcut, palette command or Voice settings page (`cargo xtask guard no-voice`). This section stays its design. The mockup and its frames are made by [design/mockup-voice.build.mjs](design/mockup-voice.build.mjs): `node design/mockup-voice.build.mjs --shots`.

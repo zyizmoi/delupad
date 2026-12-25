@@ -1,5 +1,6 @@
 //! Small parts the graph screens share, drawn from design/mockup-ideas.html (.kbd, .btn, .fchip, .mseg, .kg).
 
+use gpui::prelude::FluentBuilder as _;
 use gpui::*;
 
 use super::paint::{plum, shape, tile_look, tile_quad};
@@ -139,6 +140,63 @@ fn sample_spans(f: Filter, w: f32) -> Vec<[f32; 2]> {
         Filter::Backs | Filter::Pulls => vec![[0., w / 2. - 7.], [w / 2. + 7., w]],
         _ => vec![[0., w]],
     }
+}
+
+/// The switch for one kind of line, with its sample and how many there are. The caller gives it its
+/// click.
+pub(crate) fn kind_chip(
+    id: SharedString,
+    f: Filter,
+    count: Option<usize>,
+    on: bool,
+    available: bool,
+    touch: bool,
+) -> crate::design::focus::Focusable {
+    let lit = on && available;
+    let bg = c(if lit { Token::Paper3 } else { Token::Paper });
+    let border = if !available {
+        c(Token::Rule)
+    } else if on {
+        gpui::transparent_black()
+    } else {
+        c(Token::Rule2)
+    };
+    let h = super::page::chip_h(touch);
+    let chip = div()
+        .id(id)
+        .h(px(h))
+        .pl(px(7.))
+        .pr(px(8.))
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(6.))
+        .rounded_full()
+        .border_1()
+        .border_color(border)
+        .bg(bg)
+        .text_color(c(if lit { Token::Ink } else { Token::Ink3 }))
+        .text_size(px(12.))
+        .font_weight(FontWeight(550.))
+        .whitespace_nowrap()
+        .when(available, |d| d.cursor_pointer())
+        .child(
+            div()
+                .opacity(if lit { 1. } else { 0.55 })
+                .child(sample(f, 28., bg)),
+        )
+        .child(f.chip())
+        .when_some(count, |d, n| {
+            d.child(
+                div()
+                    .flex_none()
+                    .font_family(mono())
+                    .text_size(px(11.))
+                    .text_color(c(Token::Ink3))
+                    .child(n.to_string()),
+            )
+        });
+    crate::design::focus::focusable(chip, h / 2.).disabled(!available)
 }
 
 /// The line sample of a relation (the chips double as the legend): w px wide, 16 high, drawn flat.

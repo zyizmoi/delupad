@@ -95,7 +95,7 @@ pub(crate) fn palette_trigger(cx: &mut Context<Workspace>, field_w: f32) -> AnyE
 
 impl Workspace {
     /// The page's width: the window less the sidebar where one stands beside the page.
-    pub(super) fn main_w(&self, window: &Window) -> f32 {
+    pub(crate) fn main_w(&self, window: &Window) -> f32 {
         crate::delu_mobile::pane_width(
             self.layout_seen,
             f32::from(crate::window_frame::content(window).size.width),

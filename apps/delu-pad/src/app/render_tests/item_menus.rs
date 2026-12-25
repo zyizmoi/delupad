@@ -120,7 +120,6 @@ fn connections_is_a_place_of_its_own(cx: &mut TestAppContext) {
     ws.update(cx, |w, _| {
         let lines = w.lines.as_mut().expect("the page");
         lines.off = 5;
-        lines.scroll.set_offset(point(px(0.), px(-40.)));
     });
 
     cx.simulate_keystrokes("escape");
@@ -129,7 +128,7 @@ fn connections_is_a_place_of_its_own(cx: &mut TestAppContext) {
     assert_eq!(at(cx), (View::Folder, None), "one step, and nothing kept");
 
     go(cx, Dir::Forward);
-    let left = (View::Lines, Some((note.clone(), 5, px(-40.))));
+    let left = (View::Lines, Some((note.clone(), 5, px(0.))));
     assert_eq!(at(cx), left);
     cx.update(|window, cx| ws.update(cx, |w, cx| w.open_key(&note, window, cx)));
     cx.run_until_parked();

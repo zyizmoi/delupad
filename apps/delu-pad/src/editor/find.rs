@@ -176,6 +176,41 @@ impl Editor {
         true
     }
 
+    /// Selects `words` where they stand between `before` and `after`, and scrolls to them: the
+    /// place a line on the lines page ends at. Words the page cannot select (a link to a note is
+    /// one object here) are scrolled to by what stands beside them. False when none of it is here.
+    pub(crate) fn select_words(
+        &mut self,
+        words: &str,
+        before: &str,
+        after: &str,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        use crate::delu_reader::anchor::locate_multi;
+        let mut blocks: Vec<(BlockId, String)> = Vec::new();
+        self.core.doc.for_each_block(|b| {
+            if b.kind.has_text() {
+                blocks.push((b.id, b.text.text.to_string()));
+            }
+        });
+        let texts: Vec<&str> = blocks.iter().map(|b| b.1.as_str()).collect();
+        let find = |s: &str| locate_multi(&texts, s, before, after).map(|(_, hits)| hits);
+        let id = if let Some((i, r)) = find(words.trim()).and_then(|h| h.into_iter().next()) {
+            self.select_hit(blocks[i].0, &r);
+            blocks[i].0
+        } else {
+            let beside = [before, after]
+                .into_iter()
+                .filter(|s| s.trim().chars().count() > 3)
+                .find_map(|s| find(s.trim())?.into_iter().next());
+            let Some((i, _)) = beside else { return false };
+            blocks[i].0
+        };
+        self.scroll_to_block(id, cx);
+        cx.notify();
+        true
+    }
+
     /// The selection is a hit's words, and nothing else is selected.
     fn select_hit(&mut self, id: BlockId, r: &Range<usize>) {
         self.core.block_sel = None;

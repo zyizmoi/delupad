@@ -246,6 +246,14 @@ impl Stroke {
         }
     }
 
+    /// This stroke a little wider: a line that is pointed at.
+    pub(crate) fn wider(self, by: f32) -> Self {
+        Self {
+            width: self.width + by,
+            ..self
+        }
+    }
+
     /// The stroke's colour, for painting the path it built.
     pub(crate) fn color(&self) -> Hsla {
         self.color
@@ -292,6 +300,20 @@ pub(crate) fn line_path(
         let (nx, ny) = (-dy / l * offset, dx / l * offset);
         b.move_to(pt([e.a[0] + nx, e.a[1] + ny], o));
         b.line_to(pt([e.b[0] + nx, e.b[1] + ny], o));
+    }
+    b.build().ok()
+}
+
+/// One line through `points`, as a stroke.
+pub(crate) fn bent_path(points: &[[f32; 2]], o: Point<Pixels>, st: &Stroke) -> Option<Path> {
+    let (first, rest) = points.split_first()?;
+    let mut b = PathBuilder::stroke(px(st.width));
+    if let Some([on, off]) = st.dash {
+        b = b.dash_array(&[px(on), px(off)]);
+    }
+    b.move_to(pt(*first, o));
+    for p in rest {
+        b.line_to(pt(*p, o));
     }
     b.build().ok()
 }
