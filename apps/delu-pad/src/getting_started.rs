@@ -1405,9 +1405,10 @@ impl Workspace {
             // nothing until the user answers: the flow shows over the empty state,
             // over no note.
             let pending = !crate::buildinfo::ships_demo() && self.store.shown_tops().is_empty();
-            if !pending
-                && (self.view != View::Doc || self.current.is_none() || self.editor.is_none())
-            {
+            // A new note with no file yet is a note on screen: waiting for its file would put the
+            // flow over the first letter typed.
+            let note = self.current.is_some() || self.fresh_note().is_some();
+            if !pending && (self.view != View::Doc || !note || self.editor.is_none()) {
                 return;
             }
             if crate::delu_consent::is_open(cx, cx.entity_id())
