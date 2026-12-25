@@ -75,17 +75,19 @@ Three rules for every write:
 Token, target, `begin` or `left`, one disk or not; for each entry its two paths, two ids (its own, and the one the
 target's copy takes if it has to stay behind) and index fields; the sums from step 3, written before the arrival;
 a sum of each moved page that has links to rewrite; and, once `left`, what went back.
-  Beta 5 called the entries `files`; they are not called that now, so beta 5 cannot read this record and leaves it
-  (its rules would strand what is under `leaving`), and this build reads beta 5's.
+
+Each move and rename keeps its record in a file of its own, named by its token (`.delu/moves/`, `.delu/renames/`),
+so one that waits for its target is never written over, and each is finished on its own. Beta 5 had one file,
+`.delu/move-journal.json`: this build finishes what it left there, and beta 5 does not see the new ones (its rules
+would finish such a move and strand what is under `leaving`).
 
 - **Back** when the source is still there and nothing proves an arrival. A file at the target is then not ours.
 - **Forward** when the source is gone and the target is there, or the step is `left`.
 - Following links twice is safe in a page that stayed: its new link no longer names an old place. In a page
   that moved it is not, so it is done only while the page still has the journal's sum.
 - Neither file there: only the journal goes. Target folder not reachable: wait, as today.
-- Inside one folder the same journal is written, but only when links must follow, in its own file
-  (`.delu/rename-journal.json`, so it never replaces a move that waits for its target). A rename lets the library's
-  lock go between files, so it holds a lock of its own on this one: another process that opens the folder leaves a
+- Inside one folder the same journal is written, but only when links must follow. A rename lets the library's lock
+  go between files, so while it runs it holds a lock of its own: another process that opens the folder leaves a
   rename still running alone.
 - Taking names out of an index, first write that nothing is said of them: ids can come from paths, and a file found
   there later must not get the note's pin and place.

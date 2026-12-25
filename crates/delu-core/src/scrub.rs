@@ -116,7 +116,6 @@ const OWN_FILES: &[&str] = &[
     "move-journal.json",
     "preferences.json",
     "relations.jsonl",
-    "rename-journal.json",
     "settings.json",
     "share.json",
     "shortcuts.json",

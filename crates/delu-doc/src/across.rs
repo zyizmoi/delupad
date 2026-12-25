@@ -518,10 +518,8 @@ struct MoveJournal {
     /// for a rename that moves twice (a folder's own page).
     #[serde(default)]
     moves: Vec<(String, String, String)>,
-    /// Every entry that goes. Beta 5 called this `files`: without that name it cannot read this
-    /// record and leaves it, where its own rules would strand what is under `leaving`.
-    #[serde(alias = "files")]
-    entries: Vec<JournalFile>,
+    /// Every entry that goes.
+    files: Vec<JournalFile>,
     /// The sum of each file copied to another disk, by its path from what was moved.
     #[serde(default)]
     sums: Vec<(PathBuf, [u8; 32])>,
@@ -569,12 +567,31 @@ fn file_stamp(p: &Path) -> (u64, String) {
     }
 }
 
-fn journal_path(top: &Path) -> PathBuf {
-    top.join(".delu").join("move-journal.json")
+/// Every move and rename keeps its record in a file of its own, named by its token, so one that
+/// waits is never written over.
+fn journal_path(top: &Path, token: &str) -> PathBuf {
+    top.join(".delu")
+        .join("moves")
+        .join(format!("{token}.json"))
 }
 
-fn rename_journal_path(top: &Path) -> PathBuf {
-    top.join(".delu").join("rename-journal.json")
+fn rename_journal_path(top: &Path, token: &str) -> PathBuf {
+    top.join(".delu")
+        .join("renames")
+        .join(format!("{token}.json"))
+}
+
+/// The records in `.delu/<kind>`.
+fn journals(top: &Path, kind: &str) -> Vec<PathBuf> {
+    let mut found: Vec<PathBuf> = crate::vfs::read_dir(top.join(".delu").join(kind))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "json"))
+        .collect();
+    found.sort();
+    found
 }
 
 fn write_journal(path: &Path, j: &MoveJournal) -> Result<()> {
@@ -584,8 +601,8 @@ fn write_journal(path: &Path, j: &MoveJournal) -> Result<()> {
     write_atomic(path, &serde_json::to_vec(j)?)
 }
 
-fn remove_journal(top: &Path) {
-    let _ = crate::vfs::remove_file(journal_path(top));
+fn remove_journal(path: &Path) {
+    let _ = crate::vfs::remove_file(path);
 }
 
 fn line_event_id(line: &str) -> Option<String> {
@@ -904,7 +921,7 @@ impl Store {
             step: "begin".to_string(),
             same_disk: early_same_disk,
             moves: vec![(id.to_string(), m.rel.clone(), rel.clone())],
-            entries: ids
+            files: ids
                 .iter()
                 .map(|k| {
                     let mut meta = self.index[k].clone();
@@ -945,7 +962,7 @@ impl Store {
                 .filter_map(|(k, _)| Some((k.clone(), sum(&self.path(k)).ok()?)))
                 .collect();
         }
-        let journal_at = journal_path(&src_top);
+        let journal_at = journal_path(&src_top, &token);
         crate::store::step("journal");
         write_journal(&journal_at, &journal)?;
         // The carry is a union: idempotent, harmless if a later step fails
@@ -962,7 +979,7 @@ impl Store {
         };
         crate::store::step("comments");
         if let Err(e) = carry() {
-            remove_journal(&src_top);
+            remove_journal(&journal_at);
             return Err(e).context(crate::model::tr(
                 "注释无法随笔记一起移动",
                 "The note's comments could not move with it",
@@ -983,7 +1000,7 @@ impl Store {
         // neither needs no record.
         let mut records: Vec<MoveRecord> = vec![];
         let mut transfers: Vec<(String, String)> = vec![];
-        for f in &journal.entries {
+        for f in &journal.files {
             if self.index[&f.id].folder.is_some() {
                 continue;
             }
@@ -1004,7 +1021,7 @@ impl Store {
         if !records.is_empty()
             && let Err(e) = append_move_records(&src_top, &records)
         {
-            remove_journal(&src_top);
+            remove_journal(&journal_at);
             return Err(e);
         }
 
@@ -1153,7 +1170,7 @@ impl Store {
         if let Err(e) = r {
             undo(to);
             strip_move_records(&src_top, &token);
-            remove_journal(&src_top);
+            remove_journal(&journal_at);
             let _ = remove_tree(&to.moving_dir().join(&token));
             return Err(e);
         }
@@ -1185,7 +1202,7 @@ impl Store {
         if let Err(e) = arrived {
             undo(to);
             strip_move_records(&src_top, &token);
-            remove_journal(&src_top);
+            remove_journal(&journal_at);
             let _ = to.save_index();
             let _ = remove_tree(&to.moving_dir().join(&token));
             return Err(e);
@@ -1240,7 +1257,7 @@ impl Store {
         // The move is whole in the target and let go of in the source: its journal goes.
         // The source logs stay where they are (a settle unions them into the
         // target; clearing happens at a later open, never here).
-        remove_journal(&src_top);
+        remove_journal(&journal_at);
         // Reservations travel with their notes (keyed by entry, which the
         // move preserves): the target store records each moved note's id,
         // file line or not, and the source store lets its copy go.
@@ -1343,7 +1360,7 @@ impl Store {
         // What went back is still this folder's: its entry and those of the folders over it keep
         // their id and History here, and the copy in the other folder is listed there under a new one.
         let kept: HashSet<String> = j
-            .entries
+            .files
             .iter()
             .filter(|file| {
                 let at = file.src_rel.strip_prefix(&prefix).unwrap_or("");
@@ -1352,7 +1369,7 @@ impl Store {
             .map(|file| file.id.clone())
             .collect();
         let kept_rels: HashSet<&str> = j
-            .entries
+            .files
             .iter()
             .filter(|file| kept.contains(&file.id))
             .map(|file| file.src_rel.as_str())
@@ -1369,7 +1386,7 @@ impl Store {
         // The moved entries by their ids in the other folder, and those ids' own here.
         let mut arrivals: HashMap<String, PathBuf> = HashMap::new();
         let mut was_id: HashMap<String, String> = HashMap::new();
-        for file in &j.entries {
+        for file in &j.files {
             let mut id = &file.id;
             if kept.contains(id) {
                 if let Some(copy) = to.index.remove(id) {
@@ -1395,7 +1412,7 @@ impl Store {
         // 版本历史 goes along, by id.
         crate::store::step("history");
         let history: Vec<String> = j
-            .entries
+            .files
             .iter()
             .map(|file| &file.id)
             .filter(|k| {
@@ -1406,7 +1423,7 @@ impl Store {
 
         // Where each page of this folder was, for the mentions written before the move.
         let mut mentionable: HashMap<PathBuf, String> = j
-            .entries
+            .files
             .iter()
             .filter(|file| file.meta.as_ref().is_some_and(|m| m.folder.is_none()))
             .map(|file| (self.abs(&file.src_rel), file.id.clone()))
@@ -1420,7 +1437,7 @@ impl Store {
         let folder = self.index.get(&moved).is_none_or(|m| m.folder.is_some());
         // The source lets go: its entries go (written as a deletion is).
         let gone: HashMap<String, Meta> = j
-            .entries
+            .files
             .iter()
             .filter(|file| !kept.contains(&file.id))
             .filter_map(|file| Some((file.id.clone(), self.index.remove(&file.id)?)))
@@ -1429,7 +1446,7 @@ impl Store {
             .retain(|k, _| !folder || !k.starts_with(&prefix) || stayed.contains(k));
         derive_tree(&mut self.index);
         self.keep_emptied(parent);
-        for file in &j.entries {
+        for file in &j.files {
             self.parsed.remove(&file.id);
         }
         for k in gone.keys() {
@@ -1611,8 +1628,14 @@ impl Store {
     /// # }
     /// ```
     pub fn recover_move_journal(&mut self) {
-        self.recover_rename();
-        self.recover_move();
+        for path in journals(&self.top_dir, "renames") {
+            self.recover_rename(&path);
+        }
+        // Beta 5 kept its one record here.
+        let old = self.top_dir.join(".delu").join("move-journal.json");
+        for path in std::iter::once(old).chain(journals(&self.top_dir, "moves")) {
+            self.recover_move(&path);
+        }
     }
 
     /// The record at `path`, when one is there and can be read.
@@ -1621,7 +1644,7 @@ impl Store {
         if let Ok(mut j) = serde_json::from_slice::<MoveJournal>(&bytes) {
             // Beta 5 wrote no `moves`: what moved is the entry the others are inside.
             if j.moves.is_empty()
-                && let Some(top) = j.entries.iter().min_by_key(|f| f.src_rel.len())
+                && let Some(top) = j.files.iter().min_by_key(|f| f.src_rel.len())
             {
                 j.moves = vec![(top.id.clone(), top.src_rel.clone(), top.dst_rel.clone())];
             }
@@ -1636,12 +1659,11 @@ impl Store {
         None
     }
 
-    fn recover_move(&mut self) {
-        let path = journal_path(&self.top_dir);
+    fn recover_move(&mut self, path: &Path) {
         if !path.fs_exists() {
             return;
         }
-        let Some(target) = self.read_journal(&path).map(|j| j.target) else {
+        let Some(target) = self.read_journal(path).map(|j| j.target) else {
             return;
         };
         // Its folder is not reachable: wait.
@@ -1660,7 +1682,7 @@ impl Store {
             return;
         };
         // (a move still running held them: its record is gone now)
-        let Some(j) = self.read_journal(&path) else {
+        let Some(j) = self.read_journal(path) else {
             return;
         };
         let (_, src_rel, dst_rel) = j.moves[0].clone();
@@ -1683,13 +1705,13 @@ impl Store {
                     .all(|top| sum(&under(top, at)).is_ok_and(|now| now == *s))
             });
         if !here && !there && !letting_go {
-            remove_journal(&self.top_dir);
+            remove_journal(path);
             return;
         }
         if j.step != "left" && !letting_go && !copied && (here || !there) {
             // Back, or both copies stay: the files are not touched, and a file at the target is
             // not taken for the note. The other folder's index lets go of what this move named.
-            let named = j.entries.iter().flat_map(|f| [&f.id, &f.stays_as]);
+            let named = j.files.iter().flat_map(|f| [&f.id, &f.stays_as]);
             to.say_nothing_of(named.clone().map(String::as_str));
             let mut changed = false;
             for id in named {
@@ -1699,7 +1721,7 @@ impl Store {
                 derive_tree(&mut to.index);
                 let _ = to.save_index();
             }
-            remove_journal(&self.top_dir);
+            remove_journal(path);
             self.warnings
                 .push("A move to another folder was interrupted; nothing was removed".into());
             return;
@@ -1725,7 +1747,7 @@ impl Store {
             // What is at the old place now stayed behind.
             files_under(&from, Path::new(""), &mut back);
         }
-        for file in &j.entries {
+        for file in &j.files {
             if let Some(meta) = &file.meta {
                 to.index
                     .entry(file.id.clone())
@@ -1734,7 +1756,7 @@ impl Store {
         }
         derive_tree(&mut to.index);
         let _ = to.save_index();
-        let going: HashSet<&str> = j.entries.iter().map(|file| file.id.as_str()).collect();
+        let going: HashSet<&str> = j.files.iter().map(|file| file.id.as_str()).collect();
         let pages = |s: &Store| -> Vec<String> {
             s.index
                 .iter()
@@ -1762,7 +1784,7 @@ impl Store {
             remove_history(&self.history_base(), k);
         }
         let _ = crate::vfs::remove_dir(&out);
-        remove_journal(&self.top_dir);
+        remove_journal(path);
         for q in [self.history_base(), to.history_base()] {
             crate::versions::fit_budget(&q, crate::time::now_ms());
         }
@@ -1771,8 +1793,7 @@ impl Store {
     }
 
     /// `recover_move` for a rename or move inside this folder, whose links were still to follow.
-    fn recover_rename(&mut self) {
-        let path = rename_journal_path(&self.top_dir);
+    fn recover_rename(&mut self, path: &Path) {
         if !path.fs_exists() {
             return;
         }
@@ -1783,7 +1804,7 @@ impl Store {
         let Ok(_write) = self.begin_write() else {
             return;
         };
-        let Some(j) = self.read_journal(&path) else {
+        let Some(j) = self.read_journal(path) else {
             return;
         };
         // The moves whose files are where they were going, each entry once, where the last left it.
@@ -1800,7 +1821,7 @@ impl Store {
             }
         }
         // The index as it was before them, and the moves made again in it alone.
-        for file in &j.entries {
+        for file in &j.files {
             if let Some(m) = self.index.get_mut(&file.id) {
                 m.rel.clone_from(&file.src_rel);
             }
@@ -1824,7 +1845,7 @@ impl Store {
                     .push(format!("An interrupted rename could not be finished: {e}")),
             }
         }
-        let _ = crate::vfs::remove_file(&path);
+        let _ = crate::vfs::remove_file(path);
     }
 
     /// Drops from `plan` the moved pages that no longer read as they did before the move: their
@@ -1870,7 +1891,7 @@ impl Store {
                 step: "begin".to_string(),
                 same_disk: true,
                 moves: vec![],
-                entries: vec![],
+                files: vec![],
                 sums: vec![],
                 pages: HashMap::new(),
                 back: vec![],
@@ -1884,17 +1905,17 @@ impl Store {
             }
         }
         let known: HashMap<String, usize> = j
-            .entries
+            .files
             .iter()
             .enumerate()
             .map(|(i, f)| (f.id.clone(), i))
             .collect();
         for (k, to) in new_rel {
-            match known.get(k).and_then(|i| j.entries.get_mut(*i)) {
+            match known.get(k).and_then(|i| j.files.get_mut(*i)) {
                 Some(file) => file.dst_rel.clone_from(to),
                 None => {
                     if let Some(m) = self.index.get(k) {
-                        j.entries.push(JournalFile {
+                        j.files.push(JournalFile {
                             id: k.clone(),
                             src_rel: m.rel.clone(),
                             dst_rel: to.clone(),
@@ -1908,7 +1929,7 @@ impl Store {
         if cands.is_empty() {
             return Ok(log);
         }
-        let moved: HashSet<&str> = j.entries.iter().map(|f| f.id.as_str()).collect();
+        let moved: HashSet<&str> = j.files.iter().map(|f| f.id.as_str()).collect();
         for k in cands {
             if moved.contains(k.as_str())
                 && !j.pages.contains_key(k)
@@ -1920,10 +1941,12 @@ impl Store {
         if log.lock.is_none() {
             log.lock = self.try_hold_rename();
         }
-        // (another process is renaming here: its record stays, and this rename goes without one)
+        // (another process is renaming here and holds what keeps a record from being finished
+        // while its rename runs: this one goes without)
         if log.lock.is_some() {
             crate::store::step("journal");
-            write_journal(&rename_journal_path(&self.top_dir), &log.journal)?;
+            let at = rename_journal_path(&self.top_dir, &log.journal.token);
+            write_journal(&at, &log.journal)?;
         }
         Ok(log)
     }
@@ -1931,7 +1954,7 @@ impl Store {
     /// The links a gesture left to follow have been: its record goes.
     pub(super) fn drop_rename_journal(&self, log: Log) {
         if log.lock.is_some() {
-            let _ = crate::vfs::remove_file(rename_journal_path(&self.top_dir));
+            remove_journal(&rename_journal_path(&self.top_dir, &log.journal.token));
         }
     }
 
@@ -2928,7 +2951,7 @@ mod tests {
             let mut b = lb.open();
             assert!(entry(&mut b, &p).unwrap().meta.pinned, "{same_disk}");
             assert_eq!(b.versions(&p).len(), 1, "{same_disk}");
-            assert!(!la.0.join(".delu/move-journal.json").fs_exists());
+            assert_eq!(records(&la), Vec::<PathBuf>::new());
         }
     }
 
@@ -2941,11 +2964,10 @@ mod tests {
         stopped_at("arrive", || {
             let _ = a.move_across(&mut b, &p, None, Place::Before(None));
         });
-        // Its record had `files`: without that it cannot read this one, and leaves it where it is.
-        // Its rules would finish a move and leave what is under `leaving` there for good.
-        let record: serde_json::Value =
-            serde_json::from_str(&la.read(".delu/move-journal.json")).unwrap();
-        assert!(record.get("files").is_none(), "{record}");
+        // It looks only at `move-journal.json`. Its rules would finish this move and leave what is
+        // under `leaving` there for good.
+        assert!(!la.0.join(".delu/move-journal.json").fs_exists());
+        assert_eq!(records(&la).len(), 1);
     }
 
     /// Every move and rename record `lib` holds, beta 5's included.
@@ -3539,7 +3561,7 @@ mod tests {
                 }
             }
             assert!(lb.0.join("夹/页.xml").fs_is_file() == (step >= 2));
-            assert!(!la.0.join(".delu/move-journal.json").fs_exists());
+            assert_eq!(records(&la), Vec::<PathBuf>::new());
             // The next move clears what this one left.
             let q = a.create_from(&doc("又一页")).unwrap();
             a.move_across(&mut b, &q, None, Place::Before(None))
@@ -3956,7 +3978,7 @@ mod tests {
                     .contains("01M9XPQR080009Q59WX2PSCK4A")
             );
             assert!(!log_path(&la).fs_exists());
-            assert!(!la.0.join(".delu/move-journal.json").fs_exists());
+            assert_eq!(records(&la), Vec::<PathBuf>::new());
             assert_eq!(moving_left(&la) + moving_left(&lb), 0);
         }
     }
@@ -3979,7 +4001,7 @@ mod tests {
         crate::vfs::rename(&lb.0, &gone).unwrap();
         let mut a = la.open();
         assert!(
-            la.0.join(".delu/move-journal.json").fs_exists(),
+            !records(&la).is_empty(),
             "journal kept while the target is unreachable"
         );
         assert!(
@@ -3991,7 +4013,7 @@ mod tests {
         let (mut a, mut b) = (la.open(), lb.open());
         assert!(entry(&mut a, "甲.md").is_none());
         assert!(!entry_at(&mut b, "甲.md").is_empty());
-        assert!(!la.0.join(".delu/move-journal.json").fs_exists());
+        assert_eq!(records(&la), Vec::<PathBuf>::new());
         assert!(!la.0.join("甲.md").fs_exists());
     }
 
@@ -4041,7 +4063,7 @@ mod tests {
                 .unwrap()
                 .contains("01M9XPQR080009Q59WX2PSCK4A")
         );
-        assert!(!la.0.join(".delu/move-journal.json").fs_exists());
+        assert_eq!(records(&la), Vec::<PathBuf>::new());
     }
 
     /// Round 4 probe: a second writer appends to the source log throughout
@@ -4151,7 +4173,7 @@ mod tests {
             !entry_at(&mut b, "甲.md").is_empty(),
             "and listed in the target"
         );
-        assert!(!la.0.join(".delu/move-journal.json").fs_exists());
+        assert_eq!(records(&la), Vec::<PathBuf>::new());
     }
 
     /// Same, other direction: the person edits the source copy after the
@@ -4177,7 +4199,7 @@ mod tests {
         assert!(lb.read("夹/甲.md").contains("hello world line"));
         assert!(!entry_at(&mut a, "夹").is_empty());
         assert!(!entry_at(&mut b, "夹").is_empty());
-        assert!(!la.0.join(".delu/move-journal.json").fs_exists());
+        assert_eq!(records(&la), Vec::<PathBuf>::new());
     }
 
     /// Round 4 probe: disk full at settle (the target log path is blocked):
