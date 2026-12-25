@@ -414,14 +414,13 @@ fn a_new_note_that_cannot_be_recorded_is_one_file_with_every_word(cx: &mut TestA
     let rows = ws.read_with(cx, |w, _| w.entries.len());
     let records = dir.join(".delu/library");
     std::fs::create_dir_all(&records).expect("the library's own files");
+    // every folder in it, down to this device's own, where its records are written
     let lock = |mode: u32| {
-        let inside = std::fs::read_dir(&records)
-            .expect("a folder")
-            .flatten()
-            .map(|e| e.path())
-            .filter(|p| p.is_dir());
-        for d in inside.chain([records.clone()]) {
-            std::fs::set_permissions(d, std::fs::Permissions::from_mode(mode)).expect("the mode");
+        let mut dirs = vec![records.clone()];
+        while let Some(dir) = dirs.pop() {
+            let inside = std::fs::read_dir(&dir).expect("a folder").flatten();
+            dirs.extend(inside.map(|e| e.path()).filter(|p| p.is_dir()));
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(mode)).expect("the mode");
         }
     };
     cx.simulate_keystrokes("cmd-n enter");
@@ -433,10 +432,18 @@ fn a_new_note_that_cannot_be_recorded_is_one_file_with_every_word(cx: &mut TestA
         settle(cx);
     }
     let locked = on_disk(&dir);
-    let failed = ws.read_with(cx, |w, _| matches!(w.status, SaveStatus::Failed(_)));
+    let (failed, listed) = ws.read_with(cx, |w, _| {
+        let open = w.current.as_ref().expect("the note is made");
+        let listed = w.entries.iter().any(|e| e.id == *open);
+        (matches!(w.status, SaveStatus::Failed(_)), listed)
+    });
     lock(0o755);
     assert_eq!(locked.len(), before.len() + 1, "{:?}", locked.keys());
     assert!(failed, "said as any save that failed");
+    assert!(
+        listed,
+        "a listing in the background left the open note its row"
+    );
     act(&ws, cx, |w, _, cx| {
         assert!(w.flush(cx), "saved once it can be");
     });
