@@ -3,7 +3,7 @@
 
 use super::draw;
 use super::editor::recovery_files_with;
-use crate::app::Workspace;
+use crate::app::{View, Workspace};
 use crate::shared_store::{SharedStore, top_row};
 use crate::store::EntryKey;
 use delu_doc::editor::core::{Pos, Selection, TITLE};
@@ -341,4 +341,35 @@ fn a_refused_save_going_to_the_background_leaves_a_recovery_copy(cx: &mut TestAp
     ws.update_in(cx, |w, window, cx| w.flush_on_window_inactive(window, cx));
     mode(0o755).expect("writable again");
     assert!(!recovery_files_with("typed").is_empty());
+}
+
+/// Trash is one list, the last deleted first whichever folder it was in, and each row says when.
+#[gpui::test]
+fn the_trash_of_two_folders_is_newest_first_and_says_when(cx: &mut TestAppContext) {
+    let (ws, cx, _dirs) = two_folders(cx, |_| {});
+    let a = row(&ws, cx, 0, "Note 00.md");
+    let b = row(&ws, cx, 1, "Note 00.md");
+    ws.update_in(cx, |w, window, cx| {
+        w.delete_docs(&[a.id().to_string()], window, cx)
+    });
+    cx.run_until_parked();
+    ws.update(cx, |w, _| {
+        let one = w.store.list_trash().first().expect("in the Trash").clone();
+        let at = |deleted| {
+            let mut t = one.clone();
+            t.deleted = deleted;
+            t
+        };
+        w.store.merge_trash(a.folder(), vec![at(20), at(10)]);
+        let all = w.store.merge_trash(b.folder(), vec![at(30), at(5)]);
+        let order: Vec<u64> = all.iter().map(|t| t.deleted).collect();
+        assert_eq!(order, [30, 20, 10, 5]);
+    });
+    ws.update(cx, |w, cx| w.show_view(View::Trash, cx));
+    cx.run_until_parked();
+    draw(cx, &ws, DESK);
+    assert!(
+        cx.debug_bounds("trash-deleted").is_some(),
+        "no time on the row"
+    );
 }

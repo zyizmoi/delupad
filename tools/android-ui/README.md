@@ -17,6 +17,7 @@ Every flow that leaves the app can also break `left`.
 
 ## What it does to the phone
 
+- Delupad opens the note that was last open. Every flow first goes from there to the library's own screen: the drawer, the library button if another library is chosen, then the library's row. If the screen has no way there, the flow fails without a tap.
 - It types into the notes of one library (`QA library`) and checks that library is the chosen one before it types. Notes are titled `trial …`. A run that passes removes its own; a failed run's stay.
 - Before every tap, swipe or key it looks, in the same shell command on the phone, that the app's window has the focus and that neither the notification shade nor a banner covers it. For a tap or a swipe, the frontmost window that takes touches at that point must also be the app's or the keyboard's: system windows that take no focus, such as Android's clipboard preview, can cover a button. If not, the run stops with `STOP` and nothing more is touched.
 - The driver installs three helper apps: `io.appium.settings`, `io.appium.uiautomator2.server` and `io.appium.uiautomator2.server.test`. To take them off, `adb uninstall` each.

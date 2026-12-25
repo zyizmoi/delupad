@@ -598,6 +598,9 @@ struct Moving {
 pub struct Store {
     file_changes: Vec<std::sync::Weak<std::sync::Mutex<Vec<FileDelta>>>>,
     loaded: std::cell::RefCell<HashMap<String, String>>,
+    /// Each note's text as its editor opened it. A save takes from it the spacing of two
+    /// blocks the file no longer has side by side (cut, saved, then brought back by Undo).
+    opened: std::cell::RefCell<HashMap<String, String>>,
     /// Where each `loaded` text came from, when not read as the editor opened: `true` this
     /// library wrote it (a save), `false` taken in from outside (`refresh_external`). A save
     /// over any text but its own keeps it as a version whatever the interval, and so does
@@ -3144,6 +3147,7 @@ impl Store {
             flat,
             warnings,
             loaded: Default::default(),
+            opened: Default::default(),
             written: Default::default(),
             titled: Default::default(),
             copied: Default::default(),
@@ -4604,6 +4608,7 @@ impl Store {
             Leaves::Beside { stem, .. } => Some((*stem).to_string()),
         };
         let copied = self.copied.borrow();
+        let opened = self.opened.borrow();
         let wiki = original
             .filter(|d| d.contains("![["))
             .and_then(|_| self.wiki_dirs(&self.path(id)));
@@ -4633,6 +4638,10 @@ impl Store {
                 name: name.as_deref(),
                 copied: copied.get(id).filter(|_| matches!(to, Leaves::Same)),
                 original,
+                opened: opened
+                    .get(id)
+                    .filter(|_| matches!(to, Leaves::Same))
+                    .map(String::as_str),
                 wiki: wiki.as_ref().map(|(d, v)| (d.as_path(), Some(v.as_path()))),
                 dir,
                 mentions,
@@ -6807,6 +6816,7 @@ impl Store {
         let xml = self.read_doc_text(id)?;
         let doc = self.parse_doc(id, &xml)?;
         if !shared {
+            self.opened.borrow_mut().insert(id.to_string(), xml.clone());
             self.loaded.borrow_mut().insert(id.to_string(), xml);
             self.written.borrow_mut().remove(id);
         }
@@ -6838,6 +6848,7 @@ impl Store {
         // file cut short, would otherwise be all there is (#488). Another program saving as it
         // is typed in (a Markdown editor) adds one every five minutes, as a sitting here does.
         let taken = self.written.borrow_mut().insert(id.into(), false) == Some(false);
+        self.opened.borrow_mut().insert(id.into(), disk.clone());
         if let Some(base) = self.loaded.borrow_mut().insert(id.into(), disk) {
             self.keep_version(id, &base, !taken, true);
         }
@@ -6863,6 +6874,7 @@ impl Store {
     pub fn forget_loaded(&self, id: &str) {
         self.relinked.take(id);
         let base = self.loaded.borrow_mut().remove(id);
+        self.opened.borrow_mut().remove(id);
         if self.written.borrow_mut().remove(id) == Some(true)
             && let Some(t) = base
         {
@@ -8182,7 +8194,8 @@ impl Store {
     /// Take out the file at `rel` (under the top folder, `/` between names), for one another app
     /// removed from the folder this one mirrors. A page goes to the 回收站 as a deleted page does.
     /// Any other file (a picture) is removed: the delete was the person's, in the other app, and
-    /// the 回收站 shows pages only.
+    /// the 回收站 shows pages only. A directory this leaves empty goes too: a folder renamed over
+    /// there would otherwise stay listed under both names.
     ///
     /// # Errors
     ///
@@ -8199,11 +8212,16 @@ impl Store {
             self.delete(&id, None)?;
         }
         let from = self.top_dir.join(rel);
-        if !from.fs_is_file() {
-            return Ok(());
+        if from.fs_is_file() {
+            let _lock = self.begin_write()?;
+            crate::vfs::remove_file(&from)?;
         }
-        let _lock = self.begin_write()?;
-        crate::vfs::remove_file(&from)?;
+        for dir in from.ancestors().skip(1).take_while(|d| *d != self.top_dir) {
+            // Fails on one that still holds anything, and so on every one above it.
+            if crate::vfs::remove_dir(dir).is_err() {
+                break;
+            }
+        }
         Ok(())
     }
 
@@ -16043,13 +16061,16 @@ mod tests {
         s.trash_file("sub/pic.png").unwrap();
         assert!(!pic.fs_exists());
         // Not listed yet when it goes: the library looks first.
+        crate::vfs::create_dir_all(lib.0.join("sub")).unwrap();
         crate::vfs::write(&note, "their words\n").unwrap();
         s.trash_file("sub/theirs.md").unwrap();
         assert!(!note.fs_exists());
         // Made again and removed again, by a rescan and then in the app.
+        crate::vfs::create_dir_all(lib.0.join("sub")).unwrap();
         crate::vfs::write(&note, "their words, again\n").unwrap();
         s.trash_file("sub/theirs.md").unwrap();
         assert!(!note.fs_exists());
+        crate::vfs::create_dir_all(lib.0.join("sub")).unwrap();
         crate::vfs::write(&note, "a third time\n").unwrap();
         s.list();
         let id = s.ids_at("sub/theirs.md").remove(0);
@@ -16062,6 +16083,36 @@ mod tests {
         assert!(!s.restore(&id).unwrap());
         assert_eq!(crate::vfs::read_to_string(&note).unwrap(), "a third time\n");
         assert!(s.trash_file("../out.md").is_err());
+    }
+
+    /// A folder another app renamed or removed is not left behind: the mirror's directories are
+    /// only what its files need, and the library would list an empty one.
+    #[test]
+    fn a_folder_emptied_elsewhere_is_no_longer_listed() {
+        let lib = Lib::new("trash-file-folder");
+        let mut s = lib.open();
+        for rel in ["sub/deep/c.md", "sub/same.md", "kept/a.md", "kept/b.md"] {
+            let at = lib.0.join(rel);
+            crate::vfs::create_dir_all(at.parent().unwrap()).unwrap();
+            crate::vfs::write(&at, "their words\n").unwrap();
+        }
+        let folders = |s: &mut Store| {
+            let mut names: Vec<String> = s
+                .list()
+                .into_iter()
+                .filter(|e| e.meta.folder.is_some())
+                .map(|e| e.title)
+                .collect();
+            names.sort();
+            names
+        };
+        assert_eq!(folders(&mut s), ["deep", "kept", "sub"]);
+        for rel in ["sub/deep/c.md", "sub/same.md", "kept/a.md"] {
+            s.trash_file(rel).unwrap();
+        }
+        assert_eq!(folders(&mut s), ["kept"]);
+        assert_eq!(folders(&mut lib.open()), ["kept"]);
+        assert_eq!(s.list_trash().len(), 3);
     }
 
     /// A file found on disk has the id its path gives it: made again after it was deleted, it
@@ -17227,6 +17278,7 @@ mod tests {
             trash: serde_json::from_slice(&index).unwrap(),
             warnings: vec![],
             loaded: Default::default(),
+            opened: Default::default(),
             written: Default::default(),
             titled: Default::default(),
             copied: Default::default(),

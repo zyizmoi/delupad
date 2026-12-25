@@ -6709,7 +6709,7 @@ impl Workspace {
                 .input
                 .keyboard_toolbar(self.writing(window, cx).is_some())
         {
-            crate::delu_mobile::toolbar::HEIGHT
+            mobile_env.toolbar_height()
         } else {
             0.
         };
