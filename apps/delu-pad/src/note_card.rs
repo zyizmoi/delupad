@@ -10,6 +10,7 @@ use crate::model::{Block, BlockKind, InlineKind, RichText, Table};
 use crate::settings::display_title;
 use crate::store::Entry;
 use crate::theme;
+use crate::themes::system_text_scale;
 use gpui::{prelude::FluentBuilder, *};
 use std::path::{Path, PathBuf};
 
@@ -89,7 +90,8 @@ struct Placed<'a> {
     text: SharedString,
 }
 
-/// A line's typeface.
+/// A line's typeface. GPUI draws its size and line larger where the system asks for larger text, so
+/// what is measured or reserved here is scaled too.
 struct Face {
     family: &'static str,
     weight: FontWeight,
@@ -105,6 +107,11 @@ impl Face {
             size: 14.,
             line: 20.,
         }
+    }
+
+    /// A line's height as it is drawn.
+    fn tall(&self) -> f32 {
+        self.line * system_text_scale()
     }
 }
 
@@ -135,12 +142,13 @@ impl Mark {
 
     /// The room its bullet, number or box takes before the words; none for the rest.
     fn lead(self) -> f32 {
-        match self {
+        let lead = match self {
             Mark::Words | Mark::Heading | Mark::Code => 0.,
             Mark::Bullet => 12.,
             Mark::Todo(_) => 21.,
             Mark::Number(n) => 18. + 8. * n.checked_ilog10().unwrap_or(0) as f32,
-        }
+        };
+        lead * system_text_scale()
     }
 
     fn sign(self) -> Option<AnyElement> {
@@ -391,7 +399,13 @@ fn rows(text: &SharedString, face: &Face, w: f32, window: &Window) -> usize {
     let run = style.to_run(text.len());
     window
         .text_system()
-        .shape_text(text.clone(), px(face.size), &[run], Some(px(w)), None)
+        .shape_text(
+            text.clone(),
+            px(face.size * system_text_scale()),
+            &[run],
+            Some(px(w)),
+            None,
+        )
         .map_or(1, |lines| {
             lines
                 .iter()
@@ -453,6 +467,7 @@ impl Shown {
             )) if text.as_str() == title => rest,
             _ => self.items.as_slice(),
         };
+        let row = table_row();
         let mut left = room;
         let mut out: Vec<Placed> = vec![];
         for item in items {
@@ -460,17 +475,17 @@ impl Shown {
             let space = left - gap;
             let (text, rows, tall, all) = match item {
                 Item::Table(table) => {
-                    let rows = whole(space, ROW).min(table.len());
+                    let rows = whole(space, row).min(table.len());
                     // its head says nothing without a row under it
                     if rows < table.len().min(2) {
                         break;
                     }
                     let all = rows == table.len();
-                    (SharedString::default(), rows, rows as f32 * ROW, all)
+                    (SharedString::default(), rows, rows as f32 * row, all)
                 }
                 Item::Line { mark, depth, text } => {
                     let face = mark.face();
-                    let most = whole(space, face.line);
+                    let most = whole(space, face.tall());
                     if most == 0 {
                         break;
                     }
@@ -478,7 +493,7 @@ impl Shown {
                     let wide = w - mark.lead() - inset(*depth) - 1.;
                     let (shown, rows) = cut(text, most, &face, wide, window);
                     let all = shown == *text;
-                    (shown, rows, rows as f32 * face.line, all)
+                    (shown, rows, rows as f32 * face.tall(), all)
                 }
             };
             left = space - tall;
@@ -513,10 +528,14 @@ impl Shown {
         // its words are on the card already, so a note without a title is not called by them here
         let titled = !crate::store::is_untitled(&e.title);
         let title: SharedString = display_title(if titled { &e.title } else { "" }).into();
-        let icon = if e.icon.is_some() { ICON } else { 0. };
+        let icon = if e.icon.is_some() {
+            ICON * system_text_scale()
+        } else {
+            0.
+        };
         let face = Face::title();
         let (name, rows) = cut(&title, 2, &face, w - before - after - icon - 1., window);
-        let mut left = room - rows as f32 * face.line - TITLE_AIR;
+        let mut left = room - rows as f32 * face.tall() - TITLE_AIR;
         let head = div()
             .flex_none()
             .flex()
@@ -586,6 +605,11 @@ impl Shown {
     }
 }
 
+/// A table's row as it is drawn.
+fn table_row() -> f32 {
+    ROW * system_text_scale()
+}
+
 /// How far a line stands in for the lists it is in.
 fn inset(depth: u8) -> f32 {
     STEP * f32::from(depth.min(2))
@@ -604,7 +628,7 @@ impl Placed<'_> {
                     .line_height(px(ROW - 1.))
                     .children(table.iter().take(self.rows).enumerate().map(|(i, row)| {
                         div()
-                            .h(px(ROW))
+                            .h(px(table_row()))
                             .flex()
                             .gap(px(8.))
                             .when(i < last, |d| {
@@ -641,7 +665,7 @@ impl Placed<'_> {
                             .debug_selector(|| "card-sign".into())
                             .flex_none()
                             .w(px(mark.lead()))
-                            .h(px(face.line))
+                            .h(px(face.tall()))
                             .flex()
                             .items_center()
                             .when(rtl, |d| d.justify_end())

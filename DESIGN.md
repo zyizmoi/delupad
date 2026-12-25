@@ -561,7 +561,7 @@ Order, a line between the groups: (New note, New folder, only where no "+" is be
 
 A folder's card is flat: a `--paper-2` back with a tab, a `--raised` front, radius 14, and the same hairline as a note's card; no gradient, glow or resting shadow. Its newest note, on `--paper` like a note's card, peeps out behind the front with its title and first words, only as many whole lines as the front leaves clear at rest. Under the pointer the front sinks a little; the note stays, so "+" and "…" never cover its title. The name is 15/600, two lines before it is cut. The foot is mono 11 `--ink-3`: how many notes are inside at any depth (the sidebar's number; "Empty" for none) and when one last changed.
 
-Every card is 6:5, wide rather than tall, and never lower than 196, so a narrow card has as many lines (owner, 25 Dec 2026; it replaces the 5:6 of 27 Nov). A phone has two across, 16 apart.
+Every card is 6:5, wide rather than tall, and never lower than 196 (more with the system's larger text), so a narrow card has as many lines (owner, 25 Dec 2026; it replaces the 5:6 of 27 Nov). A phone has two across, 16 apart.
 
 A note's card shows words that can be read, not a small picture of the page:
 
