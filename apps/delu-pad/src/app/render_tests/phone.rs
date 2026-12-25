@@ -5078,7 +5078,7 @@ fn a_tap_anywhere_on_a_folder_card_opens_the_folder(cx: &mut TestAppContext) {
     let notes = ws.read_with(cx, |w, _| w.entries.iter().count());
     let on_essays = |cx: &mut VisualTestContext| {
         ws.update_in(cx, |w, window, cx| {
-            w.open_folder(&essays, window, cx);
+            w.open_folder(&w.store.key(&essays), window, cx);
         });
         draw(cx, &ws, PHONE);
     };
