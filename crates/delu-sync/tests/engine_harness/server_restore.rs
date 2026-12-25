@@ -1,5 +1,6 @@
 //! A server restored from an older backup, and a server with no room.
 
+use delu_ports::{SecretStore, SecretValue};
 use delu_sync::engine::EngineError;
 
 use super::*;
@@ -628,7 +629,7 @@ fn a_device_added_after_the_backup_is_unknown_to_the_restored_server() {
 
 /// Writes and requests left before the process is taken to have died.
 #[derive(Clone)]
-struct Fuse(Arc<Mutex<usize>>);
+pub(super) struct Fuse(pub(super) Arc<Mutex<usize>>);
 
 impl Fuse {
     fn burn(&self) -> Result<(), PortError> {
@@ -639,14 +640,36 @@ impl Fuse {
         Ok(())
     }
 
-    fn blew(&self) -> bool {
+    pub(super) fn blew(&self) -> bool {
         *self.0.lock().unwrap() == 0
     }
 }
 
-struct Fused<'a, T> {
-    inner: &'a T,
-    fuse: Fuse,
+pub(super) struct Fused<'a, T> {
+    pub(super) inner: &'a T,
+    pub(super) fuse: Fuse,
+}
+
+impl SecretStore for Fused<'_, MemorySecretStore> {
+    fn get<'a>(&'a self, key: &'a str) -> PortFuture<'a, Result<Option<SecretValue>, PortError>> {
+        self.inner.get(key)
+    }
+    fn set<'a>(
+        &'a self,
+        key: &'a str,
+        value: SecretValue,
+    ) -> PortFuture<'a, Result<(), PortError>> {
+        match self.fuse.burn() {
+            Ok(()) => self.inner.set(key, value),
+            Err(e) => Box::pin(async move { Err(e) }),
+        }
+    }
+    fn delete<'a>(&'a self, key: &'a str) -> PortFuture<'a, Result<(), PortError>> {
+        match self.fuse.burn() {
+            Ok(()) => self.inner.delete(key),
+            Err(e) => Box::pin(async move { Err(e) }),
+        }
+    }
 }
 
 impl HttpClient for Fused<'_, FakeHttp> {

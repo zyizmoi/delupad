@@ -56,11 +56,14 @@ pub enum StoreError {
 pub enum VaultState {
     /// Accepting calls.
     Active,
-    /// Soft-deleted at `since_ms`; all calls answer `410 vault_deleting`
-    /// except a signed cancel, and the vault is purged 7 days later.
+    /// Soft-deleted at `since_ms` and purged 7 days later. Devices' calls
+    /// answer `410 vault_deleting`, but for the cancel of one a device asked
+    /// for; the recovery key's calls are still taken.
     Deleting {
         /// When the delete began, Unix milliseconds.
         since_ms: i64,
+        /// The recovery key asked for it, so no device can cancel it.
+        by_key: bool,
     },
 }
 
@@ -94,6 +97,9 @@ pub struct DeviceRecord {
     pub x25519_pub: [u8; 32],
     /// Scope (`"admin"` in v1).
     pub scope: String,
+    /// When the server added it, Unix milliseconds: what a person has to know
+    /// a device by when no device list names it.
+    pub added_ms: i64,
 }
 
 /// One row of the change feed (§7.4).
@@ -107,6 +113,8 @@ pub struct ChangeEntry {
     pub size: u64,
     /// Envelope kind byte (`header[1]`), or 0 for a body too short to have one.
     pub kind: u8,
+    /// The device that sent it.
+    pub sender: [u8; 16],
 }
 
 /// Why one of its two sides ended a pairing session. Nothing but the words a
@@ -299,6 +307,20 @@ pub trait Store {
     /// Whether this fingerprint was revoked from this vault.
     fn is_revoked(&self, vault_id: &VaultId, fingerprint: &[u8; 16]) -> bool;
 
+    /// The device that used the recovery key and has not changed the library
+    /// key since. While there is one, no device is added and no other device
+    /// removes (§7.2).
+    fn recovering(&self, vault_id: &VaultId) -> Option<[u8; 16]>;
+    /// Sets or clears the device [`Store::recovering`] names.
+    ///
+    /// # Errors
+    /// [`StoreError`] on a storage failure.
+    fn set_recovering(
+        &mut self,
+        vault_id: &VaultId,
+        fingerprint: Option<&[u8; 16]>,
+    ) -> Result<(), StoreError>;
+
     /// The current key epoch: 1, plus one for every key record.
     fn epoch(&self, vault_id: &VaultId) -> u16;
     /// The key records that start epochs after `since`, oldest first, as
@@ -403,6 +425,10 @@ pub trait Store {
     fn delete_pairing(&mut self, vault_id: &VaultId, pairing_id: &PairingId);
     /// Deletes the pairing sessions still open: not approved, and not ended.
     fn close_open_pairings(&mut self, vault_id: &VaultId);
+    /// Deletes every pairing session of this vault, approved ones too: after
+    /// a recovery nothing made before it lets a device in or counts against
+    /// the person's sixteen.
+    fn delete_pairings(&mut self, vault_id: &VaultId);
     /// Deletes this vault's pairing sessions whose expiry has passed
     /// (`now_ms > expires_at_ms`, the same boundary the handler's
     /// live-session check uses), including their poll counters.
@@ -489,11 +515,12 @@ pub struct MemoryStore {
     vaults: HashMap<VaultId, VaultRecord>,
     devices: HashMap<(VaultId, [u8; 16]), DeviceRecord>,
     revoked: HashSet<(VaultId, [u8; 16])>,
+    recovering: HashMap<VaultId, [u8; 16]>,
     /// The record of epoch `n` at index `n - 2`.
     key_records: HashMap<VaultId, Vec<Vec<u8>>>,
     blobs: HashMap<(VaultId, BlobId), BlobRecord>,
     last_seq: HashMap<VaultId, u64>,
-    changes: HashMap<VaultId, Vec<(ChangeEntry, [u8; 16])>>,
+    changes: HashMap<VaultId, Vec<ChangeEntry>>,
     pairings: HashMap<(VaultId, PairingId), PairingRecord>,
     used_challenges: HashMap<(VaultId, [u8; 32]), i64>,
     replay: ReplayLog,
@@ -565,6 +592,7 @@ impl Store for MemoryStore {
         self.vaults.remove(vault_id);
         self.devices.retain(|(v, _), _| v != vault_id);
         self.revoked.retain(|(v, _)| v != vault_id);
+        self.recovering.remove(vault_id);
         self.key_records.remove(vault_id);
         self.blobs.retain(|(v, _), _| v != vault_id);
         self.last_seq.remove(vault_id);
@@ -621,6 +649,22 @@ impl Store for MemoryStore {
         self.revoked.contains(&(*vault_id, *fingerprint))
     }
 
+    fn recovering(&self, vault_id: &VaultId) -> Option<[u8; 16]> {
+        self.recovering.get(vault_id).copied()
+    }
+
+    fn set_recovering(
+        &mut self,
+        vault_id: &VaultId,
+        fingerprint: Option<&[u8; 16]>,
+    ) -> Result<(), StoreError> {
+        match fingerprint {
+            Some(fingerprint) => self.recovering.insert(*vault_id, *fingerprint),
+            None => self.recovering.remove(vault_id),
+        };
+        Ok(())
+    }
+
     fn epoch(&self, vault_id: &VaultId) -> u16 {
         let records = self.key_records.get(vault_id).map_or(0, Vec::len);
         u16::try_from(records).map_or(u16::MAX, |n| n.saturating_add(1))
@@ -656,8 +700,8 @@ impl Store for MemoryStore {
 
     fn manifest_senders(&self, vault_id: &VaultId, after: u64) -> Vec<[u8; 16]> {
         let rows = self.changes.get(vault_id).into_iter().flatten();
-        rows.filter(|(row, _)| row.seq > after && is_manifest_kind(row.kind))
-            .map(|(_, sender)| *sender)
+        rows.filter(|row| row.seq > after && is_manifest_kind(row.kind))
+            .map(|row| row.sender)
             .collect()
     }
 
@@ -783,15 +827,16 @@ impl Store for MemoryStore {
         record.seq = seq;
         record.stored = true;
         let size = u64::try_from(record.bytes.len()).unwrap_or(u64::MAX);
-        self.changes.entry(*vault_id).or_default().push((
-            ChangeEntry {
+        self.changes
+            .entry(*vault_id)
+            .or_default()
+            .push(ChangeEntry {
                 seq,
                 blob_id: *blob_id,
                 size,
                 kind: record.kind,
-            },
-            *sender,
-        ));
+                sender: *sender,
+            });
         Some(seq)
     }
 
@@ -809,7 +854,7 @@ impl Store for MemoryStore {
         // Ask for limit+1 rows: has_more without counting the feed (I7).
         let mut page: Vec<ChangeEntry> = rows
             .iter()
-            .map(|(row, _)| *row)
+            .copied()
             .filter(|row| row.seq > since)
             .take(limit + 1)
             .collect();
@@ -844,6 +889,9 @@ impl Store for MemoryStore {
 
     fn delete_pairing(&mut self, vault_id: &VaultId, pairing_id: &PairingId) {
         self.pairings.remove(&(*vault_id, *pairing_id));
+    }
+    fn delete_pairings(&mut self, vault_id: &VaultId) {
+        self.pairings.retain(|(v, _), _| v != vault_id);
     }
     fn close_open_pairings(&mut self, vault_id: &VaultId) {
         self.pairings.retain(|(v, _), record| {
@@ -1059,12 +1107,14 @@ mod tests {
             ed_pub: [1; 32],
             x25519_pub: [2; 32],
             scope: "admin".into(),
+            added_ms: 0,
         };
         let device_b = DeviceRecord {
             fingerprint: [2; 16],
             ed_pub: [3; 32],
             x25519_pub: [4; 32],
             scope: "admin".into(),
+            added_ms: 0,
         };
         store.add_device(&aid, device_a).expect("device a");
         store.add_device(&bid, device_b).expect("device b");

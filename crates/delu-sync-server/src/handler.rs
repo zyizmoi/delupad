@@ -32,8 +32,8 @@
 use delu_crypt::{
     BlobId, Kind, MAX_DEVICES, PairContext, PairingId, VaultId, b64_decode as crypt_b64_decode,
     b64_encode, canonical_request, device_fingerprint, device_fingerprint_text,
-    parse_fingerprint_text, parse_nonce_text, verify_enrolment, verify_request,
-    verify_wrap_signature,
+    parse_fingerprint_text, parse_nonce_text, verify_recover, verify_recovery_cancel,
+    verify_recovery_delete, verify_request, verify_wrap_signature,
 };
 use delu_ports::RandomSource;
 use hmac::{Hmac, Mac};
@@ -339,6 +339,8 @@ pub(crate) struct ApiError {
     message: &'static str,
     server_time_ms: Option<i64>,
     retry_after_secs: Option<i64>,
+    /// When a deletion under way ends, and whether the recovery key asked.
+    deleting: Option<(i64, bool)>,
 }
 
 impl ApiError {
@@ -349,6 +351,7 @@ impl ApiError {
             message,
             server_time_ms: None,
             retry_after_secs: None,
+            deleting: None,
         }
     }
 
@@ -361,11 +364,12 @@ impl ApiError {
 
     fn clock_skew(now_ms: i64) -> Self {
         Self {
-            status: 401,
-            code: "clock_skew",
-            message: "This device clock looks wrong. Check the date and time, then sync again.",
             server_time_ms: Some(now_ms),
-            retry_after_secs: None,
+            ..Self::new(
+                401,
+                "clock_skew",
+                "This device clock looks wrong. Check the date and time, then sync again.",
+            )
         }
     }
 
@@ -373,6 +377,10 @@ impl ApiError {
         let mut error = serde_json::json!({ "code": self.code, "message": self.message });
         if let Some(t) = self.server_time_ms {
             error["server_time_ms"] = serde_json::json!(t);
+        }
+        if let Some((purge_after_ms, by_key)) = self.deleting {
+            error["purge_after_ms"] = serde_json::json!(purge_after_ms);
+            error["by_key"] = serde_json::json!(by_key);
         }
         let response = Response::json(self.status, serde_json::json!({ "error": error }));
         match self.retry_after_secs {
@@ -394,14 +402,20 @@ fn bad_signature() -> ApiError {
         "The request signature did not verify.",
     )
 }
+fn wrong_scope() -> ApiError {
+    ApiError::new(403, "wrong_scope", "This device cannot do that.")
+}
 fn not_found() -> ApiError {
     ApiError::new(404, "not_found", "Not found.")
 }
 fn vault_not_found() -> ApiError {
     ApiError::new(404, "vault_not_found", "No such vault.")
 }
-fn vault_deleting() -> ApiError {
-    ApiError::new(410, "vault_deleting", "This vault is being deleted.")
+fn vault_deleting(since_ms: i64, by_key: bool) -> ApiError {
+    ApiError {
+        deleting: Some((since_ms.saturating_add(DELETE_GRACE_MS), by_key)),
+        ..ApiError::new(410, "vault_deleting", "This vault is being deleted.")
+    }
 }
 fn internal() -> ApiError {
     ApiError::new(500, "internal_error", "Something went wrong on the server.")
@@ -448,7 +462,7 @@ pub(crate) fn ct_eq_bytes(a: &[u8], b: &[u8]) -> bool {
 pub fn purge_if_due<S: Store + ?Sized>(store: &mut S, vault_id: &VaultId, now_ms: i64) -> bool {
     match store.vault(vault_id) {
         Some(record) => match record.state {
-            VaultState::Deleting { since_ms }
+            VaultState::Deleting { since_ms, .. }
                 if now_ms.saturating_sub(since_ms) >= DELETE_GRACE_MS =>
             {
                 store.purge_vault(vault_id);
@@ -460,18 +474,32 @@ pub fn purge_if_due<S: Store + ?Sized>(store: &mut S, vault_id: &VaultId, now_ms
     }
 }
 
-/// Loads a vault for routing: unknown is `404 vault_not_found`, a deletion
-/// past its grace is purged (via `purge_if_due`) and then `404`, a live
-/// deletion is `410`.
-fn load_vault<S: Store>(store: &mut S, vault_id: VaultId, now_ms: i64) -> ApiResult<VaultRecord> {
+/// A vault in any state: unknown is `404 vault_not_found`, and so is a
+/// deletion past its grace, which is purged here (via `purge_if_due`). What
+/// the recovery key asks for starts here, so that no deletion shuts it out.
+fn find_vault<S: Store>(store: &mut S, vault_id: VaultId, now_ms: i64) -> ApiResult<VaultRecord> {
     let record = store.vault(&vault_id).ok_or_else(vault_not_found)?;
-    if let VaultState::Deleting { .. } = record.state {
-        if purge_if_due(store, &vault_id, now_ms) {
-            return Err(vault_not_found());
-        }
-        return Err(vault_deleting());
+    if purge_if_due(store, &vault_id, now_ms) {
+        return Err(vault_not_found());
     }
     Ok(record)
+}
+
+/// A vault for everyone else: a deletion under way is `410`.
+fn load_vault<S: Store>(store: &mut S, vault_id: VaultId, now_ms: i64) -> ApiResult<VaultRecord> {
+    let record = find_vault(store, vault_id, now_ms)?;
+    if let VaultState::Deleting { since_ms, by_key } = record.state {
+        return Err(vault_deleting(since_ms, by_key));
+    }
+    Ok(record)
+}
+
+/// Whether the request names the recovery key as its signer, by the public
+/// half the vault was made with. [`authenticate`] then checks the signature.
+fn names_recovery_key(record: &VaultRecord, req: &Request) -> bool {
+    req.header("X-Delu-Device")
+        .and_then(|text| parse_fingerprint_text(text).ok())
+        == Some(device_fingerprint(&record.enrol_pub))
 }
 
 struct Authed {
@@ -542,6 +570,9 @@ enum Call {
 
 /// The §7.5 check order for an authenticated call (see module docs). On
 /// success for a call taken once, the nonce is recorded for replay refusal.
+///
+/// The recovery key signs reads too: it names the devices before it says which
+/// stay. No removal list stands in its way, and its limits are its own.
 fn authenticate<S: Store>(
     store: &mut S,
     cfg: &ServerConfig,
@@ -559,16 +590,33 @@ fn authenticate<S: Store>(
         signature,
     } = parse_signed_headers(req)?;
 
-    if store.is_revoked(&vault_id, &fingerprint) {
-        return Err(ApiError::new(
-            403,
-            "revoked",
-            "This device was removed from the vault.",
-        ));
+    let recovery = store
+        .vault(&vault_id)
+        .filter(|vault| device_fingerprint(&vault.enrol_pub) == fingerprint)
+        .map(|vault| DeviceRecord {
+            fingerprint,
+            ed_pub: vault.enrol_pub,
+            x25519_pub: [0; 32],
+            scope: "admin".into(),
+            added_ms: 0,
+        });
+    if recovery.is_some() && call != Call::Read {
+        return Err(wrong_scope());
     }
-    let record = store
-        .device(&vault_id, &fingerprint)
-        .ok_or_else(bad_signature)?;
+    let record = if let Some(record) = recovery {
+        record
+    } else {
+        if store.is_revoked(&vault_id, &fingerprint) {
+            return Err(ApiError::new(
+                403,
+                "revoked",
+                "This device was removed from the vault.",
+            ));
+        }
+        store
+            .device(&vault_id, &fingerprint)
+            .ok_or_else(bad_signature)?
+    };
     if device_fingerprint(&record.ed_pub) != fingerprint {
         return Err(bad_signature());
     }
@@ -584,11 +632,7 @@ fn authenticate<S: Store>(
     .map_err(|_| bad_signature())?;
     verify_request(&record.ed_pub, &canonical, &signature).map_err(|_| bad_signature())?;
     if record.scope != "admin" {
-        return Err(ApiError::new(
-            403,
-            "wrong_scope",
-            "This device cannot do that.",
-        ));
+        return Err(wrong_scope());
     }
     check_clock_skew(timestamp, now_ms)?;
     if matches!(call, Call::Invite | Call::Change) {
@@ -784,7 +828,7 @@ struct EnrolBody {
     scope: Option<String>,
 }
 
-fn parse_enrol_body(body: &[u8]) -> ApiResult<(DeviceRecord, [u8; 32])> {
+fn parse_enrol_body(body: &[u8], now_ms: i64) -> ApiResult<(DeviceRecord, [u8; 32])> {
     let parsed: EnrolBody = serde_json::from_slice(body).map_err(|_| bad_request())?;
     if let Some(scope) = &parsed.scope
         && scope != "admin"
@@ -798,6 +842,7 @@ fn parse_enrol_body(body: &[u8]) -> ApiResult<(DeviceRecord, [u8; 32])> {
         ed_pub,
         x25519_pub,
         scope: "admin".into(),
+        added_ms: now_ms,
     };
     Ok((record, ed_pub))
 }
@@ -808,6 +853,7 @@ fn device_json(record: &DeviceRecord) -> serde_json::Value {
         "ed_pub": b64_encode(&record.ed_pub),
         "x25519_pub": b64_encode(&record.x25519_pub),
         "scope": record.scope,
+        "added_ms": record.added_ms,
     })
 }
 
@@ -911,6 +957,7 @@ fn create_vault_inner<S: Store>(
         ed_pub,
         x25519_pub,
         scope: "admin".into(),
+        added_ms: now_ms,
     };
     store
         .add_device(&vault_id, creator)
@@ -927,6 +974,9 @@ struct ChangeJson {
     blob_id: String,
     size: u64,
     kind: u8,
+    /// Who sent it, as a fingerprint: a device reading only the lists it
+    /// needs picks the newest of each.
+    sender: String,
 }
 
 /// Whether a new file of `len` bytes may be kept, the one rule for a full
@@ -1022,10 +1072,10 @@ fn handle_inner<S: Store, R: RandomSource>(
         return cancel_delete(store, cfg, req, vault_id, now_ms);
     }
 
-    // Public-to-vault-id-holder routes: slot and recovery challenge. These
-    // still answer 410/404 for a deleting/purged vault.
+    // Public-to-vault-id-holder routes: slot and recovery challenge. These and
+    // what the recovery key signs answer for a vault being deleted too.
     if rest == ["slot"] && req.method == "GET" {
-        let record = load_vault(store, vault_id, now_ms)?;
+        let record = find_vault(store, vault_id, now_ms)?;
         return Ok(Response::json(
             200,
             serde_json::json!({
@@ -1036,7 +1086,7 @@ fn handle_inner<S: Store, R: RandomSource>(
         ));
     }
     if rest == ["recovery-challenge"] && req.method == "GET" {
-        load_vault(store, vault_id, now_ms)?;
+        find_vault(store, vault_id, now_ms)?;
         if cfg.challenge_secret == [0u8; 32] {
             return Err(internal());
         }
@@ -1053,7 +1103,13 @@ fn handle_inner<S: Store, R: RandomSource>(
         ));
     }
     if rest == ["devices", "recovery"] && req.method == "POST" {
-        return recovery_enrol(store, cfg, req, vault_id, now_ms);
+        return recover(store, cfg, req, vault_id, now_ms);
+    }
+    if rest == ["recovery-delete"] && req.method == "POST" {
+        return recovery_delete(store, cfg, req, vault_id, now_ms);
+    }
+    if rest == ["recovery-cancel"] && req.method == "POST" {
+        return recovery_cancel(store, cfg, req, vault_id, now_ms);
     }
     if rest.len() == 3
         && rest[0] == "pairings"
@@ -1090,22 +1146,38 @@ fn handle_inner<S: Store, R: RandomSource>(
         return pairing_leave(store, req, vault_id, pairing_id, now_ms);
     }
 
-    // Everything else needs the vault to be live, then an enrolled device.
-    load_vault(store, vault_id, now_ms)?;
+    // Everything else needs the vault to be live, then an enrolled device, or
+    // the recovery key reading.
+    let record = find_vault(store, vault_id, now_ms)?;
+    if let VaultState::Deleting { since_ms, by_key } = record.state
+        && !names_recovery_key(&record, req)
+    {
+        return Err(vault_deleting(since_ms, by_key));
+    }
 
     match rest {
         ["devices"] if req.method == "GET" => {
             let _auth = authenticate(store, cfg, req, vault_id, now_ms, Call::Read)?;
             let devices: Vec<serde_json::Value> =
                 store.devices(&vault_id).iter().map(device_json).collect();
+            // Only the recovery key reads a library being deleted.
+            let deleting = match record.state {
+                VaultState::Deleting { since_ms, by_key } => serde_json::json!({
+                    "purge_after_ms": since_ms.saturating_add(DELETE_GRACE_MS),
+                    "by_key": by_key,
+                }),
+                VaultState::Active => serde_json::Value::Null,
+            };
+            // The server's time: a delete confirmed now is dated by it.
             Ok(Response::json(
                 200,
-                serde_json::json!({ "devices": devices }),
+                serde_json::json!({ "devices": devices, "deleting": deleting, "now_ms": now_ms }),
             ))
         }
         ["devices"] if req.method == "POST" => {
             let _auth = authenticate(store, cfg, req, vault_id, now_ms, Call::Change)?;
-            let (record, _) = parse_enrol_body(&req.body)?;
+            no_recover_waiting(store, vault_id)?;
+            let (record, _) = parse_enrol_body(&req.body, now_ms)?;
             let fingerprint = device_fingerprint_text(&record.ed_pub);
             place_for(store, vault_id, &record.fingerprint)?;
             store.add_device(&vault_id, record).map_err(enrol_error)?;
@@ -1156,6 +1228,7 @@ fn handle_inner<S: Store, R: RandomSource>(
         }
         ["pairings"] if req.method == "POST" => {
             let auth = authenticate(store, cfg, req, vault_id, now_ms, Call::Change)?;
+            no_recover_waiting(store, vault_id)?;
             // Bound abandoned sessions (C02-01 review): sweep this vault's
             // expired rows first, then the creation rate class, then the
             // open-session cap — an enrolled device looping here gets 429,
@@ -1234,6 +1307,7 @@ fn handle_inner<S: Store, R: RandomSource>(
         ["pairings", pairing_text, "approve"] if req.method == "POST" => {
             let pairing_id: PairingId = pairing_text.parse().map_err(|_| bad_request())?;
             let auth = authenticate(store, cfg, req, vault_id, now_ms, Call::Change)?;
+            no_recover_waiting(store, vault_id)?;
             pairing_approve(store, req, vault_id, pairing_id, &auth, now_ms)
         }
         ["blobs", blob_text] if req.method == "PUT" => {
@@ -1264,16 +1338,18 @@ fn handle_inner<S: Store, R: RandomSource>(
             }
             // Once the key has changed, a new object is taken only under the
             // newest one, so no device can go on writing under a key a removed
-            // device holds. The one thing taken under the key to come is a
-            // root, which is held back. Bytes already stored keep answering as
-            // before.
+            // device holds. A device list is taken only under the newest one
+            // from the start: one naming a key that is not there would stop
+            // whoever reads the lists. The one thing taken under the key to
+            // come is a root, which is held back. Bytes already stored keep
+            // answering as before.
             let epoch = store.epoch(&vault_id);
             let root = is_new_root(&req.body, epoch);
             // A root is only ever one to come. One whose removal another beat
             // says the epoch that is now current, under a key nobody has: it
             // must never reach the feed, however it is sent again.
             let out_of_date = kind_byte == Kind::RootManifest.byte()
-                || epoch > 1
+                || (epoch > 1 || is_manifest_kind(kind_byte))
                     && !delu_crypt::parse_header(&req.body)
                         .is_ok_and(|header| header.epoch == epoch);
             if !root
@@ -1362,6 +1438,7 @@ fn handle_inner<S: Store, R: RandomSource>(
                     blob_id: row.blob_id.to_string(),
                     size: row.size,
                     kind: row.kind,
+                    sender: b64_encode(&row.sender),
                 })
                 .collect();
             // The key epoch, and which record started it: a device sees from
@@ -1386,7 +1463,13 @@ fn handle_inner<S: Store, R: RandomSource>(
             let _auth = authenticate(store, cfg, req, vault_id, now_ms, Call::Leave)?;
             let purge_after_ms = now_ms.saturating_add(DELETE_GRACE_MS);
             store
-                .set_vault_state(&vault_id, VaultState::Deleting { since_ms: now_ms })
+                .set_vault_state(
+                    &vault_id,
+                    VaultState::Deleting {
+                        since_ms: now_ms,
+                        by_key: false,
+                    },
+                )
                 .map_err(|_| internal())?;
             Ok(Response::json(
                 200,
@@ -1404,19 +1487,26 @@ fn cancel_delete<S: Store>(
     vault_id: VaultId,
     now_ms: i64,
 ) -> ApiResult<Response> {
-    if purge_if_due(store, &vault_id, now_ms) {
-        return Err(vault_not_found());
-    }
-    let record = store.vault(&vault_id).ok_or_else(vault_not_found)?;
-    if !matches!(record.state, VaultState::Deleting { .. }) {
-        return Err(ApiError::new(
-            409,
-            "invalid_state",
-            "This vault is not being deleted.",
-        ));
-    }
+    let record = find_vault(store, vault_id, now_ms)?;
     // Replay-recorded like other admin-class calls (review M4).
     let _auth = authenticate(store, cfg, req, vault_id, now_ms, Call::Leave)?;
+    match record.state {
+        VaultState::Deleting { by_key: false, .. } => {}
+        VaultState::Deleting { by_key: true, .. } => {
+            return Err(ApiError::new(
+                409,
+                "key_delete",
+                "Only the recovery key can cancel this.",
+            ));
+        }
+        VaultState::Active => {
+            return Err(ApiError::new(
+                409,
+                "invalid_state",
+                "This vault is not being deleted.",
+            ));
+        }
+    }
     store
         .set_vault_state(&vault_id, VaultState::Active)
         .map_err(|_| internal())?;
@@ -1432,21 +1522,86 @@ struct RecoveryBody {
     x25519_pub: String,
     signature: String,
     expires_at_ms: i64,
+    /// The devices that stay, besides this one.
+    keep: Vec<String>,
+    /// `false` when no key change can follow: nothing to hold the others for.
+    /// Not signed, as the hold is a courtesy and nothing depends on it.
+    #[serde(default)]
+    owes_change: Option<bool>,
     #[serde(default)]
     scope: Option<String>,
 }
 
-fn recovery_enrol<S: Store>(
+#[derive(Debug, Deserialize)]
+struct RecoveryDeleteBody {
+    signature: String,
+    expires_at_ms: i64,
+}
+
+fn challenge_expired() -> ApiError {
+    ApiError::new(
+        401,
+        "challenge_expired",
+        "The recovery challenge has expired. Ask for a new one.",
+    )
+}
+
+/// The challenge a recovery request signed. Stateless (verification N2): the
+/// MAC is recomputed for the claimed expiry, and consumed in the used-set only
+/// once the signature holds. Junk attempts consume nothing.
+fn issued_challenge(
+    cfg: &ServerConfig,
+    vault_id: VaultId,
+    expires_at_ms: i64,
+    now_ms: i64,
+) -> ApiResult<[u8; 32]> {
+    if cfg.challenge_secret == [0u8; 32] {
+        return Err(internal());
+    }
+    if now_ms > expires_at_ms {
+        return Err(challenge_expired());
+    }
+    challenge_mac(&cfg.challenge_secret, vault_id, expires_at_ms)
+}
+
+fn recovery_signature(text: &str) -> ApiResult<[u8; 64]> {
+    b64_decode(text)
+        .map_err(|_| bad_signature())?
+        .try_into()
+        .map_err(|_| bad_signature())
+}
+
+fn recover_waiting() -> ApiError {
+    ApiError::new(
+        409,
+        "recover_waiting",
+        "The recovery key was used and the library key is not changed yet.",
+    )
+}
+
+/// Nobody is added while a Recover waits for its key change: the change goes to
+/// the devices chosen at Recover and to no other.
+fn no_recover_waiting<S: Store>(store: &S, vault_id: VaultId) -> ApiResult<()> {
+    match store.recovering(&vault_id) {
+        Some(_) => Err(recover_waiting()),
+        None => Ok(()),
+    }
+}
+
+/// Recovering (§7.2): in one request, every device not named goes, with every
+/// open invite and held-back root, a deletion under way is taken back and this
+/// device is added, which the library then waits on to change its key. A later
+/// recovery takes the wait over. Nothing an added device did can refuse it: it is not
+/// weighed for room, and it takes no place from the limit of devices. The same
+/// device may send it again.
+fn recover<S: Store>(
     store: &mut S,
     cfg: &ServerConfig,
     req: &Request,
     vault_id: VaultId,
     now_ms: i64,
 ) -> ApiResult<Response> {
-    let record = load_vault(store, vault_id, now_ms)?;
-    if cfg.challenge_secret == [0u8; 32] {
-        return Err(internal());
-    }
+    let record = find_vault(store, vault_id, now_ms)?;
     let parsed: RecoveryBody = serde_json::from_slice(&req.body).map_err(|_| bad_request())?;
     if let Some(scope) = &parsed.scope
         && scope != "admin"
@@ -1455,51 +1610,142 @@ fn recovery_enrol<S: Store>(
     }
     let ed_pub = decode32(&parsed.ed_pub)?;
     let x25519_pub = decode32(&parsed.x25519_pub)?;
-    let sig_bytes = b64_decode(&parsed.signature).map_err(|_| bad_signature())?;
-    let mut signature = [0u8; 64];
-    if sig_bytes.len() != 64 {
-        return Err(bad_signature());
+    if parsed.keep.len() > MAX_DEVICES {
+        return Err(bad_request());
     }
-    signature.copy_from_slice(&sig_bytes);
-    // Stateless challenge (verification N2): recompute the MAC for the
-    // claimed expiry, verify the enrolment signature over it, then consume
-    // it in the used-set. Junk attempts consume nothing; there is no
-    // per-vault counter for a vault-id holder to exhaust.
-    if now_ms > parsed.expires_at_ms {
-        return Err(ApiError::new(
-            401,
-            "challenge_expired",
-            "The recovery challenge has expired. Ask for a new one.",
-        ));
-    }
-    let challenge = challenge_mac(&cfg.challenge_secret, vault_id, parsed.expires_at_ms)?;
-    verify_enrolment(
+    let kept = parsed
+        .keep
+        .iter()
+        .map(|text| parse_fingerprint_text(text).map_err(|_| bad_request()))
+        .collect::<ApiResult<Vec<_>>>()?;
+    let signature = recovery_signature(&parsed.signature)?;
+    let challenge = issued_challenge(cfg, vault_id, parsed.expires_at_ms, now_ms)?;
+    verify_recover(
         vault_id,
         &record.enrol_pub,
         &challenge,
         &ed_pub,
         &x25519_pub,
+        &kept,
         &signature,
     )
     .map_err(|_| bad_signature())?;
     if !store.record_used_challenge(&vault_id, &challenge, parsed.expires_at_ms, now_ms) {
-        return Err(ApiError::new(
-            401,
-            "challenge_expired",
-            "The recovery challenge has expired. Ask for a new one.",
-        ));
+        return Err(challenge_expired());
     }
     let device = DeviceRecord {
         fingerprint: device_fingerprint(&ed_pub),
         ed_pub,
         x25519_pub,
         scope: "admin".into(),
+        added_ms: now_ms,
     };
     let fingerprint = device_fingerprint_text(&ed_pub);
-    store.add_device(&vault_id, device).map_err(enrol_error)?;
+    // Before anything is written: keys that were removed stay out.
+    if store.is_revoked(&vault_id, &device.fingerprint) {
+        return Err(enrol_error(StoreError::DeviceRemoved));
+    }
+    let mut keep = parsed.keep;
+    keep.push(fingerprint.clone());
+    let (_, going) = split_devices(store, vault_id, &keep, &[]);
+    for gone in &going {
+        store
+            .remove_device(&vault_id, gone)
+            .map_err(|_| internal())?;
+    }
+    store.delete_pairings(&vault_id);
+    store
+        .drop_unsent_manifests(&vault_id)
+        .map_err(|_| internal())?;
+    store
+        .set_vault_state(&vault_id, VaultState::Active)
+        .map_err(|_| internal())?;
+    let recovered = device.fingerprint;
+    if store.device(&vault_id, &recovered).is_none() {
+        store.add_device(&vault_id, device).map_err(enrol_error)?;
+    }
+    let holds = parsed.owes_change != Some(false);
+    store
+        .set_recovering(&vault_id, holds.then_some(&recovered))
+        .map_err(|_| internal())?;
     Ok(Response::json(
         201,
-        serde_json::json!({ "fingerprint": fingerprint }),
+        serde_json::json!({
+            "fingerprint": fingerprint,
+            "removed": going.iter().map(|fp| b64_encode(fp)).collect::<Vec<_>>(),
+        }),
+    ))
+}
+
+/// Keeping the copy with the recovery key: a deletion under way is taken back,
+/// whoever asked for it, and nothing else happens. No device is signed out.
+fn recovery_cancel<S: Store>(
+    store: &mut S,
+    cfg: &ServerConfig,
+    req: &Request,
+    vault_id: VaultId,
+    now_ms: i64,
+) -> ApiResult<Response> {
+    let record = find_vault(store, vault_id, now_ms)?;
+    let parsed: RecoveryDeleteBody =
+        serde_json::from_slice(&req.body).map_err(|_| bad_request())?;
+    let signature = recovery_signature(&parsed.signature)?;
+    let challenge = issued_challenge(cfg, vault_id, parsed.expires_at_ms, now_ms)?;
+    verify_recovery_cancel(vault_id, &record.enrol_pub, &challenge, &signature)
+        .map_err(|_| bad_signature())?;
+    if !store.record_used_challenge(&vault_id, &challenge, parsed.expires_at_ms, now_ms) {
+        return Err(challenge_expired());
+    }
+    store
+        .set_vault_state(&vault_id, VaultState::Active)
+        .map_err(|_| internal())?;
+    Ok(Response::json(
+        200,
+        serde_json::json!({ "status": "active" }),
+    ))
+}
+
+/// Deleting with the recovery key: the same 7 days, and only the key takes it
+/// back, by [`recover`]. It takes over a deletion a device asked for and keeps
+/// its date, so that nothing already promised gone stays longer; sent again, it
+/// keeps its own.
+fn recovery_delete<S: Store>(
+    store: &mut S,
+    cfg: &ServerConfig,
+    req: &Request,
+    vault_id: VaultId,
+    now_ms: i64,
+) -> ApiResult<Response> {
+    let record = find_vault(store, vault_id, now_ms)?;
+    let parsed: RecoveryDeleteBody =
+        serde_json::from_slice(&req.body).map_err(|_| bad_request())?;
+    let signature = recovery_signature(&parsed.signature)?;
+    let challenge = issued_challenge(cfg, vault_id, parsed.expires_at_ms, now_ms)?;
+    verify_recovery_delete(vault_id, &record.enrol_pub, &challenge, &signature)
+        .map_err(|_| bad_signature())?;
+    if !store.record_used_challenge(&vault_id, &challenge, parsed.expires_at_ms, now_ms) {
+        return Err(challenge_expired());
+    }
+    let since_ms = match record.state {
+        VaultState::Deleting { since_ms, .. } => since_ms,
+        VaultState::Active => now_ms,
+    };
+    store
+        .set_vault_state(
+            &vault_id,
+            VaultState::Deleting {
+                since_ms,
+                by_key: true,
+            },
+        )
+        .map_err(|_| internal())?;
+    Ok(Response::json(
+        200,
+        serde_json::json!({
+            "status": "deleting",
+            "purge_after_ms": since_ms.saturating_add(DELETE_GRACE_MS),
+            "by_key": true,
+        }),
     ))
 }
 
@@ -1703,13 +1949,19 @@ fn start_epoch<S: Store>(
     auth: &Authed,
 ) -> ApiResult<Response> {
     let parsed: EpochBody = serde_json::from_slice(&req.body).map_err(|_| bad_request())?;
+    // Only the device that recovered changes the key it waits for.
+    if store
+        .recovering(&vault_id)
+        .is_some_and(|device| device != auth.record.fingerprint)
+    {
+        return Err(recover_waiting());
+    }
     if store.epoch(&vault_id).checked_add(1) != Some(parsed.epoch) {
         return Err(stale_epoch());
     }
     let record = b64_decode(&parsed.record)?;
     if record.is_empty()
         || record.len() > MAX_KEY_RECORD_LEN
-        || parsed.remove.is_empty()
         || parsed.remove.len() > MAX_REMOVED_AT_ONCE
     {
         return Err(bad_request());
@@ -1774,6 +2026,10 @@ fn start_epoch<S: Store>(
         .map_err(|_| internal())?;
     store
         .add_key_record(&vault_id, parsed.epoch, record)
+        .map_err(|_| internal())?;
+    // Whoever got this far was the one waited on, if anybody was.
+    store
+        .set_recovering(&vault_id, None)
         .map_err(|_| internal())?;
     Ok(Response::json(
         201,
@@ -2100,6 +2356,7 @@ fn pairing_approve<S: Store>(
         ed_pub: pending.ed_public,
         x25519_pub: pending.x25519_public,
         scope: "admin".into(),
+        added_ms: now_ms,
     };
     let fingerprint = device_fingerprint_text(&pending.ed_public);
     place_for(store, vault_id, &device.fingerprint)?;
