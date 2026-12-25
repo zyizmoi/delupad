@@ -271,6 +271,8 @@ fn flush_over(copy: &Path, top: &Path, flushed: &mut HashSet<PathBuf>) -> std::i
         if !flushed.contains(dir) {
             let f = crate::vfs::File::open(dir)?;
             crate::store::sync_file(&f, crate::store::Flush::Full)?;
+            // (second review: the time this flush takes, for a test to act in. A no-op in the app.)
+            crate::store::step("flushed");
             flushed.insert(dir.to_path_buf());
         }
         if dir == top {
@@ -6368,4 +6370,5 @@ mod tests {
     }
 
     mod note_move_review_tests;
+    mod note_move_second_review_tests;
 }

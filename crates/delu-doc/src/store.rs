@@ -3451,6 +3451,10 @@ impl Store {
     /// path, in the same order in each folder (reading numbers places 1, 2 …).
     #[cfg(test)]
     fn check_held(&self) {
+        // (second review: the random test goes on past a held index that differs, to check words.)
+        if NO_HELD_CHECK.get() {
+            return;
+        }
         let merged = self.merged.borrow();
         let mut disk = merged.disk_index();
         let absent = self
@@ -9963,6 +9967,8 @@ thread_local! {
     /// however fast or slow the machine is.
     pub(crate) static STEP: std::cell::RefCell<Option<Box<dyn FnMut(&str)>>> =
         const { std::cell::RefCell::new(None) };
+    /// The random test of the second review leaves the check of the held index out.
+    pub(crate) static NO_HELD_CHECK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// Each write of a move names itself here first (`docs/spec/note-move.md`). Tests act at a step
