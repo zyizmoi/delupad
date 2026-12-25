@@ -145,12 +145,14 @@ fn a_move_finished_after_a_rename_outside_the_app_keeps_its_history() {
     assert_eq!(lost, Vec::<String>::new());
 }
 
-// High, the same cause: the record finds no file that is the note, the source is gone, and the
-// record is removed with the History still behind.
+// High, the same cause: the record finds no file that is the note and the source is gone, so it
+// stays, with the History.
 
 /// On one disk, the move died after the file arrived and before the record said so. Another
 /// program (or Delupad in another window) then saves the note there, by writing a new file over
-/// it. Its History must reach it.
+/// it. A stranger saved at that name with the original gone looks just the same, so nothing says
+/// the file is the note: nothing is deleted or moved on a guess, the record stays, and the person
+/// is told once where the earlier versions are.
 #[test]
 fn a_note_saved_anew_after_it_arrived_keeps_its_history() {
     let (la, lb) = (Lib::new("saved-anew-a"), Lib::new("saved-anew-b"));
@@ -163,15 +165,20 @@ fn a_note_saved_anew_after_it_arrived_keeps_its_history() {
     drop((a, b));
     put_file(&lb, "甲.swap", "words\nand more\n");
     crate::vfs::rename(lb.0.join("甲.swap"), lb.0.join("甲.md")).unwrap();
-    let _a = la.open();
+    let told = |s: &Store| {
+        let says = |w: &&String| w.contains("cannot tell") || w.contains("无法确定");
+        s.warnings.iter().filter(says).count()
+    };
+    let a = la.open();
+    assert_eq!(told(&a), 1, "{:?}", a.warnings);
+    assert!(!a.versions(&was).is_empty(), "the versions are gone");
+    drop(a);
     let _ = lb.open().list();
-    let _a = la.open();
-    let shown = history_of(&lb, "甲.md");
-    assert!(
-        shown > 0,
-        "no History there; records left {}",
-        records(&la).len()
-    );
+    let a = la.open();
+    assert_eq!(told(&a), 0, "told again: {:?}", a.warnings);
+    assert!(!a.versions(&was).is_empty(), "the versions are gone");
+    assert_eq!(lb.read("甲.md"), "words\nand more\n");
+    assert_eq!(records(&la).len(), 1, "the record is kept");
 }
 
 // High. The right file refused: the note is back at its old place, the very file the record

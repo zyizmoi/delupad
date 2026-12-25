@@ -243,22 +243,67 @@ struct Proof<'a> {
     top: &'a Path,
 }
 
-/// The one place an original is deleted: `copy`, read back, and the original both still have the
-/// sum that was copied, and the folders made over the copy are on disk (`flushed`: those that
-/// already are). `Ok(false)` or an error keeps the original.
+/// The one place an original is deleted. First the names of the folders made over `copies` go on
+/// disk (`flushed`: those that already are), then `proven` reads back that they hold what the
+/// original holds, and the delete follows at once: nothing slow lies between them. `Ok(false)` or
+/// an error keeps the original.
 fn release(
     original: &Path,
-    copy: &Path,
+    copies: &[PathBuf],
+    top: &Path,
+    flushed: &mut HashSet<PathBuf>,
+    proven: impl FnOnce() -> std::io::Result<bool>,
+) -> std::io::Result<bool> {
+    for copy in copies {
+        flush_over(copy, top, flushed)?;
+    }
+    if !proven()? {
+        return Ok(false);
+    }
+    crate::vfs::remove_file(original)?;
+    Ok(true)
+}
+
+/// `release` for a file whose copy at `copy` was made with the sum `copied`: both still have it.
+fn release_copied(
+    original: &Path,
+    copy: PathBuf,
     copied: &[u8; 32],
     top: &Path,
     flushed: &mut HashSet<PathBuf>,
 ) -> std::io::Result<bool> {
-    if sum(copy)? != *copied || sum(original)? != *copied {
-        return Ok(false);
+    let proven = || Ok(sum(&copy)? == *copied && sum(original)? == *copied);
+    release(original, std::slice::from_ref(&copy), top, flushed, proven)
+}
+
+/// `release` for a comment log: `into` are the logs it went to (`true`: under another id, without
+/// its homes). Each is flushed and then has every event of the log as it reads now.
+fn release_log(log: &Path, into: &[(&Path, bool)]) -> Result<()> {
+    let mut flushed = HashSet::new();
+    for (to, _) in into {
+        // Opened for writing: Windows flushes no file through a read-only handle.
+        let file = crate::vfs::OpenOptions::new().write(true).open(to)?;
+        crate::store::sync_file(&file, crate::store::Flush::Full)?;
+        // Its own top folder: `.delu/annotations/<id>.jsonl` is three below it.
+        if let Some(top) = to.ancestors().nth(3) {
+            flush_over(to, top, &mut flushed)?;
+        }
     }
-    flush_over(copy, top, flushed)?;
-    crate::vfs::remove_file(original)?;
-    Ok(true)
+    let proven = || {
+        let now = crate::vfs::read_to_string(log)?;
+        for (to, other_id) in into {
+            let landed = raw_event_ids(&crate::vfs::read_to_string(to)?);
+            if !raw_event_ids(&carried_log(&now, *other_id)).is_subset(&landed) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    };
+    anyhow::ensure!(
+        release(log, &[], Path::new(""), &mut flushed, proven)?,
+        "not every comment is in the target yet"
+    );
+    Ok(())
 }
 
 /// Puts the names of the folders from `copy`'s own up to `top` on disk (Unix: elsewhere a folder
@@ -365,18 +410,20 @@ fn sort_out(
     }
     // A link is never followed: what it led to was copied, the link itself holds no words.
     let gone = if found.file_type().is_symlink() {
-        let mut led = proof.sums.iter().filter(|(k, _)| k.starts_with(rel));
-        let proved = |(k, s): (&PathBuf, &[u8; 32])| {
-            let copy = under(proof.copy, k);
-            sum(&copy).is_ok_and(|now| now == *s) && flush_over(&copy, proof.top, flushed).is_ok()
+        let (copies, sums): (Vec<PathBuf>, Vec<&[u8; 32]>) = proof
+            .sums
+            .iter()
+            .filter(|(k, _)| k.starts_with(rel))
+            .map(|(k, s)| (under(proof.copy, k), s))
+            .unzip();
+        let proven = || {
+            let mut both = copies.iter().zip(&sums);
+            Ok(both.all(|(copy, s)| sum(copy).is_ok_and(|now| now == **s)))
         };
-        let mut proved = proved;
-        led.next().is_some_and(&mut proved)
-            && led.all(proved)
-            && crate::vfs::remove_file(at).is_ok()
+        !copies.is_empty() && release(at, &copies, proof.top, flushed, proven).unwrap_or(false)
     } else {
         proof.sums.get(rel).is_some_and(|s| {
-            release(at, &under(proof.copy, rel), s, proof.top, flushed).unwrap_or(false)
+            release_copied(at, under(proof.copy, rel), s, proof.top, flushed).unwrap_or(false)
         })
     };
     if gone {
@@ -783,6 +830,9 @@ struct MoveJournal {
     stays: HashMap<String, [u8; 32]>,
     #[serde(default)]
     towards: HashMap<String, [u8; 32]>,
+    /// The person has been told that where the note went cannot be told.
+    #[serde(default)]
+    told: bool,
 }
 
 impl JournalFile {
@@ -804,6 +854,16 @@ impl MoveJournal {
     /// Whether what move `i` brings is at `path`. (Beta 5's record has no marks: what is there.)
     fn arrived(&self, i: usize, path: &Path) -> bool {
         path.fs_symlink_metadata().is_ok() && self.marks.get(i).is_none_or(|m| m.is(path))
+    }
+
+    /// Whether what move 0 was to take still stands at `from`: by its number, and only where it
+    /// has none by its bytes. What stands there is the note, whatever is elsewhere.
+    fn stands(&self, from: &Path) -> bool {
+        from.fs_symlink_metadata().is_ok()
+            && self.marks.first().is_none_or(|m| match m.number {
+                Some(n) => crate::vfs::file_identity(from) == Some(n),
+                None => m.is(from),
+            })
     }
 
     /// The one move of a record between two folders turned out to end at `at`: the note has been
@@ -857,6 +917,30 @@ impl Mark {
                 .sum
                 .is_some_and(|s| sum(path).is_ok_and(|now| now == s))
     }
+}
+
+/// Where under `top` the one file or folder with the number `n` is: `None` for none, or two.
+fn numbered(top: &Path, n: (u64, u64, u64)) -> Option<String> {
+    fn walk(dir: &Path, n: (u64, u64, u64), found: &mut Vec<PathBuf>) {
+        for e in crate::vfs::read_dir(dir).into_iter().flatten().flatten() {
+            if e.file_name() == INTERNAL {
+                continue;
+            }
+            let p = e.path();
+            if crate::vfs::file_identity(&p) == Some(n) {
+                found.push(p.clone());
+            }
+            if e.file_type().is_ok_and(|t| t.is_dir()) {
+                walk(&p, n, found);
+            }
+        }
+    }
+    let mut found = vec![];
+    walk(top, n, &mut found);
+    let [one] = found.as_slice() else {
+        return None;
+    };
+    Some(one.strip_prefix(top).ok()?.to_str()?.replace('\\', "/"))
 }
 
 /// Whether the page `id` of `store` still reads as the record has it.
@@ -1434,6 +1518,7 @@ impl Store {
             marks: vec![],
             stays: sums_of(self, &staying),
             towards: sums_of(to, &toward),
+            told: false,
         };
         if early_same_disk {
             journal.marks = vec![Mark::of(&self.abs(&m.rel))];
@@ -2229,7 +2314,7 @@ fn release_history(copies: &[(PathBuf, PathBuf)], top: &Path) {
     let mut flushed = HashSet::new();
     for (original, copy) in copies {
         if let Ok(s) = sum(original) {
-            let _ = release(original, copy, &s, top, &mut flushed);
+            let _ = release_copied(original, copy.clone(), &s, top, &mut flushed);
         }
     }
     for (original, _) in copies {
@@ -2324,23 +2409,59 @@ impl Store {
         let sums: Sums = j.sums.iter().cloned().collect();
         // The originals were being compared.
         let letting_go = !j.same_disk && out.fs_exists();
+        let left = j.step == "left";
+        // On one disk, the original still at its old place is the note, whatever is at the other.
+        let stands = j.same_disk && j.stands(&from);
+        // To another disk, a copy still staged never arrived, whatever is at the name it picked.
+        let waiting = !j.same_disk && never_went;
         // Where it is in the other folder now: where that folder lists it (renamed there since),
         // or where it was going. Once the record says `left` it is known to have arrived; before,
-        // only its number or sum says so, never a file being there.
-        let left = j.step == "left";
-        let listed = to.index.get(j.target_of(&moved)).map(|m| m.rel.clone());
-        let now_at = listed.into_iter().chain([dst_rel.clone()]).find(|rel| {
-            let at = to.abs(rel);
-            if left {
-                at.fs_symlink_metadata().is_ok()
-            } else {
-                j.arrived(0, &at)
+        // only its number or sum says so, never a file being there. Else renamed there outside
+        // the app: told by its number alone, and only where one file has it.
+        let (mut now_at, mut renamed) = (None, false);
+        if !stands && !waiting {
+            let listed = to.index.get(j.target_of(&moved)).map(|m| m.rel.clone());
+            now_at = listed.into_iter().chain([dst_rel.clone()]).find(|rel| {
+                let at = to.abs(rel);
+                if left {
+                    at.fs_symlink_metadata().is_ok()
+                } else {
+                    j.arrived(0, &at)
+                }
+            });
+            if now_at.is_none() {
+                let number = j.marks.first().and_then(|m| m.number);
+                now_at = number.and_then(|n| numbered(&to.top_dir, n));
+                renamed = now_at.is_some();
             }
-        });
-        if !left && !letting_go && now_at.is_none() {
-            // It did not arrive. The other folder's index lets go of what this move named. Where
-            // a file is, it is another's: if the note never went in, its entry loses only what
-            // the move wrote there, and if it went in and was changed, all of it stays.
+        }
+        // The copy is nowhere in the other folder: what was set aside goes back.
+        if letting_go && now_at.is_none() {
+            let proof = Proof {
+                sums: &sums,
+                copy: &to.abs(&dst_rel),
+                top: &to.top_dir,
+            };
+            let aside = out.join(base_name(&src_rel));
+            sort_out(
+                &from,
+                &aside,
+                Path::new(""),
+                &proof,
+                &mut HashSet::new(),
+                &mut vec![],
+                &mut self.warnings,
+            );
+            remove_emptied(&out);
+        }
+        // Nothing went: the note is where it was and nothing of it is in the other folder.
+        let never = stands
+            || waiting
+            || now_at.is_none() && (letting_go || !left) && from.fs_symlink_metadata().is_ok();
+        if never {
+            // The other folder's index lets go of what this move named. Where a file is, it is
+            // another's: if the note never went in, its entry loses only what the move wrote
+            // there, and if it went in and was changed, all of it stays.
             let mut changed = false;
             for file in &j.files {
                 for id in [file.target_id(), &file.stays_as] {
@@ -2373,13 +2494,11 @@ impl Store {
             return;
         }
         let _ = remove_tree(&staged);
-        if now_at.is_none() && !letting_go && from.fs_symlink_metadata().is_err() {
-            remove_journal(path);
+        let Some(at) = now_at else {
+            self.not_told(path, j);
             return;
-        }
-        if let Some(at) = &now_at {
-            j.ends_at(at);
-        }
+        };
+        j.ends_at(&at);
         let dest = to.abs(&j.moves[0].2);
         let base = base_name(&src_rel);
         let mut back = j.back.clone();
@@ -2410,10 +2529,27 @@ impl Store {
             files_under(&from, Path::new(""), &mut back);
         }
         for file in &j.files {
-            if let Some(meta) = &file.meta {
-                to.index
-                    .entry(file.target_id().to_string())
-                    .or_insert_with(|| meta.clone());
+            let Some(meta) = &file.meta else {
+                continue;
+            };
+            let id = file.target_id();
+            if renamed {
+                // The other folder may have found it at its new name already, as a new file.
+                let others: Vec<String> = to
+                    .index
+                    .iter()
+                    .filter(|(k, m)| m.rel == meta.rel && k.as_str() != id)
+                    .map(|(k, _)| k.clone())
+                    .collect();
+                to.say_nothing_of(others.iter().map(String::as_str));
+                to.index.retain(|k, _| !others.contains(k));
+            }
+            let listed = to
+                .index
+                .entry(id.to_string())
+                .or_insert_with(|| meta.clone());
+            if renamed {
+                listed.rel.clone_from(&meta.rel);
             }
         }
         derive_tree(&mut to.index);
@@ -2458,6 +2594,30 @@ impl Store {
         }
         self.warnings
             .push("Finished a move to another folder that was interrupted".into());
+    }
+
+    /// Where the note of the move recorded at `path` went cannot be told: nothing is deleted, no
+    /// History moves and no link turns. The record stays, for the file may be found again, and
+    /// the person is told once.
+    fn not_told(&mut self, path: &Path, mut j: MoveJournal) {
+        if j.told {
+            return;
+        }
+        let name = stem_of(base_name(&j.moves[0].1));
+        let here = self
+            .top_dir
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        self.warnings.push(crate::localized_format!(
+            "移动中断后无法确定“{}”去了哪里。它的历史版本仍保存在“{}”。",
+            "Delupad cannot tell where “{}” went when a move was interrupted. Its earlier versions are kept in {}.",
+            name,
+            here
+        ));
+        j.told = true;
+        let _ = write_journal(path, &j);
     }
 
     /// The other folder of the move recorded at `path` cannot be reached: what was set aside to be
@@ -2655,6 +2815,7 @@ impl Store {
                 marks: vec![],
                 stays: HashMap::new(),
                 towards: HashMap::new(),
+                told: false,
             },
             lock: None,
         });
@@ -2926,7 +3087,11 @@ impl Store {
             let stamp = file_stamp(&src_log);
             let settled =
                 self.settled_lens.get(&did) == Some(&(end.clone(), stamp.0, stamp.1.clone()));
-            let clear = clearable(&did) && src_log.fs_exists();
+            // A move whose record is still there may not have happened: its log stays.
+            let open = records
+                .iter()
+                .any(|r| r.did == did && journal_path(&self.top_dir, &r.token).fs_exists());
+            let clear = !open && clearable(&did) && src_log.fs_exists();
             if settled && !clear {
                 continue;
             }
@@ -3116,23 +3281,14 @@ pub fn settle_job_file(job: &SettleJob) -> Result<()> {
         if settle_union(&job.dst, &sent(&text))? {
             counted_write();
         }
-        let landed = crate::vfs::read_to_string(&job.dst)?;
-        anyhow::ensure!(
-            raw_event_ids(&sent(&text)).is_subset(&raw_event_ids(&landed)),
-            "not every comment is in the target yet"
-        );
+        let mut into = vec![(job.dst.as_path(), other_id)];
         if !job.clear
             && let Some(main) = &job.main
         {
             settle_union(main, &text)?;
-            let landed = crate::vfs::read_to_string(main)?;
-            anyhow::ensure!(
-                raw_event_ids(&text).is_subset(&raw_event_ids(&landed)),
-                "not every comment is back in the source log yet"
-            );
+            into.push((main.as_path(), false));
         }
-        crate::vfs::remove_file(&job.src)?;
-        return Ok(());
+        return release_log(&job.src, &into);
     }
     if job.union_first {
         #[cfg(test)]
@@ -3148,16 +3304,11 @@ pub fn settle_job_file(job: &SettleJob) -> Result<()> {
         crate::vfs::rename(&job.src, aside)?;
         #[cfg(test)]
         settle_work::source_read();
-        let aside_text = sent(&crate::vfs::read_to_string(aside)?);
-        if settle_union(&job.dst, &aside_text)? {
+        let aside_text = crate::vfs::read_to_string(aside)?;
+        if settle_union(&job.dst, &sent(&aside_text))? {
             counted_write();
         }
-        let landed = crate::vfs::read_to_string(&job.dst)?;
-        anyhow::ensure!(
-            raw_event_ids(&aside_text).is_subset(&raw_event_ids(&landed)),
-            "not every comment is in the target yet"
-        );
-        crate::vfs::remove_file(aside)?;
+        release_log(aside, &[(&job.dst, other_id)])?;
     }
     Ok(())
 }

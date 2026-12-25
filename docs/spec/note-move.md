@@ -44,9 +44,12 @@ Three rules for every write:
   changed, read it and work the links out again, three times at most; then leave it and name the note.
   A Markdown note changes only in the addresses that no longer lead there (`delu_md::addresses`) and in
   `[[…]]` names, never read and written again whole. A DocxXML page is written again.
-- **Remove** an original, a note's or a History file's, only when the file at the target, read back, and the
-  original both have the sum that was copied, and the folders over the copy are flushed to disk (Unix). One
-  function, `release`, does this. Any "no" or error keeps the original.
+- **Remove** an original, a note's, a History file's or a comment log, in one function, `release`. First
+  everything written over it and the folders made for it are flushed to disk (folders on Unix). Then the copy
+  is read back: a file and its original both have the sum that was copied, and a comment log has every event
+  of the old one. Then the original goes, at once. Any "no" or error keeps it.
+- **The gap left.** Another program can still delete or change the copy between that read and the delete.
+  No file system can do both in one step, so this is accepted.
 
 ### The steps
 
@@ -87,18 +90,31 @@ so one that waits for its target is never written over, and each is finished on 
 would finish such a move and strand what is under `leaving`).
 
 **A path is not a note.** A file standing somewhere never shows by itself that it is the one that moved.
+**Unsure means keep.**
 
-- **Forward** when the step is `left`, when originals are under `leaving`, or when the file at the target (where
-  it was going, or where that index now lists the id) has the number or the sum in the journal.
-- **Back** otherwise. A file at the target is then not ours: its entry and History stay. If the note never went in
-  (the source, or from another disk the copy, is still there), the entry loses only what the move wrote in it.
+- **Not arrived**, decided first: on one disk, the original still at its old place with the journal's number
+  (its bytes only where no number was recorded) is the note, whatever is at the other name. From another disk,
+  a copy still staged never arrived.
+- **Arrived** at the name it was going to, or where that index now lists the id: there is a file with the
+  number or the sum in the journal, or, once the step is `left`, there is a file at all.
+- **Renamed there outside the app**: else the one file or folder of the target folder with the number, told
+  with its creation time. Never by its bytes (empty notes, templates and copies are equal).
+- **Back** when it is nowhere in the target and either originals under `leaving` could all be put back, or the
+  step is not `left` and something is at the old place. A file at the target is then not ours: its entry and
+  History stay. If the note never went in (the source, or from another disk the copy, is still there), the
+  entry loses only what the move wrote in it.
+- **Unsure** otherwise: delete nothing, move no History, turn no link, and keep the journal. Delupad says once:
+  "Delupad cannot tell where “Plan” went when a move was interrupted. Its earlier versions are kept in Work."
+  A comment log named by a journal that is still there is not cleared.
 - Recovery writes `left` before it follows anything, as the move does, so a stop during it is finished too.
 - A file at an old place that did not go back is another note: it keeps its entry and History, and then links
   change only in pages that still have the journal's sum.
-- A new file takes the id its path gives; where a renamed note still has that id, the next one.
+- A new file takes the id its path gives. An id belongs to a note also while its file is away: where a record
+  under another name, or a page in Trash, holds that id, it takes the next one. The same name gets it back.
+  Emptying Trash deletes History only of an id that no page outside Trash has.
 - Following links twice is safe in a page that stayed: its new link no longer names an old place. In a page
   that moved it is not, so it is done only while the page still has the journal's sum.
-- Neither file there: only the journal goes. Target folder not reachable: wait, as today.
+- Target folder not reachable: wait, as today.
 - Inside one folder the same journal is written, but only when links must follow. A rename lets the library's lock
   go between files, so while it runs it holds a lock of its own: another process that opens the folder leaves a
   rename still running alone.

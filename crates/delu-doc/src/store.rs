@@ -6209,7 +6209,8 @@ impl Store {
         let mut added_ids: Vec<String> = vec![];
         let mut added = false;
         let dirty = disk_left_out || !gone.is_empty() || !renamed.is_empty();
-        let mut taken: Option<HashSet<String>> = None;
+        // Ids already in use or held, and where each record says its page is.
+        let mut taken: Option<(HashSet<String>, HashMap<String, String>)> = None;
         for key in &keys {
             if disk.contains_key(key) {
                 continue;
@@ -6228,13 +6229,23 @@ impl Store {
             };
             // Found by every device alike: the same id on each (sync.md 3.3).
             let id = if self.v5 {
-                // A note renamed since it was found keeps the id its old name gave: a new file
-                // there takes the next one, again the same on every device.
-                let taken =
-                    taken.get_or_insert_with(|| disk.values().map(|a| a.id.clone()).collect());
+                // A note renamed since it was found keeps the id its old name gave, whether its
+                // file is here or not, and one in the 回收站 keeps its own: a new file there takes
+                // the next one, again the same on every device. The same name gets it back.
+                let (taken, held) = taken.get_or_insert_with(|| {
+                    let here = disk.values().map(|a| a.id.clone());
+                    let held = self
+                        .merged
+                        .borrow()
+                        .held_paths()
+                        .into_iter()
+                        .map(|(id, p)| (id.into(), p.into()))
+                        .collect();
+                    (here.chain(self.trash.keys().cloned()).collect(), held)
+                });
                 let mut id = meta::path_id(key);
                 let mut n = 1;
-                while !taken.insert(id.clone()) {
+                while held.get(&id).is_some_and(|p| p != key) || !taken.insert(id.clone()) {
                     n += 1;
                     id = meta::path_id(&format!("{key}\n{n}"));
                 }
@@ -8912,13 +8923,13 @@ impl Store {
                     self.trash.remove(&id);
                     self.purging.borrow_mut().insert(id.clone());
                     dirty = true;
-                    crate::versions::purge(&self.history_base(), &id);
+                    self.purge_history(&id);
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                     self.trash.remove(&id);
                     self.purging.borrow_mut().insert(id.clone());
                     dirty = true;
-                    crate::versions::purge(&self.history_base(), &id);
+                    self.purge_history(&id);
                 }
                 Err(e) => self
                     .warnings
@@ -9222,6 +9233,14 @@ impl Store {
         self.purge_many(&[id.to_string()])
     }
 
+    /// Deletes for good the History emptied with a page from the 回收站, unless a page that is
+    /// not in it has the id.
+    fn purge_history(&self, id: &str) {
+        if !self.index.contains_key(id) {
+            crate::versions::purge(&self.history_base(), id);
+        }
+    }
+
     /// `purge` several pages (清空回收站), in order, stopping at the first
     /// that fails. The 回收站's index is written once at the end: a crash
     /// midway leaves entries whose files are gone, which `list_trash` drops.
@@ -9249,7 +9268,7 @@ impl Store {
                         break 'pages;
                     }
                 }
-                crate::versions::purge(&self.history_base(), id);
+                self.purge_history(id);
                 continue;
             }
             for k in self.trash_group(id) {
@@ -9270,7 +9289,7 @@ impl Store {
                 }
                 self.trash.remove(&k);
                 self.purging.borrow_mut().insert(k.clone());
-                crate::versions::purge(&self.history_base(), &k);
+                self.purge_history(&k);
             }
         }
         let saved = self.save_trash();

@@ -119,8 +119,13 @@ fn a_note_changed_after_it_arrived_keeps_its_entry_there() {
         if lb.read("甲.md") != "written anew\n" || (other && la.read("甲.md") != "words\n") {
             wrong.push(format!("other disk {other}: words changed"));
         }
-        if !records(&la).is_empty() {
-            wrong.push(format!("other disk {other}: record left"));
+        // On one disk nothing says where the note went, so the record stays (second review). To
+        // another disk the original is at its old place: the move did not happen.
+        if records(&la).len() != usize::from(!other) {
+            wrong.push(format!(
+                "other disk {other}: records {}",
+                records(&la).len()
+            ));
         }
     }
     assert_eq!(wrong, Vec::<String>::new());
