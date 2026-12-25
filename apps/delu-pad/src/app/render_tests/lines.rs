@@ -536,7 +536,6 @@ fn a_page_opened_early_has_what_the_graph_was_about_to_know(cx: &mut TestAppCont
     assert!(!on(cx, "Fern"));
 }
 
-/// Frames until the page and the Graph have turned into each other.
 /// Two notes in a folder, and nothing opened: as a start on the folder page.
 fn start(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext) {
     let files = [
@@ -552,7 +551,12 @@ fn start(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext)
     open_files_prepared(cx, &files, false, |_| {
         let mut prefs = crate::settings::prefs();
         prefs.start_folder = true;
-        crate::settings::set_prefs_for_test(prefs);
+        // in the file: the window reads it again as it opens
+        std::fs::write(
+            crate::store::Store::settings_dir().join("preferences.json"),
+            serde_json::to_vec(&prefs).expect("written out"),
+        )
+        .expect("preferences");
     })
 }
 
@@ -570,6 +574,7 @@ fn indexed(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> bool {
 #[gpui::test]
 fn the_index_is_made_at_rest_with_nothing_opened(cx: &mut TestAppContext) {
     let (ws, cx) = start(cx);
+    assert!(ws.read_with(cx, |w, _| w.current.is_none()));
     assert!(!indexed(&ws, cx), "the window draws first");
     crate::clock::advance(still::REST / 2);
     cx.update(|_, cx| still::touched(cx));
@@ -579,7 +584,6 @@ fn the_index_is_made_at_rest_with_nothing_opened(cx: &mut TestAppContext) {
     rest(cx, 1);
     draw_until_graph_built(cx, &ws, DESK);
     assert!(indexed(&ws, cx));
-    assert!(ws.read_with(cx, |w, _| w.current.is_none()));
 
     ws.update(cx, |w, cx| {
         w.graph.update(cx, |g, cx| g.close_library(cx));
@@ -647,6 +651,7 @@ fn a_card_held_before_the_index_is_ready_opens_at_once(cx: &mut TestAppContext) 
     assert!(there.left() > held.right());
 }
 
+/// Frames until the page and the Graph have turned into each other.
 fn turned(ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
     for _ in 0..200 {
         if ws.read_with(cx, |w, _| w.lines_turn.is_none()) {
