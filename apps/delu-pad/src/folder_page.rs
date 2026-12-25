@@ -3,16 +3,12 @@
 //! hover fills, white cards and pills, native menus.
 
 use crate::app::{RowMenu, Workspace};
-#[path = "thumb_style.rs"]
-mod bs;
 #[path = "folder_header.rs"]
 pub(crate) mod header;
-#[path = "thumb_text.rs"]
-mod text_preview;
+#[path = "note_card.rs"]
+mod note_card;
 use crate::delu_theme::{self as delu, Token};
 use crate::design::Popover;
-use crate::editor::image::picture;
-use crate::model::BlockKind;
 use crate::note_name::Named;
 use crate::settings::display_title;
 use crate::store::{Entry, EntryKey};
@@ -20,6 +16,7 @@ use crate::theme::{self, Theme};
 use crate::trash::{row_hover, row_line};
 use crate::ui::{ROW_RADIUS, TipExt as _, icon, ui_text};
 use gpui::{prelude::FluentBuilder, *};
+use note_card::Shown;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -36,6 +33,18 @@ const CHECK_ROOM: f32 = 24.;
 const CARD_TOOLS_ROOM: f32 = 24.;
 /// The hover group of a card or list row: what its "…" darkens with.
 pub(crate) const CARD_GROUP: &str = "page-card";
+
+/// A card's height at its column's width, a note's and a folder's alike (a folder's tab is inside it):
+/// 6:5, and never lower than 196, so a narrow card has room for as many lines (DESIGN.md §7, "Folder
+/// and note cards").
+fn card_height(w: f32) -> f32 {
+    (w * (5. / 6.)).max(196.)
+}
+
+/// A card narrower than this, as on a phone, has less air at its edges.
+pub(crate) fn tight_card(w: f32) -> bool {
+    w < 200.
+}
 
 /// The buttons of a card, `top` down its face: 8 from the top and the right on a folder's card and
 /// a note's alike. Under the pointer they stand on a ground of their own, over what the card shows.
@@ -78,939 +87,14 @@ fn list_row_h() -> f32 {
     }
 }
 
-/// Bounded document trees retain formatting without retaining a whole long document.
-type EquationNumbers = HashMap<crate::model::BlockId, u32>;
-/// `listed`: for a preview with a child-page list, the entries' generation and the card's own
-/// stamp it was built against; the same pair needs no new look at the page's siblings.
-struct ThumbContent {
-    blocks: Vec<crate::model::Block>,
-    eqnos: EquationNumbers,
-    has_subpages: bool,
-    /// The note was read, and there is nothing in it.
-    empty: bool,
-    listed: (u64, u64),
-}
-type Thumb = Rc<ThumbContent>;
-
-fn says_nothing(blocks: &[crate::model::Block]) -> bool {
-    blocks.iter().all(|b| {
-        matches!(b.kind, BlockKind::Text) && b.text.is_empty() && says_nothing(&b.children)
-    })
-}
-
-fn has_subpage_list(blocks: &[crate::model::Block]) -> bool {
-    blocks.iter().any(|b| match &b.kind {
-        BlockKind::SubPageList => true,
-        BlockKind::Table(t) => t
-            .rows
-            .iter()
-            .any(|row| row.iter().any(|cell| has_subpage_list(&cell.blocks))),
-        _ => has_subpage_list(&b.children),
-    })
-}
-
-fn thumb_blocks(
-    library: &std::path::Path,
-    blocks: &[crate::model::Block],
-    budget: &mut usize,
-    depth: usize,
-    numbers: &EquationNumbers,
-    eqnos: &mut EquationNumbers,
-) -> Vec<crate::model::Block> {
-    if depth > 8 {
-        return vec![];
-    }
-    let mut out = vec![];
-    let mut sequence = 0;
-    for b in blocks {
-        if *budget == 0 {
-            break;
-        }
-        // A card shows a clash as the note first reads.
-        if let BlockKind::Clash(clash) = &b.kind {
-            let words = clash.reading(&|_| false).words;
-            out.extend(thumb_blocks(
-                library,
-                &words,
-                budget,
-                depth + 1,
-                numbers,
-                eqnos,
-            ));
-            continue;
-        }
-        *budget -= 1;
-        let end = b
-            .text
-            .text
-            .char_indices()
-            .nth(600)
-            .map_or(b.text.text.len(), |(i, _)| i);
-        // A table owns its cell trees inside the kind, so bound those before cloning.
-        let kind = match &b.kind {
-            BlockKind::Table(t) => {
-                let nr = t.rows.len().min(6);
-                let nc = t.col_widths.len().min(6);
-                let rows = t
-                    .rows
-                    .iter()
-                    .take(nr)
-                    .enumerate()
-                    .map(|(r, row)| {
-                        row.iter()
-                            .take(nc)
-                            .enumerate()
-                            .map(|(c, cell)| crate::model::TableCell {
-                                blocks: thumb_blocks(
-                                    library,
-                                    &cell.blocks,
-                                    budget,
-                                    depth + 1,
-                                    numbers,
-                                    eqnos,
-                                ),
-                                bg: cell.bg.clone(),
-                                valign: cell.valign.clone(),
-                                colspan: cell.colspan.min((nc - c) as u32),
-                                rowspan: cell.rowspan.min((nr - r) as u32),
-                            })
-                            .collect()
-                    })
-                    .collect();
-                BlockKind::Table(crate::model::Table {
-                    col_widths: t.col_widths.iter().take(nc).copied().collect(),
-                    header_rows: t.header_rows.min(nr),
-                    header_col: t.header_col,
-                    caption: t.caption.clone(),
-                    rows,
-                })
-            }
-            BlockKind::Image {
-                src, width, height, ..
-            } => {
-                let mut kind = b.kind.clone();
-                // The file and missing dimensions found once per cached thumbnail, not each frame:
-                // finding the file asks the disk (`moved_asset`), which a frame must not wait on.
-                let path = crate::store::image_path_in(library, src);
-                let dimensions = path.as_deref().and_then(crate::editor::image::shown_dims);
-                let (iw, ih) = dimensions
-                    .map(|(w, h)| (w.max(1) as f32, h.max(1) as f32))
-                    .unwrap_or((690., 460.));
-                let w = width
-                    .unwrap_or_else(|| height.map(|h| h * iw / ih).unwrap_or(iw))
-                    .max(1.);
-                let h = height.unwrap_or(w * ih / iw).max(1.);
-                // No wider than the page: a 1536 px picture would otherwise reserve its full height below a narrower drawing.
-                let (w, h) = if w > 690. {
-                    (690., h * 690. / w)
-                } else {
-                    (w, h)
-                };
-                if let BlockKind::Image {
-                    src, width, height, ..
-                } = &mut kind
-                {
-                    *src = path
-                        .map(|p| p.to_string_lossy().into_owned())
-                        .unwrap_or_default();
-                    *width = Some(w);
-                    *height = Some(h);
-                }
-                kind
-            }
-            BlockKind::Raw { tag, .. } => BlockKind::Raw {
-                tag: tag.clone(),
-                xml: String::new(),
-            },
-            kind => kind.clone(),
-        };
-        let text = b.text.slice(0..end);
-        let mut preview = crate::model::RichText::default();
-        for (range, marks) in text.spans() {
-            let mut marks = marks.clone();
-            if marks
-                .inline
-                .as_ref()
-                .is_some_and(|i| i.equation().is_some())
-            {
-                preview.push(&text.text[range], marks);
-                continue;
-            }
-            let label = marks
-                .inline
-                .as_ref()
-                .map(|inline| match &inline.kind {
-                    crate::model::InlineKind::Equation(_) => unreachable!(),
-                    crate::model::InlineKind::File(file) => file.name.clone(),
-                    crate::model::InlineKind::Button(button) => button.text.clone(),
-                    crate::model::InlineKind::Reminder(reminder) => {
-                        crate::editor::reminder::reminder_label(reminder, " ")
-                    }
-                    crate::model::InlineKind::DocLink(doc) => display_title(&doc.title).to_string(),
-                    crate::model::InlineKind::Footnote(id) => format!("[{id}]"),
-                    crate::model::InlineKind::Other { tag } => tag.clone(),
-                })
-                .map(|label| label.chars().take(160).collect::<String>());
-            if let Some(inline) = &marks.inline {
-                match &inline.kind {
-                    crate::model::InlineKind::Equation(_) => {}
-                    crate::model::InlineKind::Button(_) => marks.bold = true,
-                    crate::model::InlineKind::DocLink(_) | crate::model::InlineKind::File(_) => {
-                        marks.link = Some(String::new())
-                    }
-                    _ => {}
-                }
-            }
-            marks.inline = None;
-            preview.push(
-                &text.text[range].replace('\u{fffc}', label.as_deref().unwrap_or("")),
-                marks,
-            );
-        }
-        let mut copy = crate::model::Block::new(kind, preview);
-        if let Some(n) = numbers.get(&b.id) {
-            eqnos.insert(copy.id, *n);
-        }
-        if let BlockKind::Ordered { seq } = &mut copy.kind {
-            sequence = seq.unwrap_or(sequence + 1);
-            *seq = Some(sequence);
-        } else {
-            sequence = 0;
-        }
-        copy.bg = b.bg.clone();
-        copy.align = b.align;
-        copy.children = thumb_blocks(library, &b.children, budget, depth + 1, numbers, eqnos);
-        out.push(copy);
-    }
-    out
-}
-
-/// Folder page cards decode pictures at this share of the size they are drawn:
-/// a card is small and glanced at, so a softer picture costs nothing.
-const THUMB: f32 = 0.75;
-
-/// Long edge drawn for a picture `w` wide with this width / height `ratio`.
-fn thumb_long(w: f32, ratio: f32) -> f32 {
-    (if ratio >= 1. { w } else { w / ratio }) * THUMB
-}
-
-fn thumb_block(
-    b: &crate::model::Block,
-    depth: usize,
-    ink: Option<Hsla>,
-    quote: bool,
-    th: &ThumbContent,
-) -> AnyElement {
-    thumb_block_in(b, depth, ink, quote, false, 0, th)
-}
-
-/// The text colour of block `b` as the editor gives it (`spec_for`): the body ink, a heading's or a
-/// quote's own colour from the theme, a callout's text colour (`ink`) over them, a done to-do's last.
-fn thumb_spec(
-    b: &crate::model::Block,
-    ink: Option<Hsla>,
-    quote: bool,
-) -> crate::editor::text::TextSpec {
-    use crate::editor_theme::{self as theme, Theme};
-    let mut spec = crate::editor::text::TextSpec::body();
-    if let BlockKind::Heading { level, .. } = b.kind
-        && let Some(c) = theme::heading_color(level)
-    {
-        spec.color = c;
-    }
-    spec.dim_marks = quote;
-    if quote && !crate::settings::feishu() {
-        if let Some(c) = theme::style().color("quote.color") {
-            spec.color = c;
-        }
-        spec.italic = theme::style().flag("quote.italic");
-    }
-    if let Some(c) = ink {
-        spec.color = c;
-    }
-    if let BlockKind::Todo { done: true } = b.kind {
-        spec.color = Theme::todo_done();
-        spec.strike_all = crate::settings::feishu() || theme::style().flag("done.strike");
-    }
-    spec
-}
-
-/// A card's text runs, coloured by the editor's own rule (`text::run_colors`): a note reads in the
-/// same colours in its card as open, whatever the theme, light or dark; the card only draws it smaller.
-fn thumb_runs(b: &crate::model::Block, spec: &crate::editor::text::TextSpec) -> Vec<TextRun> {
-    use crate::editor_theme as theme;
-    let s = bs::SCALE;
-    b.text
-        .runs
-        .iter()
-        .map(|r| {
-            let mut f = font(if r.marks.code {
-                theme::MONO_FONT
-            } else {
-                theme::ui_family()
-            });
-            f.weight = if r.marks.bold {
-                FontWeight::BOLD
-            } else {
-                bs::weight(&b.kind)
-            };
-            if r.marks.italic || spec.italic {
-                f.style = FontStyle::Italic;
-            }
-            let (ink, mark) = crate::editor::text::run_colors(spec, &r.marks);
-            TextRun {
-                len: r.len,
-                font: f,
-                color: ink,
-                background_color: mark.or_else(|| r.marks.code.then(bs::code_surface)),
-                underline: (r.marks.underline || r.marks.link.is_some()).then_some(
-                    UnderlineStyle {
-                        thickness: px(s),
-                        color: None,
-                        wavy: false,
-                    },
-                ),
-                strikethrough: (r.marks.strike || spec.strike_all).then_some(StrikethroughStyle {
-                    thickness: px(s),
-                    color: None,
-                }),
-            }
-        })
-        .collect()
-}
-
-fn thumb_block_in(
-    b: &crate::model::Block,
-    depth: usize,
-    ink: Option<Hsla>,
-    quote: bool,
-    cell: bool,
-    list_depth: usize,
-    th: &ThumbContent,
-) -> AnyElement {
-    // The note's colours are the document theme's, as in the editor, not the window chrome's.
-    use crate::editor_theme::{self as theme, Theme, craft};
-    let s = bs::SCALE;
-    let metrics = bs::typography(&b.kind);
-    let (font_size, line_height) =
-        if cell && !matches!(b.kind, BlockKind::Heading { .. } | BlockKind::Code { .. }) {
-            (14., 22.)
-        } else {
-            (metrics.size, metrics.line_height)
-        };
-    let spec = thumb_spec(b, ink, quote);
-    let color = spec.color;
-    let mut node = div()
-        .w_full()
-        .min_w_0()
-        .flex_none()
-        .flex()
-        .flex_col()
-        .text_size(px(font_size * s))
-        .line_height(px(line_height * s))
-        .text_color(color)
-        .when(b.kind.has_text(), |d| d.min_h(px(line_height * s)));
-    if let Some(bg) = b.bg.as_ref().and_then(|c| theme::block_bg(&c.0)) {
-        node = node.rounded(px(6. * s)).bg(bs::display_fill(bg));
-    }
-    match &b.kind {
-        BlockKind::Image {
-            src,
-            width,
-            height,
-            caption,
-            ..
-        } => {
-            // `thumb_blocks` put the file found in `src` ("" when there is none).
-            let path = (!src.is_empty()).then(|| std::path::PathBuf::from(src.to_string()));
-            let ratio = width.unwrap_or(690.).max(1.) / height.unwrap_or(460.).max(1.);
-            node = match b.align {
-                crate::model::Align::Left => node.items_start(),
-                crate::model::Align::Center => node.items_center(),
-                crate::model::Align::Right => node.items_end(),
-            };
-            // Reserve the proportional height at the available width before loading.
-            let media = div()
-                .relative()
-                .flex_none()
-                .w_full()
-                .max_w_full()
-                .overflow_hidden()
-                .when_some(*width, |d, w| d.w(px(w * s)))
-                .map(|mut d| {
-                    d.style().aspect_ratio = Some(ratio);
-                    d
-                });
-            node = node.child(if let Some(path) = path {
-                // The web demo fetches pictures on first use: an empty frame until then.
-                if delu_doc::vfs::pending(&path) {
-                    media.into_any_element()
-                } else {
-                    media
-                        .child(
-                            picture(
-                                &path,
-                                thumb_long(width.unwrap_or(690.).min(690.), ratio) * s,
-                            )
-                            .absolute()
-                            .inset_0()
-                            .size_full()
-                            .min_w_0()
-                            .min_h_0()
-                            .rounded(px(bs::RADIUS * s))
-                            .object_fit(ObjectFit::Contain),
-                        )
-                        .into_any_element()
-                }
-            } else {
-                media
-                    .rounded(px(bs::RADIUS * s))
-                    .bg(bs::code_surface())
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(icon("image-broken", 24. * s, Theme::text_disabled()))
-                    .into_any_element()
-            });
-            return node
-                .when_some(caption.as_ref().filter(|c| !c.is_empty()), |d, caption| {
-                    d.child(
-                        div()
-                            .w_full()
-                            .max_w_full()
-                            .when_some(*width, |d, w| d.w(px(w * s)))
-                            .mt(px(6. * s))
-                            .text_size(px(13. * s))
-                            .line_height(px(20. * s))
-                            .text_color(Theme::text_caption())
-                            .text_center()
-                            .child(caption.clone()),
-                    )
-                })
-                .into_any_element();
-        }
-        BlockKind::Divider => {
-            return node
-                .h(px(25. * s))
-                .justify_center()
-                .child(div().h(px(s)).w_full().bg(Theme::line_divider()))
-                .into_any_element();
-        }
-        BlockKind::Grid => node = node.flex_row().gap(px(20. * s)),
-        BlockKind::Column { .. } => node = node.flex_1(),
-        BlockKind::Quote => {
-            node = node
-                .relative()
-                .py(px(bs::QUOTE_PAD * s))
-                .pl(px(bs::QUOTE_INSET * s))
-                .child(
-                    div()
-                        .absolute()
-                        .left_0()
-                        .top_0()
-                        .bottom_0()
-                        .w(px(bs::QUOTE_BAR * s))
-                        .rounded_full()
-                        .bg(Theme::quote_bar()),
-                )
-        }
-        BlockKind::Callout {
-            emoji,
-            bg,
-            border,
-            text_color,
-            ..
-        } => {
-            let tc = text_color
-                .as_ref()
-                .and_then(|c| theme::text_color(&c.0))
-                .or(ink);
-            let mut body = div().flex_1().min_w_0().flex().flex_col();
-            if depth < 8 {
-                for (i, child) in b.children.iter().enumerate() {
-                    let gap = if i == 0 {
-                        0.
-                    } else {
-                        bs::gap(&b.children[i - 1].kind)
-                            .1
-                            .max(bs::gap(&child.kind).0)
-                    };
-                    body = body.child(div().mt(px(gap * s)).child(thumb_block_in(
-                        child,
-                        depth + 1,
-                        tc,
-                        quote,
-                        cell,
-                        list_depth,
-                        th,
-                    )));
-                }
-            }
-            let first_line = b
-                .children
-                .first()
-                .map(|b| bs::typography(&b.kind).line_height)
-                .unwrap_or(theme::body_line());
-            // the editor's fill and rim when the callout names none (render.rs)
-            let fill = bg
-                .as_ref()
-                .and_then(|c| theme::callout_bg(&c.0))
-                .unwrap_or(theme::c(craft::O50));
-            let rim = border
-                .as_ref()
-                .and_then(|c| theme::callout_border(&c.0))
-                .unwrap_or(theme::c(craft::O200));
-            return node
-                .relative()
-                .p(px(bs::INSET * s))
-                .rounded(px(bs::CALLOUT_RADIUS * s))
-                .border(px(s))
-                .border_color(rim)
-                .bg(fill)
-                .child(
-                    div()
-                        .flex()
-                        .gap(px(bs::ICON_GAP * s))
-                        .child(
-                            div()
-                                .size(px(bs::ICON * s))
-                                .mt(px((first_line - bs::ICON) / 2. * s))
-                                .text_size(px(20. * s))
-                                .line_height(px(22. * s))
-                                .flex_none()
-                                .child(emoji.clone()),
-                        )
-                        .child(body),
-                )
-                .into_any_element();
-        }
-        BlockKind::Code {
-            lang,
-            caption,
-            wrap,
-            ..
-        } => {
-            node = node
-                .rounded(px(bs::RADIUS * s))
-                .border(px(s))
-                .border_color(Theme::line_border())
-                .bg(bs::code_surface())
-                .font_family(theme::MONO_FONT)
-                .child(
-                    div()
-                        .h(px(bs::CODE_HEADER * s))
-                        .pl(px(28. * s))
-                        .pr(px(8. * s))
-                        .rounded_t(px((bs::RADIUS - 1.) * s))
-                        .bg(bs::code_header())
-                        .flex()
-                        .items_center()
-                        .font_family(theme::ui_family())
-                        .text_size(px(13. * s))
-                        .text_color(Theme::text_caption())
-                        .child(
-                            caption
-                                .clone()
-                                .unwrap_or_else(|| crate::settings::text("代码块").into()),
-                        ),
-                );
-            let spans = crate::highlight::spans(lang, &b.text.text);
-            let mut body = div()
-                .pt(px(14. * s))
-                .pb(px(18. * s))
-                .pr(px(20. * s))
-                .flex()
-                .flex_col();
-            let mut off = 0;
-            for (i, line) in b.text.text.split('\n').enumerate() {
-                let end = off + line.len();
-                let mut cuts = vec![off, end];
-                for (r, _, _) in &spans {
-                    if r.start > off && r.start < end {
-                        cuts.push(r.start);
-                    }
-                    if r.end > off && r.end < end {
-                        cuts.push(r.end);
-                    }
-                }
-                cuts.sort_unstable();
-                cuts.dedup();
-                let runs = cuts
-                    .windows(2)
-                    .map(|r| {
-                        let h = spans
-                            .iter()
-                            .find(|(h, _, _)| h.start <= r[0] && r[1] <= h.end);
-                        let mut f = font(theme::MONO_FONT);
-                        if h.is_some_and(|(_, _, it)| *it) {
-                            f.style = FontStyle::Italic;
-                        }
-                        TextRun {
-                            len: r[1] - r[0],
-                            font: f,
-                            color: h.map_or(Theme::text_code(), |(_, c, _)| *c),
-                            background_color: None,
-                            underline: None,
-                            strikethrough: None,
-                        }
-                    })
-                    .collect::<Vec<_>>();
-                body = body.child(
-                    div()
-                        .flex()
-                        .items_start()
-                        .child(
-                            div()
-                                .w(px(bs::CODE_GUTTER * s))
-                                .mr(px(bs::CODE_GAP * s))
-                                .flex_none()
-                                .text_right()
-                                .text_color(Theme::text_caption())
-                                .child((i + 1).to_string()),
-                        )
-                        .child(
-                            div()
-                                .min_w_0()
-                                .flex_1()
-                                .overflow_hidden()
-                                .when(!*wrap, |d| d.whitespace_nowrap())
-                                .child(if line.is_empty() {
-                                    StyledText::new(" ")
-                                } else {
-                                    StyledText::new(line.to_string()).with_runs(runs)
-                                }),
-                        ),
-                );
-                off = end + 1;
-            }
-            return node.child(body).into_any_element();
-        }
-        BlockKind::Table(table) => {
-            let widths: Vec<f32> = table.col_widths.iter().map(|w| w * s).collect();
-            let mut table_el = div()
-                .grid()
-                .grid_col_widths(widths.clone())
-                .w(px(widths.iter().sum()))
-                .max_w_full();
-            for (r, c, value) in table.cells() {
-                let (rs, cs) = (value.rowspan as usize, value.colspan as usize);
-                let header = r < table.header_rows || (table.header_col && c == 0);
-                let mut col = div()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .row_start(r as i16 + 1)
-                    .row_end((r + rs) as i16 + 1)
-                    .col_start(c as i16 + 1)
-                    .col_end((c + cs) as i16 + 1)
-                    .p(px(8. * s))
-                    .border_r(px(s))
-                    .border_b(px(s))
-                    .when(r == 0, |d| d.border_t(px(s)))
-                    .when(c == 0, |d| d.border_l(px(s)))
-                    .border_color(bs::table_line())
-                    .when(header, |d| d.bg(Theme::table_header()))
-                    .when_some(
-                        value.bg.as_ref().and_then(|c| theme::block_bg(&c.0)),
-                        |d, c| d.bg(bs::display_fill(c)),
-                    )
-                    .map(|d| match value.valign.as_deref() {
-                        Some("middle") => d.justify_center(),
-                        Some("bottom") => d.justify_end(),
-                        _ => d,
-                    });
-                for (i, child) in value.blocks.iter().enumerate() {
-                    let gap = if i == 0 {
-                        0.
-                    } else {
-                        bs::gap(&value.blocks[i - 1].kind)
-                            .1
-                            .min(6.)
-                            .max(bs::gap(&child.kind).0.min(8.))
-                    };
-                    col = col.child(div().mt(px(gap * s)).child(thumb_block_in(
-                        child,
-                        depth + 1,
-                        ink,
-                        quote,
-                        true,
-                        0,
-                        th,
-                    )));
-                }
-                table_el = table_el.child(col);
-            }
-            return node.child(table_el).into_any_element();
-        }
-        BlockKind::File(f) => {
-            return node
-                .p(px(12. * s))
-                .rounded(px(bs::RADIUS * s))
-                .border(px(s))
-                .border_color(Theme::line_border())
-                .bg(bs::code_surface())
-                .flex_row()
-                .items_center()
-                .gap(px(12. * s))
-                .child(icon("file-text", 30. * s, Theme::icon()))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .text_size(px(15. * s))
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(f.name.clone()),
-                )
-                .into_any_element();
-        }
-        BlockKind::Countdown(c) => {
-            let left = c.remaining(crate::time::now_ms());
-            let color = u32::from_str_radix(c.color.trim_start_matches('#'), 16)
-                .map(theme::c)
-                .unwrap_or(Theme::primary_500());
-            let mut ink = bs::display_ink(color);
-            ink.l = ink.l.min(0.38);
-            let mut row = div().flex().justify_center().gap(px(16. * s));
-            for (i, value) in [left / 86400, left / 3600 % 24, left / 60 % 60, left % 60]
-                .into_iter()
-                .enumerate()
-            {
-                row = row.child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .items_center()
-                        .child(
-                            div()
-                                .size(px(52. * s))
-                                .rounded(px(8. * s))
-                                .bg(bs::highlight(color))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .font_family(theme::MONO_FONT)
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_size(px(26. * s))
-                                .text_color(ink)
-                                .child(format!("{value:02}")),
-                        )
-                        .child(
-                            div()
-                                .mt(px(4. * s))
-                                .text_size(px(14. * s))
-                                .line_height(px(20. * s))
-                                .text_color(Theme::text_caption())
-                                .child(
-                                    [
-                                        crate::settings::text("天"),
-                                        crate::settings::text("时"),
-                                        crate::settings::text("分"),
-                                        crate::settings::text("秒"),
-                                    ][i],
-                                ),
-                        ),
-                );
-            }
-            return node
-                .py(px(18. * s))
-                .rounded(px(bs::RADIUS * s))
-                .border(px(s))
-                .border_color(Theme::line_border())
-                .bg(bs::code_surface())
-                .child(row)
-                .into_any_element();
-        }
-        BlockKind::SubPageList => {
-            node = node
-                .p(px(8. * s))
-                .rounded(px(bs::RADIUS * s))
-                .border(px(s))
-                .border_color(Theme::line_border())
-                .bg(Theme::bg_overlay());
-            if b.children.is_empty() {
-                return node
-                    .h(px(96. * s))
-                    .justify_center()
-                    .text_center()
-                    .text_color(Theme::text_caption())
-                    .child(crate::settings::text("目录下暂无子页面"))
-                    .into_any_element();
-            }
-            for child in &b.children {
-                node = node.child(
-                    div()
-                        .py(px(9. * s))
-                        .px(px(6. * s))
-                        .flex()
-                        .items_start()
-                        .gap(px(6. * s))
-                        .child(icon("doc", 16. * s, Theme::icon()))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .font_weight(FontWeight::MEDIUM)
-                                .child(child.text.text.clone()),
-                        ),
-                );
-            }
-            return node.into_any_element();
-        }
-        BlockKind::Raw { tag, .. } => {
-            return node
-                .p(px(8. * s))
-                .rounded(px(8. * s))
-                .bg(Theme::bg_overlay())
-                .text_color(Theme::text_caption())
-                .child(crate::localized_format!(
-                    "<{tag}> 已保留的内容",
-                    "<{tag}> Preserved content"
-                ))
-                .into_any_element();
-        }
-        _ => {}
-    }
-    if b.kind.has_text() {
-        let runs = thumb_runs(b, &spec);
-        let marker = match b.kind {
-            BlockKind::Bullet => Some(
-                div()
-                    .w(px(24. * s))
-                    .h(px(line_height * s))
-                    .pl(px(4. * s))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .child(match list_depth % 3 {
-                        0 => div()
-                            .size(px(5.5 * s))
-                            .rounded_full()
-                            .bg(Theme::text_caption()),
-                        1 => div()
-                            .size(px(5.5 * s))
-                            .rounded_full()
-                            .border(px(s))
-                            .border_color(Theme::text_caption()),
-                        _ => div().size(px(5. * s)).bg(Theme::text_caption()),
-                    })
-                    .into_any_element(),
-            ),
-            BlockKind::Ordered { seq } => Some(
-                div()
-                    .min_w(px(18. * s))
-                    .mr(px(6. * s))
-                    .flex_none()
-                    .text_color(Theme::text_caption())
-                    .child(crate::editor::core::ordered_marker(
-                        seq.unwrap_or(1),
-                        list_depth,
-                    ))
-                    .into_any_element(),
-            ),
-            BlockKind::Todo { done } => Some(
-                div()
-                    .w(px(24. * s))
-                    .h(px(line_height * s))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .child(
-                        div()
-                            .size(px(16. * s))
-                            .rounded(px(4. * s))
-                            .border(px(s))
-                            .border_color(if done {
-                                Theme::primary_500()
-                            } else {
-                                Theme::text_disabled()
-                            })
-                            .bg(if done {
-                                Theme::primary_500()
-                            } else {
-                                Theme::bg_body()
-                            })
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .when(done, |d| {
-                                d.child(icon("todo-check", 12. * s, gpui::white()))
-                            }),
-                    )
-                    .into_any_element(),
-            ),
-            _ => None,
-        };
-        let text = if b.text.runs.iter().any(|r| {
-            r.marks
-                .inline
-                .as_ref()
-                .is_some_and(|i| i.equation().is_some())
-        }) {
-            text_preview::PreviewText {
-                text: b.text.clone(),
-                runs,
-                size: font_size * s,
-                line_height: line_height * s,
-                align: b.align,
-                eq_counter: th.eqnos.get(&b.id).copied().unwrap_or(0),
-            }
-            .into_any_element()
-        } else {
-            StyledText::new(b.text.text.clone())
-                .with_runs(runs)
-                .into_any_element()
-        };
-        node = node.child(
-            div().flex().items_start().children(marker).child(
-                div()
-                    .min_w_0()
-                    .flex_1()
-                    .map(|d| match b.align {
-                        crate::model::Align::Center => d.text_center(),
-                        crate::model::Align::Right => d.text_right(),
-                        _ => d,
-                    })
-                    .child(text),
-            ),
-        );
-    }
-    if depth < 8 {
-        for (i, child) in b.children.iter().enumerate() {
-            let nested = b.kind.nests();
-            let gap = if i == 0 {
-                if nested { 8. } else { 0. }
-            } else {
-                bs::gap(&b.children[i - 1].kind)
-                    .1
-                    .max(bs::gap(&child.kind).0)
-            };
-            node = node.child(
-                div()
-                    .min_w_0()
-                    .when(!matches!(b.kind, BlockKind::Grid), |d| d.mt(px(gap * s)))
-                    .when(nested, |d| d.pl(px(25. * s)))
-                    .when(matches!(b.kind, BlockKind::Grid), |d| {
-                        d.flex().w_0().map(|mut d| {
-                            d.style().flex_grow = Some(match child.kind {
-                                BlockKind::Column { ratio } => ratio,
-                                _ => 1.,
-                            });
-                            d
-                        })
-                    })
-                    .child(thumb_block_in(
-                        child,
-                        depth + 1,
-                        ink,
-                        quote || matches!(b.kind, BlockKind::Quote),
-                        cell,
-                        list_depth + usize::from(nested),
-                        th,
-                    )),
-            );
-        }
-    }
-    node.into_any_element()
+/// A note as its card shows it, kept while the note stays as it was.
+struct Kept {
+    modified: u64,
+    /// For a note that lists the notes beside it: their names, and the entries' generation they were
+    /// last looked up at.
+    beside: Option<(u64, Vec<String>)>,
+    shown: Rc<Shown>,
+    used: web_time::Instant,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1118,8 +202,8 @@ pub struct FolderPage {
     folders_first: bool,
     /// The header's 显示 menu (view and sort) is open.
     pub view_menu: bool,
-    thumbs: RefCell<HashMap<EntryKey, (u64, Thumb, web_time::Instant)>>,
-    /// Entry indices by parent folder for thumbnails, built once per
+    thumbs: RefCell<HashMap<EntryKey, Kept>>,
+    /// Entry indices by parent folder for the notes a card lists, built once per
     /// entries generation instead of a whole-vault `Tree` per miss (A13-04).
     thumb_kids: RefCell<(u64, HashMap<String, Vec<usize>>)>,
     /// Last-frame bounds of the controls the popovers hang from.
@@ -1577,30 +661,79 @@ impl Workspace {
         cx.notify();
     }
 
-    fn thumb(&self, e: &Entry) -> Thumb {
-        use std::hash::{Hash, Hasher};
-        let mut stamp = rustc_hash::FxHasher::default();
-        e.meta.modified.hash(&mut stamp);
-        crate::settings::feishu().hash(&mut stamp);
-        let base_stamp = stamp.finish();
-        // If the preview contains no sibling subpages, modified + settings uniquely
-        // identifies it without rebuilding the whole tree on every frame.
-        let listed = (self.entries.generation(), base_stamp);
+    /// What the card of `e` shows. The note's file is read once, and a few lines of it are kept for
+    /// the last 128 cards seen; a frame reads nothing.
+    fn thumb(&self, e: &Entry) -> Rc<Shown> {
+        let generation = self.entries.generation();
         // Two folders can hold one id: each card shows its own note.
         let row = e.key();
-        if let Some((m, t, used)) = self.folder_page.thumbs.borrow_mut().get_mut(&row)
-            && (if t.has_subpages {
-                t.listed == listed
-            } else {
-                *m == base_stamp
-            })
+        if let Some(kept) = self.folder_page.thumbs.borrow_mut().get_mut(&row)
+            && kept.modified == e.meta.modified
         {
-            *used = crate::clock::now();
-            return t.clone();
+            let same = match &mut kept.beside {
+                None => true,
+                Some((at, _)) if *at == generation => true,
+                Some((at, names)) => {
+                    let same = *names == self.names_beside(e);
+                    if same {
+                        *at = generation;
+                    }
+                    same
+                }
+            };
+            if same {
+                kept.used = crate::clock::now();
+                return kept.shown.clone();
+            }
         }
-        // A child-page list shows the other pages in the document's folder, as in
-        // the open document (`sync_sub_pages`). The children come from the
-        // per-generation index (A13-04), not a whole-vault tree per miss.
+        let _s = crate::devtools::span("thumb-miss");
+        let store = self.store.at(&row);
+        let key = store.key(&e.id);
+        let doc = {
+            let _s = crate::devtools::span("thumb-load");
+            match e.note.as_deref() {
+                Some(note) => self.store.load(&EntryKey::new(&e.top, note)),
+                None => store.load(&key),
+            }
+        };
+        // A failed read (mid-write by another process, still in iCloud) is not
+        // remembered: the card would stay blank until the document changes.
+        let Ok(doc) = doc else {
+            return Rc::default();
+        };
+        let library = store.library_of(&key);
+        let shown = Rc::new(note_card::read(&library, &doc.blocks, &|| {
+            self.names_beside(e)
+        }));
+        let mut thumbs = self.folder_page.thumbs.borrow_mut();
+        // Keep recent cards warm without retaining every document ever visited.
+        if thumbs.len() >= 128 && !thumbs.contains_key(&row) {
+            let oldest = thumbs
+                .iter()
+                .min_by_key(|(_, kept)| kept.used)
+                .map(|(id, _)| id.clone());
+            if let Some(id) = oldest {
+                thumbs.remove(&id);
+            }
+        }
+        thumbs.insert(
+            row,
+            Kept {
+                modified: e.meta.modified,
+                beside: shown
+                    .lists_notes
+                    .then(|| (generation, self.names_beside(e))),
+                shown: shown.clone(),
+                used: crate::clock::now(),
+            },
+        );
+        shown
+    }
+
+    /// The names a child-page list in `e` shows, as many as a card has room for: the other pages in
+    /// the document's folder, as in the open document (`sync_sub_pages`). They come from the
+    /// per-generation index (A13-04), not a whole-vault tree per miss.
+    fn names_beside(&self, e: &Entry) -> Vec<String> {
         // A document with children (a folder's 正文) lists them.
         let level = if e.note.is_some() {
             Some(e.id.as_str())
@@ -1646,109 +779,16 @@ impl Workspace {
                 .and_then(|l| cache.1.get(l))
                 .map_or_else(Vec::new, |v| v.clone())
         };
-        let children: Vec<&Entry> = kid_ix
+        kid_ix
             .iter()
             .filter_map(|&i| self.entries.get(i))
             .filter(|p| p.id != e.id && p.top == e.top)
-            .collect();
-        let mut full_stamp = rustc_hash::FxHasher::default();
-        e.meta.modified.hash(&mut full_stamp);
-        crate::settings::feishu().hash(&mut full_stamp);
-        for child in &children {
-            (&child.id, &child.title, &child.icon).hash(&mut full_stamp);
-        }
-        let full_stamp = full_stamp.finish();
-        if let Some((m, t, used)) = self.folder_page.thumbs.borrow_mut().get_mut(&row)
-            && *m == full_stamp
-        {
-            *used = crate::clock::now();
-            if t.has_subpages && t.listed != listed {
-                *t = Rc::new(ThumbContent {
-                    blocks: t.blocks.clone(),
-                    eqnos: t.eqnos.clone(),
-                    has_subpages: true,
-                    empty: false,
-                    listed,
-                });
-            }
-            return t.clone();
-        }
-        let _s = crate::devtools::span("thumb-miss");
-        // The derived rows exist only in this preview tree and never enter the editor/store.
-        fn subpages(blocks: &mut [crate::model::Block], entries: &[&Entry], budget: &mut usize) {
-            for b in blocks {
-                if matches!(b.kind, BlockKind::SubPageList) {
-                    b.children = entries
-                        .iter()
-                        .take(*budget)
-                        .map(|e| {
-                            crate::model::Block::text(&format!(
-                                "{}{}",
-                                e.icon.as_ref().map(|i| format!("{i} ")).unwrap_or_default(),
-                                display_title(&e.title)
-                            ))
-                        })
-                        .collect();
-                    *budget -= b.children.len();
-                } else {
-                    subpages(&mut b.children, entries, budget);
-                    if let BlockKind::Table(t) = &mut b.kind {
-                        for row in &mut t.rows {
-                            for cell in row {
-                                subpages(&mut cell.blocks, entries, budget);
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        let mut budget = 32;
-        let mut eqnos = HashMap::new();
-        let store = self.store.at(&row);
-        let doc = {
-            let _s = crate::devtools::span("thumb-load");
-            match e.note.as_deref() {
-                Some(note) => self.store.load(&EntryKey::new(&e.top, note)),
-                None => store.load(&store.key(&e.id)),
-            }
-        };
-        let loaded = doc.as_ref().map(|doc| {
-            let numbers = crate::editor::equation_numbers(doc);
-            let library = store.library_of(&store.key(&e.id));
-            thumb_blocks(&library, &doc.blocks, &mut budget, 0, &numbers, &mut eqnos)
-        });
-        let read = loaded.is_ok();
-        let mut blocks = loaded.unwrap_or_default();
-        let has_subpages = has_subpage_list(&blocks);
-        if has_subpages {
-            subpages(&mut blocks, &children, &mut budget);
-        }
-        let stamp = if has_subpages { full_stamp } else { base_stamp };
-        let t: Thumb = Rc::new(ThumbContent {
-            empty: read && says_nothing(&blocks),
-            blocks,
-            eqnos,
-            has_subpages,
-            listed,
-        });
-        // A failed read (mid-write by another process, still in iCloud) is not
-        // remembered: the card would stay blank until the document changes.
-        if !read {
-            return t;
-        }
-        let mut thumbs = self.folder_page.thumbs.borrow_mut();
-        // Keep recent previews warm without retaining every document ever visited.
-        if thumbs.len() >= 128 && !thumbs.contains_key(&row) {
-            let oldest = thumbs
-                .iter()
-                .min_by_key(|(_, (_, _, used))| *used)
-                .map(|(id, _)| id.clone());
-            if let Some(id) = oldest {
-                thumbs.remove(&id);
-            }
-        }
-        thumbs.insert(row, (stamp, t.clone(), crate::clock::now()));
-        t
+            .take(note_card::LINES)
+            .map(|p| {
+                let icon = p.icon.as_ref().map(|i| format!("{i} "));
+                format!("{}{}", icon.unwrap_or_default(), display_title(&p.title))
+            })
+            .collect()
     }
 
     /// A card's or list row's "…": opens its menu, and on a second press shuts it (the outside-press
@@ -2178,19 +1218,17 @@ impl Workspace {
             .iter()
             .any(|e| e.meta.folder.is_some() && e.note.is_none());
         // Folders spill past their cell (shadow, tab, the front flaring open), so
-        // a level holding them gets more air between cells.
-        let gap = if mixed { 24. } else { 16. };
+        // a level holding them gets more air between cells, where the page has it to give.
+        let gap = if mixed && avail >= 512. { 24. } else { 16. };
         let wide_cols = (((avail + gap) / (200. + gap)).floor() as usize).max(1);
         let n = if wide_cols >= 4 {
             (((avail + gap) / (240. + gap)).floor() as usize).max(4)
         } else {
-            (((avail + gap) / (160. + gap)).floor() as usize).clamp(1, 3)
+            // two across on every phone
+            (((avail + gap) / (160. + gap)).floor() as usize).clamp(2, 3)
         };
-        // A card is always 5:6 at its column's width, a folder's too: its tab
-        // inside that height, so folders and documents share top and bottom
-        // edges (the maintainer, 2026-11-27).
-        let col_w = (avail - gap * (n - 1) as f32) / n as f32;
-        let card_h = col_w * (6. / 5.);
+        let col_w = ((avail - gap * (n - 1) as f32) / n as f32).max(1.);
+        let card_h = card_height(col_w);
         let rows = entries.len().div_ceil(n);
         self.page_nav.cols.set(n);
         let grid = uniform_list(
@@ -2215,7 +1253,7 @@ impl Workspace {
                                     let card = if e.meta.folder.is_some() && e.note.is_none() {
                                         workspace.render_folder_card(e, col_w, card_h, window, cx)
                                     } else {
-                                        workspace.render_doc_card(e, card_h, cx)
+                                        workspace.render_doc_card(e, (col_w, card_h), window, cx)
                                     };
                                     workspace.card_motion(&e.id, card)
                                 }))
@@ -2253,84 +1291,22 @@ impl Workspace {
             .into_any_element()
     }
 
-    /// A document's first page in miniature: a card's face, and the papers
-    /// in a folder that show one (`folder_card.rs`). `pad`: its margin.
-    pub(crate) fn thumb_page(&self, e: &Entry, pad: f32) -> Div {
-        let thumb = self.thumb(e);
-        self.thumb_page_with(e, &thumb, pad, 0., 0.)
+    /// A note's title and first words, `w` wide in `room`: the paper in a folder (`folder_card.rs`).
+    pub(crate) fn note_paper(&self, e: &Entry, w: f32, room: f32, window: &Window) -> Div {
+        self.thumb(e).face(e, (w, room), (0., 0.), false, window)
     }
 
-    /// `before`: room ahead of the title for 批量管理's checkbox; `after`: room past it for the "…".
-    fn thumb_page_with(&self, e: &Entry, thumb: &Thumb, pad: f32, before: f32, after: f32) -> Div {
-        // its words are on the page already, so a note without a title is not called by them here
-        let titled = !crate::store::is_untitled(&e.title);
-        let title = display_title(if titled { &e.title } else { "" });
-        let mut p = div()
-            .size_full()
-            .p(px(pad))
-            .overflow_hidden()
-            .flex()
-            .flex_col();
-        p = p.child(
-            div()
-                .flex_none()
-                .flex()
-                .items_start()
-                .gap(px(6.))
-                .mb(px(8.))
-                .pl(px(before))
-                .pr(px(after))
-                .when_some(e.icon.as_ref(), |d, emoji| {
-                    d.child(
-                        div()
-                            .flex_none()
-                            .text_size(px(14.))
-                            .line_height(px(20.))
-                            .child(emoji.clone()),
-                    )
-                })
-                .child(
-                    div()
-                        .min_w_0()
-                        .text_size(px(14.))
-                        .line_height(px(20.))
-                        .font_weight(FontWeight::BOLD)
-                        .when(!titled, |d| d.text_color(delu::color(Token::Ink3)))
-                        .child(title),
-                ),
-        );
-        if thumb.empty {
-            let gone = div()
-                .flex_none()
-                .text_size(px(12.))
-                .line_height(px(18.))
-                .text_color(delu::color(Token::Ink3))
-                .child("Empty");
-            let id = e.id.clone();
-            return p.child(gone.debug_selector(move || format!("note-empty-{id}")));
-        }
-        for (i, block) in thumb.blocks.iter().enumerate() {
-            let (mt, _) = bs::gap(&block.kind);
-            let prev = if i == 0 {
-                0.
-            } else {
-                bs::gap(&thumb.blocks[i - 1].kind).1
-            };
-            p = p.child(
-                div()
-                    .flex_none()
-                    .mt(px(mt.max(prev) * bs::SCALE))
-                    .child(thumb_block(block, 0, None, false, thumb)),
-            );
-        }
-        p
-    }
-
-    fn render_doc_card(&self, e: &Entry, card_h: f32, cx: &mut Context<Self>) -> AnyElement {
+    fn render_doc_card(
+        &self,
+        e: &Entry,
+        (w, card_h): (f32, f32),
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         const RING: f32 = 3.;
+        const DATE: f32 = 16.;
         let id2 = e.id.clone();
         let top2 = e.top.clone();
-        let thumb = self.thumb(e);
         let on = self.is_chosen(e);
         let menu_on = self
             .row_menu
@@ -2342,16 +1318,21 @@ impl Workspace {
             Some(_) => (CHECK_ROOM, 0.),
             None => (0., CARD_TOOLS_ROOM),
         };
-        let id3 = e.id.clone();
+        let (pad, over, under) = if tight_card(w) {
+            (14., 6., 12.)
+        } else {
+            (18., 8., 14.)
+        };
+        let room = card_h - pad - over - DATE - under;
         let foot = div()
-            .debug_selector(move || format!("note-edited-{id3}"))
+            .debug_selector(|| format!("note-edited-{}", e.id))
             .flex_none()
-            .px(px(18.))
-            .pt(px(8.))
-            .pb(px(14.))
+            .px(px(pad))
+            .pt(px(over))
+            .pb(px(under))
             .font_family(theme::MONO_FONT)
             .text_size(px(11.))
-            .line_height(px(16.))
+            .line_height(px(DATE))
             .text_color(delu::color(Token::Ink3))
             .child(crate::ui::when(e.meta.modified));
         let page = div()
@@ -2363,7 +1344,15 @@ impl Workspace {
                     .flex_1()
                     .min_h_0()
                     .overflow_hidden()
-                    .child(self.thumb_page_with(e, &thumb, 18., before, after)),
+                    .pt(px(pad))
+                    .px(px(pad))
+                    .child(self.thumb(e).face(
+                        e,
+                        (w - 2. * pad, room),
+                        (before, after),
+                        true,
+                        window,
+                    )),
             )
             .child(foot);
         let arm = e.id.clone();
@@ -2530,11 +1519,9 @@ impl Workspace {
 impl Workspace {
     /// The words on the card of `row`.
     pub(crate) fn card_words(&self, row: &EntryKey) -> String {
-        let card = self.entry_at(row).map(|e| self.thumb(e));
-        card.iter()
-            .flat_map(|t| &t.blocks)
-            .map(|b| b.text.plain_text())
-            .collect()
+        self.entry_at(row)
+            .map(|e| self.thumb(e).plain())
+            .unwrap_or_default()
     }
 }
 
@@ -2909,145 +1896,6 @@ mod sort_tests {
                     },
                 );
                 assert_eq!(ids(&v), ["top:a", "top:b", "x"]);
-            }
-        }
-    }
-}
-
-#[cfg(test)]
-mod thumb_color_tests {
-    use super::{thumb_runs, thumb_spec};
-    use crate::model::{Block, BlockKind, ColorName, Marks, RichText};
-    use gpui::{Hsla, TextRun};
-
-    const HUES: [&str; 7] = ["gray", "red", "orange", "yellow", "green", "blue", "purple"];
-
-    /// Every mark a note can colour text with, one span each.
-    fn sample() -> RichText {
-        let mut t = RichText::default();
-        let mut add = |m: Marks| t.push("Ab", m);
-        add(Marks::default());
-        for h in HUES {
-            add(Marks {
-                text_color: Some(ColorName(h.into())),
-                ..Default::default()
-            });
-            for bg in [format!("light-{h}"), h.to_string()] {
-                add(Marks {
-                    bg_color: Some(ColorName(bg.clone())),
-                    ..Default::default()
-                });
-                add(Marks {
-                    text_color: Some(ColorName(h.into())),
-                    bg_color: Some(ColorName(bg)),
-                    ..Default::default()
-                });
-            }
-        }
-        add(Marks {
-            link: Some("https://example.com".into()),
-            ..Default::default()
-        });
-        for m in [
-            Marks {
-                bold: true,
-                ..Default::default()
-            },
-            Marks {
-                italic: true,
-                ..Default::default()
-            },
-            Marks {
-                code: true,
-                ..Default::default()
-            },
-            Marks {
-                strike: true,
-                ..Default::default()
-            },
-        ] {
-            add(m);
-        }
-        t
-    }
-
-    /// Each byte's ink and highlight.
-    fn per_byte(runs: &[TextRun]) -> Vec<(Hsla, Option<Hsla>)> {
-        runs.iter()
-            .flat_map(|r| std::iter::repeat_n((r.color, r.background_color), r.len))
-            .collect()
-    }
-
-    /// A card colours a note's text exactly as the editor does, under every bundled theme, light and dark (the
-    /// cards once took the window's palette, so a theme's own colours — Craft's yellow, Feishu's hues — differed).
-    #[test]
-    fn cards_colour_text_as_the_editor() {
-        let text = sample();
-        for (id, css) in crate::themes::BUNDLED {
-            let st: &'static _ = Box::leak(Box::new(crate::themes::parse(css, &[]).unwrap().0));
-            for dark in [false, true] {
-                crate::themes::with_style(st, || {
-                    crate::theme::with_dark(dark, || {
-                        for kind in [
-                            BlockKind::Text,
-                            BlockKind::Heading {
-                                level: 2,
-                                seq_auto: false,
-                            },
-                            BlockKind::Todo { done: true },
-                        ] {
-                            for quote in [false, true] {
-                                let block = Block::new(kind.clone(), text.clone());
-                                let spec = thumb_spec(&block, None, quote);
-                                let card = per_byte(&thumb_runs(&block, &spec));
-                                let page = per_byte(&crate::editor::text::build_runs(
-                                    &text, &spec, None, None,
-                                ));
-                                assert_eq!(card.len(), page.len());
-                                for (i, (c, p)) in card.iter().zip(&page).enumerate() {
-                                    // inline code keeps the card's chip behind it; the editor paints its chip apart
-                                    let code = text.spans().any(|(r, m)| m.code && r.contains(&i));
-                                    assert_eq!(
-                                        c.0, p.0,
-                                        "{id} dark={dark} {kind:?} quote={quote}: ink at byte {i}"
-                                    );
-                                    if !code {
-                                        assert_eq!(
-                                            c.1, p.1,
-                                            "{id} dark={dark} {kind:?} quote={quote}: highlight at byte {i}"
-                                        );
-                                    }
-                                }
-                            }
-                        }
-                        // plain body text is the theme's ink, and a named colour is the theme's own
-                        let plain =
-                            thumb_spec(&Block::new(BlockKind::Text, text.clone()), None, false);
-                        assert_eq!(
-                            plain.color,
-                            crate::editor_theme::Theme::text(),
-                            "{id} dark={dark}"
-                        );
-                        for h in HUES {
-                            let m = Marks {
-                                text_color: Some(ColorName(h.into())),
-                                ..Default::default()
-                            };
-                            assert_eq!(
-                                crate::editor::text::run_colors(&plain, &m).0,
-                                crate::editor_theme::text_color(h).unwrap(),
-                                "{id} dark={dark} {h}"
-                            );
-                            if let Some(own) = st.palette("color", h) {
-                                assert_eq!(
-                                    crate::editor_theme::text_color(h),
-                                    Some(own),
-                                    "{id} {h}"
-                                );
-                            }
-                        }
-                    })
-                });
             }
         }
     }

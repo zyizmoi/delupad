@@ -27,12 +27,18 @@ use web_time::{Duration, Instant};
 /// The tab's share of a folder card's height: the card is a document card's
 /// size, tab included (`folder_page.rs`), the body below the tab.
 pub(crate) const TAB: f32 = 0.06;
+/// Where the note in it starts, and the front's top edge at its left, the higher side: the note is
+/// seen between the two.
+const PAPER_TOP: f32 = 0.16;
+const FRONT: f32 = 0.49;
+/// The note's margin.
+const PAPER_PAD: f32 = 12.;
 /// Papers peeking out of the folder files are dropped on.
 const PAPERS: usize = 3;
 /// The carried paper: the size a paper has inside a folder, from the moment it
-/// is picked up until it is let go (same proportions as a card).
+/// is picked up until it is let go (a wide card's proportions).
 const MINI_W: f32 = 110.;
-const MINI_H: f32 = MINI_W * 264. / 236.;
+const MINI_H: f32 = MINI_W * 5. / 6.;
 
 #[derive(Default)]
 pub(crate) struct FolderCards {
@@ -590,7 +596,7 @@ impl Workspace {
         // rise itself, or "+" and "…" would cover its title. A card held over the folder lifts it.
         let mut paper = kid.as_ref().map(|k| {
             let (pw, ph) = (0.80 * w, 0.64 * h);
-            let top = (0.16 - 0.06 * fx.paper.p) * h + lift;
+            let top = (PAPER_TOP - 0.06 * fx.paper.p) * h + lift;
             Paper {
                 cx: w / 2.,
                 cy: top + ph / 2.,
@@ -626,7 +632,7 @@ impl Workspace {
             w,
             h,
             lift,
-            yl: 0.49 * h + lean,
+            yl: FRONT * h + lean,
             yr: 0.54 * h + lean,
             papers: paper.into_iter().collect(),
             chosen,
@@ -651,7 +657,9 @@ impl Workspace {
             .absolute()
             .inset_0()
         };
-        // the paper carries the note's real first page
+        // The paper carries the note's title and first words, as many whole lines as show above the
+        // front at rest: none is cut through by it, and none comes or goes while it moves.
+        let seen = (FRONT - PAPER_TOP) * h - PAPER_PAD;
         let page = pose.papers.first().zip(kid.as_ref()).map(|(p, k)| {
             div()
                 .when(cfg!(test), |d| {
@@ -664,7 +672,8 @@ impl Workspace {
                 .h(px(p.h))
                 .rounded(px(10.))
                 .overflow_hidden()
-                .child(self.thumb_page(k, 12.))
+                .p(px(PAPER_PAD))
+                .child(self.note_paper(k, 0.80 * w - 2. * PAPER_PAD, seen, window))
         });
         let front = {
             let pose = pose.clone();
@@ -694,11 +703,16 @@ impl Workspace {
                 .whitespace_nowrap()
                 .child(s)
         };
+        let (side, under) = if crate::folder_page::tight_card(w) {
+            (14., 12.)
+        } else {
+            (16., 14.)
+        };
         let label = div()
             .absolute()
-            .left(px(16.))
-            .right(px(16.))
-            .bottom(px(14. - lift))
+            .left(px(side))
+            .right(px(side))
+            .bottom(px(under - lift))
             .flex()
             .flex_col()
             .gap(px(4.))

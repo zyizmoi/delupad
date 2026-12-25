@@ -905,7 +905,7 @@ pub(super) fn record_bounds(id: BlockId, map: BoundsMap) -> impl IntoElement {
 }
 
 /// The document-wide `katexEqnNo` counter at each block with equations.
-pub(crate) fn equation_numbers(doc: &crate::model::Document) -> HashMap<BlockId, u32> {
+fn equation_numbers(doc: &crate::model::Document) -> HashMap<BlockId, u32> {
     let mut out = HashMap::new();
     let mut n = 0;
     doc.for_each_block(|b| {

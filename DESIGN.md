@@ -552,7 +552,19 @@ Order, a line between the groups: (New note, New folder, only where no "+" is be
 
 ### Folder and note cards
 
-A folder's card is flat: a `--paper-2` back with a tab, a `--raised` front, radius 14, and the same hairline as a note's card; no gradient, glow or resting shadow. Its newest note, on `--paper` like a note's card, peeps out behind the front. Under the pointer the front sinks a little and shows more of the note; the note stays, so "+" and "…" never cover its title. The name is 15/600, two lines before it is cut. The foot is mono 11 `--ink-3`: how many notes are inside at any depth (the sidebar's number; "Empty" for none) and when one last changed.
+A folder's card is flat: a `--paper-2` back with a tab, a `--raised` front, radius 14, and the same hairline as a note's card; no gradient, glow or resting shadow. Its newest note, on `--paper` like a note's card, peeps out behind the front with its title and first words, only as many whole lines as the front leaves clear at rest. Under the pointer the front sinks a little; the note stays, so "+" and "…" never cover its title. The name is 15/600, two lines before it is cut. The foot is mono 11 `--ink-3`: how many notes are inside at any depth (the sidebar's number; "Empty" for none) and when one last changed.
+
+Every card is 6:5, wide rather than tall, and never lower than 196, so a narrow card has as many lines (owner, 25 Dec 2026; it replaces the 5:6 of 27 Nov). A phone has two across, 16 apart.
+
+A note's card shows words that can be read, not a small picture of the page:
+
+- The title is 14/20 bold, two lines at most, 24 clear of the "…". A heading that says the title again is left out.
+- The words are the note's own typeface at 15/20 `--ink-2`, paragraphs 6 apart; links and bold are plain words. A heading is 13/20 600 `--ink` and is never the last line.
+- A list keeps its 4 px dots, its numbers and its tick boxes (13, radius 4, `--rule-3`; done is filled `--ink`, its words `--ink-3`).
+- The words end on a whole line, after a whole word, with "…". Right-to-left words stand at the right, with their dot or box.
+- A table shows its first four columns, 11.5 with hairlines, and only where a row fits under its head.
+- The note's first picture stands at the foot, 72 high across the card, radius 6, without its caption. A folder's card does not show it.
+- The air at the edges is 18, and 14 on a card under 200 wide.
 
 A note's card has when it last changed at its foot, in the same mono 11 `--ink-3`. With no words it says "Empty" in `--ink-3` where they would be. The card in your hand during a drag shows its name.
 
