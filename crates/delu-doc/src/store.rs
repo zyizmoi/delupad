@@ -8421,7 +8421,8 @@ impl Store {
     /// app removed from the folder this one mirrors. Pages go to the 回收站 as deleted pages do,
     /// all in one go: each list is written once, not once a file. Any other file (a picture) is
     /// removed: the delete was the person's, in the other app, and the 回收站 shows pages only. A
-    /// directory this leaves empty goes too: a folder renamed over there would otherwise stay
+    /// file with a note's name that is no listed page is left where it is, never removed for good.
+    /// A directory this leaves empty goes too: a folder renamed over there would otherwise stay
     /// listed under both names.
     ///
     /// Says for each of `rels` whether it is gone, and the first thing that went wrong. What did
@@ -8474,6 +8475,12 @@ impl Store {
                     Err(anyhow::anyhow!("Not a path in this folder"))
                 } else if !from.fs_is_file() {
                     Ok(())
+                } else if rel.rsplit('/').next().and_then(DocKind::of_name).is_some() {
+                    // Another case of a listed page's name, on a disk that ignores case, is that
+                    // page's own file. No file name here: this goes to the phone's log.
+                    Err(anyhow::anyhow!(
+                        "A note that is not in the list was left where it is"
+                    ))
                 } else if let Err(e) = &lock {
                     Err(anyhow::anyhow!("{e}"))
                 } else {
@@ -16533,6 +16540,25 @@ mod tests {
         }
         assert_eq!(s.list_trash().len(), 600);
         assert!(lib.open().list().is_empty());
+    }
+
+    /// Another case of a page's name is its own file on a disk that ignores case: when the page
+    /// cannot move, that path must not remove it for good.
+    #[test]
+    fn a_page_that_cannot_move_is_not_removed_under_another_case() {
+        let lib = Lib::new("trash-files-case");
+        let mut s = lib.open();
+        crate::vfs::write(lib.0.join("Plan.md"), "the plan\n").unwrap();
+        s.list();
+        let ignores_case = lib.0.join("plan.md").fs_is_file();
+        let id = s.ids_at("Plan.md").remove(0);
+        // Its name is taken in the Trash, so it cannot go.
+        crate::vfs::write(s.trash_dir().join(format!("{id}.md")), "other\n").unwrap();
+        let (gone, r) = s.trash_files(&["Plan.md", "plan.md"]);
+        assert!(r.is_err());
+        assert_eq!(gone, [false, !ignores_case]);
+        let text = crate::vfs::read_to_string(lib.0.join("Plan.md")).unwrap();
+        assert_eq!(text, "the plan\n");
     }
 
     /// Stopped half way (a file that cannot move), the ones gone are in the 回收站, the rest are
