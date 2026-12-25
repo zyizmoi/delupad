@@ -278,7 +278,7 @@ fn an_agreement_nobody_linked_keeps_its_line_in_the_graph(cx: &mut TestAppContex
     });
 }
 
-/// A plain link is one object in the text: it is the object that is selected.
+/// A plain link's words are the name of the note: they are the ones selected.
 #[gpui::test]
 fn a_note_opens_at_a_plain_link_to_the_held_note(cx: &mut TestAppContext) {
     let files = [
@@ -304,7 +304,7 @@ fn a_note_opens_at_a_plain_link_to_the_held_note(cx: &mut TestAppContext) {
     let words = ws.read_with(cx, |w, cx| {
         selected(w.editor.as_ref().expect("open").read(cx))
     });
-    assert_eq!(words, "\u{fffc}");
+    assert_eq!(words, "Trees");
 }
 
 /// The folder "Box" as cards, with its graph built: Trees is linked with Shade and Water beside it,
@@ -374,16 +374,23 @@ fn a_card_held_still_opens_its_page_and_back_closes_it(cx: &mut TestAppContext) 
     assert_eq!(ws.read_with(cx, |w, _| w.view), View::Lines);
     frames(&ws, cx, 3);
     let near = cx.debug_bounds("lines-held").expect("its sheet");
-    assert!(
-        (near.left() - from.left()).abs() < px(60.),
-        "{near:?} from {from:?}"
-    );
     // let go on the way: nothing is opened by it
     cx.simulate_mouse_up(from.center(), MouseButton::Left, Modifiers::none());
     settle(&ws, cx);
     assert_eq!(ws.read_with(cx, |w, _| w.view), View::Lines);
     let there = cx.debug_bounds("lines-held").expect("its sheet");
-    assert!(there.size.width > from.size.width);
+    // it had started from the card itself: every side was as far on its way as the others
+    let sides = |b: Bounds<Pixels>| [b.left(), b.top(), b.size.width, b.size.height].map(f32::from);
+    let (at_card, on_way, in_place) = (sides(from), sides(near), sides(there));
+    let way = (on_way[0] - at_card[0]) / (in_place[0] - at_card[0]);
+    assert!(way > 0. && way < 0.4, "{way}");
+    for i in 0..4 {
+        let on = at_card[i] + (in_place[i] - at_card[i]) * way;
+        assert!(
+            (on_way[i] - on).abs() < 1.5,
+            "{near:?} from {from:?} to {there:?}"
+        );
+    }
     draw(cx, &ws, DESK);
     let asked = cx.update(|window, cx| window.simulate_next_frame(cx));
     assert_eq!(asked, 0, "a page at rest draws nothing");

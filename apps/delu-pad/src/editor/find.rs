@@ -177,8 +177,8 @@ impl Editor {
     }
 
     /// Selects `words` where they stand between `before` and `after`, and scrolls to them: the
-    /// place a line on the lines page ends at. A link to a note is one object here, whatever it is
-    /// called: it is found by what stands beside it. False when none of it is here.
+    /// place a line on the lines page ends at. With the words gone it scrolls to what stood beside
+    /// them. False when none of it is here.
     pub(crate) fn select_words(
         &mut self,
         words: &str,
@@ -196,19 +196,7 @@ impl Editor {
         let texts: Vec<&str> = blocks.iter().map(|b| b.1.as_str()).collect();
         let find = |s: &str| locate_multi(&texts, s, before, after).map(|(_, hits)| hits);
         let first = |s: &str| find(s).and_then(|h| h.into_iter().next());
-        // a letter or two beside it would fit any link
-        let near = |(i, r): &(usize, Range<usize>)| {
-            let text = texts[*i];
-            let last: String = {
-                let n = before.chars().count();
-                before.chars().skip(n.saturating_sub(6)).collect()
-            };
-            let next: String = after.chars().take(6).collect();
-            last.is_empty() && next.is_empty()
-                || !last.is_empty() && text[..r.start].ends_with(&last)
-                || !next.is_empty() && text[r.end..].starts_with(&next)
-        };
-        let hit = first(words.trim()).or_else(|| first("\u{fffc}").filter(near));
+        let hit = first(words.trim());
         let beside = || {
             [before, after]
                 .into_iter()
