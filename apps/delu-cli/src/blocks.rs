@@ -86,6 +86,21 @@ pub fn wiki_links(doc: &Document) -> Vec<(String, String)> {
     out
 }
 
+/// Each link written as an address (not `[[…]]`), once, with the line it is on.
+pub fn address_links(doc: &Document) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = vec![];
+    for it in items(doc) {
+        for (_, m) in it.block.text.spans() {
+            if let Some(url) = m.link.as_deref().filter(|l| !l.starts_with("delu-wiki:"))
+                && !out.iter().any(|(u, _)| u == url)
+            {
+                out.push((url.to_owned(), text_of(it.block)));
+            }
+        }
+    }
+    out
+}
+
 pub fn heading_level(b: &Block) -> Option<u8> {
     if let BlockKind::Heading { level, .. } = b.kind {
         Some(level)

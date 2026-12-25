@@ -716,8 +716,8 @@ impl Workspace {
         move |e| front.as_ref().is_none_or(|k| e.top == *k || e.meta.local())
     }
 
-    /// Notes that link to the open one with `[[its name]]`, newest first. From what the library's
-    /// listings parsed (`SharedStore::wiki_backlinks`), so no file is read: it runs when the open
+    /// Notes that link to the open one with `[[its name]]` or by its path, newest first. From what
+    /// the library's listings parsed (`SharedStore::linking_pages`), so no file is read: it runs when the open
     /// note changes, and reading every note here cost 75-100 ms an open at 5,000 notes.
     fn shell_backlinks(&self) -> Vec<(EntryKey, String)> {
         let Some(cur) = self.current_entry() else {
@@ -730,7 +730,8 @@ impl Workspace {
         else {
             return vec![];
         };
-        let linking = self.store.wiki_backlinks(&stem);
+        let page = self.store.top_path(&cur.top).unwrap_or_default();
+        let linking = self.store.linking_pages(&stem, &page.join(&cur.meta.rel));
         let saved = self.shell.saved_wiki_links(&stem);
         let mut out: Vec<&Entry> = self
             .entries

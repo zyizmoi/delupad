@@ -116,8 +116,10 @@ would finish such a move and strand what is under `leaving`).
 - A file at an old place that did not go back is another note: it keeps its entry and History, and then links
   change only in pages that still have the journal's sum.
 - A new file takes the id its path gives. An id belongs to a note also while its file is away: where a record
-  under another name, or a page in Trash, holds that id, it takes the next one. The same name gets it back.
-  A note moved in asks the same of the folder it goes to.
+  under another name holds that id, it takes the next one. The same name gets it back. A note moved in asks the
+  same of the folder it goes to, and of its Trash.
+  A found file does not ask Trash: devices yet to get each other's records of it must still give one id
+  (sync.md 3.3). So a file made at the name of a deleted note has its id, and Trash keeps the deleted one apart.
   Emptying Trash deletes History only of an id that no page outside Trash has.
 - Following links twice is safe in a page that stayed: its new link no longer names an old place. In a page
   that moved it is not, so it is done only while the page still has the journal's sum.
@@ -179,6 +181,9 @@ stayed. Only the link's own bytes change, and Undo brings `[[Plan]]` back.
 - `[[Plan|my words]]` keeps "my words" as the text; `[[Plan#Heading]]` keeps the heading as the address's anchor.
 - A link that led nowhere, or to a namesake that stays, is left. A move inside one folder changes nothing.
 - A vault set not to update links (`alwaysUpdateLinks`) is left alone.
+- What lists links reads addresses too: `delu links` and both "Linked here" lists count a link by path to a
+  note, wherever it was written from. The Graph is built for one main folder and draws no line to a note in
+  another.
 - **Known limit.** A note's words change only where the result is the same link, still working. No ordinary
   link embeds a page, so `![[Plan]]` stays as written, as do `![[pic.png]]` and `[[file.pdf]]` whose file
   left with a folder (a page that moved has its own copies of its pictures). Links in front matter, such as

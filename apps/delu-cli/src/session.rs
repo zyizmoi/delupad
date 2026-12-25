@@ -2027,6 +2027,10 @@ impl Session {
         let i = self.doc_arg(a)?;
         let key = self.saved_key(i).ok();
         let top = self.docs[i].top.clone();
+        let from = match &key {
+            Some(key) => self.lib(&top)?.file_path(key.id()),
+            None => None,
+        };
         let doc = &self.docs[i].doc;
         let mut out: Vec<Value> = doc
             .doc_links()
@@ -2044,6 +2048,19 @@ impl Session {
                 .and_then(|k| self.all.iter().find(|e| e.key() == k))
                 .map(|e| self.label(e));
             out.push(json!({ "to": to, "broken": to.is_none(), "text": text }));
+        }
+        // Links to a page by its address: how a `[[…]]` is written once the two are in different
+        // top-level folders.
+        if let Some(from) = &from {
+            for (url, text) in blocks::address_links(doc) {
+                let leads = |e: &&Entry| {
+                    let page = self.top_dir(&e.top).join(&e.meta.rel);
+                    delu_doc::store::link_leads_to(&url, from, "", &page)
+                };
+                if let Some(e) = self.docs_list().find(leads) {
+                    out.push(json!({ "to": self.label(e), "broken": false, "text": text }));
+                }
+            }
         }
         let back: Vec<Value> = match &key {
             // A mention of this id from another folder that holds the id too is that folder's.
