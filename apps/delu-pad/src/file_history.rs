@@ -911,6 +911,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let w = self;
+        let was = w.graph_paths();
         let mut entries = vec![];
         for (key, n, writer, listed) in lists {
             entries = w.store.adopt_written(&key, n, writer, listed);
@@ -1028,6 +1029,8 @@ impl Workspace {
             }
         }
         w.sort();
+        w.graph_paths_changed(cx);
+        w.graph_follow_moves(was, cx);
         w.run_file_history(window, cx);
         cx.notify();
     }

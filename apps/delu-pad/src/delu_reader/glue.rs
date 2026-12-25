@@ -2385,17 +2385,23 @@ impl Workspace {
         }
     }
 
-    /// The open note's file name changed in the library (a title typed in the editor, a
-    /// rename): the mirror follows at once, from the one owner (the entry list), not at the
-    /// next typing pause. Only the open note is followed; any other page's rename is its own.
-    pub(crate) fn reader_name_landed(&mut self, id: &str) {
-        if self.current.as_deref() != Some(id) {
+    /// The rows changed (a rename, a move, its Undo, a new listing): where the open note is now,
+    /// from the one owner, the entry list. The mirror follows at once, not at the next typing
+    /// pause, so comments and Connections are asked for under the path the note has. In another
+    /// main folder it is another library's note, which [`Self::reader_open`] takes over.
+    pub(crate) fn reader_follow_place(&mut self) {
+        if self.reader.doc.is_none() || self.reader.doc != self.current {
             return;
         }
-        let Some(path) = self.current_entry().map(reader_path) else {
+        let Some(e) = self.current_entry() else {
             return;
         };
-        self.reader_follow_rename(&path);
+        if self.reader.top.as_ref() == Some(&e.top) {
+            let path = reader_path(e);
+            self.reader_follow_rename(&path);
+        } else {
+            self.reader.changed_library = true;
+        }
     }
 
     /// The open note is the one the reader has, under `path` now. The file is named after the

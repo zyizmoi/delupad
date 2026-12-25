@@ -832,6 +832,23 @@ fn between_two_main_folders_undo_takes_back_what_went_with_a_folders_contents(
     moved(&a, &b);
 }
 
+/// The open note's comments and Connections are asked for in the main folder it is in now.
+#[gpui::test]
+fn between_two_main_folders_the_open_note_is_followed(cx: &mut TestAppContext) {
+    let (ws, cx, _) = two_mains(cx);
+    let [one, main_b] = [("a", "One.md"), ("b", "")].map(|(m, rel)| key_in(&ws, cx, m, rel));
+    ws.update_in(cx, |w, window, cx| w.open(one.id(), window, cx));
+    cx.run_until_parked();
+    move_to(&ws, cx, &[&one], &main_b);
+    cx.run_until_parked();
+    let now = key_in(&ws, cx, "b", "One.md");
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.current_entry().map(|e| e.key()), Some(now.clone()));
+        assert_eq!(w.reader.top.as_deref(), Some(now.folder()));
+        assert_eq!(w.reader.path.as_deref(), Some("One.md"));
+    });
+}
+
 /// Beta's folder cannot be changed while the first move is made, and can by the second.
 #[cfg(unix)]
 #[gpui::test]

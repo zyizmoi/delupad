@@ -1112,12 +1112,6 @@ impl Workspace {
                     self.tops_moved(cx);
                 }
                 let open = self.is_open_key(&EntryKey::new(key, &r.id));
-                if open && result.is_ok() {
-                    // The open note was renamed on disk: the reader's mirror takes the
-                    // new name now, from the entry list (the one owner), not at the
-                    // next typing pause.
-                    self.reader_name_landed(&r.id);
-                }
                 match (&r.gesture, result) {
                     (Some(g), Ok(())) => {
                         self.confirm_tree_history(g.history, changes);
@@ -1263,12 +1257,9 @@ impl Workspace {
                     }
                     landed.push((m.clone(), m.id.clone()));
                 }
-                (Ok(()), TreeWrite::Rename(r)) => {
+                (Ok(()), TreeWrite::Rename(_)) => {
                     if !changes.is_empty() {
                         self.confirm_tree_history(write.history(), changes);
-                    }
-                    if self.is_renamed_note(r) {
-                        self.reader_name_landed(&r.id);
                     }
                 }
                 (Err(e), TreeWrite::Rename(r)) => {

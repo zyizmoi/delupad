@@ -2902,6 +2902,7 @@ impl Workspace {
         self.reapply_pending_tree_writes();
         // Every path that changes the rows ends here: the refusals move with them.
         self.sync_refusals();
+        self.reader_follow_place();
         // The places sorted, then the entries moved once: sorting 15,000 entries in place moved
         // each (a few hundred bytes) a dozen times, 2-3 ms; a list already in order is left as is.
         let list = &self.entries;
@@ -6322,6 +6323,9 @@ impl Render for Workspace {
         self.mobile.check_dock.clear();
         if let Some((node, pre_cam, idea)) = self.gx.pending_land.take() {
             self.land_from_graph(node, pre_cam, idea, window, cx);
+        }
+        if std::mem::take(&mut self.reader.changed_library) {
+            cx.defer_in(window, |w, window, cx| w.reader_open(window, cx));
         }
         // Android system Back enablement follows the UI state (delu 0151): the platform
         // callback is enabled exactly while Back has in-app work and the IME is down.
