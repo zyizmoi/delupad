@@ -42,6 +42,8 @@ Three rules for every write:
   there". Nothing has changed, and the next try gets a free name.
 - **Rewrite** only by `write_atomic_checked`, against the text the new one was made from. If the file
   changed, read it and work the links out again, three times at most; then leave it and name the note.
+  A Markdown note changes only in the addresses that no longer lead there (`delu_md::addresses`) and in
+  `[[…]]` names, never read and written again whole. A DocxXML page is written again.
 - **Remove** only what still has the bytes that were copied.
 
 ### The steps
