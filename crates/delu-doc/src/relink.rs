@@ -489,8 +489,8 @@ impl LineEdits {
             before.split_inclusive('\n').collect(),
             after.split_inclusive('\n').collect(),
         );
-        a.len() == self.lines
-            && b.len() == self.lines
+        a.len() >= self.lines
+            && b.len() == a.len()
             && a.iter()
                 .zip(&b)
                 .enumerate()
@@ -501,20 +501,39 @@ impl LineEdits {
         self.edits.iter().map(|(_, a, b)| a.len() + b.len()).sum()
     }
 
-    /// `text` (what the rewrite left, maybe edited since elsewhere) with each line the rewrite
-    /// changed as it was before; None unless each is still as the rewrite left it.
-    pub(crate) fn undo(&self, text: &str) -> Option<String> {
+    /// Whether each line the rewrite changed is still where and as it left it, whatever was
+    /// written on other lines or added after.
+    pub(crate) fn stands(&self, text: &str) -> bool {
+        let lines: Vec<&str> = text.split_inclusive('\n').collect();
+        lines.len() >= self.lines
+            && self
+                .edits
+                .iter()
+                .all(|(i, _, now)| lines.get(*i).copied() == Some(now.as_str()))
+    }
+
+    /// `text` with each line the rewrite changed as it was before.
+    pub(crate) fn restore(&self, text: &str) -> String {
         let mut lines: Vec<&str> = text.split_inclusive('\n').collect();
-        if lines.len() != self.lines {
-            return None;
-        }
-        for (i, was, now) in &self.edits {
-            if lines.get(*i).copied() != Some(now.as_str()) {
-                return None;
+        for (i, was, _) in &self.edits {
+            if let Some(line) = lines.get_mut(*i) {
+                *line = was;
             }
-            lines[*i] = was;
         }
-        Some(lines.concat())
+        lines.concat()
+    }
+
+    /// Whether the line of `text` that byte `at` is on is one the rewrite changed.
+    fn holds(&self, text: &str, at: usize) -> bool {
+        let line = text
+            .get(..at)
+            .map_or(0, |before| before.matches('\n').count());
+        self.edits.iter().any(|(i, _, _)| *i == line)
+    }
+
+    /// `restore`, when the lines still stand.
+    pub(crate) fn undo(&self, text: &str) -> Option<String> {
+        self.stands(text).then(|| self.restore(text))
     }
 }
 
@@ -540,6 +559,12 @@ const KEEP_GESTURES: usize = 8;
 const MAX_GESTURE_FILES: usize = 2048;
 const MAX_GESTURE_BYTES: usize = 256 * 1024;
 
+/// Whether what one move rewrote is small enough to keep for its 撤销.
+pub(crate) fn can_keep<'a>(edits: impl Iterator<Item = &'a LineEdits>) -> bool {
+    let (files, bytes) = edits.fold((0, 0), |(n, b), e| (n + 1, b + e.bytes()));
+    files <= MAX_GESTURE_FILES && bytes <= MAX_GESTURE_BYTES
+}
+
 impl Ledger {
     fn gestures(&self) -> std::sync::MutexGuard<'_, VecDeque<Gesture>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
@@ -551,12 +576,7 @@ impl Ledger {
         moves: Vec<(String, String, String)>,
         files: Vec<(String, LineEdits)>,
     ) {
-        let bytes: usize = files.iter().map(|(_, e)| e.bytes()).sum();
-        if moves.is_empty()
-            || files.is_empty()
-            || files.len() > MAX_GESTURE_FILES
-            || bytes > MAX_GESTURE_BYTES
-        {
+        if moves.is_empty() || files.is_empty() || !can_keep(files.iter().map(|(_, e)| e)) {
             return;
         }
         let mut all = self.gestures();
@@ -1007,6 +1027,9 @@ impl Store {
         let mut out = text.to_string();
         let mut relinks = Relinks::default();
         let mut links = false;
+        // The rewrite this move undoes, when its lines are still as it left them: they come back
+        // as they were, and nothing is worked out or copied for them.
+        let back = job.ledgered.get(k).filter(|e| markdown && e.stands(text));
         if markdown && c.files {
             // Which pictures and attachments the page keeps, and which pictures stand in a line.
             let mut doc = self.parse_doc_before(k, text, Some(job)).ok()?;
@@ -1024,7 +1047,23 @@ impl Store {
             let taken =
                 |at: &Path| from.is_some_and(|f| crate::paths::portable_in(at, f).is_some());
             let top = from.unwrap_or(&self.top_dir).to_path_buf();
-            for a in delu_md::addresses(&out) {
+            let restored = back.map(|e| delu_md::addresses(&e.restore(&out)));
+            for (n, a) in delu_md::addresses(&out).into_iter().enumerate() {
+                let in_line = a.picture && in_lines.contains(&a.url);
+                if back.is_some_and(|e| e.holds(text, a.range.start)) {
+                    // What an editor that holds the file has to follow.
+                    if let Some(was) = restored.as_ref().and_then(|r| r.get(n))
+                        && was.url != a.url
+                    {
+                        if in_line {
+                            relinks.pictures.entry(a.url).or_insert(was.url.clone());
+                        } else if !a.picture {
+                            relinks.files.entry(a.url).or_insert(was.url.clone());
+                        }
+                        links |= in_line || !a.picture;
+                    }
+                    continue;
+                }
                 let Some(mut at) = layout::link_target(&was_dir, &a.url) else {
                     continue;
                 };
@@ -1058,7 +1097,6 @@ impl Store {
                 else {
                     continue;
                 };
-                let in_line = a.picture && in_lines.contains(&a.url);
                 // (a picture in a line that could not stand bare is put in `<…>`)
                 let (written, read) = match a.form {
                     delu_md::AddressForm::Bare
@@ -1083,9 +1121,22 @@ impl Store {
             // A picture with no address (`![[pic.png]]`) is taken too, and its embed renamed when the
             // copy had to be.
             let name = |p: &Path| p.file_name().map(|n| n.to_string_lossy().into_owned());
+            // (an embed on a line that comes back names its picture as before already)
+            let embeds: Option<Vec<String>> = back.map(|e| {
+                wiki_targets(&out)
+                    .into_iter()
+                    .filter(|r| !e.holds(&out, r.start))
+                    .filter_map(|r| out.get(r).map(str::to_string))
+                    .collect()
+            });
             for source in sources
                 .iter()
                 .filter(|s| taken(s) && job.moved(s).is_none())
+                .filter(|s| {
+                    embeds.as_ref().is_none_or(|used| {
+                        used.iter().any(|t| Some(t.trim().to_string()) == name(s))
+                    })
+                })
             {
                 let Some(copy) = self.copy_asset(source, assets) else {
                     continue;
@@ -1180,13 +1231,24 @@ impl Store {
             relinks.wikis = renamed;
             links = true;
         }
-        // The rewrite this move undoes, when the links that follow it now are on the very lines it
-        // changed: those lines as they were, which no rewrite of the links gives back for sure.
-        if let Some(e) = job.ledgered.get(k)
+        if let Some(e) = back {
+            let restored = e.restore(text);
+            for (now, was) in wiki_targets(text).into_iter().zip(wiki_targets(&restored)) {
+                if let (Some(now), Some(was)) = (text.get(now), restored.get(was))
+                    && now != was
+                {
+                    relinks.wikis.insert(now.to_string(), was.to_string());
+                    links = true;
+                }
+            }
+            out = e.restore(&out);
+        } else if !markdown
+            && let Some(e) = job.ledgered.get(k)
             && e.covers(text, &out)
-            && let Some(back) = e.undo(text)
+            && let Some(lines) = e.undo(text)
         {
-            out = back;
+            // A DocxXML page is written whole: back only when nothing else would change.
+            out = lines;
         }
         (out != text).then_some(Planned {
             out,
@@ -1203,15 +1265,15 @@ impl Store {
     /// The old text of a file is kept as a version before its write, outside the lock: it is what makes a
     /// rename undoable after a restart, or past what the app remembers of it (`Ledger`), so it is not skipped,
     /// and it need not be under the lock. The library's history is put back under its budget once at the end.
-    pub(crate) fn relink_files(&mut self, mut job: Rewrite, locked: bool) {
+    pub(crate) fn relink_files(
+        &mut self,
+        mut job: Rewrite,
+        locked: bool,
+    ) -> Vec<(String, LineEdits)> {
         // The move that undoes a rewrite finds the files it changed in the ledger: they are given back
         // as they were, so a link's own letter case comes back and nothing is guessed.
-        job.ledgered = self
-            .ledger
-            .undone_by(&job.gesture)
-            .unwrap_or_default()
-            .into_iter()
-            .collect();
+        job.ledgered
+            .extend(self.ledger.undone_by(&job.gesture).unwrap_or_default());
         for c in std::mem::take(&mut job.cands) {
             self.relink_one(&mut job, &c, locked);
         }
@@ -1231,10 +1293,17 @@ impl Store {
         if prog.kept {
             crate::versions::fit_budget(&self.history_base(), crate::time::now_ms());
         }
-        self.ledger.record(job.gesture, prog.rewrote);
+        // A move between two top folders names no gesture: what it rewrote goes back to whoever
+        // asked, for its 撤销.
+        let mut rewrote = prog.rewrote;
+        if !job.gesture.is_empty() {
+            self.ledger
+                .record(job.gesture, std::mem::take(&mut rewrote));
+        }
         if let Some(log) = job.log.take() {
             self.drop_rename_journal(log);
         }
+        rewrote
     }
 
     /// Says that the links in page `id` could not be updated, and `why`.
@@ -1308,9 +1377,7 @@ impl Store {
     /// What the store and the job note of a file `relink_one` wrote.
     fn rewrote(&mut self, job: &mut Rewrite, k: &str, path: &Path, text: &str, plan: Planned) {
         job.ledgered.remove(k);
-        if self.is_markdown(k)
-            && let Some(e) = LineEdits::between(text, &plan.out)
-        {
+        if let Some(e) = LineEdits::between(text, &plan.out) {
             job.prog.rewrote.push((k.to_string(), e));
         }
         if let Some(dir) = path.parent()
@@ -2112,7 +2179,18 @@ mod tests {
             e.undo("a [[Renamed]]\r\nB!\r\nc [[Renamed|x]]").as_deref(),
             Some("a [[note]]\r\nB!\r\nc [[NOTE|x]]")
         );
-        // Edited where it rewrote, or lines added: left alone.
+        // Added after them: they still go back.
+        assert_eq!(
+            e.undo(&format!("{after}\r\nmore")).as_deref(),
+            None,
+            "the last line changed: it has a line end now"
+        );
+        let ended = LineEdits::between("[[a]]\n", "[[b]]\n").expect("edits");
+        assert_eq!(
+            ended.undo("[[b]]\nmore\n").as_deref(),
+            Some("[[a]]\nmore\n")
+        );
+        // Edited where it rewrote, or lines added over them: left alone.
         assert_eq!(e.undo("a [[Renamed]] hm\r\nb\r\nc [[Renamed|x]]"), None);
         assert_eq!(e.undo("new\r\na [[Renamed]]\r\nb\r\nc [[Renamed|x]]"), None);
         assert_eq!(LineEdits::between("a\nb", "a\nb\nc"), None);

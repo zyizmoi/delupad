@@ -33,6 +33,7 @@
 //! `.delu/library/moving/` afterwards is a copy the move no longer needs, and the
 //! next move clears it.
 
+use super::relink::LineEdits;
 use super::*;
 
 /// Where what moves goes among its new siblings: before one (`None`: last),
@@ -51,6 +52,10 @@ pub struct Moved {
     renamed: Vec<(String, String)>,
     /// (old, new) file or folder name of what was moved, when it took another.
     names: Option<(String, String)>,
+    /// Where it was before, from its top folder.
+    from: String,
+    /// What the move changed in each file it rewrote: its top folder, its id there now, the lines.
+    rewrote: Vec<(PathBuf, String, LineEdits)>,
 }
 
 impl Moved {
@@ -115,6 +120,8 @@ impl Moved {
                 .map(|(old, new)| (new.clone(), old.clone()))
                 .collect(),
             name: self.names.as_ref().map(|n| n.0.clone()),
+            back_to: Some(self.from.clone()),
+            rewrote: self.rewrote.clone(),
         }
     }
 
@@ -129,6 +136,7 @@ impl Moved {
         Wanted {
             ids: self.renamed.clone(),
             name: self.names.as_ref().map(|n| n.1.clone()),
+            ..Default::default()
         }
     }
 }
@@ -139,6 +147,9 @@ pub struct Wanted {
     /// (the id it has, the id it should get).
     ids: Vec<(String, String)>,
     name: Option<String>,
+    /// The lines to give back, if what moves lands where it was.
+    back_to: Option<String>,
+    rewrote: Vec<(PathBuf, String, LineEdits)>,
 }
 
 #[cfg(test)]
@@ -470,6 +481,9 @@ struct Follow<'a> {
     toward: Vec<String>,
     /// Finishing at the next open.
     resumed: bool,
+    /// The lines an earlier move changed that this one gives back, by id: in the other library,
+    /// and in this one.
+    ledgered: [HashMap<String, LineEdits>; 2],
 }
 
 /// What `follow_move` did.
@@ -479,6 +493,8 @@ struct Followed {
     kept: HashSet<String>,
     /// The History files copied over, each with its original (`release_history`).
     versions: Vec<(PathBuf, PathBuf)>,
+    /// What the links' following changed: each file's top folder, id and lines.
+    rewrote: Vec<(PathBuf, String, LineEdits)>,
 }
 
 fn remove_tree(p: &Path) -> std::io::Result<()> {
@@ -1214,6 +1230,20 @@ impl Store {
         let renamed = self.ids_beside(to, &ids, &new_rel, wanted);
         let to_id = |k: &str| renamed.get(k).cloned().unwrap_or_else(|| k.to_string());
         let root = to_id(id);
+        // 撤销 back to the very place: the lines the move rewrote come back as they were, each
+        // file found by the folder and id it has once this move is made.
+        let (mut there, mut here_back) = (HashMap::new(), HashMap::new());
+        if wanted.back_to.as_ref() == Some(&rel) {
+            for (top, k, e) in &wanted.rewrote {
+                if *top == to.top_dir {
+                    there.insert(k.clone(), e.clone());
+                } else if *top == self.top_dir && ids.contains(k) {
+                    there.insert(to_id(k), e.clone());
+                } else if *top == self.top_dir {
+                    here_back.insert(k.clone(), e.clone());
+                }
+            }
+        }
         let foreign: Vec<(String, Attached)> = self
             .foreign
             .iter()
@@ -1326,6 +1356,20 @@ impl Store {
             })
             .map(|(k, _)| k.clone())
             .collect();
+
+        // A file with lines to give back is looked at, whatever its links say now.
+        let mut staying = staying;
+        let mut toward = toward;
+        for k in here_back.keys() {
+            if self.index.contains_key(k) && !staying.contains(k) {
+                staying.push(k.clone());
+            }
+        }
+        for k in there.keys() {
+            if to.index.contains_key(k) && !toward.contains(k) {
+                toward.push(k.clone());
+            }
+        }
 
         let mut journal = MoveJournal {
             token: token.clone(),
@@ -1629,6 +1673,7 @@ impl Store {
             gone,
             kept,
             versions,
+            mut rewrote,
         } = self.follow_move(
             to,
             Follow {
@@ -1637,6 +1682,7 @@ impl Store {
                 staying,
                 toward,
                 resumed: false,
+                ledgered: [there, here_back],
             },
         );
         transfers.retain(|(k, _)| !kept.contains(k));
@@ -1695,7 +1741,13 @@ impl Store {
             }
         }
         let names = (base_name(&m.rel), base_name(&rel));
+        rewrote.sort_by(|a, b| (&a.0, &a.1).cmp(&(&b.0, &b.1)));
+        if !relink::can_keep(rewrote.iter().map(|(_, _, e)| e)) {
+            rewrote.clear();
+        }
         let mut done = Moved {
+            from: m.rel.clone(),
+            rewrote,
             names: (names.0 != names.1).then(|| (names.0.to_string(), names.1.to_string())),
             id: root,
             renamed: renamed.into_iter().collect(),
@@ -1799,6 +1851,7 @@ impl Store {
     /// written only over what was read.
     fn follow_move(&mut self, to: &mut Store, f: Follow<'_>) -> Followed {
         let j = f.journal;
+        let [there, here] = f.ledgered;
         let (moved, src_rel, dst_rel) = j.moves[0].clone();
         let src_top = self.top_dir.clone();
         let (from, dest) = (self.abs(&src_rel), to.abs(&dst_rel));
@@ -1958,8 +2011,9 @@ impl Store {
             })
             .cloned()
             .collect();
-        to.relink_files(
+        let theirs = to.relink_files(
             relink::Rewrite {
+                ledgered: there,
                 cands: arrived,
                 shifts: went.clone(),
                 was_at: arrivals,
@@ -1978,8 +2032,9 @@ impl Store {
             .chain(&kept)
             .map(cand)
             .collect();
-        self.relink_files(
+        let ours = self.relink_files(
             relink::Rewrite {
+                ledgered: here,
                 cands: left_behind,
                 shifts: went,
                 stays: stayed,
@@ -1996,10 +2051,18 @@ impl Store {
                 "Moved to the other folder, but the original folder's index could not be updated: {e}"
             ));
         }
+        let at = |top: &Path, files: Vec<(String, LineEdits)>| {
+            let top = top.to_path_buf();
+            files.into_iter().map(move |(id, e)| (top.clone(), id, e))
+        };
+        let rewrote = at(&to.top_dir, theirs)
+            .chain(at(&self.top_dir, ours))
+            .collect();
         Followed {
             gone,
             kept,
             versions,
+            rewrote,
         }
     }
 
@@ -2345,6 +2408,7 @@ impl Store {
                 staying,
                 toward,
                 resumed: true,
+                ledgered: Default::default(),
             },
         );
         release_history(&done.versions, &to.top_dir);
@@ -4100,11 +4164,10 @@ mod tests {
     fn dead_links(dir: &Path) -> Vec<String> {
         let mut dead = vec![];
         for (page, text) in seen(dir) {
-            for link in text.split("](").skip(1) {
-                let link = link.split(')').next().unwrap_or_default();
-                let to = crate::paths::resolve(link, page.parent().unwrap());
-                if !to.fs_exists() {
-                    dead.push(format!("{}: {link}", page.display()));
+            for a in delu_md::addresses(&text) {
+                let at = layout::link_target(page.parent().unwrap(), &a.url);
+                if at.is_some_and(|p| !p.fs_exists()) {
+                    dead.push(format!("{}: {}", page.display(), a.url));
                 }
             }
         }
