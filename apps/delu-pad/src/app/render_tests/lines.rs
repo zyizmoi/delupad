@@ -109,10 +109,7 @@ fn a_note_opens_at_the_words_of_its_line(cx: &mut TestAppContext) {
         )
     });
     assert_eq!(open.as_deref(), Some(key(&ws, cx, "Water").id()));
-    assert_eq!(
-        words, "\u{fffc}",
-        "the link to the held note, one object in the text"
-    );
+    assert_eq!(words, "a tree", "the link to the held note");
 
     // plain words are selected as they are written
     ws.update(cx, |w, cx| {
