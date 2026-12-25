@@ -4427,7 +4427,7 @@ mod tests {
         let (mut a, mut b) = (la.open(), lb.open());
         let was = entry_at(&mut a, "Plan.md");
         let notes = entry_at(&mut a, "Notes.md");
-        a.load(&notes).unwrap();
+        let mut held = a.load_for_edit(&notes, false).unwrap();
         let _ = b.list();
         let moved = a
             .move_across(&mut b, &was, None, Place::Before(None))
@@ -4450,13 +4450,22 @@ mod tests {
             format!("back to [Notes]({to_notes}), and [[Plan]] itself\n")
         );
         assert_eq!(la.read("sub/Other.md"), "[[Plan]]\n");
-        // An open editor holds the old links and follows.
+        // An open editor holds the old links, follows them and saves the file as it is.
+        let written = la.read("Notes.md");
         let open = a.follow_relinks(&notes).expect("nothing to follow");
         assert_eq!(open.url("delu-wiki:Plan|my words"), Some(to_plan));
+        open.apply(&mut held);
+        a.save_editor(&notes, &held).unwrap();
+        assert_eq!(la.read("Notes.md"), written);
         b.move_across_as(&mut a, moved.id(), None, Place::Before(None), &moved.undo())
             .unwrap();
         assert_eq!(la.read("Notes.md"), linking);
         assert_eq!(la.read("Plan.md"), moved_page);
+        // And follows them back.
+        let open = a.follow_relinks(&notes).expect("nothing to follow back");
+        open.apply(&mut held);
+        a.save_editor(&notes, &held).unwrap();
+        assert_eq!(la.read("Notes.md"), linking);
     }
 
     /// A vault set not to update links keeps its `[[…]]` links when a note leaves the folder.
@@ -4471,6 +4480,41 @@ mod tests {
         let _ = b.list();
         over(&mut a, &mut b, &was, false).unwrap();
         assert_eq!(la.read("Notes.md"), "[[Plan]]\n");
+    }
+
+    /// What has no ordinary link that does the same stays as written, byte for byte, after a move
+    /// to another folder and after its Undo: `page` stays while the folder it names moves.
+    fn a_move_leaves_as_written(page: &str) {
+        let (la, lb) = (Lib::new("written-a"), Lib::new("written-b"));
+        put_file(&la, "Dir/Plan.md", "words\n");
+        put_file(&la, "Dir/pic.png", "picture");
+        put_file(&la, "Dir/file.pdf", "pdf");
+        put_file(&la, "Notes.md", page);
+        let (mut a, mut b) = (la.open(), lb.open());
+        let was = entry_at(&mut a, "Dir");
+        let _ = b.list();
+        let moved = a
+            .move_across(&mut b, &was, None, Place::Before(None))
+            .unwrap();
+        assert_eq!(la.read("Notes.md"), page);
+        b.move_across_as(&mut a, moved.id(), None, Place::Before(None), &moved.undo())
+            .unwrap();
+        assert_eq!(la.read("Notes.md"), page);
+    }
+
+    #[test]
+    fn a_move_leaves_embeds_as_written() {
+        a_move_leaves_as_written("![[Plan]]\n\n![[Plan#Part]] and ![[pic.png]]\n");
+    }
+
+    #[test]
+    fn a_move_leaves_links_to_other_files_as_written() {
+        a_move_leaves_as_written("[[file.pdf]] and [[pic.png|the picture]]\n");
+    }
+
+    #[test]
+    fn a_move_leaves_front_matter_links_as_written() {
+        a_move_leaves_as_written("---\nrelated: \"[[Plan]]\"\n---\n\nwords\n");
     }
 
     /// Links of a page that moves, as a person or another program writes them.

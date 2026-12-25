@@ -350,7 +350,10 @@ impl Relinks {
         let mut changed = false;
         if !self.files.is_empty() {
             changed |= doc.map_links(&mut |l| self.files.get(l).cloned());
-            changed |= doc.map_definitions(&mut |l| self.files.get(l).cloned());
+            changed |= doc.map_definitions(&mut |l| {
+                let new = self.files.get(l).filter(|n| !n.starts_with("delu-wiki:"));
+                new.cloned()
+            });
         }
         if !self.unwiki.is_empty() {
             changed |= doc.map_links(&mut |l| {
@@ -399,6 +402,8 @@ impl Relinks {
         for (key, address) in later.unwiki {
             self.unwiki.entry(key).or_insert(address);
         }
+        // Back to `[[…]]` before the editor followed: it still holds the one it had.
+        self.unwiki.retain(|_, a| !a.starts_with("delu-wiki:"));
         chain(&mut self.files, later.files, |a, b| a == b);
         chain(&mut self.pictures, later.pictures, |a, b| a == b);
         chain(&mut self.wikis, later.wikis, |a, b| {
@@ -415,18 +420,34 @@ impl Relinks {
             return None;
         }
         let mut out = Relinks::default();
-        for (x, y) in a.iter().zip(&b) {
+        for (i, (x, y)) in a.iter().zip(&b).enumerate() {
             if x == y {
                 continue;
             }
             match (x.strip_prefix("delu-wiki:"), y.strip_prefix("delu-wiki:")) {
                 (Some(x), Some(y)) => out.note_wiki(x, y)?,
-                (None, None) => {
-                    if out.files.entry(x.clone()).or_insert_with(|| y.clone()) != y {
+                // A `[[…]]` now written as a path, the file being in another top folder.
+                (Some(x), None) if !x.starts_with('!') => {
+                    if out
+                        .unwiki
+                        .entry(wiki_key(x).to_string())
+                        .or_insert_with(|| y.clone())
+                        != y
+                    {
                         return None;
                     }
                 }
-                _ => return None,
+                (Some(_), None) => return None,
+                // A file's address, or a path that is `[[…]]` again (the Undo of the above). The
+                // alias is the link's own words, which print it again: `[[Plan]]` and
+                // `[[Plan|my words]]` share one address.
+                (None, y) => {
+                    let new =
+                        y.map_or_else(|| b[i].clone(), |y| format!("delu-wiki:{}", wiki_key(y)));
+                    if *out.files.entry(x.clone()).or_insert_with(|| new.clone()) != new {
+                        return None;
+                    }
+                }
             }
         }
         out.note_pictures(was, now)?;
@@ -444,6 +465,12 @@ impl Relinks {
         out.apply(&mut was);
         for d in [&mut was, &mut now] {
             blank_mentions(d);
+            // (an alias is compared as the words it shows)
+            d.map_links(&mut |l| {
+                let raw = l.strip_prefix("delu-wiki:")?;
+                raw.contains('|')
+                    .then(|| format!("delu-wiki:{}", wiki_key(raw)))
+            });
         }
         (crate::docxml::serialize(&was) == crate::docxml::serialize(&now)).then_some(out)
     }
@@ -1243,7 +1270,9 @@ impl Store {
             let mut n = 0;
             for a in delu_md::addresses(&out) {
                 if let Some((_, _, inside)) = rewiki.iter().find(|w| w.0.contains(&a.range.start)) {
-                    relinks.files.insert(a.url, format!("delu-wiki:{inside}"));
+                    relinks
+                        .files
+                        .insert(a.url, format!("delu-wiki:{}", wiki_key(inside)));
                     links = true;
                     continue;
                 }
@@ -1446,7 +1475,7 @@ impl Store {
             }
         }
         if let Some((e, restored)) = back.zip(restored_text.as_deref()) {
-            let kept = wiki_targets(&restored)
+            let kept = wiki_targets(restored)
                 .into_iter()
                 .filter(|r| !rewiki.iter().any(|w| w.1.contains(&r.start)));
             for (now, was) in wiki_targets(text).into_iter().zip(kept) {

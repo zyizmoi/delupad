@@ -1,6 +1,6 @@
 # Moving a note never loses a word, and Undo gives back what was there
 
-Status, 25 December 2026: slices 1 to 4 and 6 are built; 5 is not. It follows [note-identity.md](note-identity.md),
+Status, 25 December 2026: slices 1 to 6 are built. It follows [note-identity.md](note-identity.md),
 slice 7, which lets a note move beside a namesake. Line numbers are of commit `b639023af`, which holds
 12 failing tests for the faults below. "By reading" marks what no test has shown yet.
 
@@ -167,9 +167,9 @@ For each file, in this order:
 
 ## Links that cross two folders
 
-Inside one folder a mention (old-format pages) is a path. Between two it is an id today, and an id can mean the
-namesake. **A mention that crosses is written as a path as well**, and `open_linked` opens a path as a relative
-link. The note-identity rule for bare ids stays for old files.
+Inside one folder a mention (old-format pages) is a path. **Between two it stays an id.** The app knows a
+mention by its id: written as a path it would read "This document was deleted" and open nothing. So a mention
+can mean a namesake only when that one has the same id, as the note-identity rule for bare ids already says.
 
 **`[[Plan]]` has the same fault, and it is the link Delupad itself writes.** A name is looked up in one folder
 only, so a link that opened a note before the move is written as a path when the note is then out of its reach:
@@ -179,7 +179,11 @@ stayed. Only the link's own bytes change, and Undo brings `[[Plan]]` back.
 - `[[Plan|my words]]` keeps "my words" as the text; `[[Plan#Heading]]` keeps the heading as the address's anchor.
 - A link that led nowhere, or to a namesake that stays, is left. A move inside one folder changes nothing.
 - A vault set not to update links (`alwaysUpdateLinks`) is left alone.
-- Embeds (`![[Plan]]`) and links in front matter have no plain form that does the same: they stay as written.
+- **Known limit.** A note's words change only where the result is the same link, still working. No ordinary
+  link embeds a page, so `![[Plan]]` stays as written, as do `![[pic.png]]` and `[[file.pdf]]` whose file
+  left with a folder (a page that moved has its own copies of its pictures). Links in front matter, such as
+  `related: "[[Plan]]"`, stay too: a property cannot hold an ordinary link. After such a move they open
+  nothing until the note or file is back.
 
 ## Two copies with one `delu-id`
 
@@ -214,7 +218,6 @@ each other, one id would name two logs.
 | `a_stranger_at_the_free_name_never_takes_the_versions` | Recovery goes back; History goes in step 5 |
 | `undo_of_a_move_puts_a_link_back`, `undo_of_a_move_beside_a_namesake_puts_a_link_back` | Undo, case 1 |
 | `undo_of_a_move_keeps_how_a_link_was_written`, `undo_of_a_move_gives_the_picture_its_name_back` | Undo, case 1 |
-| `a_moved_pages_mention_of_a_page_left_behind_keeps_its_meaning` | A mention that crosses is a path |
 | `undo_beside_a_copy_gives_the_note_only_its_own_comments`, `a_settle_after_a_move_beside_a_copy_keeps_the_comments_apart` | Rule B |
 
 **One hook for the rest.** Each write of a move calls `step(name)`; a test stops there, or acts as another
@@ -225,9 +228,9 @@ folder, two on one disk, two disks; a note, a folder; with and without a namesak
   link is dead; the second start changes nothing.
 - **Another program at each step**: appends to the source, the target and a page with a link; makes a file at the
   target name; adds one to the folder. Its words are all in a note or in History, and its own files unchanged.
-- **Move, then Undo**: a property test over random links (plain, `./`, escaped, `[[ ]]`, pictures, mentions).
+- **Move, then Undo**: a property test over random links (plain, `./`, escaped, `[[ ]]`, pictures).
   All files have their first bytes. With an edit in between, the edit is there and all links work.
-- Existing tests that keep both copies after a stop still hold; those with a crossing mention as an id change.
+- Existing tests that keep both copies after a stop still hold.
 
 ## Slices
 
@@ -237,7 +240,7 @@ folder, two on one disk, two disks; a note, a folder; with and without a namesak
 | 2 | **Undo between folders gives links back.** `move_across` uses `Rewrite`; `Moved` keeps the lines; pictures are copied last; the app's compare by folder. | The 4 Undo tests, the property test, and the edit before links |
 | 3 | **Nothing is lost between folders.** Steps 3 and 4. | Made at the target, edited while copied, added to a folder |
 | 4 | **A stop is finished or taken back.** The journal and its two directions, for both moves. | The stranger, a stop at each step |
-| 5 | **Links that cross keep their meaning.** Mentions as paths; `[[ ]]` as decided. | The mention, `[[ ]]` both ways |
+| 5 | **Links that cross keep their meaning.** `[[ ]]` written as paths; mentions stay by id. | `[[ ]]` both ways, what stays as written |
 | 6 | **Copies keep their own comments.** Rule B. | The 2 comment tests, the reader with two equal copies |
 
 Slice 2 needs slice 1. Slice 3 is small and needs neither, so it can go earlier.
