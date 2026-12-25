@@ -136,7 +136,6 @@ public abstract class ImeActivity extends GameActivity {
          * own, and a Ctrl let go while the keyboard starts over would be lost with its old
          * connection. With Alt it types a letter (AltGr), and with Space it changes the
          * keyboard's language, so those stay the keyboard's.
-         * https://developer.android.com/reference/android/view/View#onKeyPreIme(int,%20android.view.KeyEvent)
          */
         @Override
         public boolean onKeyPreIme(int code, KeyEvent event) {
@@ -196,7 +195,6 @@ public abstract class ImeActivity extends GameActivity {
             int start = Selection.getSelectionStart(copy);
             int end = Selection.getSelectionEnd(copy);
             // Another line of the note is another field, with an undo history of its own.
-            // https://developer.android.com/reference/android/view/inputmethod/EditorInfo#fieldId
             outAttrs.fieldId = field;
             outAttrs.initialSelStart = start;
             outAttrs.initialSelEnd = end;
