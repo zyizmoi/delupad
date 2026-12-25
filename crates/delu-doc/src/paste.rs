@@ -1635,9 +1635,15 @@ fn md_blocks(
         }
         let ind = indent_of(line);
         let body = line.trim();
-        // An empty paragraph, as Markdown files are written (`markdown::BLANK`).
-        if body == crate::markdown::BLANK {
-            out.push(Block::text(""));
+        // An empty paragraph, as Markdown files are written (`markdown::BLANK`), with its id
+        // where it has one.
+        let id = body
+            .strip_prefix(crate::markdown::BLANK)
+            .and_then(|r| empty_id(r, off));
+        if body == crate::markdown::BLANK || id.is_some() {
+            let mut b = Block::text("");
+            b.md_id = id;
+            out.push(b);
             last_list = false;
             i += 1;
             continue;
@@ -1774,19 +1780,20 @@ fn md_blocks(
                 setext: off.setext || run_on,
                 ..off
             };
-            out.push(
-                // (spaces at its ends are none of it; a break there is)
-                Block::new(
-                    kind,
-                    md_inline(words.trim_matches(|c: char| c.is_whitespace() && c != '\n')),
-                )
-                .with_children(md_blocks(
-                    &sub[taken - 1..],
-                    inside,
-                    None,
-                    depth + 1,
-                )),
-            );
+            // (spaces at its ends are none of it; a break there is)
+            let id = empty_id(&words, off);
+            let words = match id {
+                Some(_) => "",
+                None => words.trim_matches(|c: char| c.is_whitespace() && c != '\n'),
+            };
+            let mut item = Block::new(kind, md_inline(words)).with_children(md_blocks(
+                &sub[taken - 1..],
+                inside,
+                None,
+                depth + 1,
+            ));
+            item.md_id = id;
+            out.push(item);
             last_list = true;
             i = j;
             continue;
@@ -1812,13 +1819,18 @@ fn md_blocks(
             } else {
                 t
             };
-            out.push(Block::new(
+            let id = body[hashes..]
+                .strip_prefix([' ', '\t'])
+                .and_then(|r| empty_id(r, off));
+            let mut heading = Block::new(
                 BlockKind::Heading {
                     level: hashes as u8,
                     seq_auto: false,
                 },
-                md_inline(t),
-            ));
+                md_inline(if id.is_some() { "" } else { t }),
+            );
+            heading.md_id = id;
+            out.push(heading);
             i += 1;
             continue;
         }
@@ -1987,6 +1999,14 @@ pub(crate) fn continues_paragraph(line: &str) -> bool {
         || todo_prefix(body).is_some()
         || image_line(body).is_some()
         || html_image_line(body).is_some())
+}
+
+/// The id of a block with no words, as a file is written: `words` is what follows its marker
+/// and the one space after it (or `&nbsp;`). Typed `^abc` has no second space before it.
+fn empty_id(words: &str, off: Off) -> Option<String> {
+    let id = words.strip_prefix(" ^").filter(|_| off.file)?;
+    (!id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
+        .then(|| id.to_string())
 }
 
 /// The picture a file's line is, where it is one and no more: `![alt](src)` or `<img>`.

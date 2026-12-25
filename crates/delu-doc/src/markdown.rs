@@ -5561,6 +5561,30 @@ mod tests {
         }
     }
 
+    /// A block emptied of its words after its link was copied is still that block: a file's
+    /// marker (or `&nbsp;`), two spaces and `^id` is an empty one with that id.
+    #[test]
+    fn an_emptied_block_keeps_its_id() {
+        let src = "&nbsp; ^a1\n\n##  ^b2\n\n-  ^c3\n- [ ]  ^d4\n\n1.  ^e5\n";
+        let doc = parse_file(src, "", None);
+        assert!(
+            doc.blocks.iter().all(|b| b.text.is_empty()),
+            "{:?}",
+            doc.blocks
+        );
+        let ids: Vec<_> = doc
+            .blocks
+            .iter()
+            .filter_map(|b| b.md_id.as_deref())
+            .collect();
+        assert_eq!(ids, ["a1", "b2", "c3", "d4", "e5"]);
+        assert_eq!(write_file(&doc, "", None), src);
+        // (one space: words as typed)
+        let typed = parse_file("## ^a1\n", "", None);
+        assert_eq!(typed.blocks[0].text.text, "^a1");
+        assert_eq!(typed.blocks[0].md_id, None);
+    }
+
     /// A picture in a cell reads back as the picture it was, with its width, and turns no other
     /// cell of its column.
     #[test]
