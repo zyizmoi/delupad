@@ -615,7 +615,9 @@ impl Store {
             .unwrap_or(siblings.len());
         siblings.insert(pos, id.to_string());
         let mut previous = self.index.clone();
+        let mut was = None;
         if self.index[id].parent.as_deref() != parent && !self.index[id].local() && !self.flat {
+            was = self.file_state(id);
             // Into another folder: the file moves there, keeping its name when it is free.
             self.relocate(&[(id.to_string(), self.rel_in(id, parent))])?;
             for (k, m) in &self.index {
@@ -645,6 +647,10 @@ impl Store {
         if let Err(e) = self.save_index() {
             self.index = previous;
             return Err(e);
+        }
+        // A name numbered because it was taken there is part of the move: Undo gives the old one back.
+        if was.is_some() {
+            self.record_file_change(id, was);
         }
         self.record_tree_changes(&previous);
         Ok(())

@@ -13402,6 +13402,48 @@ mod tests {
         assert_eq!(in_order(&mut s, Some(&f)), [sub, b, a]);
     }
 
+    /// Moved beside a namesake, a note or folder is numbered and both are kept; Undo gives it its
+    /// own name back, and Redo moves it beside the namesake again.
+    #[test]
+    fn undo_of_a_move_beside_a_namesake_gives_the_name_back() {
+        let lib = Lib::new("undo-numbered");
+        let mut s = lib.open();
+        for (rel, text) in [
+            ("Beta.md", "moved\n"),
+            ("Dest/Beta.md", "there\n"),
+            ("Box/In.md", "moved\n"),
+            ("Dest/Box/In.md", "there\n"),
+        ] {
+            let p = lib.0.join(rel);
+            crate::vfs::create_dir_all(p.parent().unwrap()).unwrap();
+            crate::vfs::write(&p, text).unwrap();
+        }
+        let id = |s: &mut Store, rel: &str| {
+            let list = s.list();
+            list.into_iter().find(|e| e.meta.rel == rel).unwrap().id
+        };
+        let dest = id(&mut s, "Dest");
+        for (moved, there, file, beside) in [
+            ("Beta.md", "Dest/Beta.md", "Beta.md", "Dest/Beta (2).md"),
+            ("Box", "Dest/Box/In.md", "Box/In.md", "Dest/Box (2)/In.md"),
+        ] {
+            let moved = id(&mut s, moved);
+            let says = |rel: &str| crate::vfs::read_to_string(lib.0.join(rel)).ok();
+            let journal = s.track_file_changes();
+            s.move_in_tree(&moved, Some(&dest), None).unwrap();
+            let changes = journal.take();
+            for redo in [false, true] {
+                assert_eq!(says(file), None, "redo {redo}");
+                assert_eq!(says(beside).as_deref(), Some("moved\n"), "redo {redo}");
+                s.apply_file_history(&changes, false).unwrap();
+                assert_eq!(says(file).as_deref(), Some("moved\n"), "redo {redo}");
+                assert_eq!(says(beside), None, "redo {redo}");
+                assert_eq!(says(there).as_deref(), Some("there\n"), "redo {redo}");
+                s.apply_file_history(&changes, true).unwrap();
+            }
+        }
+    }
+
     #[test]
     fn missing_move_anchor_is_rejected_without_panicking() {
         let lib = Lib::new("missing-move-anchor");
