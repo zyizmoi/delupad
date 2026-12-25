@@ -3773,9 +3773,35 @@ fn escape_in(line: &str, r: std::ops::Range<usize>) -> String {
             ]
             .iter()
             .any(|t| line[i..].starts_with(t));
+        // A typed address cut by a run's end before it is one (`https://a`, then a bold `.c`)
+        // would be read with the markers in it (`https://a**.c`): its `:`, or the dot of `www.`,
+        // is escaped, and no reader links it then. (One already whole is [`run_on`]'s.)
+        let goes_on = || {
+            line[r.end..]
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_ascii() && !c.is_whitespace() && !"<>\"'`".contains(c))
+        };
+        let cut = || {
+            let schemes: &[&str] = match c {
+                ':' => &["https", "http"],
+                '.' => &["www"],
+                _ => &[],
+            };
+            schemes.iter().any(|s| {
+                i.checked_sub(s.len()).is_some_and(|k| {
+                    let word = &line[i..r.end];
+                    line.get(k..i).is_some_and(|w| w.eq_ignore_ascii_case(s))
+                        && !word.contains(char::is_whitespace)
+                        && crate::paste::bare_url(&line[k..r.end]).is_none()
+                        && goes_on()
+                })
+            })
+        };
         if (matches!(c, '\\' | '*' | '_' | '`' | '[' | ']' | '<' | '~') && !clash_token)
             || c == '&' && crate::paste::char_ref(&line[i..]).is_some()
             || c == '$' && math()
+            || cut()
         {
             out.push('\\');
         }
@@ -5701,6 +5727,27 @@ mod tests {
             assert_eq!(doc.blocks[0].kind, BlockKind::Text, "{src}");
             assert_eq!(doc.blocks[0].text.text, words, "{src}");
             assert_eq!(write_file(&doc, "", None), src);
+        }
+    }
+
+    /// Bold, italic or a link on part of a typed address leaves no marks among the words.
+    #[test]
+    fn marks_inside_a_typed_address_stay_marks() {
+        for xml in [
+            "<p>see https://a<b>.c</b></p>",
+            "<p>https://x<em>/y.p</em></p>",
+            "<p><b>https://a</b>.cn</p>",
+            "<p>www.<b>a.cn</b></p>",
+            "<p>https://exampl<a href=\"https://example.com/a\">e</a></p>",
+        ] {
+            let doc = crate::docxml::parse(xml).unwrap();
+            let md = write_file(&doc, "", None);
+            let back = parse_file(&md, "", None);
+            assert_eq!(
+                crate::docxml::serialize(&back),
+                crate::docxml::serialize(&doc),
+                "{md}"
+            );
         }
     }
 
