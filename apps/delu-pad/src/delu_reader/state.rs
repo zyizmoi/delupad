@@ -1115,6 +1115,8 @@ pub(crate) struct DeluReader {
     pub(crate) repair_in_flight: bool,
     /// A drop's old/new paragraph, applied to sidecar anchors after the mirror sync.
     pub(crate) pending_move: Option<crate::editor::MovedRun>,
+    /// The open note is in another main folder now: the next draw opens it there.
+    pub(crate) changed_library: bool,
     /// Dropped runs and the quotes they took with them, so one undo puts the
     /// author's marks back on the words they were on. Bounded: the last 8 drags.
     pub(crate) move_history: Vec<(String, Vec<(String, String, String, String)>)>,
@@ -1242,6 +1244,7 @@ impl DeluReader {
             sync_due: None,
             repair_in_flight: false,
             pending_move: None,
+            changed_library: false,
             move_history: Vec::new(),
             spend: {
                 let p = crate::settings::prefs().reader;

@@ -3260,6 +3260,45 @@ fn open_link_panel<'a>(
     (ws, cx)
 }
 
+/// The open note moved to another folder is asked for under its new path at once: its panel read
+/// "Nothing here yet" until the next edit (beta check on a Mac, 26 Dec 2026).
+#[gpui::test]
+fn the_open_note_keeps_its_links_when_it_moves(cx: &mut TestAppContext) {
+    let files = [
+        ("Plans/Parking", "See [[Newsletter]] for the rest.\n"),
+        ("Plans/Newsletter", "Back to [[Parking]].\n"),
+        ("Trips/Keep", "Words.\n"),
+    ]
+    .map(|(name, text)| (name.to_owned(), text.to_owned()));
+    let (ws, cx) = open_link_panel(cx, &files, "Parking");
+    let links = |cx: &mut VisualTestContext| {
+        ws.read_with(cx, |w, cx| {
+            let me = w.reader.path.clone().expect("the open note");
+            (w.gx_panel_counts(&me, cx).links, me)
+        })
+    };
+    assert_eq!(links(cx), (1, "Plans/Parking.md".to_owned()));
+
+    ws.update(cx, |w, cx| {
+        let at = |rel: &str| {
+            let e = w.entries.iter().find(|e| e.meta.rel == rel);
+            e.expect("listed").key()
+        };
+        let (note, trips) = (at("Plans/Parking.md"), at("Trips"));
+        w.move_keys(&[note], Some(trips), cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(links(cx), (1, "Trips/Parking.md".to_owned()), "at once");
+    crate::clock::advance(std::time::Duration::from_secs(5));
+    draw_graph_until_ready(cx, &ws, (1440., 900.));
+    assert_eq!(links(cx).0, 1, "and once the graph was built again");
+
+    let undone = cx.update(|window, cx| crate::design::toast::click_action(window, cx, "Undo"));
+    assert!(undone, "the message has Undo");
+    cx.run_until_parked();
+    assert_eq!(links(cx), (1, "Plans/Parking.md".to_owned()), "undone");
+}
+
 /// Links lists one entry per linking note (owner, 15 Dec 2026): the graph hop
 /// and the Linked-here line for the same note used to render twice and count
 /// twice. Several lines from one note stay in its entry; a note linked both

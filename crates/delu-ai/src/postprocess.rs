@@ -534,6 +534,8 @@ pub enum DropReason {
     KindNotAllowed,
     /// The card proposes wording for the user's text.
     Wording,
+    /// The card is the example of the instructions, not something about the note.
+    Example,
     /// A required field is absent or empty (quote, title/body/question).
     MissingField,
     /// Below the automatic run's confidence or severity floor.
@@ -560,6 +562,7 @@ impl DropReason {
             Self::ShortRepeat => "short_repeat",
             Self::KindNotAllowed => "kind_not_allowed",
             Self::Wording => "wording",
+            Self::Example => "example",
             Self::MissingField => "missing_field",
             Self::Floor => "floor",
             Self::Cap => "cap",
@@ -858,6 +861,9 @@ fn validate_item(item: &Value, ctx: &Ctx<'_>) -> Result<ValidatedAnnotation, Dro
     let (title, question) = card_title_and_question(item, ctx, kind, &body, question)?;
     if proposes_wording(&format!("{title} {body} {question}")) {
         return Err(DropReason::Wording);
+    }
+    if crate::prompt::is_the_example(&title, &body, &question) {
+        return Err(DropReason::Example);
     }
 
     let sources = validate_sources(item, ctx);
@@ -2559,6 +2565,24 @@ mod tests {
         let out = process_response(&p, j, &p.blocks, &[], &Feedback::default(), 0);
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].severity, Severity::Minor);
+    }
+
+    /// Seen with Llama 3.2 1B on LM Studio (26 Dec 2026), on a note about something else.
+    #[test]
+    fn the_example_of_the_instructions_is_no_comment() {
+        let p = plan();
+        let reply = |title: &str, body: &str| {
+            let mut a = ann("b1", "Everyone", "question", "minor", "high");
+            a["title"] = title.into();
+            a["body"] = body.into();
+            json!({"annotations": [a], "nothing_to_flag": false}).to_string()
+        };
+        let shown =
+            |j: &str| process_response(&p, j, &p.blocks, &[], &Feedback::default(), 0).len();
+        let [title, body, _] = crate::prompt::EXAMPLE;
+        assert_eq!(shown(&reply(title, body)), 0);
+        assert_eq!(shown(&reply("A question", body)), 0, "its sentence alone");
+        assert_eq!(shown(&reply(title, "Rents fell where the city built.")), 1);
     }
 
     #[test]
