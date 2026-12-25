@@ -1621,6 +1621,48 @@ mod tests {
         }
     }
 
+    /// A rename changes the link and not one other byte, however the link and the file are written.
+    #[test]
+    fn a_rename_changes_links_and_no_other_byte() {
+        let mut wrong = vec![];
+        for (n, page) in [
+            "[a](to.md \"title\")\n",
+            "[a](<to.md>)\n",
+            "[a][r]\n\n[r]: to.md\n",
+            "[a](./to.md) [b](to.md#h)\n",
+            "`[a](to.md)` [b](to.md)\n",
+            "```\n[a](to.md)\n```\n\n[b](to.md)\n",
+            "| x |\n|---|\n| [a](to.md) |\n",
+            "Title\r\n\r\n[a](to.md)\r\nlast  \r\nline\r\n",
+            "\u{feff}# T\n\n[a](to.md)\n",
+            "*  item\n*  [a](to.md)\n\n\n\nx_y\t\n",
+            "- [ ] [a](to.md)\n\n> q [b](to.md)",
+            "note[^1]\n\n[^1]: [a](to.md)\n",
+            "Some _em_ and __strong__ words\nwrapped over\nthree lines [a](to.md) &copy; &amp; more.\n",
+            "+ one\n+ [a](to.md)\n\n1) two [a](to.md)\n",
+            "Setext\n===\n\n<!-- kept --> [a](to.md)  \nbreak\\\nagain ~~x~~ <br> end\n",
+            "[b](Other.md \"words the person typed\") beside [a](to.md)\n",
+            "> [!note] Head\n> [a](to.md)\n\n$$\nx_1\n$$\n",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let (dir, mut s) = library(&format!("bytes-{n}"), &[("to.md", "words\n"), ("page.md", page)]);
+            let id = id_at(&mut s, "to.md");
+            s.rename(&id, "moved").unwrap();
+            // What a code span or block says is not a link.
+            let want = page
+                .replace("to.md", "moved.md")
+                .replace("`[a](moved.md)`", "`[a](to.md)`")
+                .replace("```\n[a](moved.md)", "```\n[a](to.md)");
+            let got = std::fs::read_to_string(dir.join("page.md")).unwrap();
+            if got != want {
+                wrong.push(format!("{page:?} became {got:?}"));
+            }
+        }
+        assert_eq!(wrong, Vec::<String>::new());
+    }
+
     /// Another program takes the name a move picked before the file gets there: its file stays,
     /// and the note stays where it was.
     #[test]
