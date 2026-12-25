@@ -73,6 +73,26 @@ fn recovery_keeps_the_originals_when_the_copy_is_gone() {
     assert_eq!(lost, Vec::<String>::new());
 }
 
+/// The folders made over the copy cannot be put on disk: the originals stay.
+#[cfg(unix)]
+#[test]
+fn originals_stay_when_the_folders_of_the_copy_cannot_be_flushed() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let (la, lb) = (Lib::new("unflushed-a"), Lib::new("unflushed-b"));
+    put_file(&la, "甲.md", "only words\n");
+    let (mut a, mut b) = (la.open(), lb.open());
+    let was = entry_at(&mut a, "甲.md");
+    let _ = b.list();
+    let top = lb.0.clone();
+    let _meanwhile = Meanwhile::at("let go", move || {
+        // (written to, and its files read, but not opened itself)
+        std::fs::set_permissions(&top, std::fs::Permissions::from_mode(0o300)).unwrap();
+    });
+    let _ = over(&mut a, &mut b, &was, true);
+    std::fs::set_permissions(&lb.0, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(la.read("甲.md"), "only words\n");
+}
+
 // Records that wait, several of them, and the order they are finished in.
 
 /// To another disk: another program types into the note after the copy, and the process dies with
