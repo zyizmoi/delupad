@@ -28,11 +28,18 @@ use web_time::{Duration, Instant};
 /// size, tab included (`folder_page.rs`), the body below the tab.
 pub(crate) const TAB: f32 = 0.06;
 /// Where the note in it starts, and the front's top edge at its left, the higher side: the note is
-/// seen between the two.
-const PAPER_TOP: f32 = 0.16;
-const FRONT: f32 = 0.49;
+/// seen between the two. Its title starts under the "+" and "…" of the lowest card.
+const PAPER_TOP: f32 = 0.185;
+const FRONT: f32 = 0.5;
 /// Its share of the card's width: what is left at the right holds the "…", clear of the note's edge.
-const PAPER_W: f32 = 0.73;
+/// A phone's card needs that room for the words.
+fn paper_w(w: f32) -> f32 {
+    w * if crate::folder_page::tight_card(w) {
+        0.8
+    } else {
+        0.73
+    }
+}
 /// The note's margin.
 const PAPER_PAD: f32 = 12.;
 /// Papers peeking out of the folder files are dropped on.
@@ -597,7 +604,7 @@ impl Workspace {
         // At rest its top shows. Under the pointer the front sinks and shows more of it: it does not
         // rise itself, or "+" and "…" would cover its title. A card held over the folder lifts it.
         let mut paper = kid.as_ref().map(|k| {
-            let (pw, ph) = (PAPER_W * w, 0.64 * h);
+            let (pw, ph) = (paper_w(w), 0.64 * h);
             let top = (PAPER_TOP - 0.06 * fx.paper.p) * h + lift;
             Paper {
                 cx: w / 2.,
@@ -675,7 +682,7 @@ impl Workspace {
                 .rounded(px(10.))
                 .overflow_hidden()
                 .p(px(PAPER_PAD))
-                .child(self.note_paper(k, PAPER_W * w - 2. * PAPER_PAD, seen, window))
+                .child(self.note_paper(k, paper_w(w) - 2. * PAPER_PAD, seen, window))
         });
         let front = {
             let pose = pose.clone();

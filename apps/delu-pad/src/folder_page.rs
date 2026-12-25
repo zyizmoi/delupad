@@ -36,9 +36,9 @@ pub(crate) const CARD_GROUP: &str = "page-card";
 
 /// A card's height at its column's width, a note's and a folder's alike (a folder's tab is inside it):
 /// 6:5, and never lower than 196, so a narrow card has room for as many lines (DESIGN.md §7, "Folder
-/// and note cards").
+/// and note cards"). The least height grows with the system's text.
 fn card_height(w: f32) -> f32 {
-    (w * (5. / 6.)).max(196.)
+    (w * (5. / 6.)).max(196. * crate::themes::system_text_scale())
 }
 
 /// A card narrower than this, as on a phone, has less air at its edges.
@@ -59,13 +59,13 @@ fn card_name(e: &Entry, comments: usize) -> String {
 /// Delu's face and how many of its comments are open, in a foot `line` high: the pill is taller than
 /// the date beside it and takes no room of its own, so nothing moves when it comes.
 fn comment_count(id: &str, n: usize, line: f32) -> Div {
-    const PILL: f32 = 22.;
+    let pill = 22. * crate::themes::system_text_scale();
     let ink = delu::color(Token::Ink);
     div()
         .debug_selector(|| format!("note-comments-{id}"))
         .flex_none()
-        .h(px(PILL))
-        .my(px((line - PILL) / 2.))
+        .h(px(pill))
+        .my(px((line - pill) / 2.))
         .pl(px(7.))
         .pr(px(8.))
         .flex()
@@ -1368,7 +1368,8 @@ impl Workspace {
         } else {
             (18., 8., 14.)
         };
-        let room = card_h - pad - over - DATE - under;
+        let date = DATE * crate::themes::system_text_scale();
+        let room = card_h - pad - over - date - under;
         let note = e.note.as_deref().unwrap_or(&e.id);
         let comments = self.folder_page.comments.of(&e.top, note);
         let foot = div()
@@ -1391,7 +1392,7 @@ impl Workspace {
                     .child(crate::ui::when(e.meta.modified)),
             )
             .when(comments > 0, |d| {
-                d.child(comment_count(&e.id, comments, DATE))
+                d.child(comment_count(&e.id, comments, date))
             });
         let page = div()
             .size_full()
