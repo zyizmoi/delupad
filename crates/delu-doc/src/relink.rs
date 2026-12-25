@@ -862,6 +862,8 @@ pub(crate) struct Rewrite {
     /// Pages this library's index does not have where a mention written before the move found them
     /// (in the other top folder, or gone to it), by the file they were.
     pub(crate) mentionable: HashMap<PathBuf, String>,
+    /// (old, new) id of each moved page that took another, for the mentions of it.
+    pub(crate) renamed: HashMap<String, String>,
     /// The top folder the moved pages came from, when it is another: a picture of theirs that
     /// stayed there is copied into this one.
     pub(crate) copy_from: Option<PathBuf>,
@@ -920,6 +922,7 @@ impl Rewrite {
         }
         self.stays.extend(later.stays);
         self.mentionable.extend(later.mentionable);
+        self.renamed.extend(later.renamed);
         self.copy_from = self.copy_from.take().or(later.copy_from);
         // (made from this one's: it holds both)
         self.log = later.log.or_else(|| self.log.take());
@@ -1103,6 +1106,23 @@ impl Store {
             let mut doc = self.parse_doc_before(k, text, Some(job)).ok()?;
             let relinked = doc.map_links(&mut |h| layout::rebase_path(&was_dir, &dir, h, &moved));
             links |= relinked;
+            // A mention of what took another id: in a page that arrived, or one whose library has
+            // nothing else under the old one.
+            let mut repointed = false;
+            super::layout::each_inline(&mut doc, &mut |i| {
+                if let Some(l) = i.doc_link()
+                    && let Some(new) = job.renamed.get(&l.id)
+                    && (here || !self.index.contains_key(&l.id))
+                {
+                    repointed = true;
+                    *i = crate::docxml::to_inline(crate::model::InlineKind::DocLink(
+                        crate::model::InlineDocLink {
+                            id: new.clone(),
+                            title: l.title.clone(),
+                        },
+                    ));
+                }
+            });
             // Pictures and attachments were read as paths on disk: what moved is elsewhere
             // now. A DocxXML page writes them relative to the library.
             let mut resourced = false;
@@ -1132,7 +1152,7 @@ impl Store {
                     }
                     None => job.mentionable.values().any(|id| *id == l.target),
                 });
-            if relinked || resourced || mentioned {
+            if relinked || repointed || resourced || mentioned {
                 // A refused serialization leaves this file alone entirely and
                 // says so in the warnings (review "later"); the move itself
                 // has already happened elsewhere.

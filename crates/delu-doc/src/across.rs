@@ -43,6 +43,104 @@ pub enum Place {
     At(u64, Option<u64>),
 }
 
+/// What a move between two top-level folders named what it moved.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Moved {
+    id: String,
+    /// (old, new) of each entry that took another id.
+    renamed: Vec<(String, String)>,
+    /// (old, new) file or folder name of what was moved, when it took another.
+    names: Option<(String, String)>,
+}
+
+impl Moved {
+    /// A move of `id` that kept every id and name.
+    ///
+    /// ```
+    /// assert_eq!(delu_doc::store::Moved::kept("a").id(), "a");
+    /// ```
+    #[must_use]
+    pub fn kept(id: &str) -> Self {
+        Moved {
+            id: id.to_string(),
+            ..Default::default()
+        }
+    }
+
+    /// The id, in the folder it went to, of what was moved.
+    ///
+    /// ```
+    /// assert_eq!(delu_doc::store::Moved::kept("a").id(), "a");
+    /// ```
+    #[must_use]
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
+    /// The id, in the folder it went to, of the entry that was `old`.
+    ///
+    /// ```
+    /// assert_eq!(delu_doc::store::Moved::kept("a").new_id("b"), "b");
+    /// ```
+    #[must_use]
+    pub fn new_id<'a>(&'a self, old: &'a str) -> &'a str {
+        self.renamed
+            .iter()
+            .find(|(was, _)| was == old)
+            .map_or(old, |(_, new)| new)
+    }
+
+    /// (old, new) of each entry that took another id.
+    ///
+    /// ```
+    /// assert!(delu_doc::store::Moved::kept("a").renamed().is_empty());
+    /// ```
+    #[must_use]
+    pub fn renamed(&self) -> &[(String, String)] {
+        &self.renamed
+    }
+
+    /// What the move back should give, so that undoing it restores ids and the name.
+    ///
+    /// ```
+    /// let wanted = delu_doc::store::Moved::kept("a").undo();
+    /// # let _ = wanted;
+    /// ```
+    #[must_use]
+    pub fn undo(&self) -> Wanted {
+        Wanted {
+            ids: self
+                .renamed
+                .iter()
+                .map(|(old, new)| (new.clone(), old.clone()))
+                .collect(),
+            name: self.names.as_ref().map(|n| n.0.clone()),
+        }
+    }
+
+    /// What the same move made again should give.
+    ///
+    /// ```
+    /// let wanted = delu_doc::store::Moved::kept("a").redo();
+    /// # let _ = wanted;
+    /// ```
+    #[must_use]
+    pub fn redo(&self) -> Wanted {
+        Wanted {
+            ids: self.renamed.clone(),
+            name: self.names.as_ref().map(|n| n.1.clone()),
+        }
+    }
+}
+
+/// Ids and a name a move should give what it moves, where the target has them free.
+#[derive(Clone, Debug, Default)]
+pub struct Wanted {
+    /// (the id it has, the id it should get).
+    ids: Vec<(String, String)>,
+    name: Option<String>,
+}
+
 #[cfg(test)]
 thread_local! {
     /// Tests: the other-disk path, on one disk.
@@ -311,6 +409,7 @@ fn put_back(at: &Path, to: &Path) -> std::io::Result<PathBuf> {
 pub struct MovedExcept {
     id: String,
     went: Vec<String>,
+    moved: Moved,
     said: String,
 }
 
@@ -337,6 +436,19 @@ impl MovedExcept {
     #[must_use]
     pub fn went(&self) -> &[String] {
         &self.went
+    }
+
+    /// What the ids that went are named there.
+    ///
+    /// ```
+    /// fn id_there(e: &anyhow::Error) -> Option<&str> {
+    ///     let part = e.downcast_ref::<delu_doc::store::MovedExcept>()?;
+    ///     Some(part.moved().new_id(part.id()))
+    /// }
+    /// ```
+    #[must_use]
+    pub fn moved(&self) -> &Moved {
+        &self.moved
     }
 }
 
@@ -632,7 +744,22 @@ struct MoveJournal {
     towards: HashMap<String, [u8; 32]>,
 }
 
+impl JournalFile {
+    /// The id the target names it by.
+    fn target_id(&self) -> &str {
+        self.new_id.as_deref().unwrap_or(&self.id)
+    }
+}
+
 impl MoveJournal {
+    /// The id the target names the entry `id` by.
+    fn target_of<'a>(&'a self, id: &'a str) -> &'a str {
+        self.files
+            .iter()
+            .find(|f| f.id == id)
+            .map_or(id, JournalFile::target_id)
+    }
+
     /// Whether what move `i` brings is at `path`. (Beta 5's record has no marks: what is there.)
     fn arrived(&self, i: usize, path: &Path) -> bool {
         path.fs_symlink_metadata().is_ok() && self.marks.get(i).is_none_or(|m| m.is(path))
@@ -734,6 +861,9 @@ fn unsay(m: &mut Meta, moved: &Meta) {
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 struct JournalFile {
     id: String,
+    /// The id the target names it by, when not `id`: a namesake there has that one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    new_id: Option<String>,
     src_rel: String,
     dst_rel: String,
     /// The entry as the target's index names it (its `rel` is already the target's). None for a
@@ -954,7 +1084,33 @@ impl Store {
         id: &str,
         parent: Option<&str>,
         place: Place,
-    ) -> Result<()> {
+    ) -> Result<Moved> {
+        self.move_across_as(to, id, parent, place, &Wanted::default())
+    }
+
+    /// [`Store::move_across`], giving what moves the ids and name `wanted` where they are free
+    /// (撤销 and 重做 of a move that had to change them).
+    ///
+    /// ```
+    /// # use delu_doc::store::{Place, Store};
+    /// # fn back(there: &mut Store, here: &mut Store, id: &str) -> anyhow::Result<()> {
+    /// let moved = here.move_across(there, id, None, Place::Before(None))?;
+    /// there.move_across_as(here, moved.id(), None, Place::Before(None), &moved.undo())?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// As [`Store::move_across`].
+    pub fn move_across_as(
+        &mut self,
+        to: &mut Store,
+        id: &str,
+        parent: Option<&str>,
+        place: Place,
+        wanted: &Wanted,
+    ) -> Result<Moved> {
         anyhow::ensure!(
             self.top_dir != to.top_dir,
             crate::model::tr("已在这个文件夹里", "Already in this folder")
@@ -1035,14 +1191,11 @@ impl Store {
             })
             .map(|(k, _)| k.clone())
             .collect();
-        anyhow::ensure!(
-            ids.iter().all(|k| !to.index.contains_key(k)),
-            crate::model::tr(
-                "目标文件夹里已有相同编号的文档",
-                "That folder already has a page with this ID"
-            )
-        );
-        let rel = to.rel_for(&m, parent);
+        let mut named = m.clone();
+        if let Some(name) = &wanted.name {
+            named.rel = name.clone();
+        }
+        let rel = to.rel_for(&named, parent);
         let new_rel: HashMap<String, String> = ids
             .iter()
             .map(|k| {
@@ -1057,6 +1210,10 @@ impl Store {
                 )
             })
             .collect();
+        // Its own id, unless the target has it: a namesake there keeps its own.
+        let renamed = self.ids_beside(to, &ids, &new_rel, wanted);
+        let to_id = |k: &str| renamed.get(k).cloned().unwrap_or_else(|| k.to_string());
+        let root = to_id(id);
         let foreign: Vec<(String, Attached)> = self
             .foreign
             .iter()
@@ -1097,7 +1254,7 @@ impl Store {
             let Some(did) = self.delu_id_of(k) else {
                 continue;
             };
-            if to.has_carrier(&did, &ids) {
+            if to.has_carrier(&did) {
                 continue;
             }
             let src_log = sidecar_path(&src_top, "annotations", &did, ".jsonl");
@@ -1148,6 +1305,12 @@ impl Store {
             .map(|(k, _)| k.clone())
             .collect();
         let going = self.abs(&m.rel);
+        // A mention there of an id it has nothing under is of what now comes (撤销 of such a move).
+        let theirs: HashSet<&str> = renamed
+            .keys()
+            .map(String::as_str)
+            .filter(|old| !to.index.contains_key(*old))
+            .collect();
         let toward: Vec<String> = to
             .index
             .iter()
@@ -1155,9 +1318,10 @@ impl Store {
             .filter(|(k, c)| {
                 let dir = to.abs(parent_rel(&c.rel));
                 to.parsed_as_on_disk(k).is_none_or(|p| {
-                    p.files.iter().any(|h| {
-                        layout::link_target(&dir, h).is_some_and(|t| t.starts_with(&going))
-                    })
+                    p.links.iter().any(|l| theirs.contains(l.target.as_str()))
+                        || p.files.iter().any(|h| {
+                            layout::link_target(&dir, h).is_some_and(|t| t.starts_with(&going))
+                        })
                 })
             })
             .map(|(k, _)| k.clone())
@@ -1176,6 +1340,7 @@ impl Store {
                     meta.rel = new_rel[k].clone();
                     JournalFile {
                         id: k.clone(),
+                        new_id: renamed.get(k).cloned(),
                         src_rel: self.index[k].rel.clone(),
                         dst_rel: new_rel[k].clone(),
                         meta: Some(meta),
@@ -1290,7 +1455,7 @@ impl Store {
             let mut c = self.index[k].clone();
             c.rel = new_rel[k].clone();
             c.modified = c.modified.max(t);
-            to.index.insert(k.clone(), c);
+            to.index.insert(to_id(k), c);
         }
         for (k, a) in &foreign {
             to.foreign.insert(k.clone(), a.clone());
@@ -1300,14 +1465,14 @@ impl Store {
         let numbers = |s: &Store| -> HashMap<String, (u64, Option<u64>)> {
             s.index
                 .iter()
-                .filter(|(k, c)| c.parent.as_deref() == parent && *k != id)
+                .filter(|(k, c)| c.parent.as_deref() == parent && **k != root)
                 .map(|(k, c)| (k.clone(), (c.order, c.top_order)))
                 .collect()
         };
         let was_numbered = numbers(to);
         match &place {
             Place::At(order, top_order) => {
-                if let Some(c) = to.index.get_mut(id) {
+                if let Some(c) = to.index.get_mut(&root) {
                     (c.order, c.top_order) = (*order, *top_order);
                 }
             }
@@ -1315,7 +1480,7 @@ impl Store {
                 let mut siblings: Vec<String> = to
                     .index
                     .iter()
-                    .filter(|(k, c)| c.parent.as_deref() == parent && *k != id)
+                    .filter(|(k, c)| c.parent.as_deref() == parent && **k != root)
                     .map(|(k, _)| k.clone())
                     .collect();
                 siblings.sort_by(|a, b| (to.index[a].place(), a).cmp(&(to.index[b].place(), b)));
@@ -1323,7 +1488,7 @@ impl Store {
                     .as_ref()
                     .and_then(|b| siblings.iter().position(|x| x == b))
                     .unwrap_or(siblings.len());
-                siblings.insert(pos, id.to_string());
+                siblings.insert(pos, root.clone());
                 for (i, k) in siblings.iter().enumerate() {
                     let Some(c) = to.index.get_mut(k) else {
                         continue;
@@ -1338,7 +1503,7 @@ impl Store {
             }
         }
         let undo = |to: &mut Store| {
-            to.say_nothing_of(ids.iter().map(String::as_str));
+            to.say_nothing_of(ids.iter().map(|k| renamed.get(k).unwrap_or(k).as_str()));
             to.index = previous.clone();
             for (k, _) in &foreign {
                 to.foreign.remove(k);
@@ -1486,7 +1651,7 @@ impl Store {
         // move preserves): the target store records each moved note's id,
         // file line or not, and the source store lets its copy go.
         for (entry_id, did) in &transfers {
-            to.reserved_ids.insert(entry_id.clone(), did.clone());
+            to.reserved_ids.insert(to_id(entry_id), did.clone());
             self.reserved_ids.remove(entry_id);
         }
         for p in &plans {
@@ -1511,12 +1676,12 @@ impl Store {
         {
             // The move as one change of `id`'s place; what is inside a moved folder stays where it is in it.
             let before = gone.get(id).and_then(|g| {
-                to.file_state(id).map(|mut s| {
+                to.file_state(&root).map(|mut s| {
                     (s.parent, s.order, s.top_order) = (g.parent.clone(), g.order, g.top_order);
                     s
                 })
             });
-            to.record_file_change(id, before);
+            to.record_file_change(&root, before);
             for (k, _) in numbers(to)
                 .into_iter()
                 .filter(|(k, n)| was_numbered.get(k) != Some(n))
@@ -1529,6 +1694,13 @@ impl Store {
                 to.record_file_change(&k, before);
             }
         }
+        let names = (base_name(&m.rel), base_name(&rel));
+        let mut done = Moved {
+            names: (names.0 != names.1).then(|| (names.0.to_string(), names.1.to_string())),
+            id: root,
+            renamed: renamed.into_iter().collect(),
+        };
+        done.renamed.sort();
         if let Some(first) = back.first() {
             let at = if first.as_os_str().is_empty() {
                 Path::new(&m.rel)
@@ -1554,7 +1726,9 @@ impl Store {
                         here
                     )
                 };
+                done.renamed.retain(|(old, _)| gone.contains_key(old));
                 return Err(MovedExcept {
+                    moved: done,
                     id: id.to_string(),
                     went: gone.into_keys().collect(),
                     said,
@@ -1568,7 +1742,55 @@ impl Store {
                 here
             ));
         }
-        Ok(())
+        Ok(done)
+    }
+
+    /// The ids that must change for `ids` to go into `to` (old to new): an id the target has
+    /// stays with what has it there. A new one is what a device finding the file would give it,
+    /// unless that is taken too.
+    fn ids_beside(
+        &self,
+        to: &Store,
+        ids: &[String],
+        new_rel: &HashMap<String, String>,
+        wanted: &Wanted,
+    ) -> HashMap<String, String> {
+        let mut given: HashSet<String> = HashSet::new();
+        let mut out = HashMap::new();
+        for k in ids {
+            let want = wanted
+                .ids
+                .iter()
+                .find(|(now, _)| now == k)
+                .map_or(k, |(_, wanted)| wanted);
+            let taken = |id: &String, given: &HashSet<String>| {
+                to.index.contains_key(id) || given.contains(id)
+            };
+            let id = if !taken(want, &given) {
+                want.clone()
+            } else {
+                let rel = &new_rel[k];
+                let found = if self.index[k].folder.is_some() {
+                    meta::path_id(&format!("{rel}/"))
+                } else {
+                    meta::path_id(rel)
+                };
+                // Versions kept under it are another note's.
+                if taken(&found, &given)
+                    || self.index.contains_key(&found)
+                    || to.history_base().join("history").join(&found).fs_exists()
+                {
+                    uuid::Uuid::new_v4().to_string()
+                } else {
+                    found
+                }
+            };
+            given.insert(id.clone());
+            if id != *k {
+                out.insert(k.clone(), id);
+            }
+        }
+        out
     }
 
     /// What a move leaves to do once the files are where they go, for one just made and one
@@ -1621,15 +1843,16 @@ impl Store {
         let mut arrivals: HashMap<String, PathBuf> = HashMap::new();
         let mut was_id: HashMap<String, String> = HashMap::new();
         for file in &j.files {
-            let mut id = &file.id;
-            if kept.contains(id) {
-                if let Some(copy) = to.index.remove(id) {
+            let id = if kept.contains(&file.id) {
+                if let Some(copy) = to.index.remove(file.target_id()) {
                     to.index.insert(file.stays_as.clone(), copy);
                 }
-                id = &file.stays_as;
-            }
-            arrivals.insert(id.clone(), self.abs(&file.src_rel));
-            was_id.insert(id.clone(), file.id.clone());
+                file.stays_as.as_str()
+            } else {
+                file.target_id()
+            };
+            arrivals.insert(id.to_string(), self.abs(&file.src_rel));
+            was_id.insert(id.to_string(), file.id.clone());
         }
         if !kept.is_empty() {
             derive_tree(&mut to.index);
@@ -1652,6 +1875,7 @@ impl Store {
             &self.history_base(),
             &to.history_base(),
             listed.iter().filter(|(id, _)| !kept.contains(id)),
+            |id| j.target_of(id),
             j.same_disk,
         );
 
@@ -1698,6 +1922,12 @@ impl Store {
             dirs: vec![(from.clone(), dest.clone())],
         }];
         let stayed: HashSet<PathBuf> = stayed.iter().map(|rel| self.abs(rel)).collect();
+        let renamed: HashMap<String, String> = j
+            .files
+            .iter()
+            .filter(|file| !kept.contains(&file.id))
+            .filter_map(|file| Some((file.id.clone(), file.new_id.clone()?)))
+            .collect();
         let cand = |k: &String| relink::Cand::new(k, (true, true, false), String::new());
         let arrived = arrivals
             .keys()
@@ -1735,6 +1965,7 @@ impl Store {
                 was_at: arrivals,
                 stays: uncopied,
                 mentionable: mentionable.clone(),
+                renamed: renamed.clone(),
                 copy_from: Some(src_top),
                 ..Default::default()
             },
@@ -1753,6 +1984,7 @@ impl Store {
                 shifts: went,
                 stays: stayed,
                 mentionable,
+                renamed,
                 ..Default::default()
             },
             true,
@@ -1793,13 +2025,13 @@ impl Store {
         }
     }
 
-    /// Another page of this library (not in `excluding`) already carries `did`.
+    /// A page of this library already carries `did`.
     /// A page whose identity is not known without a read counts as a carrier:
     /// never merge over a note that might be the log's home.
-    fn has_carrier(&self, did: &str, excluding: &[String]) -> bool {
+    fn has_carrier(&self, did: &str) -> bool {
         self.index
             .iter()
-            .filter(|(k, c)| c.folder.is_none() && !excluding.iter().any(|x| x == *k))
+            .filter(|(_, c)| c.folder.is_none())
             .any(|(k, _)| match self.cached_note_id(k) {
                 Some(Some(v)) => v == did,
                 Some(None) => false,
@@ -1861,12 +2093,13 @@ fn carry_history<'a>(
     from: &Path,
     to: &Path,
     files: impl Iterator<Item = &'a (String, String)>,
+    as_id: impl Fn(&'a str) -> &'a str,
     same_disk: bool,
 ) -> Vec<(PathBuf, PathBuf)> {
     let mut copies = vec![];
     for (id, name) in files {
         let original = from.join("history").join(id).join(name);
-        let dir = to.join("history").join(id);
+        let dir = to.join("history").join(as_id(id));
         let copy = dir.join(name);
         if !original.fs_exists() || crate::vfs::create_dir_all(&dir).is_err() {
             continue;
@@ -1993,7 +2226,7 @@ impl Store {
         // or where it was going. Once the record says `left` it is known to have arrived; before,
         // only its number or sum says so, never a file being there.
         let left = j.step == "left";
-        let listed = to.index.get(&moved).map(|m| m.rel.clone());
+        let listed = to.index.get(j.target_of(&moved)).map(|m| m.rel.clone());
         let now_at = listed.into_iter().chain([dst_rel.clone()]).find(|rel| {
             let at = to.abs(rel);
             if left {
@@ -2008,14 +2241,14 @@ impl Store {
             // the move wrote there, and if it went in and was changed, all of it stays.
             let mut changed = false;
             for file in &j.files {
-                for id in [&file.id, &file.stays_as] {
+                for id in [file.target_id(), &file.stays_as] {
                     let Some(m) = to.index.get(id) else {
                         continue;
                     };
                     if to.abs(&m.rel).fs_symlink_metadata().is_err() {
                         // (said first: an id can come from a path, and what is found at that
                         // name later has it)
-                        to.say_nothing_of(std::iter::once(id.as_str()));
+                        to.say_nothing_of(std::iter::once(id));
                         to.index.remove(id);
                         changed = true;
                     } else if never_went
@@ -2077,7 +2310,7 @@ impl Store {
         for file in &j.files {
             if let Some(meta) = &file.meta {
                 to.index
-                    .entry(file.id.clone())
+                    .entry(file.target_id().to_string())
                     .or_insert_with(|| meta.clone());
             }
         }
@@ -2090,7 +2323,8 @@ impl Store {
             let _ = write_left(path, &mut j);
         }
         let going: HashSet<&str> = j.files.iter().map(|file| file.id.as_str()).collect();
-        let pages = |s: &Store| -> Vec<String> {
+        let came: HashSet<&str> = j.files.iter().map(JournalFile::target_id).collect();
+        let pages = |s: &Store, going: &HashSet<&str>| -> Vec<String> {
             s.index
                 .iter()
                 .filter(|(k, c)| {
@@ -2102,7 +2336,7 @@ impl Store {
                 .map(|(k, _)| k.clone())
                 .collect()
         };
-        let (staying, toward) = (pages(self), pages(&to));
+        let (staying, toward) = (pages(self, &going), pages(&to, &came));
         let done = self.follow_move(
             &mut to,
             Follow {
@@ -2351,6 +2585,7 @@ impl Store {
                             dst_rel: to.clone(),
                             meta: None,
                             stays_as: String::new(),
+                            new_id: None,
                         });
                     }
                 }
@@ -3100,7 +3335,7 @@ mod tests {
         OTHER_DISK.with(|o| o.set(other));
         let moved = a.move_across(b, id, None, Place::Before(None));
         OTHER_DISK.with(|o| o.set(false));
-        moved
+        moved.map(drop)
     }
 
     /// Another program makes the file at the name the move picked, after the move looked and
@@ -3516,6 +3751,167 @@ mod tests {
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).is_err(),
             "no step {at}"
         );
+    }
+
+    fn kept(s: &Store, id: &str) -> Vec<String> {
+        s.versions(id)
+            .iter()
+            .map(|v| s.version_text(id, &v.name).unwrap())
+            .collect()
+    }
+
+    /// A move beside a namesake keeps both files: the one moved takes a free name and a new id,
+    /// and its versions and the links to it follow. 撤销 gives the name and the id back.
+    fn a_note_moves_beside_its_namesake(other_disk: bool) {
+        OTHER_DISK.with(|o| o.set(other_disk));
+        let (la, lb) = (Lib::new("beside-a"), Lib::new("beside-b"));
+        put_file(&la, "甲.md", "from a\n");
+        put_file(&la, "链.md", "see [甲](甲.md)\n");
+        put_file(&lb, "甲.md", "from b\n");
+        let (mut a, mut b) = (la.open(), lb.open());
+        let was = entry_at(&mut a, "甲.md");
+        assert_eq!(was, entry_at(&mut b, "甲.md"), "two folders, one id");
+        let mut mentioning = doc("提到");
+        mention(&mut mentioning, &was, "甲");
+        let linking = a.create_from(&mentioning).unwrap();
+        a.keep_version(&was, "a before\n", true, false);
+        b.keep_version(&was, "b before\n", true, false);
+
+        let moved = a
+            .move_across(&mut b, &was, None, Place::Before(None))
+            .unwrap();
+        assert_ne!(moved.id(), was);
+        assert_eq!(lb.read("甲.md"), "from b\n");
+        assert_eq!(lb.read("甲 (2).md"), "from a\n");
+        assert!(!la.0.join("甲.md").fs_exists());
+        let mut fresh = lb.open();
+        assert_eq!(entry_at(&mut fresh, "甲.md"), was);
+        assert_eq!(entry_at(&mut fresh, "甲 (2).md"), moved.id());
+        assert_eq!(kept(&fresh, moved.id()), ["a before\n"]);
+        assert_eq!(kept(&fresh, &was), ["b before\n"]);
+        assert_eq!(a.load(&linking).unwrap().doc_links()[0].target, moved.id());
+        // The plain link is a path: it names the file where it is now.
+        assert!(la.read("链.md").contains("甲%20"), "{}", la.read("链.md"));
+
+        let back = b
+            .move_across_as(&mut a, moved.id(), None, Place::Before(None), &moved.undo())
+            .unwrap();
+        assert_eq!(back.id(), was);
+        assert_eq!(la.read("甲.md"), "from a\n");
+        assert_eq!(lb.read("甲.md"), "from b\n");
+        assert!(!lb.0.join("甲 (2).md").fs_exists());
+        assert_eq!(entry_at(&mut la.open(), "甲.md"), was);
+        assert_eq!(kept(&a, &was), ["a before\n"]);
+        assert_eq!(kept(&b, &was), ["b before\n"]);
+        assert_eq!(a.load(&linking).unwrap().doc_links()[0].target, was);
+
+        let again = a
+            .move_across_as(&mut b, &was, None, Place::Before(None), &moved.redo())
+            .unwrap();
+        assert_eq!(again, moved);
+        OTHER_DISK.with(|o| o.set(false));
+    }
+
+    #[test]
+    fn a_note_moves_beside_its_namesake_on_one_disk() {
+        a_note_moves_beside_its_namesake(false);
+    }
+
+    #[test]
+    fn a_note_moves_beside_its_namesake_on_another_disk() {
+        a_note_moves_beside_its_namesake(true);
+    }
+
+    /// A folder beside its namesake: it and what has a namesake inside take new ids.
+    #[test]
+    fn a_folder_moves_beside_its_namesake() {
+        let (la, lb) = (Lib::new("folders-a"), Lib::new("folders-b"));
+        put_file(&la, "日/甲.md", "from a\n");
+        put_file(&lb, "日/甲.md", "from b\n");
+        let (mut a, mut b) = (la.open(), lb.open());
+        let (folder, one) = (entry_at(&mut a, "日"), entry_at(&mut a, "日/甲.md"));
+        let mut mentioning = doc("乙");
+        mention(&mut mentioning, &one, "甲");
+        let two = a.create_from_in(&mentioning, Some(&folder)).unwrap();
+        let two_rel = a.list().into_iter().find(|e| e.id == two).unwrap().meta.rel;
+        let theirs = entry_at(&mut b, "日/甲.md");
+        let moved = a
+            .move_across(&mut b, &folder, None, Place::Before(None))
+            .unwrap();
+        assert_eq!(lb.read("日/甲.md"), "from b\n");
+        assert_eq!(lb.read("日 (2)/甲.md"), "from a\n");
+        assert_eq!(moved.new_id(&two), two, "no namesake, so it keeps its id");
+        let mut fresh = lb.open();
+        assert_eq!(entry_at(&mut fresh, "日/甲.md"), theirs);
+        assert_eq!(entry_at(&mut fresh, "日 (2)"), moved.id());
+        assert_eq!(entry_at(&mut fresh, "日 (2)/甲.md"), moved.new_id(&one));
+        let inside = fresh
+            .list()
+            .into_iter()
+            .find(|e| e.meta.rel == "日 (2)/甲.md")
+            .unwrap();
+        assert_eq!(inside.meta.parent.as_deref(), Some(moved.id()));
+        assert_eq!(
+            fresh.load(&two).unwrap().doc_links()[0].target,
+            moved.new_id(&one)
+        );
+        b.move_across_as(&mut a, moved.id(), None, Place::Before(None), &moved.undo())
+            .unwrap();
+        let mut back = la.open();
+        assert_eq!(
+            (
+                entry_at(&mut back, "日"),
+                entry_at(&mut back, "日/甲.md"),
+                entry_at(&mut back, &two_rel)
+            ),
+            (folder, one.clone(), two.clone())
+        );
+        assert_eq!(back.load(&two).unwrap().doc_links()[0].target, one);
+    }
+
+    /// A stop at any step of a move beside a namesake leaves the note and its versions
+    /// together, and the namesake as it was.
+    #[test]
+    fn a_move_beside_a_namesake_cut_short_keeps_both() {
+        for other in [false, true] {
+            for n in 0.. {
+                let case = format!("other disk {other}, step {n}");
+                let (la, lb) = (Lib::new("cut-a"), Lib::new("cut-b"));
+                put_file(&la, "甲.md", "from a\n");
+                put_file(&lb, "甲.md", "from b\n");
+                let (mut a, mut b) = (la.open(), lb.open());
+                let was = entry_at(&mut a, "甲.md");
+                assert_eq!(was, entry_at(&mut b, "甲.md"));
+                a.keep_version(&was, "a before\n", true, false);
+                b.keep_version(&was, "b before\n", true, false);
+                let died = dies_at(n, || {
+                    let _ = over(&mut a, &mut b, &was, other);
+                });
+                OTHER_DISK.with(|o| o.set(false));
+                if !died {
+                    break;
+                }
+                drop((a, b));
+                for _ in 0..2 {
+                    let (mut a, mut b) = (la.open(), lb.open());
+                    let _ = (a.list(), b.list());
+                    assert_eq!(lb.read("甲.md"), "from b\n", "{case}");
+                    assert_eq!(entry_at(&mut b, "甲.md"), was, "{case}");
+                    assert_eq!(kept(&b, &was), ["b before\n"], "{case}");
+                    if la.0.join("甲.md").fs_exists() {
+                        assert_eq!(la.read("甲.md"), "from a\n", "{case}");
+                        assert_eq!(entry_at(&mut a, "甲.md"), was, "{case}");
+                        assert_eq!(kept(&a, &was), ["a before\n"], "{case}");
+                        assert!(!lb.0.join("甲 (2).md").fs_exists(), "{case}");
+                    } else {
+                        assert_eq!(lb.read("甲 (2).md"), "from a\n", "{case}");
+                        assert!(entry(&mut a, &was).is_none(), "{case}");
+                        let new = entry_at(&mut b, "甲 (2).md");
+                        assert_eq!(kept(&b, &new), ["a before\n"], "{case}");
+                    }
+                }
+            }
+        }
     }
 
     /// The first step after the files arrived.
