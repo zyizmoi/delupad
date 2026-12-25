@@ -1,7 +1,7 @@
 [package]
 name = "delu-llm-web-test"
 description = "The 32 delu-llm scenarios compiled to wasm32 and run in a browser against the mock server (not part of the root workspace)"
-version = "0.2.0-beta.5"
+version = "0.3.0-beta.1"
 edition = "2024"
 publish = false
 
