@@ -134,29 +134,48 @@ function finish() {
   process.exit(failed === 0 ? 0 : 1);
 }
 
-// Enrols `device` with the recovery key: a challenge, then the signed answer.
-async function recover(vault, vaultBytes, recoveryKey, device) {
+// A recovery challenge, fresh: two asked for in the same millisecond are one.
+async function challengeOf(vault) {
+  await new Promise((done) => setTimeout(done, 2));
   const issued = await call("GET", `/v1/vaults/${vault}/recovery-challenge`);
   const challenge = Buffer.from(issued.json?.challenge ?? "", "base64url");
   check("recovery challenge issued", issued.status === 200 && challenge.length === 32, JSON.stringify(issued.json));
+  return { challenge, expires_at_ms: issued.json?.expires_at_ms };
+}
+
+// Recovers as `device` with the recovery key, keeping the devices in `keep`.
+async function recover(vault, vaultBytes, recoveryKey, device, keep = []) {
+  const { challenge, expires_at_ms } = await challengeOf(vault);
   const message = Buffer.concat([
-    Buffer.from("delu-enrol-v1"),
+    Buffer.from("delu-recover-v1"),
     vaultBytes,
     challenge,
     device.edPub,
     device.xPub,
+    ...keep.map((kept) => Buffer.from(kept.fingerprint, "base64url")),
   ]);
   const body = Buffer.from(
     JSON.stringify({
       ed_pub: b64url(device.edPub),
       x25519_pub: b64url(device.xPub),
+      keep: keep.map((kept) => kept.fingerprint),
       signature: b64url(sign(null, message, recoveryKey)),
-      expires_at_ms: issued.json?.expires_at_ms,
+      expires_at_ms,
     }),
   );
   const enrolled = await call("POST", `/v1/vaults/${vault}/devices/recovery`, { body });
-  check("recovery enrol 201", enrolled.status === 201, JSON.stringify(enrolled.json));
+  check("recover 201", enrolled.status === 201, JSON.stringify(enrolled.json));
   return body;
+}
+
+// Deletes with the recovery key.
+async function keyDelete(vault, vaultBytes, recoveryKey) {
+  const { challenge, expires_at_ms } = await challengeOf(vault);
+  const message = Buffer.concat([Buffer.from("delu-recovery-delete-v1"), vaultBytes, challenge]);
+  const body = Buffer.from(
+    JSON.stringify({ signature: b64url(sign(null, message, recoveryKey)), expires_at_ms }),
+  );
+  return call("POST", `/v1/vaults/${vault}/recovery-delete`, { body });
 }
 
 // The vaults' own databases, as local workerd keeps them. Read only while the
@@ -223,6 +242,7 @@ if (PHASE === "refused") {
     ["GET", vpath("/changes?since=0")],
     ["PUT", vpath(`/blobs/${blobId}`)],
     ["DELETE", vpath("")],
+    ["POST", vpath("/recovery-delete")],
   ]) {
     const resp = await call(method, path);
     check(`refused: ${method} ${path}`, resp.status === 500 && code(resp) === "internal_error", JSON.stringify(resp.json));
@@ -286,7 +306,12 @@ if (PHASE === "changed") {
 if (PHASE === "full") {
   const signedCall = (by, method, path, body = Buffer.alloc(0), extra = {}) =>
     call(method, path, { headers: by.signed(method, path, body, extra), body: method === "GET" ? null : body });
-  const created = await signedCall(creator, "POST", "/v1/vaults", createBody, {
+  // Its recovery key is held here, to delete and recover with at the end.
+  const fullKey = new Client();
+  const fullBody = Buffer.from(
+    JSON.stringify({ ...JSON.parse(createBody), enrol_pub: b64url(fullKey.edPub) }),
+  );
+  const created = await signedCall(creator, "POST", "/v1/vaults", fullBody, {
     "X-Delu-Creation-Secret": b64url(Buffer.from(CREATION_SECRET)),
   });
   check("full: create 201", created.status === 201, JSON.stringify(created.json));
@@ -398,6 +423,14 @@ if (PHASE === "full") {
     const out = await signedCall(creator, method, path);
     check(`full: the person's ${name} 200`, out.status === 200, JSON.stringify(out.json));
   }
+  // The key deletes a library a thief has filled, and no device takes it back.
+  const byKey = await keyDelete(vaultId, vaultIdBytes, fullKey.privateKey);
+  check("full: the key deletes 200", byKey.status === 200 && byKey.json?.by_key === true, JSON.stringify(byKey.json));
+  const undone = await signedCall(thieves[0], "POST", vpath("/cancel-delete"));
+  check("full: a device cannot cancel it", undone.status === 409 && code(undone) === "key_delete", JSON.stringify(undone.json));
+  await recover(vaultId, vaultIdBytes, fullKey.privateKey, new Client());
+  const thiefAfter = await signedCall(thieves[0], "GET", vpath("/changes?since=0"));
+  check("full: the thief is signed out", thiefAfter.status === 403 && code(thiefAfter) === "revoked", JSON.stringify(thiefAfter.json));
   finish();
 }
 
@@ -634,8 +667,8 @@ const rateCtx = {};
 }
 
 // N2b: unsigned calls on a signed route are refused at the entry and
-// charged to their source only — the vault's unauthenticated budget
-// (slot/recovery/pairing) stays available from the same source.
+// charged to their source only, so slot, recovery and pairing still answer
+// the same source.
 {
   let refused = 0;
   for (let i = 0; i < 118; i++) {
@@ -643,10 +676,10 @@ const rateCtx = {};
     if (resp.status === 401 || resp.status === 429) refused += 1;
   }
   // The tail may answer 429 once this source's own limiter fills;
-  // what matters is slot below is not refused (vault budget intact).
+  // what matters is slot below is not refused.
   check("118 unsigned changes refused", refused === 118, `refused=${refused}`);
   const slot = await call("GET", vpath("/slot"));
-  check("slot not vault-throttled after unsigned flood", slot.status === 200, JSON.stringify(slot.status));
+  check("slot answers after an unsigned flood", slot.status === 200, JSON.stringify(slot.status));
 }
 
 // Devices: enrol a second device, replay its enrolment request, list,
@@ -781,9 +814,46 @@ const device2 = new Client();
   const recoveryBody = await recover(vault3, vault3Bytes, recoveryKey.privateKey, recoveryDevice);
   const replayed = await call("POST", `/v1/vaults/${vault3}/devices/recovery`, { body: recoveryBody });
   check("recovery replay refused", replayed.status === 401 && code(replayed) === "challenge_expired", JSON.stringify(replayed.json));
-  const headers = recoveryDevice.signed("GET", `/v1/vaults/${vault3}/changes?since=0`, Buffer.alloc(0));
-  const polled = await call("GET", `/v1/vaults/${vault3}/changes?since=0`, { headers });
+  const feed = `/v1/vaults/${vault3}/changes?since=0`;
+  const poll = () => call("GET", feed, { headers: recoveryDevice.signed("GET", feed, Buffer.alloc(0)) });
+  const polled = await poll();
   check("recovered device syncs 200", polled.status === 200, JSON.stringify(polled.status));
+  // Until the key is changed nobody is added; the change may remove nobody.
+  const send = (method, suffix, body) => {
+    const path = `/v1/vaults/${vault3}${suffix}`;
+    return call(method, path, { headers: recoveryDevice.signed(method, path, body), body });
+  };
+  const early = await send("POST", "/pairings", Buffer.from("{}"));
+  check("a recover waiting opens no invite", early.status === 409 && code(early) === "recover_waiting", JSON.stringify(early.json));
+  const rootId = encode128(randomBytes(16));
+  const rootBytes = Buffer.alloc(64);
+  rootBytes.set([1, 5, 0, 2]);
+  const root = await send("PUT", `/blobs/${rootId}`, rootBytes);
+  check("the root of the change is taken", root.status === 201, `${root.status} ${code(root)}`);
+  const change = await send(
+    "POST",
+    "/epochs",
+    Buffer.from(
+      JSON.stringify({
+        epoch: 2,
+        remove: [],
+        keep: [recoveryDevice.fingerprint],
+        after: Number.MAX_SAFE_INTEGER,
+        record: b64url(randomBytes(64)),
+        root: rootId,
+      }),
+    ),
+  );
+  check("a change that removes nobody is taken", change.status === 201, JSON.stringify(change.json));
+  const after = await send("POST", "/pairings", Buffer.from("{}"));
+  check("the change ends the wait", after.status === 201, JSON.stringify(after.json));
+  const byKey = await keyDelete(vault3, vault3Bytes, recoveryKey.privateKey);
+  check("the key deletes 200", byKey.status === 200 && byKey.json?.by_key === true, JSON.stringify(byKey.json));
+  const during = await poll();
+  check("a device is told only the key cancels", during.status === 410 && during.json?.error?.by_key === true, JSON.stringify(during.json));
+  await recover(vault3, vault3Bytes, recoveryKey.privateKey, new Client(), [recoveryDevice]);
+  const back = await poll();
+  check("recover takes the delete back", back.status === 200, JSON.stringify(back.json));
   Object.assign(kept, {
     vault: vault3,
     vaultBytes: b64url(vault3Bytes),
@@ -902,7 +972,10 @@ const device2 = new Client();
 }
 {
   const resp = await call("GET", vpath("/slot"));
-  check("slot while deleting 410", resp.status === 410 && code(resp) === "vault_deleting", JSON.stringify(resp));
+  check("slot answers while deleting", resp.status === 200, JSON.stringify(resp.status));
+  const path = vpath("/changes?since=0");
+  const refused = await call("GET", path, { headers: creator.signed("GET", path, Buffer.alloc(0)) });
+  check("a device's read while deleting 410", refused.status === 410 && code(refused) === "vault_deleting", JSON.stringify(refused.json));
 }
 {
   const headers = creator.signed("POST", vpath("/cancel-delete"), Buffer.alloc(0));

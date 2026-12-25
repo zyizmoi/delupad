@@ -99,6 +99,27 @@ fn drawer_reserve(open: bool) -> f32 {
     if open { DRAWER_W + drawer_right() } else { 0. }
 }
 
+/// Where the pair the writer chose stands in `live` now, `ordinal` when the choice was made and
+/// `seen` what its label held then: a change since may have brought another above it, or
+/// settled it, and then it is nowhere.
+fn pair_now(
+    live: &str,
+    pairs: &[delu_sync::ClashConflict],
+    ordinal: usize,
+    seen: &crate::editor::view::PairInfo,
+) -> Option<usize> {
+    let is_it = |at: &usize| {
+        pairs
+            .get(*at)
+            .is_some_and(|p| delu_sync::clash_versions(live, p) == seen.versions)
+    };
+    Some(ordinal).filter(is_it).or_else(|| {
+        (0..pairs.len())
+            .filter(is_it)
+            .min_by_key(|at| at.abs_diff(ordinal))
+    })
+}
+
 fn restored_message() -> &'static str {
     crate::settings::tr("已恢复到所选版本", "Restored that version")
 }
@@ -1308,9 +1329,7 @@ impl Workspace {
         else {
             return self.refresh_clash_info(cx);
         };
-        let info = self.editor.as_ref().map_or_else(Default::default, |e| {
-            e.read(cx).clash_info.pair(ordinal).clone()
-        });
+        let info = self.clash_pair_seen(ordinal, cx);
         // Nothing to pick from where one version is empty.
         if info.one_empty() {
             return;
@@ -1566,6 +1585,13 @@ impl Workspace {
         });
     }
 
+    /// What the label of pair `ordinal` says, as it was on screen.
+    fn clash_pair_seen(&self, ordinal: usize, cx: &App) -> crate::editor::view::PairInfo {
+        self.editor.as_ref().map_or_else(Default::default, |e| {
+            e.read(cx).clash_info.pair(ordinal).clone()
+        })
+    }
+
     /// Review… for pair `ordinal`: the History pick view.
     pub(crate) fn open_clash_review(
         &mut self,
@@ -1573,8 +1599,20 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.flush(cx) {
-            self.open_clash_pick(ordinal, window, cx);
+        let seen = self.clash_pair_seen(ordinal, cx);
+        if !self.flush(cx) {
+            return;
+        }
+        let Some(live) = self
+            .current
+            .as_ref()
+            .and_then(|id| self.store.current_text(id).ok())
+        else {
+            return;
+        };
+        match pair_now(&live, &delu_sync::find_whole_clashes(&live), ordinal, &seen) {
+            Some(ordinal) => self.open_clash_pick(ordinal, window, cx),
+            None => self.refresh_clash_info(cx),
         }
     }
 
@@ -1596,9 +1634,7 @@ impl Workspace {
         if matches!(choice, ClashChoice::Review) {
             return self.open_clash_review(ordinal, window, cx);
         }
-        let info = self.editor.as_ref().map_or_else(Default::default, |e| {
-            e.read(cx).clash_info.pair(ordinal).clone()
-        });
+        let info = self.clash_pair_seen(ordinal, cx);
         if !self.flush(cx) {
             return;
         }
@@ -1609,7 +1645,9 @@ impl Workspace {
             return;
         };
         let pairs = delu_sync::find_whole_clashes(&live);
-        let Some(pair) = pairs.get(ordinal) else {
+        let Some((ordinal, pair)) =
+            pair_now(&live, &pairs, ordinal, &info).and_then(|at| Some((at, pairs.get(at)?)))
+        else {
             self.refresh_clash_info(cx);
             return;
         };

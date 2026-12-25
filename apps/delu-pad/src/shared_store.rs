@@ -646,8 +646,15 @@ impl SharedStore {
     }
     /// `id` was just saved: its twins' editors (`twin_ids`) show the same text, so that file is their baseline now.
     pub fn saved(&self, id: &str) {
-        for t in self.twin_ids(id) {
-            let _ = self.on(&t, |s| s.follow_saved(&t));
+        let twins = self.twin_ids(id);
+        if twins.is_empty() {
+            return;
+        }
+        let Some(text) = self.on(id, |s| s.baseline_text(id)).flatten() else {
+            return;
+        };
+        for t in twins {
+            let _ = self.on(&t, |s| s.follow_saved(&t, &text));
         }
     }
     /// The open top-level folders inside folders `dirs` (deleted through the one holding them),

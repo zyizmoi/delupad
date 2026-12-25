@@ -13,7 +13,7 @@ use super::*;
 
 impl World {
     /// The root the last removal stored: its blob, and what it says.
-    fn root(&mut self, device: usize) -> (BlobId, SnapshotManifest) {
+    pub(super) fn root(&mut self, device: usize) -> (BlobId, SnapshotManifest) {
         let blob = self
             .rows_after(0)
             .into_iter()
@@ -44,7 +44,7 @@ impl World {
     }
 
     /// Stores a change from a version newer than this one, sent by `from`.
-    fn send_newer(&mut self, from: usize) {
+    pub(super) fn send_newer(&mut self, from: usize) {
         let session = self.session(from);
         let blob = BlobId::from_bytes([99; 16]);
         let mut rng = self.rng();

@@ -19,7 +19,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use delu_crypt::{BlobId, VaultId, b64_encode};
+use delu_crypt::{BlobId, RecoveryKey, VaultId, b64_encode};
 #[cfg(not(target_family = "wasm"))]
 use delu_native::{FsVault, OsRandomSource, SystemClock};
 use delu_ports::{
@@ -1236,6 +1236,8 @@ impl CreationCheck {
 
 const CREATION_OFF: &str = "This server does not take new copies.";
 
+const SERVER_FULL: &str = "Your sync server is full.";
+
 // ---------------------------------------------------------------------------
 // Failures, in the mockup's plain sentences
 // ---------------------------------------------------------------------------
@@ -1256,6 +1258,14 @@ pub(crate) enum DeluFailure {
     Expired,
     /// This device was removed from the vault.
     Revoked,
+    /// The recovery key was used here and the key change it owes is not made:
+    /// this device only reads (§7.2).
+    KeyOwed {
+        /// The server has no room for it.
+        full: bool,
+    },
+    /// The recovery key was used on another device since it was used here.
+    RecoveredElsewhere,
     /// This device's clock is more than five minutes out.
     ClockSkew,
     /// The server could not be reached.
@@ -1310,7 +1320,14 @@ pub(crate) enum DeluFailure {
     NewSigner,
     /// Another device asked the server to delete the vault (410
     /// `vault_deleting`); it can still be cancelled within the grace.
-    VaultDeleting,
+    VaultDeleting {
+        /// When the server purges the copy, Unix milliseconds.
+        purge_after_ms: i64,
+        /// Whether the recovery key asked: then only the key cancels.
+        by_key: bool,
+    },
+    /// A device asked to cancel a delete that only the recovery key can.
+    KeyDelete,
     /// This device's sync state can't be used.
     DamagedState,
     /// This device's key for the vault is gone from its secret store, or
@@ -1331,10 +1348,12 @@ impl DeluFailure {
     pub(crate) fn needs_you(&self) -> bool {
         match self {
             Self::Revoked
+            | Self::KeyOwed { .. }
+            | Self::RecoveredElsewhere
             | Self::ServerWentBack
             | Self::UnknownDevice
             | Self::VaultGone
-            | Self::VaultDeleting
+            | Self::VaultDeleting { .. }
             | Self::MassDeletePaused(_)
             | Self::ServerFull
             | Self::OldServer
@@ -1352,6 +1371,7 @@ impl DeluFailure {
             | Self::WrongCode
             | Self::Expired
             | Self::AlreadyActive
+            | Self::KeyDelete
             | Self::RateLimited { .. }
             | Self::DailyLimit
             | Self::ServerLimit
@@ -1378,6 +1398,17 @@ impl DeluFailure {
             Self::Revoked => format!(
                 "This device was removed from Delu Sync on {host}. It can no longer sync. Files already on this device are unchanged."
             ),
+            Self::KeyOwed { full } => {
+                let why = "Your other devices are signed out, but the synced copy still has its old key. Until that changes, this device only reads.";
+                if *full {
+                    format!("{SERVER_FULL} {why}")
+                } else {
+                    why.to_owned()
+                }
+            }
+            Self::RecoveredElsewhere => {
+                "Your recovery key was used on another device. Use it here to sync again.".to_owned()
+            }
             Self::ClockSkew => {
                 "This device's clock looks wrong. Check the date and time, then sync again."
                     .to_owned()
@@ -1414,8 +1445,10 @@ impl DeluFailure {
                     .to_owned()
             }
             Self::DailyLimit => {
-                "Your sync server has used up Cloudflare's free limit for today. Your changes are saved on this device and will sync after midnight UTC."
-                    .to_owned()
+                format!(
+                    "Your sync server has used up Cloudflare's free limit for today. Your changes are saved on this device and will sync after {}. To get rid of the synced copy sooner, delete the server in your Cloudflare account.",
+                    super::model::utc_midnight_at(crate::time::local_offset())
+                )
             }
             Self::ServerLimit => {
                 "Your sync server ran over a Cloudflare limit. Your changes are saved on this device, and Delupad will try again."
@@ -1442,9 +1475,25 @@ impl DeluFailure {
                 "This device was left out when the sync key changed, so syncing stopped here. Your notes are unchanged."
                     .to_owned()
             }
-            Self::VaultDeleting => format!(
-                "Another device is deleting the synced copy on {host}, so syncing has stopped here. Your files on this device are unchanged. If you started over on another device, add this one again with a code from it."
-            ),
+            Self::VaultDeleting {
+                purge_after_ms,
+                by_key,
+            } => {
+                // A reason saved by an earlier build has no date.
+                let when = if *purge_after_ms > 0 {
+                    format!(
+                        ", gone on {}",
+                        super::model::day_of(*purge_after_ms, crate::time::local_offset())
+                    )
+                } else {
+                    String::new()
+                };
+                format!(
+                    "The synced copy on {host} is being deleted{when}. {} Syncing has stopped here, and your files on this device are unchanged. If you started over on another device, add this one again with a code from it.",
+                    super::model::who_can_cancel(*by_key)
+                )
+            }
+            Self::KeyDelete => super::model::who_can_cancel(true).to_owned(),
             Self::DamagedState => {
                 "Sync state on this device is damaged. Turn Delu Sync off and on again.".to_owned()
             }
@@ -1458,12 +1507,31 @@ impl DeluFailure {
     }
 }
 
+/// Said when a step stopped after the server may already have done it: never
+/// that nothing was changed.
+pub(crate) const UNFINISHED: &str =
+    "This did not finish, and the server may already have done it. Try again.";
+
+/// Reads a saved reason. An earlier build saved `VaultDeleting` without its
+/// date; refusing it would set aside every sync setting with it.
+fn saved_why<'de, D: serde::Deserializer<'de>>(from: D) -> Result<DeluFailure, D::Error> {
+    let value = serde_json::Value::deserialize(from)?;
+    if value.as_str() == Some("VaultDeleting") {
+        return Ok(DeluFailure::VaultDeleting {
+            purge_after_ms: 0,
+            by_key: false,
+        });
+    }
+    serde_json::from_value(value).map_err(serde::de::Error::custom)
+}
+
 /// Why syncing is stopped until the person acts, and for which library: the
 /// one record Settings and the sign outside it both read. Saved, so a restart
 /// does not silence it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct DeluStop {
     /// What the person has to know.
+    #[serde(deserialize_with = "saved_why")]
     pub(crate) why: DeluFailure,
     /// The library folder it is about, as the settings' `delu_root` names it.
     pub(crate) root: String,
@@ -1499,7 +1567,7 @@ pub(crate) fn failure_of_client(
             "revoked" => DeluFailure::Revoked,
             "gone" => DeluFailure::Expired,
             "vault_not_found" => DeluFailure::VaultGone,
-            "vault_deleting" => DeluFailure::VaultDeleting,
+            "key_delete" => DeluFailure::KeyDelete,
             "invalid_state" => DeluFailure::AlreadyActive,
             "too_many_devices" => DeluFailure::Other(format!(
                 "This library already has {} devices, the most it can have. Remove one to add another.",
@@ -1509,17 +1577,26 @@ pub(crate) fn failure_of_client(
             "rate_limited" => DeluFailure::RateLimited {
                 retry_after_secs: *retry_after_secs,
             },
-            "storage_full" => DeluFailure::Other("Your sync server is full.".into()),
+            "storage_full" => DeluFailure::Other(SERVER_FULL.into()),
+            "recover_waiting" => DeluFailure::Other(
+                "Finish using your recovery key on the other device first, or use it here.".into(),
+            ),
             "daily_limit" => DeluFailure::DailyLimit,
             "server_limit" => DeluFailure::ServerLimit,
             _ => DeluFailure::Other(format!(
                 "Your sync server refused the request ({code}). Your notes are unchanged. Try again later, or ask whoever runs the server."
             )),
         },
+        ClientError::Deleting(deleting) => DeluFailure::VaultDeleting {
+            purge_after_ms: deleting.purge_after_ms,
+            by_key: deleting.by_key,
+        },
+        ClientError::Unfinished(_) => DeluFailure::Other(UNFINISHED.to_owned()),
         ClientError::Pending => DeluFailure::Expired,
         ClientError::Crypto(delu_crypt::Error::BadSignature) => DeluFailure::UncheckedKey,
         ClientError::Crypto(delu_crypt::Error::NotWrapped) => DeluFailure::LeftOut,
         ClientError::UnfamiliarSigner => DeluFailure::NewSigner,
+        ClientError::RecoveredElsewhere => DeluFailure::RecoveredElsewhere,
         ClientError::OldServer => DeluFailure::OldServer,
         ClientError::NotSyncedYet => DeluFailure::Other("Sync once, then add a device.".to_owned()),
         ClientError::Crypto(delu_crypt::Error::Authentication) if recovering => {
@@ -1573,6 +1650,24 @@ pub(crate) fn failure_of_engine(error: &delu_sync::engine::EngineError) -> DeluF
         | EngineError::MissingContent { .. }
         | EngineError::BlobHashMismatch { .. } => DeluFailure::Other(UNREADABLE.to_owned()),
         other => DeluFailure::Other(other.to_string()),
+    }
+}
+
+/// Whether the server refused because a Recover's key change is not made.
+pub(crate) fn refused_for_recover(error: &delu_sync::client::ClientError) -> bool {
+    matches!(
+        error,
+        delu_sync::client::ClientError::Rejected { code, .. } if code == "recover_waiting"
+    )
+}
+
+/// Why the key change a Recover owes is not made, as the screens say it.
+pub(crate) fn failure_of_owed(owed: delu_sync::engine::KeyOwed) -> DeluFailure {
+    use delu_sync::engine::KeyOwed;
+    match owed {
+        KeyOwed::ServerFull => DeluFailure::KeyOwed { full: true },
+        KeyOwed::RecoveredElsewhere => DeluFailure::RecoveredElsewhere,
+        _ => DeluFailure::KeyOwed { full: false },
     }
 }
 
@@ -1657,7 +1752,11 @@ pub(crate) fn clear_dead_vault_binding(p: &mut prefs::SyncPrefs) {
     p.delu_enabled = false;
     p.delu_consent_pending = 0;
     p.delu_deleting = false;
+    p.delu_delete_at = 0;
+    p.delu_delete_by_key = false;
+    p.delu_newer_missing = false;
     p.delu_starting_over = String::new();
+    p.delu_old_copy = String::new();
     p.delu_vault_id = String::new();
     p.delu_root = String::new();
     p.delu_vault_origin = String::new();
@@ -1922,10 +2021,12 @@ pub(crate) enum EngineCall {
     /// Remove these devices and start a new key (mockup section 4b). Run a
     /// round first.
     Remove(Vec<RemovedDevice>),
+    /// Make the key change a Recover still owes.
+    ChangeKey,
 }
 
-/// Runs `call` and returns the devices it lists, or for `Merge` and `Remove`
-/// those the server signed out. A list by fingerprint, with no names.
+/// Runs `call` and returns the devices it lists, or for the others those the
+/// server signed out. A list by fingerprint, with no names.
 pub(crate) async fn engine_call(
     ports: &Ports,
     secrets: &(dyn SecretStore + Send + Sync),
@@ -1972,6 +2073,7 @@ pub(crate) async fn engine_call(
         EngineCall::Merge => engine.merge_with_server().await?,
         EngineCall::Unlisted(gone) => engine.unlisted_devices(&gone).await?,
         EngineCall::Remove(gone) => engine.remove_devices(&gone).await?,
+        EngineCall::ChangeKey => engine.change_key_after_recover().await?,
     };
     Ok(fingerprints
         .into_iter()
@@ -2103,15 +2205,31 @@ pub(crate) async fn list_devices(
         .collect())
 }
 
-/// Soft-deletes the vault on the server (7-day purge grace, section 7.5).
+/// Soft-deletes the vault on the server (7-day purge grace, section 7.5) and
+/// returns when it is purged.
 pub(crate) async fn delete_vault(
     ports: &Ports,
     identity: &DeviceIdentity,
     config: &ClientConfig,
     vault_id: VaultId,
-) -> Result<(), DeluFailure> {
+) -> Result<i64, DeluFailure> {
     vault_call!(ports, config, |client| client
         .delete_vault(identity, vault_id))
+}
+
+/// The server's date for a delete made now, or of the one already running.
+pub(crate) async fn delete_date(
+    ports: &Ports,
+    identity: &DeviceIdentity,
+    config: &ClientConfig,
+    vault_id: VaultId,
+) -> Result<i64, DeluFailure> {
+    match vault_call!(ports, config, |client| client
+        .delete_date(identity, vault_id))
+    {
+        Err(DeluFailure::VaultDeleting { purge_after_ms, .. }) => Ok(purge_after_ms),
+        other => other,
+    }
 }
 
 /// Cancels a soft-delete within its grace.
@@ -2157,9 +2275,11 @@ pub(crate) async fn replace_synced_copy(
     asked_before: bool,
 ) -> Replaced {
     match delete_vault(ports, old, config, old_id).await {
-        Ok(()) => {}
-        Err(DeluFailure::VaultDeleting | DeluFailure::VaultGone) if asked_before => {}
-        Err(DeluFailure::VaultDeleting | DeluFailure::VaultGone) => return Replaced::Overtaken,
+        Ok(_) => {}
+        Err(DeluFailure::VaultDeleting { .. } | DeluFailure::VaultGone) if asked_before => {}
+        Err(DeluFailure::VaultDeleting { .. } | DeluFailure::VaultGone) => {
+            return Replaced::Overtaken;
+        }
         Err(why) => {
             // With no clear answer the server may have done it.
             let unknown = matches!(why, DeluFailure::Unreachable | DeluFailure::Other(_));
@@ -2181,6 +2301,24 @@ pub(crate) async fn replace_synced_copy(
                 old_deleting: !cancelled,
             }
         }
+    }
+}
+
+/// "Start over" when this device cannot sign the others out: makes the new copy, then deletes
+/// the old one with its recovery key, so that a failure leaves both and never none. Safe to
+/// run again with the same `prepared`.
+pub(crate) async fn replace_with_key(
+    client: &mut Client<'_, PlatformRandom>,
+    old_id: VaultId,
+    old_key: &RecoveryKey,
+    prepared: &mut PreparedVault,
+) -> Replaced {
+    match client.start_over_with_key(prepared, old_id, old_key).await {
+        Ok(_) => Replaced::Done,
+        Err(e) => Replaced::Failed {
+            why: failure_of_client(&e, true),
+            old_deleting: false,
+        },
     }
 }
 
@@ -2308,6 +2446,35 @@ pub(crate) fn format_fingerprint(bytes: &[u8; 16]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An earlier build saved this reason without its date. Refusing it would
+    /// set aside every sync setting with it.
+    #[test]
+    fn a_delete_saved_without_its_date_keeps_the_sync_settings() {
+        let saved = r#"{"delu_enabled":true,"delu_stop":{"why":"VaultDeleting","root":"/notes"}}"#;
+        let prefs: prefs::SyncPrefs = serde_json::from_str(saved).expect("still read");
+        assert!(prefs.delu_enabled);
+        let why = prefs.delu_stop.expect("stop").why;
+        assert_eq!(
+            why,
+            DeluFailure::VaultDeleting {
+                purge_after_ms: 0,
+                by_key: false
+            }
+        );
+        assert!(!why.sentence("sync.example").contains("1970"));
+    }
+
+    #[test]
+    fn a_step_the_server_may_have_done_never_says_nothing_changed() {
+        use delu_sync::client::ClientError;
+        let error = ClientError::Unfinished(Box::new(ClientError::Crypto(
+            delu_crypt::Error::Authentication,
+        )));
+        let why = failure_of_client(&error, true);
+        assert_eq!(why, DeluFailure::Other(UNFINISHED.to_owned()));
+        assert!(!why.sentence("sync.example").contains("Nothing was changed"));
+    }
 
     /// What a person sees for every error a round or a removal can end with.
     /// `EngineError` is non-exhaustive, so the compiler cannot ask for an arm
@@ -3734,14 +3901,30 @@ mod flow_tests {
         let wrong = delu_crypt::RecoveryKey::generate(&mut rng_c).expect("wrong key");
         {
             let mut client = c.client(&h, &mut rng_c, None, "charlie");
-            let err = futures::executor::block_on(client.recover(vault_id, &wrong))
+            let err = futures::executor::block_on(client.recover(vault_id, &wrong, &[]))
                 .expect_err("wrong key must fail");
             assert_eq!(failure_of_client(&err, true), DeluFailure::WrongRecoveryKey);
         }
         let key = delu_crypt::RecoveryKey::parse(&recovery_text).expect("parse key");
+        // alpha stays: it deletes the copy below.
+        let alpha = futures::executor::block_on(
+            a.client(&h, &mut rng_a, None, "alpha")
+                .load_session(vault_id),
+        )
+        .expect("load a")
+        .map(|s| device_fingerprint_text(&s.identity.ed_pub()))
+        .expect("a session");
         let session_c = {
             let mut client = c.client(&h, &mut rng_c, None, "charlie");
-            futures::executor::block_on(client.recover(vault_id, &key)).expect("recover")
+            let found = futures::executor::block_on(client.look(vault_id, &key)).expect("look");
+            let stays: Vec<_> = found
+                .devices
+                .into_iter()
+                .flatten()
+                .filter(|device| device.fingerprint == alpha)
+                .filter_map(|device| device.entry)
+                .collect();
+            futures::executor::block_on(client.recover(vault_id, &key, &stays)).expect("recover")
         };
         c.round(&h, &mut rng_c, session_c).expect("c first round");
         assert!(
@@ -3876,9 +4059,10 @@ mod flow_tests {
                     "{page}: {result:?}"
                 );
             };
-            refused(futures::executor::block_on(super::delete_vault(
-                &ports, &identity, &config, vault,
-            )));
+            refused(
+                futures::executor::block_on(super::delete_vault(&ports, &identity, &config, vault))
+                    .map(drop),
+            );
             refused(futures::executor::block_on(super::cancel_delete(
                 &ports, &identity, &config, vault,
             )));
@@ -5159,6 +5343,8 @@ mod flow_tests {
             links: session_a.links.clone(),
             record: session_a.record.clone(),
             trust: session_a.trust.clone(),
+            newer_missing: session_a.newer_missing,
+            recover: session_a.recover.clone(),
         };
         a.round(&h, &mut rng_a, session_a_for_round)
             .expect("a round");

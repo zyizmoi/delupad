@@ -1272,6 +1272,10 @@ impl Store {
             match written {
                 Ok(()) => {
                     gate.wrote(ticket);
+                    // A rewrite of our own newest text is ours too.
+                    if gate.last_written_is(&text) {
+                        gate.note_written(plan.out.clone());
+                    }
                     return self.rewrote(job, k, &path, &text, plan);
                 }
                 Err(e) if e.is::<super::ChangedOnDisk>() => {}

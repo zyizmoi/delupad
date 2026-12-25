@@ -138,6 +138,8 @@ pub(crate) enum Reveal {
     /// The caret's line back at this many px below the page's top (a zoom
     /// keeps the line being read where it was).
     At(f32),
+    /// As `At`, but exactly there in Paper mode too: a change arrived from outside.
+    Stay(f32),
 }
 
 /// `box-shadow: 0 0 0 1px` around a radius-8 bordered box. (A GPUI shadow
@@ -2719,11 +2721,9 @@ impl Editor {
         if let Some(top) = self.restore_top.take().and_then(row) {
             self.page.reopen_at(top);
         }
-        if let Some(top) = self.keep_top.take().and_then(row) {
-            self.page.scroll_to(top);
-        }
         self.items = items;
         self.item_keys = keys;
+        self.hold_kept_rows();
     }
 
     /// The rows of `items` that show one of `blocks`, which are next to each other.
@@ -3278,7 +3278,7 @@ impl Editor {
         };
         let view = self.page.viewport_bounds();
         let (block, target) = match req {
-            Reveal::Caret | Reveal::At(_) => match self.core.block_sel {
+            Reveal::Caret | Reveal::At(_) | Reveal::Stay(_) => match self.core.block_sel {
                 Some(b) => (b.head, self.block_bounds.borrow().get(&b.head).copied()),
                 // A selected image has no text layout: keep its box in view.
                 None => {
@@ -3338,7 +3338,7 @@ impl Editor {
                 (t.bottom() - (view.bottom() - below - dock)).min(t.top() - view.top() - above)
             }
             Reveal::Caret => px(0.),
-            Reveal::At(y) => t.top() - (view.top() + px(y)),
+            Reveal::At(y) | Reveal::Stay(y) => t.top() - (view.top() + px(y)),
             // The find box covers the top right of the page.
             // 打字机模式 brings a find hit to the middle too, where the caret will write.
             Reveal::Find(_) if crate::settings::typewriter() && !self.read_only => {
@@ -3367,7 +3367,9 @@ impl Editor {
         // glide does: `paged_refine` re-aims the step for a few frames instead, because the
         // first step is taken from last frame's layout, whose rows above were unmeasured.
         let mut paged_refine = false;
-        let d = if crate::design::paper::paged() && !matches!(req, Reveal::Above(_)) {
+        let d = if crate::design::paper::paged()
+            && !matches!(req, Reveal::Stay(_) | Reveal::Above(_))
+        {
             let line = match req {
                 Reveal::Block(_) => px(crate::editor_theme::body_line()),
                 _ => t.size.height,
@@ -4054,7 +4056,11 @@ impl Render for Editor {
         self.phone = f32::from(crate::window_frame::content(window).size.width)
             < crate::delu_mobile::size_class::PHONE_MAX;
         self.refresh_clashes();
+        self.leave_gone_caption(window, cx);
         self.make_way_for_clash_sheet();
+        if std::mem::take(&mut self.place_again) {
+            window.request_animation_frame();
+        }
         let el = self.render_editor(window, cx).into_any_element();
         // Label bounds are rebuilt during this frame's paint (below); clear
         // last frame's after the overlays read them for anchoring, so a

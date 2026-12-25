@@ -242,6 +242,7 @@ impl Workspace {
         cx.spawn(async move |this, cx| {
             let armed = this.update(cx, |w, cx| {
                 w.sync.native.wake = Some(tx);
+                w.dsync_change_owed_key(cx);
                 // A note in another library is a library to follow: look when the open note changes.
                 cx.observe(&cx.entity(), |w, _, _| {
                     if w.current != w.sync.native.seen_note {
@@ -699,8 +700,9 @@ impl Workspace {
             cx.notify();
             return;
         };
-        // What is typed goes to disk first.
-        if !self.flush(cx) {
+        // What is typed goes to disk first. A change from elsewhere that waits for the writer is
+        // not cut short for it: the round runs once it has landed.
+        if !self.flush_inner(true, cx) {
             return;
         }
         let user = prefs::get().user_name().to_owned();

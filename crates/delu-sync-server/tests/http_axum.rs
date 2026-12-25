@@ -494,41 +494,34 @@ async fn forwarded_for_counts_only_behind_the_trusted_proxy() {
 }
 
 #[tokio::test]
-async fn unsigned_signed_route_calls_do_not_spend_the_vault_budget() {
-    // N2b: entry-refused unsigned calls are charged to their source
-    // only; the vault's unauthenticated budget stays intact for slot,
-    // recovery and pairing from other sources.
+async fn a_stranger_cannot_spend_the_recovery_limit() {
+    // No limit is shared by all sources of a library: 120 reads of the slot in
+    // a minute from others, and the person's challenge still answers.
     let app = app();
-    let attacker: std::net::SocketAddr = "198.51.100.1:4000".parse().unwrap();
-    for _ in 0..118 {
-        let (status, _) = call_with_ip(
-            &app,
-            Request::builder()
-                .method("GET")
-                .uri(format!("/v1/vaults/{}/changes?since=0", vault_text()))
-                .body(Body::empty())
-                .unwrap(),
-            attacker,
-        )
-        .await;
-        assert_eq!(status, StatusCode::UNAUTHORIZED);
-    }
-    let other: std::net::SocketAddr = "198.51.100.2:4000".parse().unwrap();
-    let (status, _) = call_with_ip(
-        &app,
+    let vault = vault_text();
+    let mut owner = TestClient::new(1);
+    let body = create_body(&owner, &vault);
+    let (status, _) = call(&app, owner.signed("POST", "/v1/vaults", &body)).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let get = |path: &str| {
         Request::builder()
             .method("GET")
-            .uri(format!("/v1/vaults/{}/slot", vault_text()))
+            .uri(format!("/v1/vaults/{vault}{path}"))
             .body(Body::empty())
-            .unwrap(),
-        other,
-    )
-    .await;
-    assert_eq!(
-        status,
-        StatusCode::NOT_FOUND,
-        "slot must not be vault-throttled"
-    );
+            .unwrap()
+    };
+    for source in ["198.51.100.1:4000", "198.51.100.2:4000"] {
+        let source = source.parse().unwrap();
+        for _ in 0..60 {
+            let (status, _) = call_with_ip(&app, get("/slot"), source).await;
+            assert_eq!(status, StatusCode::OK);
+        }
+        let (status, _) = call_with_ip(&app, get("/slot"), source).await;
+        assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    }
+    let person = "198.51.100.3:4000".parse().unwrap();
+    let (status, _) = call_with_ip(&app, get("/recovery-challenge"), person).await;
+    assert_eq!(status, StatusCode::OK);
 }
 
 #[tokio::test]

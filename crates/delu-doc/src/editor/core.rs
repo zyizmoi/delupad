@@ -12,6 +12,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use unicode_segmentation::UnicodeSegmentation;
 
+use super::arrive::{Arrival, Side};
 // Where a word ends is `words`'s to say; this is the name the editor and the app call it by.
 use super::words::is_cj_writing;
 pub use super::words::{next_word, prev_word, word_at, word_holding, word_under};
@@ -2260,6 +2261,73 @@ impl Core {
         history.receive_file_title(title);
         self.give_history(history);
         self.generation += 1;
+    }
+
+    /// A change from outside lands in the open note: the note becomes what arrived, and the
+    /// caret, the selections and the composition's block stay with their words (§2.5).
+    ///
+    /// The undo steps go: each would bring the note back as it was before the change and so
+    /// take the other writer's words out. Slice 4 of the spec carries them across instead.
+    pub fn arrive(&mut self, a: &Arrival) {
+        let reach = self.selection_reach();
+        // A selection's ends stay outside words that arrive at its edges.
+        let ends: Vec<(Selection, bool)> = std::iter::once(self.sel)
+            .chain(self.extras.iter().copied())
+            .map(|s| (s, self.order(s.anchor, s.head).0 == s.anchor))
+            .collect();
+        let cells = self.cell_sel.filter(|c| !a.touches(c.table));
+        let marks = self
+            .pending_marks
+            .take()
+            .filter(|_| !a.touches(self.sel.head.block));
+        if let Some(seam) = &self.split_seam
+            && (a.touches(seam.first) || a.touches(seam.second))
+        {
+            self.split_seam = None;
+        }
+        self.typed_in_equation = self.typed_in_equation.map(|p| a.map(p, Side::Left));
+
+        self.doc.clone_from(a.document());
+        self.ensure_non_empty();
+        let mut mapped = ends.into_iter().map(|(s, forward)| {
+            if s.is_collapsed() {
+                return Selection::caret(a.map(s.head, Side::Left));
+            }
+            let side = |start: bool| if start { Side::Right } else { Side::Left };
+            let anchor = a.map(s.anchor, side(forward));
+            let head = a.map(s.head, side(!forward));
+            // Its words are gone and the ends crossed: a caret where the head was.
+            if anchor != head && (self.order(anchor, head).0 == anchor) != forward {
+                return Selection::caret(a.map(s.head, Side::Left));
+            }
+            Selection { anchor, head }
+        });
+        let sel = mapped.next().unwrap_or(self.sel);
+        let extras: Vec<Selection> = mapped.collect();
+        self.sel = sel;
+        self.extras = extras;
+
+        self.block_sel = self
+            .block_sel
+            .filter(|s| self.block(s.anchor).is_some() && self.block(s.head).is_some());
+        self.cell_sel = cells;
+        self.pending_marks = marks;
+        self.selection_history.clear();
+        self.expansions.clear();
+        self.undo.clear();
+        self.redo.clear();
+        self.last_edit = None;
+        self.from_history = false;
+        if self.group.0.is_some() {
+            self.group.0 = Some(false);
+        }
+        self.generation += 1;
+        self.fix_selection();
+        self.sort_extras();
+        // The file cannot say which toggles the reader had open: the one the caret is in stays
+        // so, and a fold that now takes it in sends it out.
+        self.open_toggles_at_selection();
+        self.leave_folds(&reach);
     }
 
     pub fn undo(&mut self) -> bool {

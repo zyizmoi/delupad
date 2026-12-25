@@ -82,6 +82,14 @@ struct FakeServer {
     refuse_manifests: Option<(u16, &'static str)>,
     /// Removals (`POST /epochs`) fail while set.
     refuse_removals: bool,
+    /// Recover (`POST /devices/recovery`) fails while set.
+    refuse_recovery: bool,
+    /// The next recovery is carried out and its reply never arrives.
+    lose_recovery_reply: bool,
+    /// A dishonest server: this device is left out of the device listing.
+    hidden_device: Option<String>,
+    /// A dishonest server: this device is listed, enrolled or not.
+    extra_device: Option<String>,
     /// A dishonest server: these are shown as the key records, whatever the
     /// store holds.
     shown_records: Option<Vec<Vec<u8>>>,
@@ -333,6 +341,13 @@ impl HttpClient for FakeHttp {
                     body: br#"{"error":{"code":"internal_error","message":"boom"}}"#.to_vec(),
                 });
             }
+            if guard.refuse_recovery && method == "POST" && path.ends_with("/devices/recovery") {
+                return Ok(HttpResponse {
+                    status: 500,
+                    headers: vec![],
+                    body: br#"{"error":{"code":"internal_error","message":"boom"}}"#.to_vec(),
+                });
+            }
             if method_is_removal && let Some(hook) = guard.before_removal.take() {
                 hook(&mut guard.store);
             }
@@ -450,6 +465,12 @@ impl HttpClient for FakeHttp {
             if method_is_removal && std::mem::take(&mut guard.lose_removal_reply) {
                 return Err(PortError::Io("the reply was lost".into()));
             }
+            if path.ends_with("/devices/recovery") && std::mem::take(&mut guard.lose_recovery_reply)
+            {
+                // A later challenge is another one: it is the server's time.
+                *guard.now.lock().unwrap() += 1;
+                return Err(PortError::Io("the reply was lost".into()));
+            }
             let mut body = response.body;
             let FakeServer { store, views, .. } = &mut *guard;
             if response.status == 200
@@ -481,6 +502,19 @@ impl HttpClient for FakeHttp {
                     .filter(|row| row["fingerprint"] == device.as_str())
                 {
                     row["x25519_pub"] = b64(lie).into();
+                }
+                body = reply.to_string().into_bytes();
+            }
+            if method_is_listing
+                && (guard.hidden_device.is_some() || guard.extra_device.is_some())
+                && let Ok(mut reply) = serde_json::from_slice::<serde_json::Value>(&body)
+                && let Some(rows) = reply["devices"].as_array_mut()
+            {
+                if let Some(device) = &guard.hidden_device {
+                    rows.retain(|row| row["fingerprint"] != device.as_str());
+                }
+                if let Some(device) = &guard.extra_device {
+                    rows.push(serde_json::json!({ "fingerprint": device }));
                 }
                 body = reply.to_string().into_bytes();
             }
@@ -544,6 +578,10 @@ impl Harness {
             delay: None,
             refuse_manifests: None,
             refuse_removals: false,
+            refuse_recovery: false,
+            lose_recovery_reply: false,
+            hidden_device: None,
+            extra_device: None,
             shown_records: None,
             summaries: 0,
             broken: Vec::new(),
@@ -2845,6 +2883,7 @@ fn joining_with_notes_keeps_both_inside_and_damages_nothing() {
             differ: 1,
             only_here: 1,
             only_there: 0,
+            signed_out: 0,
         },
         "notes only"
     );
@@ -3169,8 +3208,18 @@ fn open_in_a_second_folder(
     }
     let mut rng = LcgRandom::new(33);
     let mut client = h.client(&s.secrets_a, &mut rng, "Laptop");
+    // Every device stays ticked, so that the other one carries on.
+    let found =
+        futures::executor::block_on(client.look(vault_id, &created.recovery_key)).expect("looks");
+    let stays: Vec<_> = found
+        .devices
+        .into_iter()
+        .flatten()
+        .filter_map(|device| device.entry)
+        .collect();
     let session =
-        futures::executor::block_on(client.recover(vault_id, &created.recovery_key)).expect("key");
+        futures::executor::block_on(client.recover(vault_id, &created.recovery_key, &stays))
+            .expect("key");
     let empty = MemorySyncStateStore::new();
     let state = if fresh_state { &empty } else { &s.state_a };
     let mut moved = engine(
@@ -3184,7 +3233,8 @@ fn open_in_a_second_folder(
         session,
     );
     let result = futures::executor::block_on(moved.sync_round())
-        .map(|_| ())
+        // The key change the Recover owes is made, so the round also sends.
+        .map(|report| assert_eq!(report.key_owed, None))
         .map_err(|e| format!("{e:?}"));
     round(&mut other);
     let held = names
