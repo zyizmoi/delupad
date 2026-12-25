@@ -6520,6 +6520,7 @@ mod tests {
         }
     }
 
+    mod note_move_last_review_tests;
     mod note_move_review_tests;
     mod note_move_second_review_tests;
 }
