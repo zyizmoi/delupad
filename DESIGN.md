@@ -419,8 +419,9 @@ Anatomy: 680 wide (640 on tablet portrait), 132 from the top on desktop (72 on t
 - Input row: 54 high, search icon 18, text 18/500, placeholder `--ink-3`.
 - Section label: 12/600 `--ink-3` ("Commands", "Notes").
 - Row: min 40 high, radius 6, icon 24 column, title, sub-label 12.5 `--ink-3`, right-aligned key caps or date. Matched letters are 750 on `--hl-mark`. Body snippets are serif 15.5.
-- Footer: `--paper-2`, 12 `--ink-3`: "↑ ↓ move", "↵ run", "> commands", "# tags", "esc close".
-- States: selected row `--paper-3`. A command that sets a choice ticks the current one: the schedule commands ("Read after each paragraph", "Read every 5 minutes", "Read only when I ask") show the check at the right in place of the key caps. Empty: "Nothing matches. Try fewer letters."
+- Footer: `--paper-2`, 12 `--ink-3`: "↑ ↓ move", "↵ run", "> commands", "# tags", "esc close". Enter on a note or a folder says "↵ open". With this foot there are no prefix chips; on a phone and a tablet with no keys the chips stand instead.
+- States: selected row `--paper-3`. A command that sets a choice ticks the current one: the schedule commands ("Read after each paragraph", "Read every 5 minutes", "Read only when I ask") show the check at the right in place of the key caps. Empty: "Nothing matches. Try fewer letters.", or after ">" No command called “folder”.
+- On a folder's page the commands for a note or a folder (Rename, Delete, Duplicate, Move to folder, Copy path) act on that folder.
 - Do: show the shortcut on every command. Don't: add tabs, avatars or a preview pane.
 
 <a href="design/desktop-palette.png"><img src="design/desktop-palette.png" width="420" alt="Command palette"></a>
@@ -434,7 +435,7 @@ Anatomy: 312 wide, `--raised`, 1 px `--rule-2`, radius 10, pop shadow, padding 6
 
 ### Settings rows
 
-- Page: sidebar becomes a 216 wide section list with 28 px rows. Its first row is the way out, named after the place you came from (§10b). Page heading 28/750. Intro 14.5 `--ink-2`, max 64 characters. Two columns (300 + rest, gap 48) on the Delu AI page; the table below has the other page shapes.
+- Page: sidebar becomes a 248 wide section list, as wide as the sidebar it replaces, so the page does not move, with 28 px rows. Its first row is the way out, named after the place you came from (§10b). Page heading 28/750. Intro 14.5 `--ink-2`, max 64 characters. Two columns (300 + rest, gap 48) on the Delu AI page; the table below has the other page shapes.
 - Section label: 12.5/650 `--ink-3`, 8 below.
 - Option row: label 13 ink, hint 12 `--ink-3`, control at the end of the row and centred on it. A hint of a few words sits beside the label and the row is min 30 high. A hint that is a sentence sits under the label and the row is min 44 high, padding 7 0. On touch every row is at least 48 and the hint is always under. Rows in a group are separated by a `--rule` hairline.
 - Provider row: 28 tile with a letter, name 13.5/650, status 12 `--ink-3`, state on the right ("Connected" is a 13 px check icon and ink text; "Add key" is `--ink-3`). Selected: `--paper-3` row and an ink tile.
@@ -518,7 +519,7 @@ Small empties are a single line in 12 `--ink-3`: "Nothing here yet".
 - Do: say what is true and what to do next.
 - Don't: show sample content. None of it would be the user's. No illustrations, no mascots.
 
-Task empties (an empty folder or library) follow this anatomy with one primary button; the Trash keeps its illustration empty state (recorded there, not unified).
+Task empties (an empty folder or library) follow this anatomy with one primary button; the Trash keeps its picture of a bin, in greys only, the one picture in the app.
 
 ### Getting started
 
@@ -547,11 +548,11 @@ Order, a line between the groups: (New note, New folder, only where no "+" is be
 
 ### Folder and note cards
 
-A folder's card is flat: a `--paper-2` back with a tab, a `--raised` front, 1 px `--rule-2`, radius 14; no gradient, glow or resting shadow. Its newest note peeps out behind the front, and rises a little under the pointer. The name is 15/600, two lines before it is cut. The foot is mono 11 `--ink-3`: how many notes are inside at any depth (the sidebar's number; "Empty" for none) and when one last changed.
+A folder's card is flat: a `--paper-2` back with a tab, a `--raised` front, radius 14, and the same hairline as a note's card; no gradient, glow or resting shadow. Its newest note, on `--paper` like a note's card, peeps out behind the front. Under the pointer the front sinks a little and shows more of the note; the note stays, so "+" and "…" never cover its title. The name is 15/600, two lines before it is cut. The foot is mono 11 `--ink-3`: how many notes are inside at any depth (the sidebar's number; "Empty" for none) and when one last changed.
 
 A note's card has when it last changed at its foot, in the same mono 11 `--ink-3`. With no words it says "Empty" in `--ink-3` where they would be. The card in your hand during a drag shows its name.
 
-Every card has its "…" at the top right, 8 from the edges on a note's card, 8 under the tab's line on a folder's. It is always drawn, `--ink-4` at rest and `--ink` under the pointer. Only the folder's "+" waits for the pointer.
+Every card has its "…" at the top right, 8 from the edges on a note's card, 8 under the tab's line on a folder's. It is always drawn, `--ink-4` at rest and `--ink` under the pointer. Only the folder's "+" waits for the pointer; on touch it is not there. On touch the "…" takes 48 and long press opens the same menu.
 
 ### A note without a title
 
@@ -786,7 +787,7 @@ Both arrows are always drawn. A greyed arrow is not hidden, so the bar never shi
 - States: hover is the row fill at 60 %, pressed is `--paper-3` and 1 px down, focus is the 2 px ring. It is the first stop in the column's tab order.
 - On touch the row is 44 high and the key cap waits for a hardware key (§7 Key caps).
 
-**One rule for every full-page view.** A view that replaces the sidebar puts its exit in the first row of the column that replaced it. At the right end of every bar, on every layout, sits its close: a 28 px ghost ✕ (44 on touch), tooltip "Back to *the place you came from* (Esc)". Settings, the Graph, Trash and a folder page all get it, so a view that replaces the note never traps you. A view that keeps the sidebar (the Graph, Trash) keeps the pair too; Esc, ⌘W, the close and a click on any note all leave it. In a full-page view Back is never greyed: with nothing before, it goes to the default page, as the exit row says.
+**One rule for every full-page view.** A view that replaces the sidebar puts its exit in the first row of the column that replaced it. At the right end of every bar, on every layout, sits its close: a 28 px ghost ✕ (44 on touch), tooltip "Back to *the place you came from* (Esc)". Settings, the Graph and Trash get it, so a view that replaces the note never traps you. A folder, Today, Inbox and Pinned are places in the library, not views over it: they have the pair and no ✕. A view that keeps the sidebar (the Graph, Trash) keeps the pair too; Esc, ⌘W, the close and a click on any note all leave it. In a full-page view Back is never greyed: with nothing before, it goes to the default page, as the exit row says.
 
 **Settings on a tablet and a phone.** Landscape has the column, so it has the row. In portrait the sidebar button and the pair stay where they are in a note; the button opens the section list as the 320 drawer, with the same exit row first. On a phone Settings is a list of pages with "‹ *place*" above it, and each page says "‹ Settings". This is the design for discrepancy 32.
 

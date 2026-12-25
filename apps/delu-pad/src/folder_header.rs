@@ -315,7 +315,6 @@ impl Workspace {
         crate::trash::page_header_with(self, left, window, cx)
             .child(div().w(px(16.)).flex_none())
             .child(right)
-            .child(crate::shell::chrome::close(self, "folder-close", cx))
             .into_any_element()
     }
 
@@ -489,19 +488,15 @@ impl Workspace {
                 );
             }
         }
+        // your own order says where the folders go
+        if self.folder_page.sort == PageSort::Manual {
+            return menu;
+        }
         menu.child(MenuSeparator::new()).child(
             MenuItem::new("page-folders-first")
                 .label(tr("文件夹优先", "Folders first"))
-                .checked(
-                    self.folder_page.folders_first && self.folder_page.sort != PageSort::Manual,
-                )
-                .when(self.folder_page.sort == PageSort::Manual, |d| {
-                    d.opacity(0.4)
-                })
+                .checked(self.folder_page.folders_first)
                 .on_click(cx.listener(|w, _, _, cx| {
-                    if w.folder_page.sort == PageSort::Manual {
-                        return;
-                    }
                     w.folder_page.folders_first = !w.folder_page.folders_first;
                     w.save_page_view(cx);
                     w.folder_page.view_menu = false;

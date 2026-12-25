@@ -25,6 +25,9 @@ pub(crate) const GRAPH_HINT_PROBE_TAG: u64 = 0x474b_4559_4849_4e54;
 pub(crate) struct Shell {
     /// The note whose folders were last opened in the sidebar.
     revealed: Option<EntryKey>,
+    /// The library row under the pointer: its name gives way to its buttons. A hover style cannot
+    /// do that: it does not lay the row out again.
+    pointed: Option<EntryKey>,
     /// Tries made to open the latest note on the empty page (guards a note that will not open).
     home_tries: u8,
     /// Notes that link to the open one (`[[…]]`), found once when the note changes: (id, title).
@@ -636,26 +639,40 @@ impl Workspace {
             && crate::shared_store::top_of_row(&e.id).is_none()
     }
 
-    /// Inbox: notes in a folder called Inbox, or in no folder at all.
+    /// Inbox: notes anywhere inside a folder called Inbox, or in no folder at all; the last edited
+    /// first, as Today's.
     pub(crate) fn shell_inbox(&self) -> Vec<&Entry> {
-        let inbox: Vec<&str> = self
+        // an Inbox folder and every folder under one, by the main folder it is in
+        let mut inbox: std::collections::HashSet<(&str, &str)> = Default::default();
+        loop {
+            let before = inbox.len();
+            for e in self.entries.iter().filter(|e| e.meta.folder.is_some()) {
+                let under = e
+                    .meta
+                    .parent
+                    .as_deref()
+                    .is_some_and(|p| inbox.contains(&(e.top.as_str(), p)));
+                if under || e.title.eq_ignore_ascii_case("inbox") {
+                    inbox.insert((e.top.as_str(), e.id.as_str()));
+                }
+            }
+            if inbox.len() == before {
+                break;
+            }
+        }
+        let mut v: Vec<&Entry> = self
             .entries
-            .iter()
-            .filter(|e| e.meta.folder.is_some() && e.title.eq_ignore_ascii_case("inbox"))
-            .map(|e| e.id.as_str())
-            .collect();
-        self.entries
             .iter()
             .filter(|e| {
                 self.shell_is_note(e)
-                    && match e.meta.parent.as_deref() {
-                        None => true,
-                        Some(p) => {
-                            crate::shared_store::top_of_row(p).is_some() || inbox.contains(&p)
-                        }
-                    }
+                    && e.meta.parent.as_deref().is_none_or(|p| {
+                        crate::shared_store::top_of_row(p).is_some()
+                            || inbox.contains(&(e.top.as_str(), p))
+                    })
             })
-            .collect()
+            .collect();
+        v.sort_by_key(|e| std::cmp::Reverse(e.meta.modified));
+        v
     }
 
     pub(crate) fn shell_pinned(&self) -> Vec<&Entry> {
@@ -802,12 +819,20 @@ impl Workspace {
         let is_doc = key == "doc";
         // the buttons stand where the number does
         let held = ringed || is_doc && self.row_popup(key, top, id) != (false, false);
+        let pointed = is_doc && self.shell.pointed.as_ref() == Some(&open_key);
+        // the row a menu is open for, by its buttons or a right-click
+        let asked = is_doc
+            && self
+                .row_menu
+                .as_ref()
+                .is_some_and(|m| !m.batch && m.id == id && m.top == top);
         let buttons = (key == "doc" && field.is_none() && self.batch.is_none())
             .then(|| self.shell_row_buttons(group.clone(), &open_key, key, &label, folder, cx));
         // Title travels: this row's label box, recorded at prepaint for the seed.
         let label_box = (!is_refused && !special)
             .then(|| (self.title_labels.clone(), id.to_string(), label.to_string()));
         let drag_key = (is_doc && field.is_none()).then(|| open_key.clone());
+        let hover_key = is_doc.then(|| open_key.clone());
         div()
             .relative()
             .group(group.clone())
@@ -823,6 +848,15 @@ impl Workspace {
             // tests/e2e finds a note's row by it; a caller's own selector wins
             .debug_selector(|| format!("dl-{key}-{id}"))
             .id(SharedString::from(format!("dl-{key}-{top}-{id}")))
+            .when_some(hover_key, |d, row| {
+                d.on_hover(cx.listener(move |w, on: &bool, _, cx| {
+                    let there = w.shell.pointed.as_ref() == Some(&row);
+                    if *on != there {
+                        w.shell.pointed = on.then(|| row.clone());
+                        cx.notify();
+                    }
+                }))
+            })
             .h(px(28.))
             .w_full()
             .flex_none()
@@ -855,6 +889,15 @@ impl Workspace {
             .when(!active, |d| {
                 d.hover(|s| s.bg(c(Token::Paper3).opacity(0.6)))
             })
+            .when(asked && !active, |d| d.bg(c(Token::Paper3).opacity(0.6)))
+            .when(cfg!(test) && asked, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .debug_selector(|| "asked-row".into()),
+                )
+            })
             .when(ringed, |d| {
                 d.bg(c(Token::Paper3).opacity(0.6)).child(
                     // inside the row: its clip would cut a ring outside it
@@ -876,12 +919,9 @@ impl Workspace {
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .text_ellipsis()
-                    // the hover/ringed buttons float at the row's right end: keep the mockup's gap
-                    // between the last glyph of the title and the "..."
-                    .when(is_doc, |d| {
-                        d.group_hover(group.clone(), |s| s.pr(px(ROW_MORE_GAP)))
-                    })
-                    .when(held, |d| d.pr(px(ROW_MORE_GAP)))
+                    // the buttons float at the row's right end: keep the mockup's gap between the
+                    // last glyph of the title and the "…"
+                    .when(held || pointed, |d| d.pr(px(ROW_MORE_GAP)))
                     // the title is a path, so it is mono ("Mono is the file")
                     .when(is_refused, |d| d.font_family(crate::theme::MONO_FONT))
                     .child(
@@ -890,6 +930,9 @@ impl Workspace {
                             .relative()
                             .when(cfg!(test) && ringed, |d| {
                                 d.debug_selector(|| "sidebar-label-focused".into())
+                            })
+                            .when(cfg!(test) && pointed && !ringed, |d| {
+                                d.debug_selector(|| "pointed-label".into())
                             })
                             .child(label)
                             .when_some(label_box, |d, (labels, key, text)| {
@@ -1766,8 +1809,13 @@ impl Workspace {
                 };
                 // the wash under a row in the folder that takes the drop
                 let wash = |i: usize| {
+                    // both fills have the corners: a fill is not clipped by the one behind it
+                    let corners = |d: Div| {
+                        d.when(i == lit.start, |d| d.rounded_t(px(6.)))
+                            .when(i + 1 == lit.end, |d| d.rounded_b(px(6.)))
+                    };
                     lit.contains(&i).then(|| {
-                        div()
+                        corners(div())
                             .debug_selector(move || format!("drop-lit-{i}"))
                             .absolute()
                             .top_0()
@@ -1777,10 +1825,8 @@ impl Workspace {
                             .bg(Theme::sidebar_drop())
                             // the folder's own row, the one the drop names, the stronger
                             .when(i == lit.start, |d| {
-                                d.rounded_t(px(6.))
-                                    .child(div().size_full().bg(Theme::sidebar_drop()))
+                                d.child(corners(div()).size_full().bg(Theme::sidebar_drop()))
                             })
-                            .when(i + 1 == lit.end, |d| d.rounded_b(px(6.)))
                     })
                 };
                 range
@@ -2010,7 +2056,7 @@ impl Workspace {
                     .text_ellipsis()
                     .child(format!(
                         "{path} \u{b7} {}",
-                        crate::plural::counted(files, "file")
+                        crate::plural::counted(files, "note")
                     )),
             )
             .children((!self.refused.is_empty()).then(|| {
@@ -2023,7 +2069,13 @@ impl Workspace {
                 crate::ui::header_icon("dl-settings", "sliders")
                     .size(px(28.))
                     .debug_selector(|| "sidebar-settings".into())
-                    .tip("Settings", None)
+                    .tip(
+                        "Settings",
+                        Some(crate::shortcuts::hint(
+                            "workspace::OpenSettings",
+                            "\u{2318} + ,",
+                        )),
+                    )
                     .on_click(cx.listener(|w, _, _, cx| w.show_view(View::Settings, cx))),
             );
 
@@ -2577,6 +2629,29 @@ impl Workspace {
                         })),
                 )
                 .child(
+                    MenuItem::new("library-tour")
+                        .icon("circle-question")
+                        .label("Getting started")
+                        .on_click(cx.listener(|w, _, window, cx| {
+                            w.shell.lib_open = false;
+                            w.gs_reopen(window, cx);
+                        })),
+                )
+                .child(
+                    MenuItem::new("library-shortcuts")
+                        .icon("keyboard")
+                        .label("Keyboard shortcuts")
+                        .shortcut(crate::shortcuts::hint(
+                            "workspace::ToggleShortcuts",
+                            "\u{2318} + /",
+                        ))
+                        .on_click(cx.listener(|w, _, _, cx| {
+                            w.shell.lib_open = false;
+                            w.shortcuts = true;
+                            cx.notify();
+                        })),
+                )
+                .child(
                     MenuItem::new("library-trash")
                         .icon("bin")
                         .label("Trash")
@@ -2964,7 +3039,7 @@ impl Workspace {
                 let action: Option<AnyElement> = action.map(|a| {
                     use crate::delu_reader::state::SentenceAction as A;
                     let (id, label) = match a {
-                        A::OpenSettings => ("reader-off-settings", "Open Settings"),
+                        A::OpenSettings => ("reader-off-settings", "Open settings"),
                         A::SetUp => ("reader-sentence-setup", "Set up"),
                         A::ChangeModel => ("reader-stopped-change", "Change model"),
                         A::TryAgain => ("reader-stopped-retry", "Try again"),
@@ -3201,29 +3276,30 @@ impl Workspace {
                 .cursor_pointer()
                 .hover(|s| s.bg(c(Token::Paper3)))
                 .active(|s| s.top(px(1.)))
-                .child(glyph("dl-graph", ink3))
+                .child(
+                    div()
+                        .flex_none()
+                        .relative()
+                        .child(glyph("dl-graph", ink3))
+                        // a 6 px ink dot, no badge: on the glyph, clear of the word
+                        .when(self.gx_live_dot(), |d| {
+                            d.child(
+                                div()
+                                    .debug_selector(|| "tb-conn-live-dot".into())
+                                    .absolute()
+                                    .top(px(-1.))
+                                    .right(px(-2.))
+                                    .size(px(6.))
+                                    .rounded_full()
+                                    .bg(ink),
+                            )
+                        }),
+                )
                 .children(plan.links.then(|| {
                     div()
                         .debug_selector(|| "tb-conn-label".into())
                         .child("Connections")
                 }))
-                .when(self.gx_live_dot(), |d| {
-                    // Slice D: the silent signal — a 6 px ink dot, no badge. Item 14:
-                    // inset far enough to sit inside the pill's round end at both
-                    // bar heights (26 px desktop, the taller touch bar), not on it.
-                    let inset = if touch { 8. } else { 5. };
-                    d.child(
-                        div()
-                            .debug_selector(|| "tb-conn-live-dot".into())
-                            .absolute()
-                            .top(px(inset))
-                            .right(px(inset))
-                            .w(px(6.))
-                            .h(px(6.))
-                            .rounded_full()
-                            .bg(ink),
-                    )
-                })
                 .when(on, |d| {
                     d.child(
                         div()

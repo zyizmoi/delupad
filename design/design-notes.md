@@ -231,7 +231,7 @@ Other fixed sizes: keyboard toolbar 48; docked slash list 226 (four and a half r
 | Block handle (hover) | Handle on the block that holds the caret | Same | Same; hover as well when a pointer is present |
 | Slash menu | List docked on the toolbar | Popover at the caret | Popover; tile row when under 320 px is free |
 | Palette | Full screen, prefix chips on the keyboard | Centred, 640 | Centred, 680, with the key-hint footer |
-| Settings | Pushed screens, one column, providers as a 2 × 3 grid | Full page with back, two columns (292 + rest) | Section list 216 plus two columns |
+| Settings | Pushed screens, one column, providers as a 2 × 3 grid | Full page with back, two columns (292 + rest) | Section list 248 plus two columns |
 | Status bar | Removed; path and word count live in the note's "more" menu | Kept, hidden while the keyboard is up | Kept |
 | Focus mode | Bars, dock and underlines hide; a "Focus ×" chip is the exit | Same, with the pinned count | Same; chip shows Cmd+. when a keyboard is attached |
 

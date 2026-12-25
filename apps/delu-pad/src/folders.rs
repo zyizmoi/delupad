@@ -322,15 +322,7 @@ impl Workspace {
         // The kinds to make, then one 导入 row whose submenu holds the ways to bring things in, into
         // the same place: the same rows each time it opens, whichever "+" opened it.
         let import = MenuItem::new("create-import")
-            // the glyph in an 18pt slot, so its label lines up with the kinds' 18pt marks above
-            .leading(
-                div()
-                    .flex_none()
-                    .w(px(18.))
-                    .flex()
-                    .justify_center()
-                    .child(icon("import", 16., crate::design::color::foreground())),
-            )
+            .icon("import")
             .label(tr("导入", "Import"))
             .submenu(true)
             .open(sub)
@@ -450,14 +442,19 @@ impl Workspace {
         cx.notify();
     }
 
-    /// The kinds the 新建 menu makes, in order: id, illustration, label, what it makes.
+    /// What the 新建 menu makes, in order: id, icon, label, what it makes.
     fn create_list() -> Vec<(&'static str, &'static str, &'static str, Make)> {
         vec![
-            ("create-markdown", "markdown", "Markdown", Make::Markdown),
+            (
+                "create-markdown",
+                "file-text",
+                tr("新建笔记", "New note"),
+                Make::Markdown,
+            ),
             (
                 "create-folder",
                 "folder",
-                tr("文件夹", "Folder"),
+                tr("新建文件夹", "New folder"),
                 Make::Folder,
             ),
         ]
@@ -484,17 +481,12 @@ impl Workspace {
         parent: Option<String>,
         cx: &mut Context<Self>,
     ) -> Vec<crate::design::MenuItem> {
-        // each kind its own solid, coloured mark (assets/illus/kinds), so a glance tells them apart
         Self::create_list()
             .into_iter()
-            .map(|(id, kind, label, make)| {
+            .map(|(id, glyph, label, make)| {
                 let parent = parent.clone();
                 crate::design::MenuItem::new(id)
-                    .leading(
-                        img(format!("illus/kinds/{kind}.svg"))
-                            .flex_none()
-                            .size(px(18.)),
-                    )
+                    .icon(glyph)
                     .label(label)
                     .on_click(
                         cx.listener(move |w, _, window, cx| {
@@ -695,10 +687,11 @@ impl Workspace {
             // Lg (34 px): the prominent primary; Default would be a 28 px toolbar button.
             crate::design::ButtonSize::Lg
         };
-        let library = folder.is_empty();
-        let parent: Option<String> = (!library).then(|| folder.to_owned());
+        // a main folder is a library too: nobody thinks of it as a folder in one
+        let library = folder.is_empty() || crate::shared_store::top_of_row(folder).is_some();
+        let parent: Option<String> = (!folder.is_empty()).then(|| folder.to_owned());
         let heading = if library {
-            tr("这个文档库是空的", "This library is empty")
+            tr("还没有笔记", "No notes yet")
         } else {
             tr("这个文件夹还是空的", "This folder is empty")
         };

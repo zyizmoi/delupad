@@ -47,10 +47,11 @@ fn trash_graph_and_folder_pages_close_back_to_the_note(cx: &mut TestAppContext) 
     set_note_place(&ws, cx, "nobody checks the numbers", 3);
     draw(cx, &ws, (1440., 900.));
     let want = ws.read_with(cx, note_place);
+    // a folder is a place in the library, not a view over it: Back leaves it
     let cases: [(&str, &str); 3] = [
         ("trash", "trash-close"),
         ("graph", "graph-close"),
-        ("folder", "folder-close"),
+        ("folder", "nav-back"),
     ];
     for (what, probe) in cases {
         ws.update_in(cx, |w, window, cx| match what {

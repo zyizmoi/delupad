@@ -1109,7 +1109,7 @@ pub struct FolderPage {
     pub(crate) folder_list_scroll: UniformListScrollHandle,
     grid_scrollbar: Rc<crate::design::ScrollBar>,
     list_scrollbar: Rc<crate::design::ScrollBar>,
-    sort: PageSort,
+    pub(crate) sort: PageSort,
     sort_dir: SortDir,
     folders_first: bool,
     /// The header's 显示 menu (view and sort) is open.
@@ -2476,7 +2476,7 @@ impl Workspace {
             )
             .child(crate::ui::squircle_outline(
                 radius,
-                0.5,
+                crate::folder_card::EDGE,
                 Theme::line_sheet(),
             ))
             // Hovered, or its menu open: a soft grey ring around the card.

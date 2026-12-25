@@ -961,7 +961,7 @@ fn info(name: &str) -> Option<(usize, &'static str, &'static str)> {
         "HideApp" => (0, "隐藏 Delupad", "Hide Delupad"),
         "Minimize" => (0, "最小化窗口", "Minimize window"),
         "ToggleFullScreen" => (0, "进入 / 退出全屏", "Enter / exit full screen"),
-        "OpenSettings" => (0, "打开设置", "Open Settings"),
+        "OpenSettings" => (0, "打开设置", "Open settings"),
         #[cfg(feature = "perf-hud")]
         "TogglePerfHud" => (0, "开发者模式 · 性能浮层", "Developer: performance overlay"),
         "ToggleSidebar" => (0, "展开 / 收起侧栏", "Toggle sidebar"),

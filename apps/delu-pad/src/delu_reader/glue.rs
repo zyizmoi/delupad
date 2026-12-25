@@ -2749,7 +2749,7 @@ impl Workspace {
                 if wants_key {
                     "Add key"
                 } else {
-                    "Open Settings"
+                    "Open settings"
                 },
                 move |window, cx| {
                     let _ = ws.update(cx, |w, cx| w.open_reader_settings(wants_key, window, cx));

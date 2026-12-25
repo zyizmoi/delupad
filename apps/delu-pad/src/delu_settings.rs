@@ -1,6 +1,6 @@
 //! Settings > Delu AI (design/mockup.html, "Bring your own key"): provider list, key field,
 //! model, when it reads, caps and what it looks for. Also the settings window's own chrome: the
-//! 216 px section list and the 44 px bar with the "Settings > page" crumb.
+//! 248 px section list and the 44 px bar with the "Settings > page" crumb.
 //!
 //! Keys are kept in the OS keychain (`Secrets::Native`, service `Delupad AI keys`,
 //! [`delu_native::AI_KEYS_SERVICE`]; entries left under the legacy `pad.delu.reader`
@@ -5095,7 +5095,7 @@ impl Workspace {
         false
     }
 
-    /// The settings window's section list (design: 216 px, "Settings" label, rows of 28 px).
+    /// The settings window's section list (design: 248 px, "Settings" label, rows of 28 px).
     pub(crate) fn settings_nav(&self, cx: &mut Context<Self>) -> AnyElement {
         let current = self.settings_page;
         let t = td();

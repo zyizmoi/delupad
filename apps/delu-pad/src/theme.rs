@@ -402,11 +402,11 @@ pub fn c(hex: u32) -> Hsla {
 }
 
 /// A surface above the page (menus, dialogs, toasts, buttons, the picked
-/// segment): `light` in the light look; in dark mode a step lighter than the
-/// page, as raised surfaces are.
+/// segment): `light` in the light look; in the dark look the theme's own raised
+/// tone, a step lighter than the page.
 pub fn raised(light: Hsla) -> Hsla {
     if dark() {
-        rgbaf(0x2c, 0x2c, 0x2e, 1.)
+        delu::color(Token::Raised)
     } else {
         light
     }

@@ -10698,7 +10698,7 @@ fn every_sentence_row_draws_its_sentence_and_action(cx: &mut TestAppContext) {
             "reading" => (say::READING, Some("Stop")),
             "nothing-to-ask" => (say::NOTHING, None),
             "answer-unreadable" => (say::UNREADABLE, Some("Try again")),
-            "everything-off" => (delu_reader::NO_KINDS_LINE, Some("Open Settings")),
+            "everything-off" => (delu_reader::NO_KINDS_LINE, Some("Open settings")),
             "permission-missing" => (say::PERMISSION, Some("Review")),
             "waiting" => ("Delu will read this note", None),
             other => panic!("unknown state {other}"),
@@ -10707,7 +10707,7 @@ fn every_sentence_row_draws_its_sentence_and_action(cx: &mut TestAppContext) {
     let label = |a: crate::delu_reader::state::SentenceAction| {
         use crate::delu_reader::state::SentenceAction as A;
         match a {
-            A::OpenSettings => "Open Settings",
+            A::OpenSettings => "Open settings",
             A::SetUp => "Set up",
             A::ChangeModel => "Change model",
             A::TryAgain => "Try again",

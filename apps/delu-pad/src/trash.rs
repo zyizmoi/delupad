@@ -258,6 +258,8 @@ fn page_header_impl(
     div()
         .id("page-header")
         .debug_selector(|| "page-header".into())
+        .border_b_1()
+        .border_color(crate::delu_theme::color(crate::delu_theme::Token::Rule))
         .h(px(chrome::bar_h()))
         .flex_none()
         .flex()
@@ -581,16 +583,9 @@ impl Workspace {
                 .as_ref()
                 .is_some_and(|(m, _, _)| *m == t.key())
         };
-        // A row is lit while hovered or holding its menu; the lines touching it hide.
-        let lit = |i: usize| {
-            self.trash.get(i).is_some_and(|t| {
-                self.folder_page
-                    .list_hover
-                    .as_ref()
-                    .is_some_and(|h| *h == format!("trash-row-{}", tags[i]))
-                    || held(t)
-            })
-        };
+        // A row is lit while it holds its menu; the lines touching it hide. A click on one does
+        // nothing, so the pointer lights none.
+        let lit = |i: usize| self.trash.get(i).is_some_and(held);
         let table_header = div()
             .h(px(33.))
             .flex_none()
@@ -674,12 +669,6 @@ impl Workspace {
                     .when(i > 0, |d| {
                         d.border_t_1().border_color(row_line(lit(i - 1) || lit(i)))
                     })
-                    .hover(row_hover)
-                    .on_hover(cx.listener(move |w, on: &bool, _, cx| {
-                        if w.folder_page.hover_row(&key, *on) {
-                            cx.notify()
-                        }
-                    }))
                     .when(menu_open, |d| {
                         d.bg(Theme::fill_hover()).rounded(px(ROW_RADIUS))
                     })
@@ -773,7 +762,8 @@ impl Workspace {
                                 .w(px(DELETED_W))
                                 .flex_none()
                                 .pl(px(20.))
-                                .text_size(px(13.))
+                                .font_family(crate::theme::MONO_FONT)
+                                .text_size(px(11.))
                                 .text_color(Theme::text_caption())
                                 .whitespace_nowrap()
                                 .debug_selector(|| "trash-deleted".into())
@@ -784,7 +774,8 @@ impl Workspace {
                                 .w(px(LEFT_W))
                                 .flex_none()
                                 .pl(px(20.))
-                                .text_size(px(13.))
+                                .font_family(crate::theme::MONO_FONT)
+                                .text_size(px(11.))
                                 .text_color(Theme::text_caption())
                                 .child(remaining(t.deleted, days)),
                         )

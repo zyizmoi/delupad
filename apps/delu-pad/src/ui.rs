@@ -1052,12 +1052,41 @@ fn cap_height(ts: &WindowTextSystem, id: FontId, size: Pixels) -> Pixels {
     if let Some(c) = CAPS.with(|m| m.borrow().get(&key).copied()) {
         return c;
     }
-    let c = ts
+    let drawn = ts
         .typographic_bounds(id, size, 'H')
         .map(|b| b.size.height.abs())
-        .unwrap_or_else(|_| ts.cap_height(id, size));
+        .ok();
+    let c = capitals(drawn, ts.cap_height(id, size));
     CAPS.with(|m| m.borrow_mut().insert(key, c));
     c
+}
+
+/// The capitals' height from what an "H" measures and what the font says of itself. Each can be too
+/// tall and never too short: PingFang's own is its ideographs', and off the Mac a glyph's measured
+/// height is its whole line's, which set every label 3 to 4 points too low.
+fn capitals(drawn: Option<Pixels>, own: Pixels) -> Pixels {
+    match drawn {
+        Some(drawn) if own > px(0.) => drawn.min(own),
+        Some(drawn) => drawn,
+        None => own,
+    }
+}
+
+#[cfg(test)]
+mod capitals_tests {
+    use super::{capitals, px};
+    use core::prelude::v1::test;
+
+    #[test]
+    fn a_label_is_centred_by_its_capitals_on_every_platform() {
+        // Geist at 13: an H is 9.2 tall; cosmic-text answers with the line's 17
+        assert_eq!(capitals(Some(px(17.)), px(9.2)), px(9.2));
+        // PingFang at 13 says 11.2 of itself, its H is 9.3
+        assert_eq!(capitals(Some(px(9.3)), px(11.2)), px(9.3));
+        // a font that says nothing of itself
+        assert_eq!(capitals(Some(px(9.3)), px(0.)), px(9.3));
+        assert_eq!(capitals(None, px(9.2)), px(9.2));
+    }
 }
 
 impl Element for UiText {

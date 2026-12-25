@@ -129,6 +129,7 @@ mod tree_look;
 
 #[cfg(feature = "devtools")]
 mod region_counts;
+mod rows_and_words;
 
 mod settings;
 #[cfg(not(target_os = "android"))]

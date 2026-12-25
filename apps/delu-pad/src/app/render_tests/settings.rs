@@ -372,8 +372,8 @@ fn settings_closed_after_trash_or_graph_returns_there(cx: &mut TestAppContext) {
     }
 }
 
-/// The Trash's, the Graph's and a folder page's close are on screen on a phone too, not pushed
-/// past the right edge by the controls that keep their place.
+/// The Trash's and the Graph's close, and a folder page's Back, are on screen on a phone too, not
+/// pushed past the right edge by the controls that keep their place.
 #[gpui::test]
 fn surface_closes_are_on_screen_at_390(cx: &mut TestAppContext) {
     let (ws, cx) = open_files(
@@ -402,7 +402,7 @@ fn surface_closes_are_on_screen_at_390(cx: &mut TestAppContext) {
     for (what, probe) in [
         ("trash", "trash-close"),
         ("graph", "graph-close"),
-        ("folder", "folder-close"),
+        ("folder", "phone-back"),
     ] {
         ws.update_in(cx, |w, window, cx| match what {
             "trash" => w.show_view(View::Trash, cx),

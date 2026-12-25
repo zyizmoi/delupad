@@ -1678,7 +1678,7 @@ pub(crate) const NAV: &[Option<Page>] = &[
 const COLUMN_W: f32 = 620.;
 /// The settings section column's width: the sidebar's room in Settings, for the page's glide
 /// (motion-v2 step 3).
-pub(crate) const NAV_W: f32 = 216.;
+pub(crate) const NAV_W: f32 = crate::theme::SIDEBAR_WIDTH;
 
 /// The section list's painted width: [`NAV_W`] and the cutout or side bar it reaches under.
 pub(crate) fn nav_w() -> f32 {
@@ -4608,7 +4608,7 @@ impl Workspace {
                     switch("pref-backspace-title", p.backspace_to_title).on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.backspace_to_title = !p.backspace_to_title, cx)))).into_any_element(),
                 row(tr("Vim 编辑模式", "Vim mode"), Some(tr("普通、插入和可视模式。", "Normal, Insert and Visual modes.").into()),
                     switch("pref-vim", p.vim).on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.vim = !p.vim, cx)))).into_any_element(),
-                row(tr("快捷键", "Shortcuts"), Some(tr("VS Code 和 Zed 的按键。关闭时沿用 Delu 的标准按键。", "VS Code and Zed keys. Off: Delu's standard keys.").into()),
+                row(tr("快捷键", "Shortcuts"), Some(tr("VS Code 和 Zed 的按键。关闭时沿用 Delu 的标准按键。", "Standard: Delupad's own keys. Or the keys of VS Code or Zed.").into()),
                     self.select("code-keys", vec![tr("标准", "Standard"), tr("代码编辑器（VS Code、Zed）", "Code editor (VS Code, Zed)")], if p.code_keys { 1 } else { 0 },
                         |w, i, cx| w.set_pref(|p| p.code_keys = i == 1, cx), cx)).into_any_element(),
             ].into_iter().chain((p.vim && !cfg!(target_os = "linux")).then(|| {
@@ -4689,7 +4689,7 @@ impl Workspace {
                     )
                     .into_any_element(),
                     row(
-                        tr("每一条网络路径", "Every network path"),
+                        tr("每一条网络路径", "What Delupad sends over the internet"),
                         None,
                         button("privacy-guide", tr("阅读指南", "Read the guide")).on_click(
                             cx.listener(|w, _, window, cx| w.open_network_guide(window, cx)),
@@ -4723,7 +4723,7 @@ impl Workspace {
                             tr("浏览器存储", "Browser storage"),
                             desc(tr(
                                 "保存在这个浏览器里，未加密。清除网站数据会删掉它们。",
-                                "Stored in this browser, unencrypted. Clearing site data deletes them.",
+                                "Your keys are kept in this browser without a lock. If you clear the site's data, they are gone.",
                             )),
                             div().into_any_element(),
                         )
@@ -5115,8 +5115,8 @@ impl Workspace {
                         |w, i, cx| w.set_pref(|p| p.ui_font = ["small", "", "large"][i].into(), cx), cx)
                 }).into_any_element(),
             ]))
-            .child(group("group-document", Some(tr("文档", "Document")), vec![
-                self.font_row(FontTarget::Doc, tr("文档字体", "Document font"),
+            .child(group("group-document", Some(tr("文档", "Note")), vec![
+                self.font_row(FontTarget::Doc, tr("文档字体", "Note font"),
                     tr("正文和标题用这个字体，代码块仍用主题的等宽字体。", "Body text and headings use it; code keeps the theme's monospace face."), cx).into_any_element(),
                 row(tr("其他段落变淡", "Dim other paragraphs"), None,
                     div().flex().items_center().gap(px(12.)).child(dim_preview).child(
@@ -5124,7 +5124,7 @@ impl Workspace {
                         let on = !crate::settings::paragraph_focus();
                         w.set_paragraph_focus(on, false, cx);
                     })))) .into_any_element(),
-                row(tr("文档主题", "Document theme"), None, picker).into_any_element(),
+                row(tr("文档主题", "Note theme"), None, picker).into_any_element(),
                 row_wrapped(tr("正文字号", "Text size"), None, {
                     let body = themes::active().num("page.size");
                     let pref = pr.doc_size.clone();
@@ -5441,8 +5441,8 @@ impl Workspace {
         let mut body = div().flex().flex_col().child(row(
             tr("Acknowledgements", "Acknowledgements"),
             desc(tr(
-                "Third-party licence notices, including the upstream fork's MIT licence.",
-                "Third-party licence notices, including the upstream fork's MIT licence.",
+                "Licences of the software Delupad is built on.",
+                "Licences of the software Delupad is built on.",
             )),
             button(
                 "about-acknowledgements",
@@ -5755,9 +5755,9 @@ pub(crate) fn localize(text: &str) -> &str {
         "取消" => "Cancel",
         "确定" => "OK",
         "删除" => "Delete",
-        "移到回收站" => "Move to trash",
+        "移到回收站" => "Move to Trash",
         "恢复" => "Restore",
-        "清空回收站" => "Empty trash",
+        "清空回收站" => "Empty Trash",
         "永久删除" => "Delete permanently",
         "彻底删除" => "Delete permanently",
         "重命名" => "Rename",
@@ -5936,7 +5936,7 @@ pub(crate) fn localize(text: &str) -> &str {
         "点击展开" => "Click to expand",
         "点击折叠" => "Click to collapse",
         "批量操作" => "Select notes",
-        "批量管理" => "Manage",
+        "批量管理" => "Select several",
         "无法选中，选择的页面数已到达上限" => "Selection limit reached",
         "在新窗口中打开" => "Open in new window",
         "搜索目标位置" => "Search destinations",
@@ -6606,7 +6606,7 @@ pub(crate) fn plain_purge_error_brief(message: &str) -> String {
     if plain != strip_os_error(&diagnostic(message)) {
         return plain;
     }
-    "Something went wrong while deleting. Open the trash to see what is left.".to_owned()
+    "Something went wrong while deleting. Open the Trash to see what is left.".to_owned()
 }
 
 /// A purge failure for the log: the trash entries by id and the reason's kind. Never

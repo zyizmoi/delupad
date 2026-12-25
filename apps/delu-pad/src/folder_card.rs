@@ -245,21 +245,28 @@ impl Paper {
         (self.cx + lx * k - ly * s, self.cy + lx * s + ly * k)
     }
 
-    /// The sheet, its hairline edge and, unless real content lies on it, lines of
-    /// "text" (below a real title when `titled`).
+    /// The sheet with a note card's edge and, unless real content lies on it, lines of
+    /// "text" (below a real title when `titled`). Inside a folder it is the page's own paper, as a
+    /// note's card is; carried, it is a step above the page.
     fn paint(&self, o: Point<Pixels>, face: Face, window: &mut Window) {
         if let Some(p) = rounded(
             o,
             (self.cx, self.cy),
-            self.w + 2.,
-            self.h + 2.,
-            11.,
+            self.w + 2. * EDGE,
+            self.h + 2. * EDGE,
+            10. + EDGE,
             self.rot,
         ) {
-            window.paint_path(p, delu::color(Token::Rule2));
+            window.paint_path(p, Theme::line_sheet());
         }
         if let Some(p) = rounded(o, (self.cx, self.cy), self.w, self.h, 10., self.rot) {
-            window.paint_path(p, theme::raised(Theme::bg_body()));
+            let sheet = Theme::bg_body();
+            let fill = if face == Face::Content {
+                sheet
+            } else {
+                theme::raised(sheet)
+            };
+            window.paint_path(p, fill);
         }
         let mut rng = self.seed;
         let mut next = || {
@@ -312,11 +319,14 @@ impl Paper {
 /// The folder's corners (DESIGN.md §7, "Folder and note cards").
 const CORNER: f32 = crate::design::radius::LG;
 
-/// One flat shape of the folder: a fill and its 1 px edge.
+/// The line round a folder and round a note's card: one family.
+pub(crate) const EDGE: f32 = 0.5;
+
+/// One flat shape of the folder: a fill and its edge.
 fn flat(shape: impl Fn(&mut PathBuilder), fill: Hsla, window: &mut Window) {
     for (mut pb, color) in [
         (PathBuilder::fill(), fill),
-        (PathBuilder::stroke(px(1.)), delu::color(Token::Rule2)),
+        (PathBuilder::stroke(px(EDGE)), Theme::line_sheet()),
     ] {
         shape(&mut pb);
         if let Ok(path) = pb.build() {
@@ -557,14 +567,15 @@ impl Workspace {
         });
         fx.open.to = if hot || over { 1. } else { 0. };
         fx.mouth.to = if over { 1. } else { 0. };
-        fx.paper.to = fx.open.to + 0.35 * fx.mouth.to;
+        fx.paper.to = fx.mouth.to;
         let mut moving = fx.open.step(dt) | fx.mouth.step(dt) | fx.dip.step(dt) | fx.paper.step(dt);
         let (o, m, dip) = (fx.open.p, fx.mouth.p, fx.dip.p);
         let lift = 3. * dip;
-        // At rest its top shows; hover lifts it, a card held over the folder a little more.
+        // At rest its top shows. Under the pointer the front sinks and shows more of it: it does not
+        // rise itself, or "+" and "…" would cover its title. A card held over the folder lifts it.
         let mut paper = kid.as_ref().map(|k| {
             let (pw, ph) = (0.80 * w, 0.64 * h);
-            let top = (0.16 - 0.07 * fx.paper.p - 0.03 * m) * h + lift;
+            let top = (0.16 - 0.06 * fx.paper.p) * h + lift;
             Paper {
                 cx: w / 2.,
                 cy: top + ph / 2.,
@@ -595,7 +606,7 @@ impl Workspace {
         if moving {
             window.request_animation_frame();
         }
-        let lean = 0.03 * h * o + 0.045 * h * m + 0.05 * h * dip;
+        let lean = 0.06 * h * o + 0.015 * h * m + 0.05 * h * dip;
         let pose = Pose {
             w,
             h,
@@ -627,6 +638,9 @@ impl Workspace {
         // the paper carries the note's real first page
         let page = pose.papers.first().zip(kid.as_ref()).map(|(p, k)| {
             div()
+                .when(cfg!(test), |d| {
+                    d.debug_selector(|| format!("folder-paper-{id}"))
+                })
                 .absolute()
                 .left(px(p.cx - p.w / 2.))
                 .top(px(p.cy - p.h / 2.))
@@ -683,7 +697,8 @@ impl Workspace {
                     .text_color(Theme::text())
                     .line_clamp(2)
                     .text_ellipsis()
-                    .child(ui_text(display_title(&e.title))),
+                    // a `ui_text` is one line whatever the clamp says
+                    .child(crate::ui::ui_para(display_title(&e.title))),
             )
             .child(
                 div()

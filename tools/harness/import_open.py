@@ -48,11 +48,11 @@ found = home / "Library/Mobile Documents/iCloud~md~obsidian/Documents/Thesis"
 # Inbox's "+" menu (English): what to click, with `pick` before the row that opens the file panel.
 # The import rows are in the menu's 导入 submenu (IMP opens it). An Obsidian vault asks first, open
 # it where it is or import a copy: these take the copy.
-IMP, APPS, COPY = "Import", "Import from Another App…", "Import a copy"
+IMP, APPS, COPY = "Import", "Another app…", "Import a copy"
 CASES = {
-    "markdown_file": ([IMP, "pick", "Import Markdown Files…"], files / "Single.md", "Single"),
-    "markdown_folder": ([IMP, "pick", "Import Folder…"], files / "notes", "notes"),
-    "obsidian_vault": ([IMP, "pick", "Import Folder…", COPY], files / "Vault", "Vault"),
+    "markdown_file": ([IMP, "pick", "Markdown files…"], files / "Single.md", "Single"),
+    "markdown_folder": ([IMP, "pick", "Folder…"], files / "notes", "notes"),
+    "obsidian_vault": ([IMP, "pick", "Folder…", COPY], files / "Vault", "Vault"),
     "obsidian_app": ([IMP, APPS, "Obsidian", "pick", COPY], files / "Vault", "Vault"),
     "found_vault": ([IMP, APPS, "Obsidian · Thesis", COPY], None, "Thesis"),
 }

@@ -1422,7 +1422,7 @@ impl Workspace {
 
     /// The phone library's footer, shared by the home screen and the drawer over a note.
     /// Item 4 (follow-up): the library name shows only when it fits whole beside
-    /// the count; when it would ellipsise, the count stands alone ("408 files")
+    /// the count; when it would ellipsise, the count stands alone ("408 notes")
     /// — the name is already at the top of the drawer.
     fn phone_library_footer(
         &self,
@@ -1434,7 +1434,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let ink3 = c(Token::Ink3);
-        let count_text = crate::plural::counted(files, "file");
+        let count_text = crate::plural::counted(files, "note");
         let name_label = if lib_name.is_empty() {
             "notes".to_string()
         } else {
@@ -1483,7 +1483,6 @@ impl Workspace {
                     .when(name_shown, |d| {
                         d.child(
                             div()
-                                .flex_1()
                                 .min_w(px(40.))
                                 .overflow_hidden()
                                 .debug_selector(|| "lib-foot-name".into())
@@ -1929,7 +1928,7 @@ impl Workspace {
                         .debug_selector(|| "sb-foot-text".into())
                         .child(format!(
                             "{lib_name} \u{b7} {}",
-                            crate::plural::counted(files, "file")
+                            crate::plural::counted(files, "note")
                         )),
                 )
                 .children((!self.refused.is_empty()).then(|| {

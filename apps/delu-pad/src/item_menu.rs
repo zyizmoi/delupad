@@ -194,7 +194,13 @@ impl Workspace {
 
     /// Runs `act` on exactly `row`: two folders can hold one id. A document with children gives its
     /// file to what concerns the page, and its folder to 移动到, 重命名 and 删除.
-    fn run_act(&mut self, act: Act, row: &EntryKey, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn run_act(
+        &mut self,
+        act: Act,
+        row: &EntryKey,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let page = self
             .row_menu
             .take()

@@ -970,7 +970,7 @@ The Windows installer includes an unmodified Microsoft Visual C++ Runtime, `vcru
 
 ## Illustrations
 
-The project-drawn illustrations in `assets/illus/` (three empty-state illustrations, and under `kinds/` the five colored kind icons of the New menu) are distributed under MIT.
+The project-drawn illustrations in `assets/illus/` (three empty-state illustrations) are distributed under MIT.
 
 ## Built-in theme values
 

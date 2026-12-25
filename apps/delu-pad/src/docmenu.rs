@@ -989,7 +989,7 @@ impl Workspace {
                     .into_any_element(),
                     Item::Find => menu_item(
                         "dm-find",
-                        "text-search",
+                        "search",
                         crate::settings::text("查找和替换"),
                         false,
                         false,
@@ -1033,7 +1033,7 @@ impl Workspace {
                     Item::Note => menu_item(
                         "dm-note",
                         "info",
-                        crate::settings::tr("文档信息", "Note…"),
+                        crate::settings::tr("文档信息", "Note details…"),
                         false,
                         false,
                     )

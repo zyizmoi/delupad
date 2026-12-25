@@ -64,7 +64,7 @@ fn palette_draws(cx: &mut TestAppContext) {
 
 /// UX slice 3 (H): the palette opens with an empty query (F05 regression), notes first,
 /// then the frequent-eight commands; ">" lists every command, a typed word still finds
-/// commands outside the eight, and the chips row draws on desktop as on the phone.
+/// commands outside the eight. The prefixes stand once: chips on the phone, the foot on desktop.
 #[gpui::test]
 fn the_palette_defaults_to_notes_with_the_frequent_eight_tail(cx: &mut TestAppContext) {
     use crate::delu_palette::{COMMANDS, Row};
@@ -111,9 +111,16 @@ fn the_palette_defaults_to_notes_with_the_frequent_eight_tail(cx: &mut TestAppCo
             .position(|r| matches!(r, Row::Command(_)))
             .expect("a command row");
         assert!(last_note < first_cmd, "notes before commands at {size:?}");
-        assert!(
+        let phone = size.0 < 500.;
+        assert_eq!(
             cx.debug_bounds("pal-chips").is_some(),
+            phone,
             "the chips row at {size:?}"
+        );
+        assert_eq!(
+            cx.debug_bounds("chip-hide").is_some(),
+            phone,
+            "a keyboard to hide at {size:?}"
         );
         ws.update_in(cx, |w, window, cx| w.close_search(window, cx));
     }

@@ -872,7 +872,7 @@ pub(super) fn toasts() -> Vec<Scene> {
         toast("error with a description", || {
             Toast::new(ToastTone::Error, "Moving to real folders failed")
                 .description("The library stays as it was: the municipal folder is read-only.")
-                .action("Open Settings", |_, _| {})
+                .action("Open settings", |_, _| {})
         }),
     ]
 }

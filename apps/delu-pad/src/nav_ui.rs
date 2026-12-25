@@ -101,8 +101,8 @@ impl Workspace {
             .into_any_element()
     }
 
-    /// The ✕ that leaves a surface which replaced the note (Settings, the Graph, Trash, a folder
-    /// page). Always drawn at the bar's right end, on every layout, so there is one obvious way
+    /// The ✕ that leaves a surface which replaced the note (Settings, the Graph, Trash). A folder's
+    /// page is a place in the library, left by Back. Always drawn at the bar's right end, on every layout, so there is one obvious way
     /// home; the tooltip names the place it goes back to, so it never lies: "Back to Parking
     /// reform (Esc)". It is the same one step as Back, Esc and ⌘W (navigation spec 9.2; DESIGN.md
     /// 10b). A chevron inside Settings still means "the page list", never this.
