@@ -1335,9 +1335,9 @@ fn undoing_a_merge_never_reaches_the_namesake(cx: &mut TestAppContext) {
     assert!(shown(&ws, cx).contains("from b"), "{}", shown(&ws, cx));
 }
 
-/// Trash is one list, the last deleted first whichever folder it was in, and each row says when.
+/// Trash is one list, the last deleted first whichever folder it was in, and each row says how long it has.
 #[gpui::test]
-fn the_trash_of_two_folders_is_newest_first_and_says_when(cx: &mut TestAppContext) {
+fn the_trash_of_two_folders_is_newest_first_and_says_how_long(cx: &mut TestAppContext) {
     let (ws, cx, _dirs) = two_folders(cx, |_| {});
     let a = row(&ws, cx, 0, "Note 00.md");
     let b = row(&ws, cx, 1, "Note 00.md");
@@ -1361,7 +1361,7 @@ fn the_trash_of_two_folders_is_newest_first_and_says_when(cx: &mut TestAppContex
     cx.run_until_parked();
     draw(cx, &ws, DESK);
     assert!(
-        cx.debug_bounds("trash-deleted").is_some(),
+        cx.debug_bounds("trash-goes-in").is_some(),
         "no time on the row"
     );
 }
