@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use delu_doc::store::Store;
+use delu_doc::store::{EntryKey, Store};
 use serde_json::{Value, json};
 
 use crate::fail::{R, fail};
@@ -13,10 +13,10 @@ use crate::session::{Pending, Session, VersionOp, arg, date_ms, diff_lines, flag
 const IMPORT_LIMIT: u64 = 32 * 1024 * 1024;
 
 impl Session {
-    /// The version `spec` names among `id`'s: its file name, or `1` for the
+    /// The version `spec` names among `key`'s: its file name, or `1` for the
     /// newest, `2` the one before…
-    fn version(&mut self, id: &str, spec: &str) -> R<delu_doc::versions::Version> {
-        let list = self.lib_of(id)?.versions(id);
+    fn version(&mut self, key: &EntryKey, spec: &str) -> R<delu_doc::versions::Version> {
+        let list = self.lib(key.folder())?.versions(key.id());
         let s = spec.trim().trim_start_matches('@');
         let hit = match s.parse::<usize>() {
             Ok(n) if n >= 1 && n <= list.len() && s.len() < 6 => list.get(n - 1).cloned(),
@@ -37,12 +37,13 @@ impl Session {
     /// Versions of a document, newest first; with `version`, what changed from it to now.
     pub(crate) fn history(&mut self, a: &Value) -> R<Value> {
         let i = self.doc_arg(a)?;
-        let id = self.saved_id(i)?;
+        let key = self.saved_key(i)?;
+        let id = key.id().to_string();
         let path = self.docs[i].path.clone();
         if let Some(spec) = arg(a, "version") {
-            let v = self.version(&id, spec)?;
+            let v = self.version(&key, spec)?;
             let lines = self
-                .lib_of(&id)?
+                .lib(key.folder())?
                 .version_diff(&id, &v.name, None)
                 .map_err(|e| fail("io", format!("{e:#}")))?;
             return Ok(
@@ -50,7 +51,7 @@ impl Session {
             );
         }
         // What the save after each version changed: from it to the next newer one (or now).
-        let store = self.lib_of(&id)?;
+        let store = self.lib(key.folder())?;
         let all = store.versions(&id);
         let list: Vec<Value> = all.iter().enumerate().map(|(n, v)| {
             let newer = n.checked_sub(1).map(|k| all[k].name.as_str());
@@ -64,11 +65,11 @@ impl Session {
     /// Put a document back as it was at a version; the text it has now is kept as a version first.
     pub(crate) fn restore(&mut self, a: &Value) -> R<Value> {
         let i = self.doc_arg(a)?;
-        let id = self.saved_id(i)?;
-        let v = self.version(&id, need(a, "version")?)?;
+        let key = self.saved_key(i)?;
+        let v = self.version(&key, need(a, "version")?)?;
         let doc = self
-            .lib_of(&id)?
-            .version_document(&id, &v.name)
+            .lib(key.folder())?
+            .version_document(key.id(), &v.name)
             .map_err(|e| fail("io", format!("{e:#}")))?;
         let d = &mut self.docs[i];
         if d.doc != doc {
@@ -259,7 +260,7 @@ impl Session {
     /// Version history's buttons: Save version (`label`: named), Rename version, Delete version, Save as copy.
     pub(crate) fn version_op(&mut self, op: &str, a: &Value) -> R<Value> {
         let i = self.doc_arg(a)?;
-        let id = self.saved_id(i)?;
+        let key = self.saved_key(i)?;
         let (path, title) = (self.docs[i].path.clone(), self.docs[i].title.clone());
         if op == "version_save" {
             if self.docs[i].dirty {
@@ -269,7 +270,7 @@ impl Session {
                 ));
             }
             self.pending.push(Pending::Version {
-                id,
+                key,
                 what: VersionOp::Save(arg(a, "label").map(str::to_string)),
             });
             return Ok(json!({ "path": path, "save_version": true }));
@@ -284,7 +285,7 @@ impl Session {
         };
         let mut found = vec![];
         for n in &names {
-            found.push(self.version(&id, n)?);
+            found.push(self.version(&key, n)?);
         }
         let v = &found[0];
         let what = match op {
@@ -314,7 +315,7 @@ impl Session {
             _ => {
                 for v in &found[1..] {
                     self.pending.push(Pending::Version {
-                        id: id.clone(),
+                        key: key.clone(),
                         what: VersionOp::Delete(v.name.clone()),
                     });
                 }
@@ -330,7 +331,7 @@ impl Session {
             }
             VersionOp::Save(_) => {}
         }
-        self.pending.push(Pending::Version { id, what });
+        self.pending.push(Pending::Version { key, what });
         Ok(out)
     }
 
@@ -396,7 +397,7 @@ impl Session {
             ));
         }
         let (top, folder) = self.landing(arg(a, "folder"))?;
-        let to = self.folder_rel(folder.as_deref());
+        let to = self.folder_rel(&top, folder.as_deref());
         let shown = self.full_path(&top, &to);
         self.pending.push(Pending::Import {
             top,

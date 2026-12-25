@@ -96,7 +96,7 @@ pub(crate) struct Sharing {
     http: Option<Http>,
     /// Notes (by entry) whose first link is on its way up: one press makes one link, however
     /// often the panel is closed and opened meanwhile.
-    pub(crate) making: HashSet<String>,
+    pub(crate) making: HashSet<delu_doc::store::EntryKey>,
     /// Links with a send on its way.
     busy: HashSet<String>,
     /// Links to send again once that one ends.

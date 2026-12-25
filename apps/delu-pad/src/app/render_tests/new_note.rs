@@ -24,7 +24,7 @@ fn open_empty_folder(
         w.new_folder(None, window, cx);
         w.rename = None;
         let id = w.folder_current.clone().expect("the new folder is open");
-        w.open_folder(&id, window, cx);
+        w.open_folder(&w.store.key(&id), window, cx);
         cx.notify();
     });
     cx.run_until_parked();
@@ -1001,6 +1001,7 @@ fn trash_bar_fits_every_width_600_to_1600(cx: &mut TestAppContext) {
         deleted: 0,
         parent: None,
         meta: crate::store::Meta::default(),
+        top: String::new(),
     };
     let controls = [
         "trash-close",
@@ -1225,7 +1226,7 @@ fn a_new_note_from_a_list_page_starts_empty_and_saves_only_what_was_typed(cx: &m
                 for _ in 0..100 {
                     cx.run_until_parked();
                     draw(cx, &ws, (1440., 900.));
-                    let named = ws.read_with(cx, |w, _| w.store.file_path(&id));
+                    let named = ws.read_with(cx, |w, _| w.store.file_path(&w.store.key(&id)));
                     if let Some(path) = named
                         && path
                             .file_name()

@@ -29,14 +29,18 @@ impl Workspace {
 
     pub(crate) fn share_listed(&mut self, _: &mut Context<Self>) {}
 
-    pub(crate) fn share_in(&self, _: &[String], _: &mut Context<Self>) -> Vec<(String, String)> {
+    pub(crate) fn share_in(
+        &self,
+        _: &[delu_doc::store::EntryKey],
+        _: &mut Context<Self>,
+    ) -> Vec<(delu_doc::store::EntryKey, String)> {
         Vec::new()
     }
 
     pub(crate) fn share_deleted(
         &mut self,
-        _: &[(String, String)],
-        _: &[String],
+        _: &[(delu_doc::store::EntryKey, String)],
+        _: &[delu_doc::store::EntryKey],
         _: &mut Context<Self>,
     ) {
     }

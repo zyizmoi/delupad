@@ -920,11 +920,11 @@ fn two_folders(work: &[(&str, &str)], personal: &[(&str, &str)]) -> (PathBuf, Pa
     (dirs.remove(0), dirs.remove(0), file)
 }
 
-/// Two folders with a note of one name give it one id, and every command looks a note up by its
-/// id: what names the second folder's is refused, and neither file is written.
+/// Two folders with a note of one name give it one id. A path names the one meant, whichever
+/// folder comes first, and the id alone names neither.
 #[test]
-fn a_name_in_two_folders_is_never_written_through_the_other() {
-    // A library of its own for each command: what one run records may give the second an id of its own.
+fn a_path_names_the_note_of_its_own_folder() {
+    // A library of its own for each: what one run records may give the second an id of its own.
     let fresh = || {
         let (work, personal, file) = two_folders(&[], &[]);
         std::fs::write(work.join("Note 00.md"), "from Work\n").unwrap();
@@ -932,24 +932,50 @@ fn a_name_in_two_folders_is_never_written_through_the_other() {
         (work, personal, file)
     };
     let text = |d: &Path| std::fs::read_to_string(d.join("Note 00.md")).unwrap();
-    for args in [
-        &["insert", "Personal/Note 00.md", "--md", "typed"][..],
-        &["rm", "Personal/Note 00.md"],
-    ] {
-        let (work, personal, file) = fresh();
-        let o = folders_run(&file, args);
-        let said = String::from_utf8_lossy(&o.stderr);
-        assert!(!o.status.success(), "delu {args:?}");
-        assert!(said.contains("in two folders"), "{said}");
-        assert!(said.contains("--library"), "{said}");
-        assert_eq!(text(&work), "from Work\n");
-        assert_eq!(text(&personal), "from Personal\n");
-    }
-    // The first folder's is the one an id finds: its path writes it.
+
+    let (_, _, file) = fresh();
+    assert!(folders_ok(&file, &["read", "Personal/Note 00.md"]).contains("from Personal"));
+
     let (work, personal, file) = fresh();
-    folders_ok(&file, &["insert", "Work/Note 00.md", "--md", "typed"]);
-    assert!(text(&work).contains("typed"));
-    assert_eq!(text(&personal), "from Personal\n");
+    folders_ok(&file, &["insert", "Personal/Note 00.md", "--md", "typed"]);
+    assert!(text(&personal).contains("typed"));
+    assert_eq!(text(&work), "from Work\n");
+
+    let (work, personal, file) = fresh();
+    folders_ok(&file, &["pin", "Personal/Note 00.md"]);
+    let all = folders_json(&file, &["ls", "-r"]);
+    let pinned: Vec<&str> = all
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["pinned"] == true)
+        .map(|e| e["path"].as_str().unwrap())
+        .collect();
+    assert_eq!(pinned, ["Personal/Note 00.md"]);
+    assert_eq!(
+        (text(&work).as_str(), text(&personal).as_str()),
+        ("from Work\n", "from Personal\n")
+    );
+
+    let (work, personal, file) = fresh();
+    folders_ok(&file, &["rm", "Personal/Note 00.md"]);
+    assert!(!personal.join("Note 00.md").exists());
+    assert_eq!(text(&work), "from Work\n");
+
+    let (work, personal, file) = fresh();
+    let by_id = "const note = lib.call('ls', {recursive: true}).find(e => e.kind !== 'folder'); \
+                 lib.call('trash', {doc: note.id})";
+    let o = folders_run(&file, &["run", "-e", by_id]);
+    let said = String::from_utf8_lossy(&o.stderr);
+    assert!(
+        !o.status.success(),
+        "an id in two folders was taken for one"
+    );
+    assert!(said.contains("in two folders"), "{said}");
+    assert_eq!(
+        (text(&work).as_str(), text(&personal).as_str()),
+        ("from Work\n", "from Personal\n")
+    );
 }
 
 /// Top-level folders named and filled as given, in that order, and their `folders.json`.

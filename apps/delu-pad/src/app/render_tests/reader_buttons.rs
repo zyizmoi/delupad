@@ -198,7 +198,7 @@ fn open_before_listing_with_row_state(
     let (id, entries, dir) = tour_and_its_listing(&ws, cx);
     ws.update(cx, |w, _| {
         w.store
-            .update_meta(&id, |m| {
+            .update_meta(&w.store.key(&id), |m| {
                 m.width = crate::store::PageWidth::Wide;
                 m.reading = true;
                 m.catalogue_closed = false;

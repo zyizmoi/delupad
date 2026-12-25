@@ -10,6 +10,7 @@
 use crate::app::Workspace;
 use crate::design::{MenuItem, MenuSeparator, Popover, menu};
 use crate::settings::display_title;
+use crate::store::EntryKey;
 use crate::store::PageWidth;
 use crate::ui::TipExt;
 use gpui::{prelude::FluentBuilder, *};
@@ -193,14 +194,14 @@ impl Workspace {
     }
 
     /// ← → (↑ ↓) pick the width before or after, a radio group's arrows: the pick follows the keys.
-    fn page_width_key(&mut self, key: &str, window: &Window, cx: &mut Context<Self>) -> bool {
+    pub(crate) fn page_width_key(
+        &mut self,
+        key: &str,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         const ORDER: [PageWidth; 3] = [PageWidth::Standard, PageWidth::Wide, PageWidth::Full];
-        let Some(current) = self
-            .entries
-            .iter()
-            .find(|e| Some(&e.id) == self.current.as_ref())
-            .map(|e| e.meta.width)
-        else {
+        let Some(current) = self.current_entry().map(|e| e.meta.width) else {
             return false;
         };
         let at = ORDER.iter().position(|w| *w == current).unwrap_or(0);
@@ -223,10 +224,13 @@ impl Workspace {
         let Some(id) = self.current.clone() else {
             return;
         };
-        if let Some(e) = self.entries.edit().iter_mut().find(|e| e.id == id) {
+        if let Some(e) = self
+            .row_at(&id)
+            .and_then(|i| self.entries.edit().get_mut(i))
+        {
             e.meta.width = width;
         }
-        if self.store.set_width(&id, width).is_err() {
+        if self.store.set_width(&self.store.key(&id), width).is_err() {
             self.show_toast_kind(
                 crate::ui::ToastKind::Error,
                 crate::settings::tr("无法保存页面宽度", "Could not save the page width"),
@@ -285,22 +289,33 @@ impl Workspace {
     /// The document as it stands: the open editor's copy, or the file on disk.
     pub(crate) fn doc_of(
         &mut self,
-        id: &str,
+        row: &EntryKey,
         cx: &mut Context<Self>,
     ) -> Option<crate::model::Document> {
-        if self.current.as_deref() == Some(id) {
+        if self.is_open_key(row) {
             self.flush(cx);
             return self.editor.as_ref().map(|ed| ed.read(cx).core.doc.clone());
         }
-        self.store.load(id).ok()
+        self.store.load(row).ok()
     }
 
     /// 创建副本: "<标题> 副本", opened once it is written.
     pub fn duplicate_doc(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let row = self.store.key(id);
+        self.duplicate_row(&row, window, cx)
+    }
+
+    /// 创建副本 of exactly this row.
+    pub(crate) fn duplicate_row(
+        &mut self,
+        row: &EntryKey,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.close_doc_menu(cx);
         self.row_menu = None;
-        self.copy_docs(
-            &[id.to_string()],
+        self.copy_rows(
+            std::slice::from_ref(row),
             true,
             crate::settings::tr("创建副本", "Duplicate"),
             window,
@@ -310,24 +325,26 @@ impl Workspace {
 
     /// 转换为 Markdown / 转换为 Delupad 文档 (#312): asks first, listing it,
     /// when the other format cannot keep something.
-    pub fn ask_convert(
+    pub(crate) fn ask_convert(
         &mut self,
-        id: &str,
+        row: &EntryKey,
         markdown: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.close_doc_menu(cx);
         self.row_menu = None;
-        if self.current.as_deref() == Some(id) {
-            let retry = id.to_string();
+        let id = row.id();
+        let store = self.store.at(row);
+        if self.is_open_key(row) {
+            let retry = row.clone();
             if !self.save_before(cx, move |w, window, cx| {
                 w.ask_convert(&retry, markdown, window, cx)
             }) {
                 return;
             }
         }
-        if !self.document_peers(id, window, cx).is_empty() {
+        if !self.document_peers_of(row, window, cx).is_empty() {
             self.show_toast_kind(
                 crate::ui::ToastKind::Error,
                 crate::settings::tr(
@@ -339,22 +356,22 @@ impl Workspace {
             return;
         }
         let losses = if !markdown {
-            if self.store.front_matter_of(id).trim().is_empty() {
+            if store.front_matter_of(&store.key(id)).trim().is_empty() {
                 vec![]
             } else {
                 vec![crate::markdown::Loss::FrontMatter]
             }
         } else {
-            match self.store.load(id) {
+            match store.load(&store.key(id)) {
                 Ok(doc) => crate::markdown::losses(&doc),
                 Err(e) => return self.convert_failed(&e, cx),
             }
         };
         if losses.is_empty() {
-            return self.convert_doc(id, markdown, window, cx);
+            return self.convert_doc(row, markdown, window, cx);
         }
         self.confirm = Some(crate::app::Confirm::Convert {
-            id: id.to_string(),
+            row: row.clone(),
             markdown,
             losses,
         });
@@ -364,7 +381,7 @@ impl Workspace {
     /// The conversion itself; the open document is reopened in its new format.
     pub(crate) fn convert_doc(
         &mut self,
-        id: &str,
+        row: &EntryKey,
         markdown: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -375,9 +392,10 @@ impl Workspace {
         if self.store.file_task_busy() || self.file_history.busy || self.tree_writes_pending() {
             return;
         }
-        let open = self.current.as_deref() == Some(id);
+        let id = row.id();
+        let open = self.is_open_key(row);
         if open {
-            let retry = id.to_string();
+            let retry = row.clone();
             if !self.save_before(cx, move |w, window, cx| {
                 w.convert_doc(&retry, markdown, window, cx)
             }) {
@@ -389,7 +407,7 @@ impl Workspace {
         if open {
             self.reader_submit_editing(cx);
         }
-        if let Err(e) = self.store.convert(id, markdown) {
+        if let Err(e) = self.store.convert(&self.store.at(row).key(id), markdown) {
             return self.convert_failed(&e, cx);
         }
         if open {
@@ -406,7 +424,7 @@ impl Workspace {
         self.sort();
         if open {
             let view = self.view;
-            self.open(id, window, cx);
+            self.open_entry(row, window, cx);
             self.view = view;
         }
         let warnings = self.store.take_warnings();
@@ -449,9 +467,9 @@ impl Workspace {
     /// as 删除 is: the copies show when they are on disk, from the list read
     /// back, one step of 撤销 (`label`) for them all. 上层优先: what a picked
     /// folder holds is copied once, with it. `open`: the copy is opened then.
-    pub(crate) fn copy_docs(
+    pub(crate) fn copy_rows(
         &mut self,
-        ids: &[String],
+        rows: &[EntryKey],
         open: bool,
         label: &'static str,
         window: &mut Window,
@@ -463,46 +481,42 @@ impl Workspace {
         if self.store.file_task_busy() || self.file_history.busy {
             return;
         }
-        let later = ids.to_vec();
-        if self.after_tree_writes(move |w, window, cx| w.copy_docs(&later, open, label, window, cx))
+        let later = rows.to_vec();
+        if self.after_tree_writes(move |w, window, cx| w.copy_rows(&later, open, label, window, cx))
         {
             return;
         }
         // What is copied is what is on disk: the open document is written first.
-        let retry = ids.to_vec();
+        let retry = rows.to_vec();
         if !self.save_before(cx, move |w, window, cx| {
-            w.copy_docs(&retry, open, label, window, cx)
+            w.copy_rows(&retry, open, label, window, cx)
         }) {
             return;
         }
-        let ids = crate::tree::Tree::new(&self.entries).outermost(ids);
-        let current = self.current.clone().zip(
-            self.editor
-                .as_ref()
-                .map(|e| e.read(cx).core.doc.title.text.clone()),
-        );
+        // 上层优先: what a picked folder holds is copied with it.
+        let picked = self.subtrees(rows);
+        let current = self
+            .editor
+            .as_ref()
+            .map(|e| e.read(cx).core.doc.title.text.clone());
         let mut writers: Vec<(String, u64, crate::store::Store, Vec<(String, String)>)> = vec![];
-        for id in ids
+        for (row, _) in picked
             .iter()
-            .filter(|id| crate::shared_store::top_of_row(id).is_none())
+            .filter(|(k, root)| root.is_none() && crate::shared_store::top_of_row(k.id()).is_none())
         {
             // the editor's title for the open document: the list may not have caught up with it
             let title = match &current {
-                Some((c, t)) if c == id => t.clone(),
+                Some(t) if self.is_open_key(row) => t.clone(),
                 _ => self
-                    .entries
-                    .iter()
-                    .find(|e| &e.id == id)
+                    .entry_at(row)
                     .map(|e| e.title.clone())
                     .unwrap_or_default(),
             };
             let job = (
-                id.clone(),
+                row.id().to_string(),
                 crate::localized_format!("{} 副本", "{} copy", display_title(&title)),
             );
-            let Some(key) = self.store.top_of(id) else {
-                continue;
-            };
+            let key = row.folder().to_string();
             match writers.iter_mut().find(|(k, _, _, _)| *k == key) {
                 Some((_, _, _, v)) => v.push(job),
                 // with the window's count of writes: the window's library takes the writer over afterwards
@@ -546,6 +560,8 @@ impl Workspace {
             }
             (made, errors, changes, listed)
         });
+        // The one copy that is opened is of the one row's folder.
+        let folder = rows.first().map(|r| r.folder().to_string());
         self.batch = None;
         self.row_menu = None;
         cx.notify();
@@ -573,6 +589,10 @@ impl Workspace {
                 // the copy is on disk and the window's: the task is over, so opening it (`save_before`) isn't held back
                 drop(task_guard);
                 if open && let [new] = &made[..] {
+                    // A namesake elsewhere is not the copy.
+                    if let Some(folder) = &folder {
+                        w.store.choose(&EntryKey::new(folder, new));
+                    }
                     w.reveal_in_tree(new);
                     w.open_beside(new, keys, window, cx);
                 }
@@ -627,7 +647,7 @@ impl Workspace {
         }
         let out = self
             .store
-            .with(Some(&id), |s| {
+            .with(Some(&self.store.key(&id)), |s| {
                 let Some(disk) = s.markdown_text(&id) else {
                     return Ok(None);
                 };
@@ -665,7 +685,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(id) = self.current.clone() else {
+        let Some(note) = self.open_note_key() else {
             return;
         };
         self.close_doc_menu(cx);
@@ -673,9 +693,9 @@ impl Workspace {
         let main = self.frame == crate::quick_note::Frame::Main;
         cx.defer(move |cx| {
             if main {
-                crate::quick_note::open_document(Some(id), opener, cx)
+                crate::quick_note::open_document(Some(note), opener, cx)
             } else {
-                crate::quick_note::show_document(id, None, cx)
+                crate::quick_note::show_document(note, None, cx)
             }
         });
     }
@@ -823,9 +843,9 @@ impl Workspace {
     /// file, and copy the note's Markdown (slice 8: copy and print joined this submenu
     /// from the menu's own rows).
     fn download_rows(&self, cx: &mut Context<Self>, id: &str) -> Vec<AnyElement> {
-        let pdf = id.to_owned();
-        let md = id.to_owned();
-        let print = id.to_owned();
+        let pdf = self.store.key(id);
+        let md = pdf.clone();
+        let print = pdf.clone();
         let mut rows = vec![];
         if crate::printing::SUPPORTED {
             rows.push(
@@ -874,7 +894,7 @@ impl Workspace {
         let Some(id) = self.current.clone() else {
             return vec![];
         };
-        let entry = self.entries.iter().find(|e| e.id == id);
+        let entry = self.listed(&id);
         let width = entry.map(|e| e.meta.width).unwrap_or_default();
         let preset = self.view_preset();
         let on_top = self.on_top;

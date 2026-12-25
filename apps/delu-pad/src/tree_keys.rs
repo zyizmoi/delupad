@@ -7,6 +7,7 @@
 //! page's row. The window's own focus (a folder's page) takes the same keys, without the letters.
 //! The cursor row shows the focus ring while the keyboard moved last.
 use crate::app::{RowMenu, View, Workspace};
+use crate::store::EntryKey;
 use gpui::*;
 
 /// The keyboard's row id for a refused file, as its row draws with it (`refused:<top>:<id>`):
@@ -64,13 +65,53 @@ impl Workspace {
 
     /// The row the cursor is on, among `rows`: where it was, else the open page's or folder's, else none.
     fn tree_at(&self, rows: &[(String, usize)]) -> Option<usize> {
-        let pick = |id: &Option<String>| {
-            id.as_ref()
-                .and_then(|id| rows.iter().position(|r| &r.0 == id))
-        };
-        pick(&self.tree_cursor)
-            .or_else(|| pick(&self.current))
-            .or_else(|| pick(&self.folder_current))
+        let top = self.tree_cursor_top.clone();
+        self.tree_index(rows, self.tree_cursor.as_deref(), top.as_deref())
+            .or_else(|| self.tree_open_index(rows, &self.current))
+            .or_else(|| self.tree_open_index(rows, &self.folder_current))
+    }
+
+    /// The row of `id` among `rows`: the one in `folder` when two folders have the id.
+    fn tree_index(
+        &self,
+        rows: &[(String, usize)],
+        id: Option<&str>,
+        folder: Option<&str>,
+    ) -> Option<usize> {
+        let id = id?;
+        let there = |i: usize| self.sidebar_model.rows.get(i).map(|r| r.top.as_str()) == folder;
+        let named = || rows.iter().enumerate().filter(|(_, r)| r.0 == id);
+        named()
+            .find(|(i, _)| there(*i))
+            .or_else(|| named().next())
+            .map(|(i, _)| i)
+    }
+
+    fn tree_open_index(&self, rows: &[(String, usize)], id: &Option<String>) -> Option<usize> {
+        let folder = id.as_deref().and_then(|id| self.store.top_of(id));
+        self.tree_index(rows, id.as_deref(), folder.as_deref())
+    }
+
+    /// What names row `i`: its folder and id.
+    fn tree_row_key(&self, rows: &[(String, usize)], i: usize) -> EntryKey {
+        let folder = self.sidebar_model.rows.get(i).map(|r| r.top.as_str());
+        EntryKey::new(folder.unwrap_or_default(), &rows[i].0)
+    }
+
+    pub(crate) fn set_tree_cursor(&mut self, folder: &str, id: &str) {
+        self.tree_cursor = Some(id.to_string());
+        self.tree_cursor_top = Some(folder.to_string());
+    }
+
+    fn move_tree_cursor(&mut self, rows: &[(String, usize)], i: usize) {
+        let key = self.tree_row_key(rows, i);
+        self.set_tree_cursor(key.folder(), key.id());
+    }
+
+    /// Whether the keyboard's ring is on row `id` of `folder`.
+    pub(crate) fn tree_ringed(&self, folder: &str, id: &str) -> bool {
+        self.tree_lit.as_deref() == Some(id)
+            && self.tree_lit_top.as_deref().is_none_or(|t| t == folder)
     }
 
     /// The keys are the tree's: its own Tab stop, or the window's root.
@@ -113,10 +154,10 @@ impl Workspace {
         // the open note's folders unfold, as the Explorer does for the current file: its row is
         // there to land on even when the folder was collapsed a moment ago
         if let Some(id) = self.current.clone().or_else(|| self.folder_current.clone()) {
-            let up: Vec<String> = self
+            let up: Vec<EntryKey> = self
                 .ancestors(&id)
                 .into_iter()
-                .map(|e| e.id.clone())
+                .map(crate::store::Entry::key)
                 .collect();
             self.expanded.extend(up);
             // the rows are built in the render: build them now, so the open note's row is found
@@ -124,18 +165,16 @@ impl Workspace {
             self.sync_sidebar_model(single);
         }
         let rows = self.tree_rows();
-        let pick = |id: &Option<String>| {
-            id.as_ref()
-                .and_then(|id| rows.iter().position(|r| &r.0 == id))
-        };
-        let open = pick(&self.current).or_else(|| pick(&self.folder_current));
+        let open = self
+            .tree_open_index(&rows, &self.current)
+            .or_else(|| self.tree_open_index(&rows, &self.folder_current));
         let Some(i) = open
             .or_else(|| self.tree_at(&rows))
             .or((!rows.is_empty()).then_some(0))
         else {
             return false;
         };
-        self.tree_cursor = Some(rows[i].0.clone());
+        self.move_tree_cursor(&rows, i);
         self.tree_reveal(i);
         self.focus_tree(window, cx);
         crate::design::focus::show(window);
@@ -181,7 +220,7 @@ impl Workspace {
                 return false;
             };
             crate::design::focus::show(window);
-            self.tree_cursor = Some(id_at(i));
+            self.move_tree_cursor(&rows, i);
             self.tree_reveal(i);
             cx.notify();
             return true;
@@ -189,11 +228,13 @@ impl Workspace {
         match k.key.as_str() {
             "enter" | "space" | "f2" if at.is_some() => {
                 let id = id_at(at.unwrap());
+                let row = self.tree_row_key(&rows, at.unwrap());
                 // "Show all n" is a row of its own: it brings its folder's hidden notes in
                 if let Some(folder) = id.strip_prefix("more:") {
                     if k.key != "f2" {
-                        self.show_all_folders.insert(folder.to_string());
-                        self.tree_cursor = Some(folder.to_string());
+                        self.show_all_folders
+                            .insert(EntryKey::new(row.folder(), folder));
+                        self.set_tree_cursor(row.folder(), folder);
                         cx.notify();
                     }
                     return true;
@@ -204,7 +245,7 @@ impl Workspace {
                     self.mobile.notify_layer(cx);
                 }
                 match k.key.as_str() {
-                    "f2" => self.start_rename(&id, window, cx),
+                    "f2" => self.start_rename_row(&row, window, cx),
                     // a refused file opens its explanation, not a document (§2.3)
                     _ if self.refused_row(&id).is_some() => {
                         if let Some(path) = self
@@ -217,14 +258,12 @@ impl Workspace {
                         }
                     }
                     "space" => {
-                        self.sidebar_click(&id, window, cx);
+                        self.sidebar_click_row(&row, window, cx);
                         self.focus_tree(window, cx);
                     }
                     _ => {
-                        self.sidebar_click(&id, window, cx);
-                        if self.view == View::Doc
-                            && self.current.as_deref() == Some(self.note_or(&id).as_str())
-                        {
+                        self.sidebar_click_row(&row, window, cx);
+                        if self.view == View::Doc && self.is_open_key(&self.note_key(&row)) {
                             // the open note: opening it again moves no keys, so hand them to it
                             self.escape_to_page(window, cx);
                         } else if !closing && self.focus.is_focused(window)
@@ -245,7 +284,9 @@ impl Workspace {
                     return false;
                 };
                 let pos = point(b.left(), b.bottom());
+                let row = self.tree_row_key(&rows, i);
                 self.row_menu = Some(RowMenu {
+                    top: row.folder().to_string(),
                     id: id_at(i),
                     pos,
                     corner: Anchor::TopLeft,
@@ -266,40 +307,47 @@ impl Workspace {
             at,
             &k.key,
             |i| self.tree_opens(&rows[i].0),
-            |i| self.expanded.contains(&rows[i].0),
+            |i| self.expanded.contains(&self.tree_row_key(&rows, i)),
         ) else {
             return false;
         };
         match step {
             Ok(i) => {
-                self.tree_cursor = Some(id_at(i));
+                self.move_tree_cursor(&rows, i);
                 self.tree_reveal(i);
             }
             Err(open) => {
                 let id = id_at(at.unwrap());
+                let row = self.tree_row_key(&rows, at.unwrap());
                 if open {
                     crate::folder_page::release_visits(Some(&id));
-                    self.expanded.insert(id.clone());
+                    self.expanded.insert(row);
                 } else {
-                    self.expanded.remove(&id);
+                    self.expanded.remove(&row);
                 }
-                self.tree_cursor = Some(id);
+                self.move_tree_cursor(&rows, at.unwrap());
             }
         }
         cx.notify();
         true
     }
-    /// The row the keyboard focus ring marks in the tree.
-    pub(crate) fn tree_ring(&self, window: &Window) -> Option<String> {
+    /// Marks the row the keyboard focus ring is on in the tree (`tree_lit`).
+    pub(crate) fn sync_tree_ring(&mut self, window: &Window) {
+        (self.tree_lit, self.tree_lit_top) = (None, None);
         if !crate::design::focus::visible() || !self.tree_has_keys(window) {
-            return None;
+            return;
         }
         if self.focus.is_focused(window) {
-            return self.tree_cursor.clone();
+            self.tree_lit.clone_from(&self.tree_cursor);
+            self.tree_lit_top.clone_from(&self.tree_cursor_top);
+            return;
         }
         let rows = self.tree_rows();
-        self.tree_cursor_row(&rows, window)
-            .map(|i| rows[i].0.clone())
+        if let Some(i) = self.tree_cursor_row(&rows, window) {
+            let row = self.tree_row_key(&rows, i);
+            self.tree_lit = Some(row.id().to_string());
+            self.tree_lit_top = Some(row.folder().to_string()).filter(|f| !f.is_empty());
+        }
     }
 }
 

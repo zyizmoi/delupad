@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 
 use crate::fail::{R, fail};
 use crate::session::{Pending, Session, arg, kind_of, need};
+use delu_doc::store::EntryKey;
 
 /// A document or folder a command names.
 pub(crate) struct Item {
@@ -17,6 +18,12 @@ pub(crate) struct Item {
     pub(crate) path: String,
     pub(crate) kind: &'static str,
     pub(crate) title: String,
+}
+
+impl Item {
+    pub(crate) fn key(&self) -> EntryKey {
+        EntryKey::new(&self.top, &self.id)
+    }
 }
 
 impl Session {
@@ -32,19 +39,20 @@ impl Session {
             .iter()
             .any(|d| d.key == s || d.path == s.trim_matches('/'))
         {
-            Some(Ok(String::new()))
+            // made in this run: nothing to name it by yet
+            Some(Ok(None))
         } else {
-            Some(self.find_entry(s))
+            Some(self.find_entry(s).map(Some))
         };
         match doc {
-            Some(Ok(id)) => {
+            Some(Ok(key)) => {
                 // A folder's own document is its folder's row.
-                if let Some(f) = self
-                    .entries
-                    .iter()
-                    .find(|e| !id.is_empty() && e.note.as_deref() == Some(id.as_str()))
-                    .cloned()
-                {
+                if let Some(f) = key.as_ref().and_then(|k| {
+                    self.entries
+                        .iter()
+                        .find(|e| e.top == k.folder() && e.note.as_deref() == Some(k.id()))
+                        .cloned()
+                }) {
                     return Ok(self.item_of(&f));
                 }
                 let mut a = json!({ "doc": s });
@@ -52,10 +60,10 @@ impl Session {
                     a["rev"] = json!(r);
                 }
                 let i = self.doc_arg(&a)?;
-                let id = self.saved_id(i)?;
+                let key = self.saved_key(i)?;
                 let d = &self.docs[i];
                 Ok(Item {
-                    id,
+                    id: key.id().to_string(),
                     top: d.top.clone(),
                     path: d.path.clone(),
                     kind: d.kind,
@@ -66,14 +74,9 @@ impl Session {
             doc => match self.locate(Some(s.trim_end_matches('/'))) {
                 Ok(Some((k, Some(id)))) => {
                     let e = self
-                        .entries
-                        .iter()
-                        .find(|e| e.id == id && e.top == k)
-                        .cloned()
+                        .entry(&EntryKey::new(&k, &id))
                         .ok_or_else(|| fail("not_found", format!("no folder {s:?}")))?;
-                    // Folders of one name have one id too.
-                    self.id_of(&e)?;
-                    Ok(self.item_of(&e))
+                    Ok(self.item_of(e))
                 }
                 Ok(Some((k, None))) => Err(fail(
                     "top_folder",
@@ -115,16 +118,19 @@ impl Session {
                     return Err(fail("bad_args", "a title cannot be empty"));
                 }
                 v["rename"] = json!(title);
-                self.pending.push(Pending::Rename { id: it.id, title });
+                self.pending.push(Pending::Rename {
+                    key: it.key(),
+                    title,
+                });
             }
             "trash" => {
                 v["trash"] = json!(true);
-                self.pending.push(Pending::Trash { id: it.id });
+                self.pending.push(Pending::Trash { key: it.key() });
             }
             "pin" | "unpin" => {
                 v["pinned"] = json!(op == "pin");
                 self.pending.push(Pending::Pin {
-                    id: it.id,
+                    key: it.key(),
                     on: op == "pin",
                 });
             }
@@ -134,7 +140,10 @@ impl Session {
                     .map(str::to_string)
                     .unwrap_or_else(|| format!("{} copy", it.title));
                 v["duplicate"] = json!(title);
-                self.pending.push(Pending::Duplicate { id: it.id, title });
+                self.pending.push(Pending::Duplicate {
+                    key: it.key(),
+                    title,
+                });
             }
             _ => return self.mv(it, a),
         }
@@ -174,11 +183,11 @@ impl Session {
             },
             (None, Some(s)) => (
                 s.top.clone(),
-                self.entry_by_id(&s.id).and_then(|e| e.meta.parent.clone()),
+                self.entry(&s.key()).and_then(|e| e.meta.parent.clone()),
             ),
             (None, None) if to.is_some() => (
                 it.top.clone(),
-                self.entry_by_id(&it.id).and_then(|e| e.meta.parent.clone()),
+                self.entry(&it.key()).and_then(|e| e.meta.parent.clone()),
             ),
             (None, None) => {
                 return Err(fail(
@@ -187,20 +196,25 @@ impl Session {
                 ));
             }
         };
-        if folder.as_deref() == Some(it.id.as_str()) {
+        if top == it.top && folder.as_deref() == Some(it.id.as_str()) {
             return Err(fail("bad_place", "a folder cannot go into itself"));
         }
         // The siblings there in the sidebar's order (`Meta::place`), less what moves.
         let mut kids: Vec<&delu_doc::store::Entry> = self
             .entries
             .iter()
-            .filter(|e| e.top == top && e.meta.parent == folder && e.id != it.id && !e.meta.local())
+            .filter(|e| {
+                e.top == top
+                    && e.meta.parent == folder
+                    && !(e.top == it.top && e.id == it.id)
+                    && !e.meta.local()
+            })
             .collect();
         kids.sort_by(|x, y| (x.meta.place(), &x.id).cmp(&(y.meta.place(), &y.id)));
         let before = match (&anchor, &sib) {
             (Some((k, _)), Some(s)) => {
-                let Some(n) = kids.iter().position(|e| e.id == s.id) else {
-                    if s.id == it.id {
+                let Some(n) = kids.iter().position(|e| e.top == s.top && e.id == s.id) else {
+                    if s.key() == it.key() {
                         return Err(fail("bad_place", "an item cannot go next to itself"));
                     }
                     return Err(
@@ -217,10 +231,10 @@ impl Session {
             _ if to == Some("start") => kids.first().map(|e| e.id.clone()),
             _ => None,
         };
-        let shown = self.full_path(&top, &self.folder_rel(folder.as_deref()));
+        let shown = self.full_path(&top, &self.folder_rel(&top, folder.as_deref()));
         let placed = anchor.is_some() || to.is_some();
         self.pending.push(Pending::Move {
-            id: it.id.clone(),
+            key: it.key(),
             top: top.clone(),
             folder,
             before,
@@ -267,7 +281,7 @@ impl Session {
     pub(crate) fn doc_info(&mut self, a: &Value) -> R<Value> {
         let it = self.item(a)?;
         let e = self
-            .entry_by_id(&it.id)
+            .entry(&it.key())
             .cloned()
             .ok_or_else(|| fail("not_found", it.path.clone()))?;
         let mut v = json!({ "path": it.path, "id": it.id, "kind": it.kind, "title": it.title, "folder": self.top_name(&it.top),
@@ -290,11 +304,14 @@ impl Session {
                     .map(|p| p.display().to_string())
             );
             if let Some(n) = &e.note {
-                v["note"] = json!(self.entry_by_id(n).map(|x| self.label(x)));
+                v["note"] = json!(
+                    self.entry(&EntryKey::new(&it.top, n))
+                        .map(|x| self.label(x))
+                );
             }
             return Ok(v);
         }
-        let i = self.doc_arg(&json!({ "doc": it.id }))?;
+        let i = self.doc_at(&it.key())?;
         let text = delu_doc::doc_stats::doc_text(&self.docs[i].doc);
         let (words, chars, rev) = (
             delu_doc::doc_stats::word_count(&text),
@@ -322,7 +339,7 @@ impl Session {
                 format!("{} is a folder; these belong to a document", it.path),
             ));
         }
-        let i = self.doc_arg(&json!({ "doc": it.id }))?;
+        let i = self.doc_at(&it.key())?;
         let width = match arg(a, "width") {
             None => None,
             Some("standard" | "default") => Some(delu_doc::store::PageWidth::Standard),
@@ -394,7 +411,7 @@ impl Session {
         }
         if width.is_some() || reading.is_some() || outline.is_some() || info.is_some() {
             self.pending.push(Pending::Props {
-                id: it.id.clone(),
+                key: it.key(),
                 width,
                 reading,
                 outline,
@@ -402,7 +419,7 @@ impl Session {
             });
         }
         let e = self
-            .entry_by_id(&it.id)
+            .entry(&it.key())
             .cloned()
             .ok_or_else(|| fail("not_found", it.path.clone()))?;
         let d = &self.docs[i];
@@ -434,7 +451,7 @@ impl Session {
                 json!({ "path": it.path, "to": if markdown { "md" } else { "doc" }, "unchanged": true }),
             );
         }
-        let i = self.doc_arg(&json!({ "doc": it.id }))?;
+        let i = self.doc_at(&it.key())?;
         let lost: Vec<delu_doc::markdown::Loss> = if markdown {
             delu_doc::markdown::losses(&self.docs[i].doc)
         } else if self.lib(&it.top)?.front_matter_of(&it.id).trim().is_empty() {
@@ -451,7 +468,7 @@ impl Session {
             .hint("add --force to convert anyway (its text before is kept as a version)"));
         }
         self.pending.push(Pending::Convert {
-            id: it.id.clone(),
+            key: it.key(),
             markdown,
         });
         Ok(json!({ "path": it.path, "to": if markdown { "md" } else { "doc" }, "loses": names }))
@@ -508,7 +525,7 @@ impl Session {
             ));
         }
         let i = match it.kind {
-            "doc" | "md" => self.doc_arg(&json!({ "doc": it.id }))?,
+            "doc" | "md" => self.doc_at(&it.key())?,
             k => {
                 return Err(fail(
                     "bad_args",
@@ -554,7 +571,7 @@ impl Session {
                 let folder = self
                     .entries
                     .iter()
-                    .find(|e| e.note.as_deref() == Some(it.id.as_str()))
+                    .find(|e| e.top == it.top && e.note.as_deref() == Some(it.id.as_str()))
                     .map(|e| e.id.clone());
                 let mut subs: Vec<&delu_doc::store::Entry> = folder
                     .as_deref()

@@ -952,6 +952,16 @@ impl Card {
     }
 }
 
+/// The key a note's runs, replies and lines live under: two folders may hold one id.
+pub(crate) fn run_key(top: Option<&str>, id: &str) -> String {
+    format!("{}\n{id}", top.unwrap_or_default())
+}
+
+/// The note id in a [`run_key`].
+pub(crate) fn key_id(key: &str) -> &str {
+    key.rsplit_once('\n').map_or(key, |(_, id)| id)
+}
+
 /// Everything Delu keeps for one window.
 pub(crate) struct DeluReader {
     pub(crate) bridge: Option<Bridge>,
@@ -970,6 +980,8 @@ pub(crate) struct DeluReader {
     /// The id of the document `path` is the mirror's copy of. The path follows the title (a
     /// renamed note is the same note); the id does not.
     pub(crate) doc: Option<String>,
+    /// [`run_key`] of `top` and `doc`.
+    key: Option<String>,
     pub(crate) cards: Vec<Card>,
     /// The author's highlights in the open note.
     pub(crate) highlights: Vec<Hl>,
@@ -1167,6 +1179,7 @@ impl DeluReader {
             top: None,
             path: None,
             doc: None,
+            key: None,
             cards: Vec::new(),
             highlights: Vec::new(),
             detached: Vec::new(),
@@ -1259,10 +1272,20 @@ impl DeluReader {
         }
     }
 
-    /// The id of the open note: the key its runs live under. The path follows a rename, the id does
-    /// not, so a run stays with its note through one.
+    /// The key the open note's runs live under ([`run_key`]).
     pub(crate) fn note_key(&self) -> Option<&str> {
-        self.doc.as_deref().or(self.path.as_deref())
+        self.key.as_deref()
+    }
+
+    /// The note the reader is on: its file and id, set after `top`. Its key takes the folder
+    /// too, and the id rather than the path, which a rename changes.
+    pub(crate) fn set_note(&mut self, path: Option<String>, doc: Option<String>) {
+        self.key = doc
+            .as_deref()
+            .or(path.as_deref())
+            .map(|d| run_key(self.top.as_deref(), d));
+        self.path = path;
+        self.doc = doc;
     }
 
     /// The open note's own run, when one is out.

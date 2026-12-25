@@ -106,11 +106,11 @@ fn the_move_dialog_follows_the_sidebars_folder_order(cx: &mut TestAppContext) {
             .collect();
         let tree = crate::tree::Tree::new(&w.entries);
         // the dialog opens the library's own folder; its sub-folders are the sidebar's
-        let open: std::collections::HashSet<String> = w
+        let open = w
             .entries
             .iter()
             .filter(|e| e.meta.folder.is_some())
-            .map(|e| e.id.clone())
+            .map(crate::store::Entry::key)
             .collect();
         let moving = w
             .move_rows(&tree, &open)
@@ -200,7 +200,7 @@ fn the_open_folders_come_back_after_a_reload(cx: &mut TestAppContext) {
     ws.update(cx, |w, cx| {
         w.expanded.clear();
         let id = essays(w);
-        w.expanded.insert(id);
+        w.expanded.insert(w.store.key(&id));
         cx.notify();
     });
     draw(cx, &ws, (1360., 900.));
@@ -221,11 +221,14 @@ fn the_open_folders_come_back_after_a_reload(cx: &mut TestAppContext) {
     });
     draw(cx, &ws, (1360., 900.));
     ws.read_with(cx, |w, _| {
-        assert!(w.expanded.contains(&essays(w)), "Essays is open again");
+        assert!(
+            w.expanded.contains(&w.store.key(&essays(w))),
+            "Essays is open again"
+        );
         assert!(
             !w.entries
                 .iter()
-                .any(|e| e.meta.rel == "Journal" && w.expanded.contains(&e.id)),
+                .any(|e| e.meta.rel == "Journal" && w.expanded.contains(&e.key())),
             "Journal stays shut"
         );
     });
@@ -241,7 +244,7 @@ fn undoing_a_filing_into_the_open_note_restores_the_bytes(cx: &mut TestAppContex
     ws.update(cx, |w, cx| w.voice_test_card(WORDS, cx));
     let (path, before) = ws.read_with(cx, |w, _| {
         let id = w.current.clone().expect("open");
-        let p = w.store.file_path(&id).expect("path");
+        let p = w.store.file_path(&w.store.key(&id)).expect("path");
         let b = std::fs::read(&p).expect("read");
         (p, b)
     });
@@ -335,7 +338,7 @@ fn undo_after_editing_the_filed_paragraph_leaves_it_and_says_so(cx: &mut TestApp
     ws.update(cx, |w, cx| w.voice_test_card(WORDS, cx));
     let path = ws.read_with(cx, |w, _| {
         let id = w.current.clone().expect("open");
-        w.store.file_path(&id).expect("path")
+        w.store.file_path(&w.store.key(&id)).expect("path")
     });
     cx.update(|window, cx| {
         ws.update(cx, |w, cx| {
@@ -647,7 +650,7 @@ fn android_back_from_a_fresh_note_leaves_after_the_library(cx: &mut TestAppConte
         );
         assert_eq!(
             w.nav.peek(Dir::Forward, |_| true).cloned(),
-            Some(Place::Note(note.clone())),
+            Some(Place::Note(w.store.key(&note))),
             "Forward returns to the note it left"
         );
         assert_eq!(w.android_back_step(window, cx), BackStep::Unhandled);
@@ -690,8 +693,9 @@ fn note_sheet_is_a_back_layer_on_the_phone(cx: &mut TestAppContext) {
     cx.update(|window, cx| ws.update(cx, |w, cx| w.open(&second, window, cx)));
     draw(cx, &ws, (390., 844.));
     let mirror = mirror_of(&ws, cx);
-    assert_eq!(mirror.0, Some(Place::Note(second.clone())));
-    assert_eq!(mirror.1, Some(Place::Note(first.clone())));
+    let (on, under) = ws.read_with(cx, |w, _| (w.store.key(&second), w.store.key(&first)));
+    assert_eq!(mirror.0, Some(Place::Note(on)));
+    assert_eq!(mirror.1, Some(Place::Note(under)));
     cx.update(|window, cx| ws.update(cx, |w, cx| w.open_note_sheet(window, cx)));
     draw(cx, &ws, (390., 844.));
     assert!(
@@ -744,7 +748,7 @@ fn focus_back_exits_focus_on_the_phone(cx: &mut TestAppContext) {
         assert!(!w.focus_mode.on(), "Back exited Focus");
         assert_eq!(w.view, View::Doc);
         assert_eq!(w.current.as_deref(), Some(note.as_str()));
-        assert_eq!(w.nav.here(), Some(&Place::Note(note)));
+        assert_eq!(w.nav.here(), Some(&Place::Note(w.store.key(&note))));
     });
 }
 
@@ -765,7 +769,7 @@ fn workspace_popover_is_a_back_layer_on_the_phone(cx: &mut TestAppContext) {
         w.android_back(window, cx);
         assert!(!w.shell.lib_open, "Back closed the popover");
         assert_eq!(w.view, View::Doc);
-        assert_eq!(w.nav.here(), Some(&Place::Note(note.clone())));
+        assert_eq!(w.nav.here(), Some(&Place::Note(w.store.key(&note))));
         assert!(w.nav.peek(Dir::Forward, |_| true).is_none());
     });
 }
@@ -796,9 +800,9 @@ fn a_step_onto_the_library_keeps_forward(cx: &mut TestAppContext) {
     ws.update(cx, |w, _| {
         w.nav = Default::default();
         w.nav.visit(Place::Default);
-        w.nav.visit(Place::Note(a.clone()));
+        w.nav.visit(Place::Note(w.store.key(&a)));
         w.nav.visit(Place::Default);
-        w.nav.visit(Place::Note(b.clone()));
+        w.nav.visit(Place::Note(w.store.key(&b)));
     });
     go(Dir::Back, &ws, cx);
     assert_eq!(
@@ -827,8 +831,8 @@ fn a_step_onto_the_library_keeps_forward(cx: &mut TestAppContext) {
         (
             View::Folder,
             Some(Place::Default),
-            Some(Place::Note(a.clone())),
-            Some(Place::Note(b.clone())),
+            Some(Place::Note(ws.read_with(cx, |w, _| w.store.key(&a)))),
+            Some(Place::Note(ws.read_with(cx, |w, _| w.store.key(&b)))),
         ),
         "Forward onto the library reopened a note over it or spent Forward"
     );
@@ -935,7 +939,7 @@ fn the_sidebar_builds_the_rows_in_view_and_rebuilds_on_change(cx: &mut TestAppCo
             .find(|e| e.title == "Area" && e.meta.folder.is_some())
             .map(|e| e.id.clone())
             .expect("the Area folder");
-        w.expanded.remove(&id);
+        w.expanded.remove(&w.store.key(&id));
         cx.notify();
     });
     cx.run_until_parked();
@@ -1253,7 +1257,7 @@ fn picking_a_version_in_the_note_sheet_previews_it_and_closes_the_sheet(cx: &mut
     ws.update(cx, |w, _| {
         assert!(
             w.store
-                .save_version_now(&id)
+                .save_version_now(&w.store.key(&id))
                 .expect("the first version saves"),
             "the first version is written"
         );
@@ -1266,12 +1270,12 @@ fn picking_a_version_in_the_note_sheet_previews_it_and_closes_the_sheet(cx: &mut
     ws.update(cx, |w, _| {
         assert!(
             w.store
-                .save_version_now(&id)
+                .save_version_now(&w.store.key(&id))
                 .expect("the second version saves"),
             "the edited text is a second version"
         );
     });
-    let versions = ws.read_with(cx, |w, _| w.store.versions(&id));
+    let versions = ws.read_with(cx, |w, _| w.store.versions(&w.store.key(&id)));
     assert_eq!(versions.len(), 2, "two versions are kept: {versions:?}");
     let older = versions[1].name.clone();
     cx.update(|window, cx| ws.update(cx, |w, cx| w.open_note_sheet(window, cx)));
@@ -1330,7 +1334,7 @@ fn restore_this_version_is_reachable_at_phone_width(cx: &mut TestAppContext) {
     ws.update(cx, |w, _| {
         assert!(
             w.store
-                .save_version_now(&id)
+                .save_version_now(&w.store.key(&id))
                 .expect("the first version saves"),
             "the first version is written"
         );
@@ -1343,12 +1347,12 @@ fn restore_this_version_is_reachable_at_phone_width(cx: &mut TestAppContext) {
     ws.update(cx, |w, _| {
         assert!(
             w.store
-                .save_version_now(&id)
+                .save_version_now(&w.store.key(&id))
                 .expect("the second version saves"),
             "the edited text is a second version"
         );
     });
-    let versions = ws.read_with(cx, |w, _| w.store.versions(&id));
+    let versions = ws.read_with(cx, |w, _| w.store.versions(&w.store.key(&id)));
     assert_eq!(versions.len(), 2, "two versions are kept: {versions:?}");
     let older = versions[1].name.clone();
     cx.update(|window, cx| {
@@ -1396,11 +1400,15 @@ fn restore_keeps_the_unsaved_tail_when_the_open_flush_failed(cx: &mut TestAppCon
     let id = ws
         .read_with(cx, |w, _| w.current.clone())
         .expect("the note is open");
-    let path = ws.read_with(cx, |w, _| w.store.file_path(&id).expect("the note's file"));
+    let path = ws.read_with(cx, |w, _| {
+        w.store
+            .file_path(&w.store.key(&id))
+            .expect("the note's file")
+    });
     ws.update(cx, |w, _| {
         assert!(
             w.store
-                .save_version_now(&id)
+                .save_version_now(&w.store.key(&id))
                 .expect("the first version saves"),
             "the first version is written"
         );
@@ -1414,7 +1422,7 @@ fn restore_keeps_the_unsaved_tail_when_the_open_flush_failed(cx: &mut TestAppCon
     ws.update(cx, |w, _| {
         assert!(
             w.store
-                .save_version_now(&id)
+                .save_version_now(&w.store.key(&id))
                 .expect("the saved version saves"),
             "the first-tail text is a version"
         );
@@ -1448,9 +1456,9 @@ fn restore_keeps_the_unsaved_tail_when_the_open_flush_failed(cx: &mut TestAppCon
             shown.contains("firsttail") && !shown.contains("unsavedtail"),
             "the restored version is live: {shown:?}"
         );
-        let kept = w.store.versions(&id).iter().any(|v| {
+        let kept = w.store.versions(&w.store.key(&id)).iter().any(|v| {
             w.store
-                .version_document(&id, &v.name)
+                .version_document(&w.store.key(&id), &v.name)
                 .is_ok_and(|d| d.plain_text().contains("unsavedtail"))
         });
         assert!(kept, "the unsaved tail is in version history");
@@ -1469,7 +1477,12 @@ fn restore_oldest(ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
     let id = ws.read_with(cx, |w, _| w.current.clone().expect("the note is open"));
     ws.update_in(cx, |w, window, cx| {
         w.open_history(&id, window, cx);
-        let oldest = w.store.versions(&id).pop().expect("a version").name;
+        let oldest = w
+            .store
+            .versions(&w.store.key(&id))
+            .pop()
+            .expect("a version")
+            .name;
         w.preview_version(&oldest, window, cx);
         w.restore_selected(window, cx);
     });
@@ -1481,7 +1494,11 @@ fn note_with_a_version(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut Visu
     let (ws, cx) = open_with_text(cx, "# Parking\n\nFirst.\n");
     ws.update(cx, |w, _| {
         let id = w.current.clone().expect("the note is open");
-        assert!(w.store.save_version_now(&id).expect("a version"));
+        assert!(
+            w.store
+                .save_version_now(&w.store.key(&id))
+                .expect("a version")
+        );
     });
     cx.simulate_input(" More.");
     cx.run_until_parked();
@@ -1592,7 +1609,10 @@ fn removing_a_folder_from_the_sidebar_keeps_its_files(cx: &mut TestAppContext) {
             .map(|(k, _, _, _)| k)
             .expect("one top-level folder");
         let id = w.current.clone().expect("a note is open");
-        let file = w.store.file_path(&id).expect("the open note's file");
+        let file = w
+            .store
+            .file_path(&w.store.key(&id))
+            .expect("the open note's file");
         (key, file)
     });
     let before = std::fs::read(&file).expect("the note on disk");
@@ -1814,7 +1834,7 @@ fn the_folder_crumb_title_keeps_room_at_phone_widths(cx: &mut TestAppContext) {
             .expect("the subfolder")
     });
     ws.update_in(cx, |w, window, cx| {
-        w.open_folder(&sub, window, cx);
+        w.open_folder(&w.store.key(&sub), window, cx);
     });
     // The macOS test host reserves the traffic-light inset (92px) that the web build
     // does not, so these widths understate a phone's room; the regression guarded is
@@ -1846,7 +1866,7 @@ fn deleting_the_open_note_opens_a_neighbour_without_leftovers(cx: &mut TestAppCo
     draw(cx, &ws, (1360., 900.));
     let id = ws.read_with(cx, |w, _| w.current.clone().expect("a note is open"));
     ws.update_in(cx, |w, window, cx| {
-        w.delete_docs(std::slice::from_ref(&id), window, cx)
+        w.delete_rows(&[w.store.key(&id)], window, cx)
     });
     cx.run_until_parked();
     draw(cx, &ws, (1360., 900.));
@@ -1897,7 +1917,7 @@ fn a_root_notes_trash_row_names_the_library(cx: &mut TestAppContext) {
         "the library has a name of its own: {library:?}"
     );
     ws.update_in(cx, |w, window, cx| {
-        w.delete_docs(std::slice::from_ref(&id), window, cx)
+        w.delete_rows(&[w.store.key(&id)], window, cx)
     });
     // The row goes at once; the Trash list is read back after the store's file task has moved the
     // file and synced the move. Wait for the list itself, not a count of parked passes or a wall
@@ -2158,7 +2178,8 @@ fn the_long_press_probe_opens_the_menu_without_taking_the_keys(cx: &mut TestAppC
         "the drawer is open and has the keys"
     );
     ws.update_in(cx, |w, window, cx| {
-        w.open_touch_row_menu_at(&id, at, gpui::Anchor::TopLeft, false, window, cx);
+        let row = w.store.key(&id);
+        w.open_touch_row_menu_at(&row, at, gpui::Anchor::TopLeft, false, window, cx);
     });
     draw(cx, &ws, (390., 844.));
     ws.read_with(cx, |w, _| {
@@ -2232,7 +2253,10 @@ fn clicking_a_folder_row_puts_arrows_on_the_tree(cx: &mut TestAppContext) {
     ws.read_with(cx, |w, _| {
         assert_eq!(w.view, crate::app::View::Folder);
         assert_eq!(w.folder_current.as_deref(), Some(essays.as_str()));
-        assert!(w.expanded.contains(&essays), "the folder unfolded");
+        assert!(
+            w.expanded.contains(&w.store.key(&essays)),
+            "the folder unfolded"
+        );
     });
     let before = ws.read_with(cx, |w, _| w.tree_cursor.clone());
     assert_eq!(before.as_deref(), Some(essays.as_str()));
@@ -2531,7 +2555,7 @@ fn return_on_show_all_shows_the_hidden_notes(cx: &mut TestAppContext) {
     });
     ws.update(cx, |w, cx| {
         w.sidebar_open = true;
-        w.expanded.insert(essays.clone());
+        w.expanded.insert(w.store.key(&essays));
         cx.notify();
     });
     for _ in 0..3 {
@@ -2546,7 +2570,7 @@ fn return_on_show_all_shows_the_hidden_notes(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("enter");
     draw(cx, &ws, (1440., 900.));
     ws.read_with(cx, |w, _| {
-        assert!(w.show_all_folders.contains(&essays));
+        assert!(w.show_all_folders.contains(&w.store.key(&essays)));
         assert!(w.sidebar_model.rows.iter().all(|r| r.hidden.is_none()));
     });
 }
@@ -2902,12 +2926,16 @@ fn a_folder_says_how_many_notes_it_hides(cx: &mut TestAppContext) {
     });
     ws.update(cx, |w, cx| {
         w.sidebar_open = true;
-        w.expanded.insert(essays.clone());
+        w.expanded.insert(w.store.key(&essays));
         cx.notify();
     });
     draw(cx, &ws, (1440., 900.));
     ws.read_with(cx, |w, _| {
-        assert_eq!(w.sidebar_model.counts.get(&essays), Some(&3), "the count");
+        assert_eq!(
+            w.sidebar_model.counts.get(&w.store.key(&essays)),
+            Some(&3),
+            "the count"
+        );
         let rows = &w.sidebar_model.rows;
         let more = rows
             .iter()
@@ -2953,7 +2981,7 @@ fn a_folder_says_how_many_notes_it_hides(cx: &mut TestAppContext) {
             w.sidebar_model.rows.iter().any(|r| r.hidden == Some(2)),
             "hidden again"
         );
-        assert_eq!(w.sidebar_model.counts.get(&essays), Some(&3));
+        assert_eq!(w.sidebar_model.counts.get(&w.store.key(&essays)), Some(&3));
     });
 }
 
@@ -3009,7 +3037,7 @@ fn a_sidebar_folder_row_opens_its_page_and_its_chevron_folds(cx: &mut TestAppCon
     });
     draw(cx, &ws, (1440., 900.));
     // the chevron folds or unfolds: the note stays open either way
-    let was_open = ws.read_with(cx, |w, _| w.expanded.contains(&folder));
+    let was_open = ws.read_with(cx, |w, _| w.expanded.contains(&w.store.key(&folder)));
     let fold = cx
         .debug_bounds("folder-fold")
         .expect("the chevron is drawn");
@@ -3020,7 +3048,7 @@ fn a_sidebar_folder_row_opens_its_page_and_its_chevron_folds(cx: &mut TestAppCon
         assert_eq!(w.view, View::Doc, "folding stays on the note");
         assert_eq!(w.current.as_deref(), Some(note.as_str()));
         assert_eq!(
-            w.expanded.contains(&folder),
+            w.expanded.contains(&w.store.key(&folder)),
             !was_open,
             "the chevron toggled the fold"
         );
@@ -3033,7 +3061,10 @@ fn a_sidebar_folder_row_opens_its_page_and_its_chevron_folds(cx: &mut TestAppCon
     ws.read_with(cx, |w, _| {
         assert_eq!(w.view, View::Folder);
         assert_eq!(w.folder_current.as_deref(), Some(folder.as_str()));
-        assert!(w.expanded.contains(&folder), "opening unfolds it");
+        assert!(
+            w.expanded.contains(&w.store.key(&folder)),
+            "opening unfolds it"
+        );
     });
 }
 
@@ -3644,11 +3675,11 @@ fn the_sidebar_tree_is_one_tab_stop(cx: &mut TestAppContext) {
         ws.read_with(cx, |w, _| w.sidebar_model.rows.len()),
     );
     ws.update(cx, |w, cx| {
-        let folders: Vec<String> = w
+        let folders: Vec<_> = w
             .entries
             .iter()
             .filter(|e| e.meta.folder.is_some())
-            .map(|e| e.id.clone())
+            .map(crate::store::Entry::key)
             .collect();
         w.expanded.extend(folders);
         cx.notify();

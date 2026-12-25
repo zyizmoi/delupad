@@ -464,8 +464,8 @@ fn loading_or_restoring_routes_never_write_seen(cx: &mut TestAppContext) {
     // Reopen the latest note (the card draws over a note only; the Back step
     // above landed on the library).
     ws.update_in(cx, |w, window, cx| {
-        if let Some(id) = w.shell_latest() {
-            w.open(&id, window, cx);
+        if let Some(row) = w.shell_latest() {
+            w.open_key(&row, window, cx);
         }
     });
     cx.run_until_parked();

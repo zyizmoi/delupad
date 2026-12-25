@@ -44,13 +44,15 @@ pub(super) fn two_versions<'a>(
     // heading rows and the pair classification this suite tests breaks.
     let old_doc = fixture_doc(old);
     ws.update(cx, |w, _| {
-        w.store.save(&id, &old_doc).expect("the old text saves");
+        w.store
+            .save(&w.store.key(&id), &old_doc)
+            .expect("the old text saves");
     });
     // The store save snapshotted the seed markdown: drop that version so
     // the explicit v1 below is the first.
     ws.update(cx, |w, _| {
-        for v in w.store.versions(&id) {
-            let _ = w.store.delete_version(&id, &v.name);
+        for v in w.store.versions(&w.store.key(&id)) {
+            let _ = w.store.delete_version(&w.store.key(&id), &v.name);
         }
     });
     if let Some(ed) = ws.read_with(cx, |w, _| w.editor.clone()) {
@@ -61,7 +63,9 @@ pub(super) fn two_versions<'a>(
     draw(cx, &ws, (1280., 800.));
     ws.update(cx, |w, _| {
         assert!(
-            w.store.save_version_now(&id).expect("v1 saves"),
+            w.store
+                .save_version_now(&w.store.key(&id))
+                .expect("v1 saves"),
             "v1 is written"
         );
     });
@@ -70,7 +74,9 @@ pub(super) fn two_versions<'a>(
     // editor, so the flush inside save_version_now keeps it.
     let doc = fixture_doc(new);
     ws.update(cx, |w, _| {
-        w.store.save(&id, &doc).expect("the new text saves");
+        w.store
+            .save(&w.store.key(&id), &doc)
+            .expect("the new text saves");
     });
     if let Some(ed) = ws.read_with(cx, |w, _| w.editor.clone()) {
         ed.update(cx, |e, cx| {
@@ -80,11 +86,13 @@ pub(super) fn two_versions<'a>(
     cx.run_until_parked();
     ws.update(cx, |w, _| {
         assert!(
-            w.store.save_version_now(&id).expect("v2 saves"),
+            w.store
+                .save_version_now(&w.store.key(&id))
+                .expect("v2 saves"),
             "v2 is written"
         );
     });
-    let versions = ws.read_with(cx, |w, _| w.store.versions(&id));
+    let versions = ws.read_with(cx, |w, _| w.store.versions(&w.store.key(&id)));
     assert!(versions.len() >= 2, "at least two versions: {versions:?}");
     let v2 = versions[0].name.clone();
     let v1 = versions[1].name.clone();
@@ -666,7 +674,9 @@ fn an_inline_object_block_crossfades_whole(cx: &mut TestAppContext) {
     for word in ["alpha", "beta"] {
         let doc = eq_doc(word);
         ws.update(cx, |w, _| {
-            w.store.save(&id, &doc).expect("the doc saves");
+            w.store
+                .save(&w.store.key(&id), &doc)
+                .expect("the doc saves");
         });
         if let Some(ed) = ws.read_with(cx, |w, _| w.editor.clone()) {
             ed.update(cx, |e, cx| {
@@ -675,14 +685,16 @@ fn an_inline_object_block_crossfades_whole(cx: &mut TestAppContext) {
         }
         if word == "alpha" {
             ws.update(cx, |w, _| {
-                for v in w.store.versions(&id) {
-                    let _ = w.store.delete_version(&id, &v.name);
+                for v in w.store.versions(&w.store.key(&id)) {
+                    let _ = w.store.delete_version(&w.store.key(&id), &v.name);
                 }
             });
         }
         ws.update(cx, |w, _| {
             assert!(
-                w.store.save_version_now(&id).expect("the version saves"),
+                w.store
+                    .save_version_now(&w.store.key(&id))
+                    .expect("the version saves"),
                 "a version is written for {word}"
             );
         });

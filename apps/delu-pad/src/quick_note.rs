@@ -17,15 +17,15 @@ pub fn open(cx: &mut App) {
 
 #[cfg(target_os = "macos")]
 #[derive(Default)]
-struct LastDocument(Option<String>);
+struct LastDocument(Option<crate::store::EntryKey>);
 #[cfg(target_os = "macos")]
 impl Global for LastDocument {}
 #[cfg(target_os = "macos")]
-pub fn used(id: &str, cx: &mut App) {
-    cx.set_global(LastDocument(Some(id.into())));
+pub fn used(note: crate::store::EntryKey, cx: &mut App) {
+    cx.set_global(LastDocument(Some(note)));
 }
 #[cfg(not(target_os = "macos"))]
-pub fn used(_: &str, _: &mut App) {}
+pub fn used(_: crate::store::EntryKey, _: &mut App) {}
 #[cfg(target_os = "macos")]
 pub fn open_last(cx: &mut App) {
     let Some(mut store) = cx.try_global::<crate::shared_store::SharedStore>().cloned() else {
@@ -36,28 +36,26 @@ pub fn open_last(cx: &mut App) {
         .into_iter()
         .filter(|e| e.meta.folder.is_none())
         .collect();
-    let id = cx
+    let note = cx
         .try_global::<LastDocument>()
         .and_then(|s| s.0.clone())
-        .filter(|id| entries.iter().any(|e| &e.id == id))
+        .filter(|note| entries.iter().any(|e| e.key() == *note))
         .or_else(|| {
-            entries
-                .iter()
-                .max_by_key(|e| e.meta.opened)
-                .map(|e| e.id.clone())
+            let last = entries.iter().max_by_key(|e| e.meta.opened)?;
+            Some(last.key())
         });
-    let Some(id) = id else { return };
-    show_document(id, None, cx);
+    let Some(note) = note else { return };
+    show_document(note, None, cx);
 }
 
-/// The window showing document `id` comes forward; none does: a window of its own,
+/// The window showing exactly `note` comes forward; none does: a window of its own,
 /// sized after the main window it was asked from (`opener`).
-pub fn show_document(id: String, opener: Option<Opener>, cx: &mut App) {
+pub fn show_document(note: crate::store::EntryKey, opener: Option<Opener>, cx: &mut App) {
     for handle in cx.windows() {
         if let Some(handle) = handle.downcast::<crate::app::Workspace>()
             && handle
                 .update(cx, |w, window, _| {
-                    if w.current.as_ref() != Some(&id) {
+                    if w.open_note_key().as_ref() != Some(&note) {
                         return false;
                     }
                     // A scripted run never takes the keyboard.
@@ -74,7 +72,7 @@ pub fn show_document(id: String, opener: Option<Opener>, cx: &mut App) {
             return;
         }
     }
-    open_document(Some(id), opener, cx);
+    open_document(Some(note), opener, cx);
 }
 
 /// Whether this build can open more than one window. The web is one browser
@@ -120,17 +118,17 @@ impl crate::app::Workspace {
         })
     }
 
-    /// A row menu's 在新窗口中打开 (a page's, a folder's, a top-level folder's): `id` in a window of
-    /// its own, sized and with the sidebar as this one (`opener`); a folder's shows its page.
-    pub(crate) fn open_in_new_window(
+    /// A row menu's 在新窗口中打开 (a page's, a folder's, a top-level folder's): exactly this row in a
+    /// window of its own, sized and with the sidebar as this one (`opener`); a folder's shows its page.
+    pub(crate) fn open_row_in_new_window(
         &mut self,
-        id: String,
+        row: &crate::store::EntryKey,
         window: &Window,
         cx: &mut Context<Self>,
     ) {
         self.row_menu = None;
-        let opener = self.opener(window);
-        cx.defer(move |cx| open_document(Some(id), opener, cx));
+        let (opener, row) = (self.opener(window), row.clone());
+        cx.defer(move |cx| open_document(Some(row), opener, cx));
         cx.notify();
     }
 }
@@ -160,7 +158,11 @@ fn new_window_size(
 }
 
 /// `document` in a window of its own (`None`: a new quick note).
-pub fn open_document(document: Option<String>, opener: Option<Opener>, cx: &mut App) {
+pub fn open_document(
+    document: Option<crate::store::EntryKey>,
+    opener: Option<Opener>,
+    cx: &mut App,
+) {
     let stored = cx
         .try_global::<crate::shared_store::SharedStore>()
         .and_then(|s| s.settings().quick_note_size);

@@ -29,7 +29,11 @@ fn open<'a>(
     let id = ws
         .read_with(cx, |w, _| w.current.clone())
         .expect("the note is open");
-    let path = ws.read_with(cx, |w, _| w.store.file_path(&id).expect("the note's file"));
+    let path = ws.read_with(cx, |w, _| {
+        w.store
+            .file_path(&w.store.key(&id))
+            .expect("the note's file")
+    });
     (ws, cx, id, path)
 }
 

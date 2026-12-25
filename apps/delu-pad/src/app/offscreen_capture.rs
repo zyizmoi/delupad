@@ -2357,7 +2357,7 @@ fn clash_offscreen() {
                             .iter()
                             .find(|e| {
                                 ws.store
-                                    .file_path(&e.id)
+                                    .file_path(&e.key())
                                     .is_some_and(|p| p.file_stem().is_some_and(|s| s == of))
                             })
                             .map(|e| e.id.clone())

@@ -1381,13 +1381,13 @@ impl Workspace {
                 Target::Note(k) => Some(k.as_str().to_owned()),
                 _ => None,
             });
-        if let Some(id) = rel.and_then(|r| {
+        if let Some(row) = rel.and_then(|r| {
             self.entries
                 .iter()
                 .find(|e| e.meta.rel == r)
-                .map(|e| e.id.clone())
+                .map(crate::store::Entry::key)
         }) {
-            self.open(&id, window, cx);
+            self.open_key(&row, window, cx);
         }
     }
 
