@@ -11,6 +11,7 @@ pub(crate) mod card_spike;
 pub(crate) mod compare;
 pub(crate) mod compass;
 pub(crate) mod excerpts;
+pub(crate) mod from_page;
 pub(crate) mod graph_view;
 pub(crate) mod last_line;
 pub(crate) mod lines;

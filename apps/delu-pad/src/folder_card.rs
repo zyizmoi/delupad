@@ -151,7 +151,7 @@ pub(crate) struct CardDrag {
     chip: bool,
     list: bool,
     /// Held still, a note's card opens its Connections page: dropped with the press.
-    still: Option<Task<()>>,
+    still: Option<(Instant, Task<()>)>,
 }
 
 /// How long the pointer rests on a closed folder's row before it opens.
@@ -961,13 +961,17 @@ impl Workspace {
 
     /// The press on a card goes on without moving: after [`HOLD`] its Connections page opens. A
     /// finger has the long press for it.
-    fn arm_card_hold(&self, picked: &EntryKey, cx: &mut Context<Self>) -> Option<Task<()>> {
+    fn arm_card_hold(
+        &self,
+        picked: &EntryKey,
+        cx: &mut Context<Self>,
+    ) -> Option<(Instant, Task<()>)> {
         let waits = self.folder_page.grid
             && self.batch.is_none()
             && self.holds_card(picked)
             && !crate::delu_mobile::touch_targets();
         waits.then(|| {
-            cx.spawn(async move |w, cx| {
+            let task = cx.spawn(async move |w, cx| {
                 cx.background_executor().timer(HOLD).await;
                 let _ = w.update(cx, |w, cx| {
                     let drag = &mut w.folder_page.folders.drag;
@@ -977,8 +981,28 @@ impl Workspace {
                         w.lines_open(&note, cx);
                     }
                 });
-            })
+            });
+            (crate::clock::now(), task)
         })
+    }
+
+    /// How far the hold on the card of `row` is, 0 to 1: it shows on the card, so that who lets go
+    /// early sees that it was one. A click is over before it begins.
+    pub(crate) fn card_held(&self, row: &EntryKey) -> f32 {
+        const CLICK: f32 = 0.08;
+        let drag = self.folder_page.folders.drag.as_ref();
+        let Some((since, _)) = drag
+            .filter(|d| !d.started && d.picked == *row)
+            .and_then(|d| d.still.as_ref())
+        else {
+            return 0.;
+        };
+        if !crate::design::motion::animating() {
+            return 1.;
+        }
+        let t = crate::clock::since(*since).as_secs_f32() - CLICK;
+        let t = (t / (HOLD.as_secs_f32() - CLICK)).clamp(0., 1.);
+        1. - (1. - t) * (1. - t)
     }
 
     /// Whether `row` is a note with a Connections page.
@@ -1464,6 +1488,10 @@ impl Workspace {
             return None;
         };
         if !d.started {
+            let holds = |(since, _): &(Instant, Task<()>)| crate::clock::since(*since) < HOLD;
+            if d.still.as_ref().is_some_and(holds) && crate::design::motion::animating() {
+                window.request_animation_frame();
+            }
             return Some(watch_press(cx));
         }
         let folder_bounds = match &d.over {
@@ -1644,7 +1672,10 @@ fn watch_press(cx: &mut Context<Workspace>) -> AnyElement {
             });
             window.on_mouse_event(move |ev: &MouseUpEvent, phase, _, cx| {
                 if phase.capture() && ev.button == MouseButton::Left {
-                    let _ = ws.update(cx, |w, _| w.drop_press());
+                    let _ = ws.update(cx, |w, cx| {
+                        w.drop_press();
+                        cx.notify();
+                    });
                 }
             });
         },

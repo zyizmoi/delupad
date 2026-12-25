@@ -1203,6 +1203,23 @@ fn edge_style(ty: EdgeType, focus: bool) -> EdgeStyle {
     }
 }
 
+impl Filter {
+    /// The line and the sign of this kind, between two notes one of which is in focus.
+    pub(crate) fn look(self) -> (EdgeStyle, Option<Tile>) {
+        let ty = match self {
+            Self::Links => EdgeType::LinksTo,
+            Self::Similar => EdgeType::SimilarTo,
+            Self::Pulls => EdgeType::PullsAgainst,
+            Self::Backs => EdgeType::Supports,
+            Self::Expands => EdgeType::ExpandsOn,
+            Self::SameQuestion => EdgeType::SameQuestion,
+            Self::Cites => EdgeType::Cites,
+            Self::Tags => EdgeType::Tagged,
+        };
+        (edge_style(ty, true), tile_of(ty))
+    }
+}
+
 fn tile_of(ty: EdgeType) -> Option<Tile> {
     match ty {
         EdgeType::PullsAgainst => Some(Tile::NotEqual),

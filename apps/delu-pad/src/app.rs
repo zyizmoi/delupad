@@ -1564,6 +1564,8 @@ pub struct Workspace {
     pub(crate) gx: crate::delu_graph::ui::GraphUi,
     /// The lines page, only while it is on screen.
     pub(crate) lines: Option<crate::delu_graph::ui::lines::Page>,
+    /// That page turning into the Graph, or back.
+    pub(crate) lines_turn: Option<crate::delu_graph::ui::lines::Turn>,
     pub(crate) shell: crate::delu_shell::Shell,
     /// The files the last list (or an open) refused as non-UTF-8, shared by every surface:
     /// the sidebar group, the footer count, the toast and the dialog (`refused_dialog`).
@@ -2247,6 +2249,7 @@ impl Workspace {
             graph: cx.new(|_| crate::delu_graph::GraphModel::new()),
             gx: Default::default(),
             lines: None,
+            lines_turn: None,
             graph_sub: None,
             shell: Default::default(),
             sidebar_model: Default::default(),
@@ -6736,7 +6739,8 @@ impl Workspace {
         }
         // The lines page is kept only while it is shown: here, so that every way of leaving it
         // gives its memory back.
-        if self.view != View::Lines {
+        self.lines_turn_frame(window);
+        if self.view != View::Lines && self.lines_turn.is_none() {
             self.lines = None;
         }
         crate::design::menu::set_viewport(window);

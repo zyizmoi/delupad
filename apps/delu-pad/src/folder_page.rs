@@ -1473,6 +1473,8 @@ impl Workspace {
         // card's shape (no page, no cover), so nothing half-shows through. A card that opens out
         // into its Connections page leaves nothing at all.
         let sheet = self.lines_took(&e.key());
+        let held = self.card_held(&e.key());
+        let edge = crate::folder_card::EDGE;
         if sheet || self.card_dragging(&e.id) {
             return div()
                 .id(SharedString::from(format!("page-card-{}", e.id)))
@@ -1509,6 +1511,9 @@ impl Workspace {
             .min_w_0()
             .h(px(card_h))
             .relative()
+            .when(held > 0. && crate::design::motion::playful(), |d| {
+                d.top(px(-2. * held))
+            })
             .group(CARD_GROUP)
             .flex_none()
             // A loose sheet on a folder page: a 0.5pt hairline and the faintest lift; hover
@@ -1559,17 +1564,21 @@ impl Workspace {
                     })
                     .child(page),
             )
-            // its line; chosen in 批量管理, the ink one
+            // its line; chosen in 批量管理, the ink one; held, it becomes the Connections page's
             .child(
                 div()
                     .absolute()
                     .inset_0()
                     .rounded(px(CARD_R))
-                    .border(px(if on { CHOSEN } else { crate::folder_card::EDGE }))
+                    .border(px(if on {
+                        CHOSEN
+                    } else {
+                        edge + (1.5 - edge) * held
+                    }))
                     .border_color(if on {
                         delu::color(Token::Ink)
                     } else {
-                        Theme::line_sheet()
+                        Theme::line_sheet().blend(delu::color(Token::Ink3).opacity(held))
                     }),
             )
             // Hovered, or its menu open: a soft grey ring around the card.

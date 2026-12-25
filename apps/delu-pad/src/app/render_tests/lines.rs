@@ -422,6 +422,26 @@ fn back_on_the_way_turns_round_and_again_ends_it(cx: &mut TestAppContext) {
     assert_eq!(back(cx), View::Folder);
 }
 
+/// While it is held the card shows it, more and more; let go early, it is a card again.
+#[gpui::test]
+fn a_card_shows_that_it_is_held(cx: &mut TestAppContext) {
+    let (ws, cx) = cards(cx);
+    let trees = key(&ws, cx, "Trees");
+    let row = ws.read_with(cx, |w, _| w.row_of_key(&trees));
+    let held = |cx: &mut VisualTestContext| ws.read_with(cx, |w, _| w.card_held(&row));
+    let at = card(&ws, cx, "Trees").center();
+    cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+    draw(cx, &ws, DESK);
+    assert!(held(cx) < 0.2, "a click shows nothing yet");
+    let asked = cx.update(|window, cx| window.simulate_next_frame(cx));
+    assert!(asked > 0);
+    crate::clock::advance(HOLD / 2);
+    let half = held(cx);
+    assert!(half > 0.2 && half < 1.);
+    cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+    assert_eq!(held(cx), 0.);
+}
+
 /// The press moves at once: the card is dragged as before, however long it is held then.
 #[gpui::test]
 fn a_card_that_moves_is_dragged(cx: &mut TestAppContext) {
@@ -506,6 +526,110 @@ fn a_page_opened_early_has_what_the_graph_was_about_to_know(cx: &mut TestAppCont
         draw_until_graph_built(cx, &ws, DESK);
     }
     assert!(!on(cx, "Fern"));
+}
+
+/// Frames until the page and the Graph have turned into each other.
+fn turned(ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
+    for _ in 0..200 {
+        if ws.read_with(cx, |w, _| w.lines_turn.is_none()) {
+            draw(cx, ws, DESK);
+            return;
+        }
+        frames(ws, cx, 1);
+    }
+    panic!("it arrives");
+}
+
+/// The page of Trees, open, and drawn at `level` from here on.
+fn open_page(
+    cx: &mut TestAppContext,
+    level: motion::Level,
+) -> (Entity<Workspace>, &mut VisualTestContext) {
+    let (ws, cx) = cards(cx);
+    motion::set_test_level(Some(motion::Level::Off));
+    let trees = key(&ws, cx, "Trees");
+    ws.update(cx, |w, cx| w.lines_open(&trees, cx));
+    draw(cx, &ws, DESK);
+    draw(cx, &ws, DESK);
+    motion::set_test_level(Some(level));
+    (ws, cx)
+}
+
+fn go_back(ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
+    cx.update(|window, cx| ws.update(cx, |w, cx| w.go(Dir::Back, window, cx)));
+    cx.run_until_parked();
+}
+
+/// The page turns into the Graph and gives its memory back there. Back turns it into the page again,
+/// with each sheet where it was. At rest neither asks for a frame.
+#[gpui::test]
+fn the_page_turns_into_the_graph_and_back(cx: &mut TestAppContext) {
+    let (ws, cx) = open_page(cx, motion::Level::Playful);
+    for level in [motion::Level::Playful, motion::Level::Gentle] {
+        motion::set_test_level(Some(level));
+        let place = cx.debug_bounds("lines-held").expect("its sheet");
+        ws.update(cx, |w, cx| w.lines_in_graph(cx));
+        frames(&ws, cx, 2);
+        ws.read_with(cx, |w, _| {
+            assert_eq!(w.view, View::Graph);
+            assert!(w.lines_turn.is_some() && w.lines.is_some());
+        });
+        turned(&ws, cx);
+        assert!(ws.read_with(cx, |w, _| w.lines.is_none()));
+
+        go_back(&ws, cx);
+        frames(&ws, cx, 2);
+        ws.read_with(cx, |w, _| {
+            assert_eq!(w.view, View::Lines);
+            assert!(w.lines_turn.is_some());
+        });
+        turned(&ws, cx);
+        assert_eq!(cx.debug_bounds("lines-held"), Some(place));
+        draw(cx, &ws, DESK);
+        let asked = cx.update(|window, cx| window.simulate_next_frame(cx));
+        assert_eq!(asked, 0);
+    }
+}
+
+/// Turned round on the way it is the same page, and one more Back goes on to the folder.
+#[gpui::test]
+fn the_way_to_the_graph_turns_round(cx: &mut TestAppContext) {
+    let (ws, cx) = open_page(cx, motion::Level::Playful);
+    ws.update(cx, |w, cx| w.lines_in_graph(cx));
+    frames(&ws, cx, 6);
+    go_back(&ws, cx);
+    frames(&ws, cx, 1);
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.view, View::Lines);
+        assert!(w.lines_turn.is_some());
+    });
+    ws.update(cx, |w, cx| w.lines_in_graph(cx));
+    frames(&ws, cx, 1);
+    assert_eq!(ws.read_with(cx, |w, _| w.view), View::Graph);
+    go_back(&ws, cx);
+    frames(&ws, cx, 1);
+    go_back(&ws, cx);
+    draw(cx, &ws, DESK);
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.view, View::Folder);
+        assert!(w.lines_turn.is_none() && w.lines.is_none());
+    });
+}
+
+/// With motion off, and from a Graph where another note was picked, it is a plain change.
+#[gpui::test]
+fn the_graph_is_a_plain_change_where_nothing_can_travel(cx: &mut TestAppContext) {
+    let (ws, cx) = open_page(cx, motion::Level::Off);
+    ws.update(cx, |w, cx| w.lines_in_graph(cx));
+    assert!(ws.read_with(cx, |w, _| w.lines_turn.is_none()));
+    draw(cx, &ws, DESK);
+    motion::set_test_level(Some(motion::Level::Playful));
+    ws.update(cx, |w, _| w.gx.selected = Some("Box/Shade.md".to_owned()));
+    go_back(&ws, cx);
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.view, View::Lines);
+        assert!(w.lines_turn.is_none());
+    });
 }
 
 /// Esc in the Graph goes back to the page while its note is the one picked. Once another is picked,

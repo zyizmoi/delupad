@@ -11,8 +11,9 @@ use gpui::prelude::FluentBuilder;
 use gpui::*;
 
 use super::super::atoms::{c, mono, sample};
+use super::super::from_page::{FromPage, PageLine, PageNote};
 use super::super::paint::{self, stroke_of, tile_look, tile_quad};
-use super::super::scene::{EdgeStyle, Filter, Tile};
+use super::super::scene::{Filter, Tile};
 use super::content::{Content, End, Sheet};
 use super::curve::{self, P, Tip};
 use super::grow::{self, Flight, Leg, lerp};
@@ -36,8 +37,9 @@ const UNDER: f32 = 9.;
 const LEVEL: f32 = 3.6;
 /// How near a line the pointer is on it.
 const NEAR: f32 = 8.;
-/// The held note's title, once it has scrolled away on a phone.
+/// The held note's title, once it has scrolled away on a phone: how high, and from where on.
 const PINNED: f32 = 41.;
+const PINS: f32 = 30.;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
@@ -140,24 +142,11 @@ impl Wire {
     }
 }
 
-fn style(kind: Filter) -> (EdgeStyle, Option<Tile>) {
-    match kind {
-        Filter::Links => (EdgeStyle::LinkFocus, None),
-        Filter::Similar => (EdgeStyle::Similar, None),
-        Filter::Pulls => (EdgeStyle::Tension, Some(Tile::NotEqual)),
-        Filter::Backs => (EdgeStyle::Supports, Some(Tile::Equal)),
-        Filter::Expands => (EdgeStyle::Expands, None),
-        Filter::SameQuestion => (EdgeStyle::Question, Some(Tile::Question)),
-        Filter::Cites => (EdgeStyle::Cites, Some(Tile::Quote)),
-        Filter::Tags => (EdgeStyle::Tag, Some(Tile::Hash)),
-    }
-}
-
 /// The colour behind a line's words.
 fn wash(kind: Filter) -> Hsla {
     match kind {
         Filter::Links | Filter::Cites | Filter::Expands => c(Token::Ink3),
-        _ => stroke_of(style(kind).0, 1).color(),
+        _ => stroke_of(kind.look().0, 1).color(),
     }
 }
 
@@ -534,7 +523,9 @@ fn head_view(
 ) -> (Div, TextLayout) {
     let (left, right) = pads(kind, phone);
     let (title, layout) = title_view(&sheet.title, kind == Kind::Row);
-    let title = title.when(leg.is_some_and(|l| l.card.own), |d| d.opacity(0.));
+    // the held note's goes on to be its name in the Graph
+    let apart = |l: Leg<'_>| l.card.own || l.bare && kind == Kind::Held;
+    let title = title.when(leg.is_some_and(apart), |d| d.opacity(0.));
     let kinds = kinds_of(content, sheet);
     let head = div().pl(px(left)).pr(px(right));
     let head = match kind {
@@ -1145,7 +1136,7 @@ impl Laid {
 
     /// The places along a line where its sign may stand.
     fn signs(&self, kind: Filter, path: &[P], a: Tip, b: Tip, title: bool, lane: u8) -> Vec<P> {
-        if style(kind).1.is_none() {
+        if kind.look().1.is_none() {
             return Vec::new();
         }
         if self.stage.phone {
@@ -1322,7 +1313,7 @@ fn paint_wires(wires: &[Wire], b: Bounds<Pixels>, window: &mut Window, cx: &mut 
     let mut signs: Vec<(P, Tile, f32, f32)> = Vec::new();
     // the ones on top choose the place of their sign first
     for w in wires.iter().rev() {
-        let Some(tile) = style(w.kind).1 else {
+        let Some(tile) = w.kind.look().1 else {
             continue;
         };
         let free = w.signs.iter().find(|p| {
@@ -1338,7 +1329,7 @@ fn paint_wires(wires: &[Wire], b: Bounds<Pixels>, window: &mut Window, cx: &mut 
         }
     }
     for w in wires {
-        let stroke = stroke_of(style(w.kind).0, 1).wider(w.wide).faded(w.fade);
+        let stroke = stroke_of(w.kind.look().0, 1).wider(w.wide).faded(w.fade);
         let lines = std::iter::once(w.path.clone()).chain(w.under.iter().map(|u| u.to_vec()));
         for line in lines {
             // a line of two strokes is the Graph's sign for notes that disagree
@@ -1451,9 +1442,10 @@ impl Workspace {
         };
         let scale = crate::themes::system_text_scale();
         let cards = self.lines_cards();
+        let going = self.lines_going(b.origin);
         let page = self.lines.as_mut()?;
         let content = page.content.clone()?;
-        page.at = b.origin;
+        page.pane = b;
         let laid = match page.laid.clone().filter(|l| l.fits(stage, scale)) {
             Some(laid) => laid,
             None => {
@@ -1462,6 +1454,16 @@ impl Workspace {
                 laid
             }
         };
+        let turned = self.lines_turn.as_mut().map(|turn| {
+            // the way back from the Graph begins when the page is laid out
+            if turn.from.is_none() {
+                turn.from = page.stands().map(Rc::new);
+            }
+            turn.words()
+        });
+        if turned.is_some_and(|words| words <= 0.) {
+            return None;
+        }
         let mut by = (-f32::from(page.scroll.offset().y)).clamp(0., laid.over());
         // the keyboard moved to a note: the page follows it, once
         let on = page.keyed(window);
@@ -1471,9 +1473,18 @@ impl Workspace {
             by = laid.placed.reach(&r, by, stage.h);
             page.scroll.set_offset(point(px(0.), px(-by)));
         }
-        let hot = page.pointed(&content, window);
+        let hot = if turned.is_some() {
+            Hot::default()
+        } else {
+            page.pointed(&content, window)
+        };
         let mut shown = laid.shown(&content, by);
-        let flight = page.grow.as_mut().and_then(|g| {
+        let bare = going
+            .as_ref()
+            .map(|_| Flight::bare(content.notes.len() + 2));
+        let grow = page.grow.as_mut().filter(|_| bare.is_none());
+        let flight = bare.or_else(|| {
+            let g = grow?;
             g.flight()?;
             let titles: Vec<&str> = std::iter::once(&content.held)
                 .chain(&content.notes)
@@ -1482,13 +1493,24 @@ impl Workspace {
             g.find(&cards, &titles, b.origin, window, cx);
             g.flight()
         });
-        if let Some(f) = &flight {
+        if let Some(f) = flight.as_ref().filter(|f| !f.bare) {
             laid.on_the_way(&mut shown, f);
         }
-        // between the folder page and here the sheets go over the whole pane and do not scroll
+        // on the way the sheets go over the whole pane and do not scroll
         let flies = flight.as_ref().is_some_and(|f| !f.ready);
-        let pinned = phone && by > 30. && !flies;
+        let pinned = phone && by > PINS && (!flies || going.is_some());
         let mut wires = laid.wires(&content, &mut shown, &hot, pinned);
+        if let Some(going) = &going {
+            // the Graph has the lines and their signs; what is under the words goes with them
+            for w in &mut wires {
+                w.path.clear();
+                w.signs.clear();
+            }
+            shown.held = going.at(0, shown.held);
+            for (i, r) in shown.notes.iter_mut().enumerate() {
+                *r = going.at(i + 1, *r);
+            }
+        }
         if let Some(f) = flight.as_ref().filter(|f| f.lines < 1.) {
             wires = if f.lines > 0. {
                 wires.into_iter().map(|w| w.grown(f.lines)).collect()
@@ -1520,8 +1542,8 @@ impl Workspace {
                     .iter()
                     .any(|l| content.lines[*l].note >= content.cards);
             body = body.child(
-                sheet_box("lines-list".into(), &down(&list), false)
-                    .bg(theme::Theme::bg_body())
+                sheet_box("lines-list".into(), &down(&list), going.is_some())
+                    .when(going.is_none(), |d| d.bg(theme::Theme::bg_body()))
                     .when_some(leg(content.notes.len() + 1), |d, l| {
                         d.overflow_hidden().opacity(l.seen() * l.text)
                     })
@@ -1657,6 +1679,11 @@ impl Workspace {
                 )
             })
             .when(!flies, |d| d.child(bar));
+        if let Some(words) = turned {
+            let stage = stage.when(going.is_none(), |d| d.bg(theme::Theme::bg_body()));
+            let stage = crate::design::motion::inert(stage).seen(words);
+            return Some(stage.into_any_element());
+        }
         Some(if flies {
             crate::design::motion::inert(stage).into_any_element()
         } else {
@@ -1680,6 +1707,7 @@ impl Workspace {
         let phone = laid.stage.phone;
         let (left, right) = pads(Kind::Held, phone);
         let m = &laid.held;
+        let bare = leg.is_some_and(|l| l.bare);
         let foot = FOOT * laid.scale;
         let room = (r.h - m.head - foot).max(0.);
         let mut text = div()
@@ -1728,7 +1756,7 @@ impl Workspace {
         sheet_box(id, &r, true)
             .when(leg.is_some(), |d| d.overflow_hidden())
             .debug_selector(|| "lines-held".into())
-            .bg(theme::Theme::bg_body())
+            .when(!bare, |d| d.bg(theme::Theme::bg_body()))
             .when_some(page.and_then(|p| p.keys.first()), |d, keys| {
                 d.holds(keys).key_context("Button")
             })
@@ -1758,7 +1786,7 @@ impl Workspace {
                     .right(px(right))
                     .bottom(px(14.)),
             )
-            .child(sheet_line(true))
+            .when(!bare, |d| d.child(sheet_line(true)))
             .into_any_element()
     }
 
@@ -1783,6 +1811,7 @@ impl Workspace {
         let m = &laid.notes[i];
         let lit = sheet.lines.iter().any(|l| hot.lines.contains(l));
         let keys = self.lines.as_ref().and_then(|p| p.keys.get(i + 1));
+        let bare = leg.is_some_and(|l| l.bare);
         let ringed = keys.is_some_and(|k| focus::visible() && k.is_focused(window));
         let id: ElementId = ("lines-note", i).into();
         let base = if row {
@@ -1816,7 +1845,7 @@ impl Workspace {
                         .bg(c(Token::Rule)),
                 )
         } else {
-            sheet_box(id, &r, false).bg(theme::Theme::bg_body())
+            sheet_box(id, &r, bare).when(!bare, |d| d.bg(theme::Theme::bg_body()))
         };
         let kinds: Vec<&str> = kinds_of(content, sheet).into_iter().map(word).collect();
         let pale = hot.on() && !lit && !(row && hot.list);
@@ -1872,7 +1901,7 @@ impl Workspace {
                         .right(px(right))
                         .bottom(px(14.)),
                 )
-                .child(sheet_line(false))
+                .when(!bare, |d| d.child(sheet_line(false)))
             })
             .when(ringed, |d| {
                 d.child(if row {
@@ -1886,6 +1915,48 @@ impl Workspace {
 }
 
 impl Page {
+    /// The page as it stands, for the Graph it turns into.
+    pub(super) fn stands(&self) -> Option<FromPage> {
+        let (content, laid) = (self.content.as_ref()?, self.laid.as_ref()?);
+        let by = (-f32::from(self.scroll.offset().y)).clamp(0., laid.over());
+        let mut shown = laid.shown(content, by);
+        let pinned = laid.stage.phone && by > PINS;
+        laid.wires(content, &mut shown, &Hot::default(), pinned);
+        let (o, size) = (self.pane.origin.map(f32::from), self.pane.size);
+        let note = |sheet: &Sheet, r: &Rect, held: bool| PageNote {
+            key: sheet.key.clone(),
+            rect: [r.x + o.x, r.y + o.y, r.w, r.h],
+            title: sheet.title.clone(),
+            held,
+        };
+        let others = content.notes.iter().zip(&shown.notes);
+        let notes = std::iter::once(note(&content.held, &shown.held, true))
+            .chain(others.map(|(n, r)| note(n, r, false)))
+            .collect();
+        let mut lines = Vec::new();
+        for (line, path) in shown.paths {
+            let path: Vec<P> = path.iter().map(|p| [p[0] + o.x, p[1] + o.y]).collect();
+            let (to, kind) = match (line.map(|l| &content.lines[l]), content.list_line()) {
+                (Some(l), _) => (&content.notes[l.note..=l.note], l.kind),
+                // the one line to the list is each of its notes'
+                (None, Some((kind, _))) => (&content.notes[content.cards..], kind),
+                (None, None) => continue,
+            };
+            lines.extend(to.iter().map(|n| PageLine {
+                a: content.held.key.clone(),
+                b: n.key.clone(),
+                kind,
+                path: path.clone(),
+            }));
+        }
+        lines.sort_by_key(|l| std::cmp::Reverse(rank(l.kind)));
+        Some(FromPage {
+            pane: [o.x, o.y, size.width.into(), size.height.into()],
+            notes,
+            lines,
+        })
+    }
+
     /// What stands out: what is pointed at, or the note the keyboard is on.
     fn pointed(&self, content: &Content, window: &Window) -> Hot {
         match self.keyed(window) {

@@ -20,14 +20,14 @@ use crate::sidebar_drag::Fade;
 use crate::store::EntryKey;
 
 /// The folder page waits this long for the Graph to be ready, in seconds; then the page says so.
-const WAIT: f32 = 0.6;
+pub(super) const WAIT: f32 = 0.6;
 /// One sheet starts this much after the one before it.
 const STEP: f32 = 0.014;
 const STEPS: usize = 9;
 /// A sheet this far is where the hand expects it: the page answers from here.
 const THERE: f32 = 0.93;
 /// Where a plain fade is used, how long it takes.
-const PLAIN: f32 = 0.16;
+pub(super) const PLAIN: f32 = 0.16;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Phase {
@@ -88,6 +88,8 @@ pub(super) struct Flight {
     /// The sheets are about where they belong: the page can be used.
     pub(super) ready: bool,
     pub(super) lines: f32,
+    /// Only the words: the Graph draws the sheets.
+    pub(super) bare: bool,
 }
 
 /// One sheet in that frame.
@@ -97,6 +99,7 @@ pub(super) struct Leg<'a> {
     /// How far the page's own text is there.
     pub(super) text: f32,
     pub(super) card: &'a Card,
+    pub(super) bare: bool,
 }
 
 fn toward(from: &Fade, to: f32, k: f32, c: f32) -> Fade {
@@ -334,17 +337,30 @@ impl Grow {
             cards: self.cards.clone(),
             ready: self.phase == Phase::Opening && self.ways.iter().all(|w| w.p > THERE),
             lines: self.lines,
+            bare: false,
         })
     }
 }
 
 impl Flight {
+    /// The words of `n` sheets, on their way to the Graph.
+    pub(super) fn bare(n: usize) -> Self {
+        Self {
+            ways: vec![1.; n],
+            cards: vec![Card::default(); n],
+            ready: false,
+            lines: 1.,
+            bare: true,
+        }
+    }
+
     pub(super) fn leg(&self, i: usize) -> Option<Leg<'_>> {
         let (u, card) = (*self.ways.get(i)?, self.cards.get(i)?);
         Some(Leg {
             u,
             text: smooth((u - 0.6) / 0.32),
             card,
+            bare: self.bare,
         })
     }
 
