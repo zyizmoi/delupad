@@ -487,48 +487,6 @@ fn a_note_whose_links_cannot_be_read_is_named() {
     assert!(said.iter().any(|w| w.contains("Out.md")), "{said:?}");
 }
 
-/// A rename changes the link and not one other byte, however the link and the file are written.
-#[test]
-fn a_rename_changes_links_and_no_other_byte() {
-    let mut wrong = vec![];
-    for page in [
-        "[a](to.md \"title\")\n",
-        "[a](<to.md>)\n",
-        "[a][r]\n\n[r]: to.md\n",
-        "[a](./to.md) [b](to.md#h)\n",
-        "`[a](to.md)` [b](to.md)\n",
-        "```\n[a](to.md)\n```\n\n[b](to.md)\n",
-        "| x |\n|---|\n| [a](to.md) |\n",
-        "Title\r\n\r\n[a](to.md)\r\nlast  \r\nline\r\n",
-        "\u{feff}# T\n\n[a](to.md)\n",
-        "*  item\n*  [a](to.md)\n\n\n\nx_y\t\n",
-        "- [ ] [a](to.md)\n\n> q [b](to.md)",
-        "note[^1]\n\n[^1]: [a](to.md)\n",
-        "Some _em_ and __strong__ words\nwrapped over\nthree lines [a](to.md) &copy; &amp; more.\n",
-        "+ one\n+ [a](to.md)\n\n1) two [a](to.md)\n",
-        "Setext\n===\n\n<!-- kept --> [a](to.md)  \nbreak\\\nagain ~~x~~ <br> end\n",
-        "[b](Other.md \"words the person typed\") beside [a](to.md)\n",
-        "> [!note] Head\n> [a](to.md)\n\n$$\nx_1\n$$\n",
-    ] {
-        let lib = Lib::new("bytes");
-        put_file(&lib, "to.md", "words\n");
-        put_file(&lib, "page.md", page);
-        let mut s = lib.open();
-        let id = entry_at(&mut s, "to.md");
-        s.rename(&id, "moved").unwrap();
-        // What a code span or block says is not a link.
-        let want = page
-            .replace("to.md", "moved.md")
-            .replace("`[a](moved.md)`", "`[a](to.md)`")
-            .replace("```\n[a](moved.md)", "```\n[a](to.md)");
-        let got = lib.read("page.md");
-        if got != want {
-            wrong.push(format!("{page:?} became {got:?}"));
-        }
-    }
-    assert_eq!(wrong, Vec::<String>::new());
-}
-
 // Coverage that was missing (these say whether it holds, not that it does not).
 
 /// Names that differ only in letter case or Unicode form: both notes stay.

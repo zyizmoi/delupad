@@ -5071,5 +5071,5 @@ mod tests {
         }
     }
 
-    mod note_move_review;
+    mod note_move_review_tests;
 }
