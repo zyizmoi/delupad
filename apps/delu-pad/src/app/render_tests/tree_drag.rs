@@ -610,6 +610,7 @@ fn ticked_cards_move_together_with_one_message_and_both_namesakes_kept(cx: &mut 
     assert!(says("Project/Gamma.md", "the one moved\n"), "its own name");
     assert!(says("Project/Sub/Gamma.md", "the one there\n"));
     assert!(!root.join("Project/Sub/Gamma (2).md").exists());
+    none_missed();
 }
 
 /// Esc puts a carried card back too, and takes nothing else with it: the ticks stay.
@@ -692,8 +693,55 @@ fn move_to(
 fn history(ws: &Entity<Workspace>, cx: &mut VisualTestContext, keys: &str) {
     cx.run_until_parked();
     cx.update(|window, cx| ws.update(cx, |w, cx| window.focus(&w.focus, cx)));
+    // DRAG-TRACE (temporary)
+    let redo = keys == "cmd-shift-z";
+    let state = |cx: &mut VisualTestContext, when: &str| {
+        let (held, can) = cx.update(|window, cx| {
+            let held = ws.read(cx).focus.is_focused(window);
+            let can = [
+                window.is_action_available(&crate::editor::keymap::Undo, cx),
+                window.is_action_available(&crate::editor::keymap::Redo, cx),
+            ];
+            (held, can)
+        });
+        let said = toasts(cx);
+        ws.read_with(cx, |w, _| {
+            eprintln!(
+                "DRAG-TRACE {when} {keys}: focus {held} undo/redo reach {can:?} toasts {said:?} {}",
+                w.file_history.trace()
+            );
+            for e in w.entries.iter() {
+                eprintln!(
+                    "    row {} {} at {:?} in {:?} {} {:?}",
+                    e.top, e.id, e.meta.rel, e.meta.parent, e.meta.order, e.meta.top_order
+                );
+            }
+            w.file_history.lens()
+        })
+    };
+    let before = state(cx, "before");
     cx.simulate_keystrokes(keys);
     cx.run_until_parked();
+    let after = state(cx, "after");
+    if before == after {
+        MISSED.with(|m| m.set(m.get() + 1));
+        eprintln!("DRAG-TRACE MISSED: {keys} did nothing, asked again without the key");
+        cx.update(|window, cx| {
+            ws.update(cx, |w, cx| w.file_history_unkeyed(redo, window, cx));
+        });
+        cx.run_until_parked();
+        state(cx, "unkeyed");
+    }
+}
+
+thread_local! {
+    /// DRAG-TRACE (temporary): the presses that did nothing.
+    static MISSED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// DRAG-TRACE (temporary): last in a test, so its other steps are seen too.
+fn none_missed() {
+    assert_eq!(MISSED.with(|m| m.replace(0)), 0, "presses that did nothing");
 }
 
 /// Which of `files` are on disk under `root`.
@@ -743,6 +791,7 @@ fn undo_after_a_refusal_takes_back_the_notes_that_moved_and_redo_moves_them_agai
     assert_eq!(there(&root, &all), all[..4]);
     history(&ws, cx, "cmd-shift-z");
     assert_eq!(there(&root, &all), moved);
+    none_missed();
 }
 
 #[cfg(unix)]
@@ -788,6 +837,7 @@ fn between_two_main_folders_undo_takes_back_what_went_with_a_folders_contents(
     assert_eq!(there(&b, &all[1..]), gone);
     assert!(read(&a).ends_with("from a\n"));
     assert!(read(&b).ends_with("from b\n"));
+    none_missed();
 }
 
 /// Beta's folder cannot be changed while the first move is made, and can by the second.

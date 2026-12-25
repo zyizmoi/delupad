@@ -71,6 +71,37 @@ pub(crate) struct FileHistory {
 }
 #[cfg(test)]
 impl FileHistory {
+    // DRAG-TRACE (temporary)
+    pub(crate) fn trace(&self) -> String {
+        let show = |r: &Record| {
+            let c: Vec<String> = r
+                .changes
+                .iter()
+                .map(|c| format!("\n      {} {} {:?} -> {:?}", c.top, c.id, c.before, c.after))
+                .collect();
+            let a: Vec<String> = r
+                .across
+                .iter()
+                .map(|a| {
+                    format!(
+                        "\n      across {} {}>{} {:?} -> {:?}",
+                        a.id, a.from, a.to, a.before, a.after
+                    )
+                })
+                .collect();
+            format!("\n    #{} {}{}{}", r.token, r.label, c.concat(), a.concat())
+        };
+        format!(
+            "busy {} requests {:?}\n  undo:{}\n  redo:{}",
+            self.busy,
+            self.requests,
+            self.undo.iter().map(show).collect::<String>(),
+            self.redo.iter().map(show).collect::<String>()
+        )
+    }
+    pub(crate) fn lens(&self) -> (usize, usize) {
+        (self.undo.len(), self.redo.len())
+    }
     /// The name of the folders' next undo step.
     pub(crate) fn next_undo(&self) -> Option<&'static str> {
         self.undo.last().map(|r| r.label)
@@ -147,6 +178,11 @@ impl Workspace {
     /// takes back those and leaves every other page where it is. `None`: a write did not say
     /// what it did, and there is no Undo, for a wrong one is worse than none.
     pub(crate) fn keep_written_history(&mut self, token: u64, written: Option<Vec<FileDelta>>) {
+        #[cfg(test)]
+        eprintln!(
+            "DRAG-TRACE keep written: #{token} sure {}",
+            written.is_some()
+        );
         let Some(mut changes) = written else {
             return self.forget_file_change(token);
         };
@@ -327,6 +363,11 @@ impl Workspace {
         entries: Vec<(Option<Entry>, Option<Entry>)>,
         label: &'static str,
     ) -> u64 {
+        #[cfg(test)]
+        eprintln!(
+            "DRAG-TRACE push: {label} with {} changes (clears redo)",
+            changes.len()
+        );
         if changes.is_empty() {
             return 0;
         }
@@ -392,6 +433,8 @@ impl Workspace {
     }
 
     pub(crate) fn forget_file_change(&mut self, token: u64) {
+        #[cfg(test)]
+        eprintln!("DRAG-TRACE forget: #{token}");
         self.file_history.undo.retain(|r| r.token != token);
         self.file_history.redo.retain(|r| r.token != token);
     }
@@ -481,6 +524,14 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let (target, doc_keys) = self.undo_routing(window, cx);
+        #[cfg(test)]
+        eprintln!(
+            "DRAG-TRACE key: redo {redo} to files {} doc_keys {doc_keys} rename {} search {} dialog {}",
+            target == UndoTarget::Files,
+            self.rename.is_some(),
+            self.search_open,
+            self.move_dlg.is_some()
+        );
         if doc_keys {
             self.graph_undo_pending = true;
         }
@@ -568,7 +619,25 @@ impl Workspace {
         }
     }
 
+    /// DRAG-TRACE (temporary): the step without its key.
+    #[cfg(test)]
+    pub(crate) fn file_history_unkeyed(
+        &mut self,
+        redo: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.file_history.requests.push_back(redo);
+        self.run_file_history(window, cx);
+    }
+
     fn run_file_history(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(test)]
+        eprintln!(
+            "DRAG-TRACE run: pending {} {}",
+            self.tree_writes_pending(),
+            self.file_history.trace()
+        );
         if self.file_history.busy || self.file_history.requests.is_empty() {
             return;
         }
@@ -653,6 +722,8 @@ impl Workspace {
             return self.run_file_history(window, cx);
         }
         if !self.flush(cx) {
+            #[cfg(test)]
+            eprintln!("DRAG-TRACE stop: flush refused");
             self.file_history.requests.clear();
             return;
         }
@@ -665,6 +736,8 @@ impl Workspace {
                     .is_some_and(|(a, b)| a.title != b.title);
             let row = EntryKey::new(&c.top, &c.id);
             if content && !self.document_peers_of(&row, window, cx).is_empty() {
+                #[cfg(test)]
+                eprintln!("DRAG-TRACE stop: open in another window");
                 self.show_toast_kind(
                     crate::ui::ToastKind::Error,
                     crate::settings::tr(
@@ -739,6 +812,8 @@ impl Workspace {
             .collect();
         let writers = self.store.writers(&keys);
         if writers.is_empty() || writers.len() != keys.len() {
+            #[cfg(test)]
+            eprintln!("DRAG-TRACE stop: {} writers for {keys:?}", writers.len());
             self.file_history.busy = false;
             self.entries.set(previous);
             self.file_history.requests.clear();
@@ -798,6 +873,8 @@ impl Workspace {
         });
         cx.spawn_in(window, async move |this, cx| {
             let (result, lists) = task.await;
+            #[cfg(test)]
+            eprintln!("DRAG-TRACE done: redo {redo} {result:?}");
             let _ = this.update_in(cx, |w, window, cx| {
                 let mut entries = vec![];
                 for (key, n, writer, listed) in lists {
