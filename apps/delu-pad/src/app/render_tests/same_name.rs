@@ -1123,6 +1123,9 @@ fn a_namesake_that_is_not_text_never_stops_a_save(cx: &mut TestAppContext) {
     // Changed outside and read in again: the other's file is still not text.
     std::fs::write(dirs[1].join("Note 00.md"), "from b outside\n").expect("written");
     ws.update(cx, |w, cx| w.refresh_external(None, cx));
+    // It changes the line just typed in, so it lands at the writer's pause.
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(1500));
     cx.run_until_parked();
     assert!(shown(&ws, cx).contains("outside"), "{}", shown(&ws, cx));
     ws.read_with(cx, |w, _| assert_eq!(w.refused.len(), 1, "its badge"));
