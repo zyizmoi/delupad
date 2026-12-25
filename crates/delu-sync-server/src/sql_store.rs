@@ -134,6 +134,10 @@ const KEY_RECORDS_TABLE: &str = "CREATE TABLE IF NOT EXISTS key_records (vault_i
 
 const RECOVERY_KEYS_TABLE: &str = "CREATE TABLE IF NOT EXISTS recovery_keys (vault_id TEXT PRIMARY KEY, recovery_pub BLOB NOT NULL) WITHOUT ROWID";
 
+/// The device whose Recover has not been followed by a key change yet; no row
+/// when none is. Its own table, so that a store already there gets it.
+const RECOVERING_TABLE: &str = "CREATE TABLE IF NOT EXISTS recovering (vault_id TEXT PRIMARY KEY, fingerprint BLOB NOT NULL) WITHOUT ROWID";
+
 /// A blob's bytes in pieces. A table with rowids, as SQLite advises for
 /// rows this large (<https://sqlite.org/withoutrowid.html>).
 const PARTS_TABLE: &str = "CREATE TABLE IF NOT EXISTS blob_parts (vault_id TEXT NOT NULL, blob_id TEXT NOT NULL, part INTEGER NOT NULL, bytes BLOB NOT NULL, PRIMARY KEY (vault_id, blob_id, part))";
@@ -143,10 +147,11 @@ const ROOTS_TABLE: &str = "CREATE TABLE IF NOT EXISTS roots (vault_id TEXT NOT N
 
 const SCHEMA: &[&str] = &[
     "CREATE TABLE IF NOT EXISTS vaults (vault_id TEXT PRIMARY KEY, slot BLOB NOT NULL, enrol_pub BLOB NOT NULL, state_kind TEXT NOT NULL, since_ms INTEGER) WITHOUT ROWID",
-    "CREATE TABLE IF NOT EXISTS devices (vault_id TEXT NOT NULL, fingerprint BLOB NOT NULL, ed_pub BLOB NOT NULL, x_pub BLOB NOT NULL, scope TEXT NOT NULL, PRIMARY KEY (vault_id, fingerprint)) WITHOUT ROWID",
+    "CREATE TABLE IF NOT EXISTS devices (vault_id TEXT NOT NULL, fingerprint BLOB NOT NULL, ed_pub BLOB NOT NULL, x_pub BLOB NOT NULL, scope TEXT NOT NULL, added_ms INTEGER NOT NULL, PRIMARY KEY (vault_id, fingerprint)) WITHOUT ROWID",
     "CREATE TABLE IF NOT EXISTS revoked (vault_id TEXT NOT NULL, fingerprint BLOB NOT NULL, PRIMARY KEY (vault_id, fingerprint)) WITHOUT ROWID",
     KEY_RECORDS_TABLE,
     RECOVERY_KEYS_TABLE,
+    RECOVERING_TABLE,
     ROOTS_TABLE,
     PARTS_TABLE,
     "CREATE TABLE IF NOT EXISTS blobs (vault_id TEXT NOT NULL, blob_id TEXT NOT NULL, sha256 BLOB NOT NULL, size INTEGER NOT NULL, kind INTEGER NOT NULL, state TEXT NOT NULL, seq INTEGER, PRIMARY KEY (vault_id, blob_id)) WITHOUT ROWID",
@@ -236,6 +241,7 @@ impl<E: SqlExec> SqlStore<E> {
             [
                 KEY_RECORDS_TABLE,
                 RECOVERY_KEYS_TABLE,
+                RECOVERING_TABLE,
                 ROOTS_TABLE,
                 PARTS_TABLE,
             ]
@@ -511,8 +517,9 @@ fn vault_from_row(row: &Row) -> Option<VaultRecord> {
     let mut enrol_pub = [0u8; 32];
     enrol_pub.copy_from_slice(enrol_raw.get(..32)?);
     let state = match as_text(col(row, 3)?)?.as_str() {
-        "deleting" => VaultState::Deleting {
+        kind @ ("deleting" | "deleting_by_key") => VaultState::Deleting {
             since_ms: as_int(col(row, 4)?)?,
+            by_key: kind == "deleting_by_key",
         },
         _ => VaultState::Active,
     };
@@ -543,7 +550,23 @@ fn device_from_row(row: &Row) -> Option<DeviceRecord> {
         ed_pub,
         x25519_pub,
         scope: as_text(col(row, 3)?)?,
+        added_ms: as_int(col(row, 4)?)?,
     })
+}
+
+/// A vault's state as its two columns.
+fn state_columns(state: VaultState) -> (SqlValue, SqlValue) {
+    match state {
+        VaultState::Active => (text("active"), null()),
+        VaultState::Deleting { since_ms, by_key } => {
+            let kind = if by_key {
+                "deleting_by_key"
+            } else {
+                "deleting"
+            };
+            (text(kind), int(since_ms))
+        }
+    }
 }
 
 impl<E: SqlExec> Store for SqlStore<E> {
@@ -563,17 +586,14 @@ impl<E: SqlExec> Store for SqlStore<E> {
         if self.vault_exists(&record.vault_id) {
             return Err(StoreError::VaultExists);
         }
-        let (kind, since) = match record.state {
-            VaultState::Active => ("active", null()),
-            VaultState::Deleting { since_ms } => ("deleting", int(since_ms)),
-        };
+        let (kind, since) = state_columns(record.state);
         self.run(
             "INSERT INTO vaults (vault_id, slot, enrol_pub, state_kind, since_ms) VALUES (?, ?, ?, ?, ?)",
             vec![
                 text(&record.vault_id.to_string()),
                 blob(&record.slot),
                 blob(&record.enrol_pub),
-                text(kind),
+                kind,
                 since,
             ],
         )?;
@@ -594,13 +614,10 @@ impl<E: SqlExec> Store for SqlStore<E> {
         if !self.vault_exists(vault_id) {
             return Err(StoreError::VaultNotFound);
         }
-        let (kind, since) = match state {
-            VaultState::Active => ("active", null()),
-            VaultState::Deleting { since_ms } => ("deleting", int(since_ms)),
-        };
+        let (kind, since) = state_columns(state);
         self.run(
             "UPDATE vaults SET state_kind = ?, since_ms = ? WHERE vault_id = ?",
-            vec![text(kind), since, text(&vault_id.to_string())],
+            vec![kind, since, text(&vault_id.to_string())],
         )?;
         Ok(())
     }
@@ -617,6 +634,7 @@ impl<E: SqlExec> Store for SqlStore<E> {
         for table in [
             "vaults",
             "recovery_keys",
+            "recovering",
             "devices",
             "revoked",
             "key_records",
@@ -643,7 +661,7 @@ impl<E: SqlExec> Store for SqlStore<E> {
             return None;
         }
         self.one(
-            "SELECT fingerprint, ed_pub, x_pub, scope FROM devices WHERE vault_id = ? AND fingerprint = ?",
+            "SELECT fingerprint, ed_pub, x_pub, scope, added_ms FROM devices WHERE vault_id = ? AND fingerprint = ?",
             vec![text(&vault_id.to_string()), blob(fingerprint)],
         )
         .and_then(|row| device_from_row(&row))
@@ -654,7 +672,7 @@ impl<E: SqlExec> Store for SqlStore<E> {
             return Vec::new();
         }
         self.run(
-            "SELECT fingerprint, ed_pub, x_pub, scope FROM devices WHERE vault_id = ? ORDER BY fingerprint",
+            "SELECT fingerprint, ed_pub, x_pub, scope, added_ms FROM devices WHERE vault_id = ? ORDER BY fingerprint",
             vec![text(&vault_id.to_string())],
         )
         .unwrap_or_default()
@@ -675,13 +693,14 @@ impl<E: SqlExec> Store for SqlStore<E> {
         }
         let vault = vault_id.to_string();
         self.run(
-            "INSERT INTO devices (vault_id, fingerprint, ed_pub, x_pub, scope) VALUES (?, ?, ?, ?, ?)",
+            "INSERT INTO devices (vault_id, fingerprint, ed_pub, x_pub, scope, added_ms) VALUES (?, ?, ?, ?, ?, ?)",
             vec![
                 text(&vault),
                 blob(&record.fingerprint),
                 blob(&record.ed_pub),
                 blob(&record.x25519_pub),
                 text(&record.scope),
+                int(record.added_ms),
             ],
         )?;
         Ok(())
@@ -713,6 +732,36 @@ impl<E: SqlExec> Store for SqlStore<E> {
             vec![text(&vault_id.to_string()), blob(fingerprint)],
         )
         .is_some()
+    }
+
+    fn recovering(&self, vault_id: &VaultId) -> Option<[u8; 16]> {
+        if !self.schema_ready.get() {
+            return None;
+        }
+        let row = self.one(
+            "SELECT fingerprint FROM recovering WHERE vault_id = ?",
+            vec![text(&vault_id.to_string())],
+        )?;
+        <[u8; 16]>::try_from(as_bytes(col(&row, 0)?)?.as_slice()).ok()
+    }
+
+    fn set_recovering(
+        &mut self,
+        vault_id: &VaultId,
+        fingerprint: Option<&[u8; 16]>,
+    ) -> Result<(), StoreError> {
+        let vault = vault_id.to_string();
+        match fingerprint {
+            Some(fingerprint) => self.run(
+                "INSERT OR REPLACE INTO recovering (vault_id, fingerprint) VALUES (?, ?)",
+                vec![text(&vault), blob(fingerprint)],
+            )?,
+            None => self.run(
+                "DELETE FROM recovering WHERE vault_id = ?",
+                vec![text(&vault)],
+            )?,
+        };
+        Ok(())
     }
 
     fn epoch(&self, vault_id: &VaultId) -> u16 {
@@ -1024,7 +1073,7 @@ impl<E: SqlExec> Store for SqlStore<E> {
         // limit+1 rows: has_more without counting the feed (I7).
         let ask = i64::try_from(limit.saturating_add(1)).unwrap_or(i64::MAX);
         let Ok(rows) = self.run(
-            "SELECT seq, blob_id, size, kind FROM changes WHERE vault_id = ? AND seq > ? ORDER BY seq LIMIT ?",
+            "SELECT seq, blob_id, size, kind, sender FROM changes WHERE vault_id = ? AND seq > ? ORDER BY seq LIMIT ?",
             vec![
                 text(&vault_id.to_string()),
                 int(i64::try_from(since).unwrap_or(i64::MAX)),
@@ -1041,6 +1090,7 @@ impl<E: SqlExec> Store for SqlStore<E> {
                     blob_id: as_text(col(row, 1)?)?.parse().ok()?,
                     size: u64::try_from(as_int(col(row, 2)?)?).ok()?,
                     kind: u8::try_from(as_int(col(row, 3)?)?).ok()?,
+                    sender: <[u8; 16]>::try_from(as_bytes(col(row, 4)?)?).ok()?,
                 })
             })
             .collect();
@@ -1075,6 +1125,24 @@ impl<E: SqlExec> Store for SqlStore<E> {
             return Err(StoreError::PairingNotFound);
         }
         self.write_pairing(&record)
+    }
+
+    fn delete_pairings(&mut self, vault_id: &VaultId) {
+        if !self.schema_ready.get() {
+            return;
+        }
+        let rows = self
+            .run(
+                "SELECT pairing_id FROM pairings WHERE vault_id = ?",
+                vec![text(&vault_id.to_string())],
+            )
+            .unwrap_or_default();
+        for id in rows
+            .iter()
+            .filter_map(|row| as_text(row.first()?)?.parse().ok())
+        {
+            self.delete_pairing(vault_id, &id);
+        }
     }
 
     fn close_open_pairings(&mut self, vault_id: &VaultId) {

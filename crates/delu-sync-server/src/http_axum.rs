@@ -10,9 +10,10 @@
 //! per-source throttling of every unauthenticated route (in-memory fixed
 //! windows, IPv6 aggregated by /64, table bounded); a shape check on
 //! signed routes so unsigned traffic is refused `401` here instead of
-//! reaching the store; a per-vault budget for unauthenticated traffic and
-//! creation attempts; and a per-vault bad-signature budget counted after
-//! the core refuses. The `challenge_secret` is parsed
+//! reaching the store; and a per-vault bad-signature budget counted after
+//! the core refuses. No limit is shared by all sources of one library: anyone
+//! with its id could spend it and shut the recovery key out. The
+//! `challenge_secret` is parsed
 //! by [`crate::adapter_support::parse_challenge_secret`].
 //!
 //! These windows are in memory: a restart starts the minute again. The
@@ -34,9 +35,9 @@ use futures::StreamExt as _;
 
 use crate::adapter_support::{
     BAD_SIG_PER_SOURCE_PER_MIN, CORS_ALLOW_HEADERS, CORS_ALLOW_METHODS, CORS_EXPOSE_HEADERS,
-    SMALL_BODY_CAP, SourceClass, VAULT_BUDGET_PER_MIN, body_cap_for, canonical_vault_id,
-    cors_allowed_origin, default_cors_origins, is_bad_signature, is_creation, is_creation_check,
-    signature_shape_ok, signed_route, source_key, unauth_class, vault_segment,
+    SMALL_BODY_CAP, SourceClass, body_cap_for, cors_allowed_origin, default_cors_origins,
+    is_bad_signature, is_creation, is_creation_check, signature_shape_ok, signed_route, source_key,
+    unauth_class, vault_segment,
 };
 use crate::disk::DataDir;
 use crate::share::Sharing;
@@ -55,8 +56,6 @@ const MAX_THROTTLE_ENTRIES: usize = 10_000;
 enum ThrottleKey {
     /// Per-source admission for one unauthenticated class.
     Source(String, SourceClass),
-    /// Per-vault admission for unauthenticated traffic + creation.
-    VaultBudget(String),
     /// Per-source count of core `bad_signature` answers.
     SourceBadSig(String),
 }
@@ -609,7 +608,7 @@ async fn discard_unread_body(req: &mut HttpRequest<Body>) {
 }
 
 /// Vault creation: rare and gated in the core, but attempted floods
-/// (gate-secret guessing) are throttled per source and per vault id
+/// (gate-secret guessing) are throttled per source
 /// before the store, and the body cap is the small one.
 #[allow(clippy::too_many_arguments)]
 async fn dispatch_creation(
@@ -634,18 +633,6 @@ async fn dispatch_creation(
         Ok(body) => body,
         Err(error) => return body_error_response(error),
     };
-    if let Ok(value) = serde_json::from_slice::<serde_json::Value>(&body)
-        && let Some(id) = value.get("vault_id").and_then(serde_json::Value::as_str)
-        && crate::adapter_support::canonical_vault_id(id).is_some()
-        && !throttle_allow(
-            state,
-            &ThrottleKey::VaultBudget(id.to_owned()),
-            VAULT_BUDGET_PER_MIN,
-            now,
-        )
-    {
-        return rate_limited();
-    }
     if !signature_shape_ok(&headers) {
         return json_error(
             401,
@@ -657,7 +644,7 @@ async fn dispatch_creation(
 }
 
 /// Signed routes: refuse unsigned traffic here (401, store untouched)
-/// and throttle it per source + per vault; well-formed traffic goes to
+/// and throttle it per source; well-formed traffic goes to
 /// the core under the per-vault bad-signature budget.
 #[allow(clippy::too_many_arguments)]
 async fn dispatch_signed(
@@ -719,7 +706,7 @@ async fn dispatch_signed(
 }
 
 /// Everything else: unauthenticated classes get the per-source throttle
-/// plus the per-vault budget before the body is read; unknown routes
+/// before the body is read; unknown routes
 /// fall through to the core's 404.
 #[allow(clippy::too_many_arguments)]
 async fn dispatch_other(
@@ -732,28 +719,15 @@ async fn dispatch_other(
     cap: usize,
     now: i64,
 ) -> HttpResponse {
-    let vault_key = vault_segment(&path)
-        .and_then(canonical_vault_id)
-        .map(|id| id.to_string());
-    if let Some(class) = unauth_class(&method, &path) {
-        if !throttle_allow(
+    if let Some(class) = unauth_class(&method, &path)
+        && !throttle_allow(
             state,
             &ThrottleKey::Source(source.clone(), class),
             class.limit(),
             now,
-        ) {
-            return rate_limited();
-        }
-        if let Some(vault_key) = vault_key
-            && !throttle_allow(
-                state,
-                &ThrottleKey::VaultBudget(vault_key),
-                VAULT_BUDGET_PER_MIN,
-                now,
-            )
-        {
-            return rate_limited();
-        }
+        )
+    {
+        return rate_limited();
     }
     let body = match read_capped(req, cap).await {
         Ok(body) => body,

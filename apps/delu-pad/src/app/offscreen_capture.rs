@@ -874,13 +874,25 @@ fn note_page_offscreen() {
     println!("npe: wrote {shot} ({}x{})", image.width(), image.height());
 }
 
+/// A date a delete asked for now would have, Unix milliseconds.
+fn grace_ahead() -> i64 {
+    let week = 7 * 24 * 60 * 60 * 1000;
+    i64::try_from(crate::time::now_ms())
+        .unwrap_or(i64::MAX)
+        .saturating_add(week)
+}
+
 /// Delu Sync native-frame captures for side-by-side mockup comparisons
 /// (review M4: evidence from the real native screens, not the web preview).
 /// macOS only, inert unless `DSYNC_SHOT` names a PNG. Env: `DSYNC_SCREEN`
 /// (off, on, turned-off, paused, git-warning, removed, went-back,
 /// went-back-removed, unknown-device, server-full, mass-paused, vault-gone, lost,
 /// unchecked, new-signer, unreachable and busy (what the last round ran into), unfinished (a
-/// new copy), deleting,
+/// new copy), unfinished-old-copy (the same with the old one left), old-copy (the row under
+/// the switch), opened-in-part, deleting and deleting-by-key (a delete asked for here),
+/// deleting-elsewhere and deleting-elsewhere-by-key (on another device); the sheets
+/// keep-devices, keep-deleting (the same while a delete runs), key-delete, new-copy-key,
+/// new-copy-key-dated (with the server's date) and delete-old-copy;
 /// sign and sign-library (the "Not syncing" sign on a note, and on a phone's
 /// library), server,
 /// server-password, sends, recovery (the three steps of set-up),
@@ -1007,6 +1019,9 @@ fn dsync_offscreen() {
         use crate::delu_sync::dsync::{DeluFailure, DeluStop};
         match screen.as_str() {
             "removed" => Some(DeluFailure::Revoked),
+            "key-owed" => Some(DeluFailure::KeyOwed { full: false }),
+            "key-owed-full" => Some(DeluFailure::KeyOwed { full: true }),
+            "recovered-elsewhere" => Some(DeluFailure::RecoveredElsewhere),
             "mass-paused" => Some(DeluFailure::MassDeletePaused(12)),
             "went-back" | "went-back-removed" => Some(DeluFailure::ServerWentBack),
             "unknown-device" => Some(DeluFailure::UnknownDevice),
@@ -1015,6 +1030,12 @@ fn dsync_offscreen() {
             "new-signer" => Some(DeluFailure::NewSigner),
             "server-full" | "sign" | "sign-library" => Some(DeluFailure::ServerFull),
             "vault-gone" => Some(DeluFailure::VaultGone),
+            "deleting-elsewhere" | "deleting-elsewhere-by-key" => {
+                Some(DeluFailure::VaultDeleting {
+                    purge_after_ms: grace_ahead(),
+                    by_key: screen.ends_with("by-key"),
+                })
+            }
             _ => None,
         }
         .map(|why| DeluStop {
@@ -1046,12 +1067,23 @@ fn dsync_offscreen() {
         p.delu_last_sync_secs = crate::time::now_ms() / 1000 - 180;
         p.delu_paused = screen == "paused";
         p.delu_keep_both = false;
-        p.delu_deleting = screen == "deleting";
-        p.delu_starting_over = if screen == "unfinished" {
+        p.delu_deleting = matches!(screen.as_str(), "deleting" | "deleting-by-key");
+        p.delu_delete_by_key = screen == "deleting-by-key";
+        p.delu_delete_at = if p.delu_deleting { grace_ahead() } else { 0 };
+        p.delu_starting_over = if matches!(screen.as_str(), "unfinished" | "unfinished-old-copy") {
             "7K2Q4M9X8T3A6BPDK5R92W7C9H".into()
         } else {
             String::new()
         };
+        p.delu_old_copy = if matches!(
+            screen.as_str(),
+            "old-copy" | "unfinished-old-copy" | "delete-old-copy"
+        ) {
+            "0M2V4K8Q1T9D3HXB6NCPA5RW7E".into()
+        } else {
+            String::new()
+        };
+        p.delu_newer_missing = screen == "opened-in-part";
         p.delu_server_own = if setting_up {
             "https://sync.example.com".into()
         } else {
@@ -1143,6 +1175,9 @@ fn dsync_offscreen() {
             | "went-back"
             | "went-back-removed"
             | "unknown-device"
+            | "key-owed"
+            | "key-owed-full"
+            | "recovered-elsewhere"
             | "server-full"
             | "vault-gone"
             | "turned-off"
@@ -1154,8 +1189,18 @@ fn dsync_offscreen() {
             | "busy"
             | "unfinished"
             | "deleting"
+            | "deleting-by-key"
+            | "old-copy"
+            | "unfinished-old-copy"
+            | "opened-in-part"
             | "remove"
             | "delete"
+            | "keep-devices"
+            | "keep-deleting"
+            | "key-delete"
+            | "new-copy-key"
+            | "new-copy-key-dated"
+            | "delete-old-copy"
     ) {
         ws.update(&mut cx, |w, cx| w.dsync_show_for_test(cx, 17));
         cx.run_until_parked();
@@ -1187,6 +1232,12 @@ fn dsync_offscreen() {
         "remove" => Some(12),
         "delete" => Some(13),
         "start-over" => Some(18),
+        "keep-devices" => Some(27),
+        "key-delete" => Some(28),
+        "new-copy-key" => Some(29),
+        "keep-deleting" => Some(30),
+        "delete-old-copy" => Some(31),
+        "new-copy-key-dated" => Some(32),
         _ => None,
     });
     if let Some(which) = which {

@@ -7,14 +7,15 @@
 use delu_crypt::{
     BlobId, JoinPayload, Kind, PairContext, PairingId, VaultId, VaultKey, WrapPayload,
     canonical_request, device_fingerprint, device_fingerprint_text, enrol_public_bytes,
-    generate_pairing_secret, generate_signing_key, generate_wrap_secret, nonce_text, open_join,
-    open_wrap, pair_key, seal, seal_join, seal_wrap, sign_enrolment, sign_request,
-    signing_public_bytes, wrap_public_bytes,
+    enrol_signing_key, generate_pairing_secret, generate_signing_key, generate_wrap_secret,
+    nonce_text, open_join, open_wrap, pair_key, seal, seal_join, seal_wrap, sign_recover,
+    sign_recovery_cancel, sign_recovery_delete, sign_request, signing_public_bytes,
+    wrap_public_bytes,
 };
 use delu_ports::{RandomSource, SequenceRandomSource};
 use delu_sync_server::{
-    CreationGate, DeviceRecord, Limits, MemoryStore, PairingState, Request, Response, ServerConfig,
-    Store, handle,
+    CreationGate, DeviceRecord, Limits, MemoryStore, PairingRecord, PairingState, Request,
+    Response, ServerConfig, Store, handle,
 };
 use ed25519_dalek::SigningKey;
 
@@ -772,16 +773,10 @@ fn pair_up<S: TestServer>(
     (id, resp)
 }
 
-/// Enrols `device` with the recovery key: a fresh challenge, signed.
-fn recover<S: TestServer>(h: &mut Harness<S>, device: &Client) -> Response {
-    let path = h.vpath("/recovery-challenge");
-    let resp = h.call(&Client::unsigned("GET", &path, b""));
-    let challenge: [u8; 32] = b64_decode(json(&resp)["challenge"].as_str().unwrap())
-        .try_into()
-        .expect("32-byte challenge");
-    let expires = json(&resp)["expires_at_ms"].as_i64().unwrap();
-    let wrapping = delu_crypt::recovery_wrapping_key(
-        &delu_crypt::RecoveryKey::from_bytes([9; 16]),
+/// The wrapping key of the recovery key made of `code`; the library's is 9.
+fn wrapping(code: u8) -> delu_crypt::RecoveryWrappingKey {
+    delu_crypt::recovery_wrapping_key(
+        &delu_crypt::RecoveryKey::from_bytes([code; 16]),
         &(0u8..16).collect::<Vec<u8>>(),
         delu_crypt::SlotParams {
             memory_kib: 16 * 1024,
@@ -789,25 +784,501 @@ fn recover<S: TestServer>(h: &mut Harness<S>, device: &Client) -> Response {
             lanes: 1,
         },
     )
-    .unwrap();
-    let signature = sign_enrolment(
-        &wrapping,
+    .unwrap()
+}
+
+/// A challenge not asked for before, and when it ends.
+fn challenge<S: TestServer>(h: &mut Harness<S>) -> ([u8; 32], i64) {
+    h.now_ms += 1;
+    let path = h.vpath("/recovery-challenge");
+    let resp = h.call(&Client::unsigned("GET", &path, b""));
+    assert_eq!(resp.status, 200, "{}", error_code(&resp));
+    let challenge = b64_decode(json(&resp)["challenge"].as_str().unwrap())
+        .try_into()
+        .expect("32-byte challenge");
+    (challenge, json(&resp)["expires_at_ms"].as_i64().unwrap())
+}
+
+/// The request that recovers as `device`, keeping `keep`.
+fn recover_request<S: TestServer>(
+    h: &mut Harness<S>,
+    device: &Client,
+    keep: &[&Client],
+) -> Request {
+    let (challenge, expires) = challenge(h);
+    let kept: Vec<[u8; 16]> = keep.iter().map(|d| device_fingerprint(&d.ed_pub)).collect();
+    let signature = sign_recover(
+        &wrapping(9),
         h.vault_id,
         &challenge,
         &device.ed_pub,
         &device.x_pub,
+        &kept,
     )
     .unwrap();
     let body = serde_json::json!({
         "ed_pub": b64(&device.ed_pub),
         "x25519_pub": b64(&device.x_pub),
+        "keep": named(keep),
         "signature": b64(&signature),
         "expires_at_ms": expires,
     })
     .to_string()
     .into_bytes();
-    let path = h.vpath("/devices/recovery");
-    h.call(&Client::unsigned("POST", &path, &body))
+    Client::unsigned("POST", &h.vpath("/devices/recovery"), &body)
+}
+
+/// Recovers as `device`, keeping no other.
+fn recover<S: TestServer>(h: &mut Harness<S>, device: &Client) -> Response {
+    let request = recover_request(h, device, &[]);
+    h.call(&request)
+}
+
+/// The request `path` takes, holding `signature` over a challenge.
+fn recovery_delete_body<S: TestServer>(
+    h: &Harness<S>,
+    signature: &[u8; 64],
+    expires: i64,
+) -> Request {
+    let body = serde_json::json!({ "signature": b64(signature), "expires_at_ms": expires })
+        .to_string()
+        .into_bytes();
+    Client::unsigned("POST", &h.vpath("/recovery-delete"), &body)
+}
+
+/// The request that deletes with the recovery key.
+fn key_delete_request<S: TestServer>(h: &mut Harness<S>) -> Request {
+    let (challenge, expires) = challenge(h);
+    let signature = sign_recovery_delete(&wrapping(9), h.vault_id, &challenge).unwrap();
+    recovery_delete_body(h, &signature, expires)
+}
+
+fn key_delete<S: TestServer>(h: &mut Harness<S>) -> Response {
+    let request = key_delete_request(h);
+    h.call(&request)
+}
+
+/// The recovery key as a signer of requests.
+fn key_client<S: TestServer>(h: &Harness<S>, code: u8) -> Client {
+    let mut key = Client::new(200);
+    key.signing = enrol_signing_key(&wrapping(code), h.vault_id).unwrap();
+    key.ed_pub = signing_public_bytes(&key.signing);
+    key
+}
+
+fn cancel<S: TestServer>(h: &mut Harness<S>, client: &mut Client) -> (u16, String) {
+    let req = client.signed_at("POST", &h.vpath("/cancel-delete"), b"{}", h.now_ms);
+    status_and_code(&h.call(&req))
+}
+
+fn delete<S: TestServer>(h: &mut Harness<S>, client: &mut Client) -> Response {
+    let req = client.signed_at("DELETE", &h.vpath(""), b"", h.now_ms);
+    h.call(&req)
+}
+
+fn device_count<S: TestServer>(h: &mut Harness<S>) -> usize {
+    h.peek(|store, vault| store.devices(&vault).len())
+}
+
+const WEEK_MS: i64 = 7 * 24 * 60 * 60 * 1000;
+
+/// Nothing a thief does stands before the recovery key's delete, which keeps
+/// the date a delete already running has.
+fn the_key_deletes_while_a_thief_deletes_or_holds_impl<S: TestServer>() {
+    let mut h = Harness::<S>::new(CreationGate::Open);
+    let mut a = Client::new(1);
+    let mut thief = Client::new(2);
+    vault_of(&mut h, &mut a, &[&thief]);
+    h.hold_root(&mut thief, 200, 2);
+    for _ in 0..10 {
+        open_session(&mut h, &mut thief, None);
+    }
+    // The person is signed out, and the library is being deleted.
+    let root = h.hold_root(&mut thief, 201, 2);
+    let body = epoch_request(
+        2,
+        &named(&[&a]),
+        &named(&[&thief]),
+        u64::MAX,
+        &[2; 40],
+        root,
+    );
+    assert_eq!(remove(&mut h, &mut thief, &body), (201, String::new()));
+    assert_eq!(delete(&mut h, &mut thief).status, 200);
+    let asked = h.now_ms;
+
+    h.now_ms += WEEK_MS / 2;
+    let resp = key_delete(&mut h);
+    assert_eq!(resp.status, 200, "{}", error_code(&resp));
+    assert_eq!(json(&resp)["purge_after_ms"], asked + WEEK_MS);
+    assert_eq!(json(&resp)["by_key"], true);
+
+    let by_key = (409, "key_delete".to_owned());
+    assert_eq!(cancel(&mut h, &mut thief), by_key);
+    // Sent again, the date stays.
+    h.now_ms += 60_000;
+    assert_eq!(json(&key_delete(&mut h))["purge_after_ms"], asked + WEEK_MS);
+    // A device is told the date and who can take it back.
+    let resp = h.changes(&mut thief, "since=0");
+    assert_eq!(status_and_code(&resp), (410, "vault_deleting".to_owned()));
+    assert_eq!(json(&resp)["error"]["purge_after_ms"], asked + WEEK_MS);
+    assert_eq!(json(&resp)["error"]["by_key"], true);
+
+    h.now_ms = asked + WEEK_MS;
+    let resp = key_delete_at(&mut h);
+    assert_eq!(status_and_code(&resp), (404, "vault_not_found".to_owned()));
+    assert!(h.peek(|store, vault| store.vault(&vault)).is_none());
+}
+
+/// A key delete of a library that may be gone: no challenge can be asked for.
+fn key_delete_at<S: TestServer>(h: &mut Harness<S>) -> Response {
+    let request = recovery_delete_body(h, &[0; 64], h.now_ms + 1000);
+    h.call(&request)
+}
+
+/// The recovery key's delete is taken back by the recovery key alone.
+fn a_delete_made_with_the_recovery_key_is_cancelled_by_no_device_impl<S: TestServer>() {
+    let mut h = Harness::<S>::new(CreationGate::Open);
+    let mut a = Client::new(1);
+    let mut b = Client::new(2);
+    vault_of(&mut h, &mut a, &[&b]);
+    let captured = key_delete_request(&mut h);
+    let resp = h.call(&captured);
+    assert_eq!(resp.status, 200, "{}", error_code(&resp));
+    let purge_after = json(&resp)["purge_after_ms"].as_i64().unwrap();
+    assert_eq!(purge_after, h.now_ms + WEEK_MS);
+
+    let by_key = (409, "key_delete".to_owned());
+    for device in [&mut a, &mut b] {
+        assert_eq!(cancel(&mut h, device), by_key);
+        // Asking to delete does not make it one a device can cancel.
+        assert_eq!(delete(&mut h, device).status, 410);
+        assert_eq!(cancel(&mut h, device), by_key);
+    }
+
+    let new = Client::new(3);
+    let request = recover_request(&mut h, &new, &[&a, &b]);
+    assert_eq!(h.call(&request).status, 201);
+    assert_eq!(h.changes(&mut a, "since=0").status, 200);
+    // The delete that was sent cannot be sent again.
+    let resp = h.call(&captured);
+    assert_eq!(
+        status_and_code(&resp),
+        (401, "challenge_expired".to_owned())
+    );
+    assert_eq!(h.changes(&mut a, "since=0").status, 200);
+}
+
+/// Each signature does the one thing its label says.
+fn a_signature_to_add_a_device_does_not_delete_impl<S: TestServer>() {
+    let mut h = Harness::<S>::new(CreationGate::Open);
+    let mut a = Client::new(1);
+    h.create_open(&mut a);
+    let new = Client::new(2);
+    let forged = (401, "bad_signature".to_owned());
+
+    let (nonce, expires) = challenge(&mut h);
+    let adds = sign_recover(
+        &wrapping(9),
+        h.vault_id,
+        &nonce,
+        &new.ed_pub,
+        &new.x_pub,
+        &[],
+    )
+    .unwrap();
+    let request = recovery_delete_body(&h, &adds, expires);
+    assert_eq!(status_and_code(&h.call(&request)), forged);
+
+    let deletes = sign_recovery_delete(&wrapping(9), h.vault_id, &nonce).unwrap();
+    let body = serde_json::json!({
+        "ed_pub": b64(&new.ed_pub),
+        "x25519_pub": b64(&new.x_pub),
+        "keep": [],
+        "signature": b64(&deletes),
+        "expires_at_ms": expires,
+    })
+    .to_string()
+    .into_bytes();
+    let request = Client::unsigned("POST", &h.vpath("/devices/recovery"), &body);
+    assert_eq!(status_and_code(&h.call(&request)), forged);
+
+    let other = sign_recovery_delete(&wrapping(8), h.vault_id, &nonce).unwrap();
+    let request = recovery_delete_body(&h, &other, expires);
+    assert_eq!(status_and_code(&h.call(&request)), forged);
+
+    let request = key_delete_request(&mut h);
+    h.now_ms += 600_001;
+    let resp = h.call(&request);
+    assert_eq!(
+        status_and_code(&resp),
+        (401, "challenge_expired".to_owned())
+    );
+    assert_eq!(h.changes(&mut a, "since=0").status, 200);
+    assert_eq!(device_count(&mut h), 1);
+}
+
+/// The recovery key reads, so a person can be shown the devices before saying
+/// which stay, a delete or not. It signs nothing that writes.
+fn the_recovery_key_reads_and_writes_nothing_impl<S: TestServer>() {
+    let mut h = Harness::<S>::new(CreationGate::Open);
+    let mut a = Client::new(1);
+    h.create_open(&mut a);
+    let blob = BlobId::from_bytes([20; 16]);
+    let sealed = h.seal_blob(blob, Kind::DataBlob, b"a note");
+    assert_eq!(h.put(&mut a, blob, &sealed).status, 201);
+    let mut key = key_client(&h, 9);
+    let mut wrong = key_client(&h, 8);
+
+    for deleting in [false, true] {
+        if deleting {
+            assert_eq!(delete(&mut h, &mut a).status, 200);
+        }
+        for path in ["/devices", "/epochs?since=0", "/changes?since=0"] {
+            let path = h.vpath(path);
+            let req = key.signed_at("GET", &path, b"", h.now_ms);
+            let resp = h.call(&req);
+            assert_eq!(resp.status, 200, "{path}: {}", error_code(&resp));
+            // The list says when a running delete purges, and whose it is.
+            if path.ends_with("/devices") {
+                let running = json(&resp)["deleting"].clone();
+                assert_eq!(running["by_key"].as_bool(), deleting.then_some(false));
+                assert_eq!(running["purge_after_ms"].is_i64(), deleting);
+            }
+            let req = wrong.signed_at("GET", &path, b"", h.now_ms);
+            let status = h.call(&req).status;
+            assert_eq!(status, if deleting { 410 } else { 401 }, "{path}");
+        }
+        assert_eq!(h.get_blob(&mut key, blob).status, 200);
+        let refused = (403, "wrong_scope".to_owned());
+        let fresh = h.seal_blob(blob, Kind::DataBlob, b"other");
+        assert_eq!(status_and_code(&h.put(&mut key, blob, &fresh)), refused);
+        assert_eq!(status_and_code(&delete(&mut h, &mut key)), refused);
+        assert_eq!(cancel(&mut h, &mut key), refused);
+        let new = Client::new(4);
+        let resp = enrol_answer(&mut h, &mut key, &new);
+        assert_eq!(status_and_code(&resp), refused);
+    }
+}
+
+/// Whatever was added, invited or held back, recovering with nothing kept
+/// leaves this device alone.
+fn recover_leaves_one_device_whatever_was_added_impl<S: TestServer>() {
+    let mut h = Harness::<S>::new(CreationGate::Open);
+    let mut a = Client::new(1);
+    let mut thief = Client::new(2);
+    vault_of(&mut h, &mut a, &[&thief]);
+    let open = open_session(&mut h, &mut thief, Some(&[4; 33]));
+    for _ in 0..15 {
+        h.now_ms += 60_000;
+        open_session(&mut h, &mut thief, None);
+    }
+    h.peek(|store, vault| {
+        for n in 0..512u32 {
+            let mut ed_pub = [9u8; 32];
+            ed_pub[..4].copy_from_slice(&n.to_be_bytes());
+            store
+                .add_device(
+                    &vault,
+                    DeviceRecord {
+                        fingerprint: device_fingerprint(&ed_pub),
+                        ed_pub,
+                        x25519_pub: [0; 32],
+                        scope: "admin".into(),
+                        added_ms: 0,
+                    },
+                )
+                .expect("added");
+        }
+    });
+    let root = h.hold_root(&mut thief, 200, 2);
+
+    let new = Client::new(3);
+    let resp = recover(&mut h, &new);
+    assert_eq!(resp.status, 201, "{}", error_code(&resp));
+    assert_eq!(json(&resp)["removed"].as_array().unwrap().len(), 514);
+    assert_eq!(device_count(&mut h), 1);
+    let path = h.vpath(&format!("/pairings/{open}/join-status"));
+    assert_eq!(h.call(&Client::unsigned("GET", &path, b"")).status, 404);
+    assert!(
+        h.peek(move |store, vault| store.blob_state(&vault, &root))
+            .is_none()
+    );
+
+    let revoked = (403, "revoked".to_owned());
+    for gone in [&mut thief, &mut a] {
+        let resp = h.changes(gone, "since=0");
+        assert_eq!(status_and_code(&resp), revoked);
+        assert_eq!(status_and_code(&delete(&mut h, gone)), revoked);
+        assert_eq!(cancel(&mut h, gone), revoked);
+        let resp = enrol_answer(&mut h, gone, &Client::new(5));
+        assert_eq!(status_and_code(&resp), revoked);
+    }
+}
+
+fn recover_keeps_only_the_devices_named_impl<S: TestServer>() {
+    let mut h = Harness::<S>::new(CreationGate::Open);
+    let mut a = Client::new(1);
+    let mut b = Client::new(2);
+    let mut c = Client::new(3);
+    vault_of(&mut h, &mut a, &[&b, &c]);
+    let mut new = Client::new(4);
+
+    // The list is inside what the key signs: one added on the way is refused.
+    let mut request = recover_request(&mut h, &new, &[&b]);
+    let mut body: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
+    body["keep"] = serde_json::json!(named(&[&b, &c]));
+    request.body = body.to_string().into_bytes();
+    assert_eq!(
+        status_and_code(&h.call(&request)),
+        (401, "bad_signature".to_owned())
+    );
+    assert_eq!(device_count(&mut h), 3);
+
+    // One named who was never added is not added.
+    let stranger = Client::new(9);
+    let request = recover_request(&mut h, &new, &[&b, &stranger]);
+    let resp = h.call(&request);
+    assert_eq!(resp.status, 201, "{}", error_code(&resp));
+    let mut removed: Vec<String> = serde_json::from_value(json(&resp)["removed"].clone()).unwrap();
+    removed.sort();
+    let mut gone = [&a, &c].map(|d| b64(&device_fingerprint(&d.ed_pub)));
+    gone.sort();
+    assert_eq!(removed, gone);
+    assert_eq!(device_count(&mut h), 2);
+    for stays in [&mut b, &mut new] {
+        assert_eq!(h.changes(stays, "since=0").status, 200);
+    }
+    for gone in [&mut a, &mut c] {
+        assert_eq!(h.changes(gone, "since=0").status, 403);
+    }
+    // Keeping a device that was removed does not bring it back.
+    let request = recover_request(&mut h, &new, &[&a, &b]);
+    assert_eq!(h.call(&request).status, 201);
+    assert_eq!(h.changes(&mut a, "since=0").status, 403);
+    assert_eq!(device_count(&mut h), 2);
+}
+
+fn recover_stops_a_thiefs_delete_impl<S: TestServer>() {
+    let mut h = Harness::<S>::new(CreationGate::Open);
+    let mut a = Client::new(1);
+    let mut thief = Client::new(2);
+    vault_of(&mut h, &mut a, &[&thief]);
+    assert_eq!(delete(&mut h, &mut thief).status, 200);
+    let slot = h.vpath("/slot");
+    assert_eq!(h.call(&Client::unsigned("GET", &slot, b"")).status, 200);
+
+    let mut new = Client::new(3);
+    let request = recover_request(&mut h, &new, &[&a]);
+    let resp = h.call(&request);
+    assert_eq!(resp.status, 201, "{}", error_code(&resp));
+    assert_eq!(h.changes(&mut new, "since=0").status, 200);
+    assert_eq!(h.changes(&mut a, "since=0").status, 200);
+    assert_eq!(delete(&mut h, &mut thief).status, 403);
+    h.now_ms += WEEK_MS + 1;
+    assert!(!h.peek({
+        let now = h.now_ms;
+        move |store, vault| delu_sync_server::purge_if_due(store, &vault, now)
+    }));
+}
+
+/// A list naming a key that is not there would stop whoever reads the lists,
+/// so none is taken: at the first key too.
+fn a_device_list_is_taken_only_under_the_current_key_impl<S: TestServer>() {
+    let mut h = Harness::<S>::new(CreationGate::Open);
+    let mut a = Client::new(1);
+    h.create_open(&mut a);
+    for (id, kind, epoch) in [
+        (20, Kind::SnapshotManifest, 5),
+        (21, Kind::SnapshotManifest, 0),
+        (22, Kind::Manifest, 2),
+    ] {
+        let (_, _, resp) = put_at(&mut h, &mut a, id, kind, epoch);
+        assert_eq!(error_code(&resp), "stale_epoch", "{kind:?} at {epoch}");
+    }
+    let (list, _, resp) = put_at(&mut h, &mut a, 23, Kind::SnapshotManifest, 1);
+    assert_eq!(resp.status, 201, "{}", error_code(&resp));
+    // The feed says who sent each, so that a device can read the newest list
+    // of each and no more.
+    let page = json(&h.changes(&mut a, "since=0"));
+    let rows = page["changes"].as_array().unwrap();
+    assert_eq!(rows.len(), 1, "{page}");
+    assert_eq!(rows[0]["blob_id"], list.to_string());
+    assert_eq!(rows[0]["sender"], b64(&device_fingerprint(&a.ed_pub)));
+}
+
+/// The key takes a delete back and does nothing else: no device goes, and none
+/// is added.
+fn the_recovery_key_keeps_a_copy_and_signs_nobody_out_impl<S: TestServer>() {
+    let mut h = Harness::<S>::new(CreationGate::Open);
+    let mut a = Client::new(1);
+    let b = Client::new(2);
+    vault_of(&mut h, &mut a, &[&b]);
+
+    let cancel_request = |h: &mut Harness<S>, deletes: bool| {
+        let (challenge, expires) = challenge(h);
+        let sign = if deletes {
+            sign_recovery_delete
+        } else {
+            sign_recovery_cancel
+        };
+        let signature = sign(&wrapping(9), h.vault_id, &challenge).unwrap();
+        let body = serde_json::json!({ "signature": b64(&signature), "expires_at_ms": expires })
+            .to_string()
+            .into_bytes();
+        Client::unsigned("POST", &h.vpath("/recovery-cancel"), &body)
+    };
+
+    assert_eq!(delete(&mut h, &mut a).status, 200);
+    let request = cancel_request(&mut h, false);
+    assert_eq!(h.call(&request).status, 200);
+    assert_eq!(h.changes(&mut a, "since=0").status, 200);
+
+    h.now_ms += 60_000;
+    assert_eq!(key_delete(&mut h).status, 200);
+    // A signature that deletes does not keep.
+    let request = cancel_request(&mut h, true);
+    assert_eq!(
+        status_and_code(&h.call(&request)),
+        (401, "bad_signature".to_owned())
+    );
+    h.now_ms += 60_000;
+    let request = cancel_request(&mut h, false);
+    assert_eq!(h.call(&request).status, 200);
+    assert_eq!(h.changes(&mut a, "since=0").status, 200);
+    assert_eq!(device_count(&mut h), 2);
+
+    let mut key = key_client(&h, 9);
+    let request = key.signed_at("GET", &h.vpath("/devices"), b"", h.now_ms);
+    let reply = json(&h.call(&request));
+    assert_eq!(reply["now_ms"], h.now_ms);
+    assert!(reply["deleting"].is_null(), "{reply}");
+}
+
+fn recover_sent_twice_answers_the_same_impl<S: TestServer>() {
+    let mut h = Harness::<S>::new(CreationGate::Open);
+    let mut a = Client::new(1);
+    let b = Client::new(2);
+    vault_of(&mut h, &mut a, &[&b]);
+    let new = Client::new(3);
+    let first = recover_request(&mut h, &new, &[&b]);
+    let resp = h.call(&first);
+    assert_eq!(resp.status, 201, "{}", error_code(&resp));
+    let fingerprint = json(&resp)["fingerprint"].clone();
+
+    // The reply was lost: the device asks again, over a new challenge.
+    let again = recover_request(&mut h, &new, &[&b]);
+    let resp = h.call(&again);
+    assert_eq!(resp.status, 201, "{}", error_code(&resp));
+    assert_eq!(json(&resp)["fingerprint"], fingerprint);
+    assert_eq!(json(&resp)["removed"], serde_json::json!([]));
+    assert_eq!(device_count(&mut h), 2);
+    // The very same request is not taken twice.
+    let resp = h.call(&first);
+    assert_eq!(
+        status_and_code(&resp),
+        (401, "challenge_expired".to_owned())
+    );
 }
 
 fn revoke_then_reads_and_writes_stop_impl<S: TestServer>() {
@@ -975,6 +1446,7 @@ fn a_device_not_named_goes_too_impl<S: TestServer>() {
                         ed_pub,
                         x25519_pub: [0; 32],
                         scope: "admin".into(),
+                        added_ms: 0,
                     },
                 )
                 .expect("added");
@@ -1275,6 +1747,159 @@ fn vault_of<S: TestServer>(h: &mut Harness<S>, first: &mut Client, others: &[&Cl
     }
 }
 
+/// The body of the key change that follows a Recover: nobody is removed, and
+/// `keep` gets the new key.
+fn change_body(keep: &[&Client], root: BlobId) -> Vec<u8> {
+    epoch_request(2, &[], &named(keep), u64::MAX, &[2; 40], root)
+}
+
+fn enrol_status<S: TestServer>(
+    h: &mut Harness<S>,
+    admin: &mut Client,
+    device: &Client,
+) -> (u16, String) {
+    status_and_code(&enrol_answer(h, admin, device))
+}
+
+fn invite_status<S: TestServer>(h: &mut Harness<S>, client: &mut Client) -> (u16, String) {
+    let req = client.signed_at("POST", &h.vpath("/pairings"), b"{}", h.now_ms);
+    status_and_code(&h.call(&req))
+}
+
+/// From a Recover to the key change that follows it, nobody is added and no
+/// other device removes: what was chosen at Recover still stands when the key
+/// is made.
+fn no_device_is_added_or_removed_while_a_recover_waits_impl<S: TestServer>() {
+    let mut h = Harness::<S>::new(CreationGate::Open);
+    let mut a = Client::new(1);
+    let mut b = Client::new(2);
+    vault_of(&mut h, &mut a, &[&b]);
+    let mut new = Client::new(3);
+    let request = recover_request(&mut h, &new, &[&b]);
+    assert_eq!(h.call(&request).status, 201);
+    let waiting = (409, "recover_waiting".to_owned());
+
+    for who in [&mut b, &mut new] {
+        assert_eq!(enrol_status(&mut h, who, &Client::new(4)), waiting);
+        assert_eq!(invite_status(&mut h, who), waiting);
+    }
+    // The recovery deleted every invite and none can be opened, so one put in
+    // the store stands for a session that was there all the same.
+    let session = PairingId::from_bytes([6; 16]);
+    let expires_at_ms = h.now_ms + 60_000;
+    h.peek(move |store, vault_id| {
+        store
+            .put_pairing(PairingRecord {
+                vault_id,
+                pairing_id: session,
+                expires_at_ms,
+                join_sealed: Some(vec![1]),
+                wrap_sealed: None,
+                hello: None,
+                pake_msg_a: None,
+                state: PairingState::Joined,
+            })
+            .unwrap();
+    });
+    let path = h.vpath(&format!("/pairings/{session}/approve"));
+    let req = b.signed_at("POST", &path, b"{}", h.now_ms);
+    assert_eq!(status_and_code(&h.call(&req)), waiting);
+    // Another device removes nobody, and changes no key.
+    let root = h.hold_root(&mut b, 200, 2);
+    for body in [epoch_body(2, &[&new], root), change_body(&[&b, &new], root)] {
+        assert_eq!(remove(&mut h, &mut b, &body), waiting);
+    }
+    assert_eq!(device_count(&mut h), 2);
+    assert_eq!(h.peek(|store, vault| store.epoch(&vault)), 1);
+
+    let root = h.hold_root(&mut new, 201, 2);
+    let change = change_body(&[&b, &new], root);
+    assert_eq!(remove(&mut h, &mut new, &change).0, 201);
+    assert_eq!(enrol_status(&mut h, &mut b, &Client::new(4)).0, 201);
+    assert_eq!(invite_status(&mut h, &mut b).0, 201);
+}
+
+/// The key is used on a second device while the first still waits: the second
+/// waits now, and the first can no longer change the key.
+fn a_later_recover_takes_over_the_wait_impl<S: TestServer>() {
+    let mut h = Harness::<S>::new(CreationGate::Open);
+    let mut a = Client::new(1);
+    let b = Client::new(2);
+    vault_of(&mut h, &mut a, &[&b]);
+    let mut first = Client::new(3);
+    let mut second = Client::new(4);
+    let request = recover_request(&mut h, &first, &[&b]);
+    assert_eq!(h.call(&request).status, 201);
+    let request = recover_request(&mut h, &second, &[&b, &first]);
+    assert_eq!(h.call(&request).status, 201);
+
+    let root = h.hold_root(&mut first, 200, 2);
+    let change = change_body(&[&b, &first], root);
+    assert_eq!(
+        remove(&mut h, &mut first, &change),
+        (409, "recover_waiting".to_owned())
+    );
+    assert_eq!(h.changes(&mut second, "since=0").status, 200);
+    assert_eq!(device_count(&mut h), 3);
+
+    let root = h.hold_root(&mut second, 201, 2);
+    let change = change_body(&[&b, &first, &second], root);
+    assert_eq!(remove(&mut h, &mut second, &change).0, 201);
+}
+
+/// A Recover after which no key can be made holds nobody back.
+fn a_recover_that_owes_no_change_holds_nobody_impl<S: TestServer>() {
+    let mut h = Harness::<S>::new(CreationGate::Open);
+    let mut a = Client::new(1);
+    let mut b = Client::new(2);
+    vault_of(&mut h, &mut a, &[&b]);
+    let new = Client::new(3);
+    let mut request = recover_request(&mut h, &new, &[&b]);
+    let mut body: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
+    body["owes_change"] = false.into();
+    request.body = body.to_string().into_bytes();
+    assert_eq!(h.call(&request).status, 201);
+    assert_eq!(invite_status(&mut h, &mut b).0, 201);
+}
+
+/// Deleting and keeping the copy stand beside the wait, for a device and for
+/// the recovery key.
+fn a_delete_is_not_held_by_a_waiting_recover_impl<S: TestServer>() {
+    let mut h = Harness::<S>::new(CreationGate::Open);
+    let mut a = Client::new(1);
+    let mut b = Client::new(2);
+    vault_of(&mut h, &mut a, &[&b]);
+    let new = Client::new(3);
+    let request = recover_request(&mut h, &new, &[&b]);
+    assert_eq!(h.call(&request).status, 201);
+
+    assert_eq!(delete(&mut h, &mut b).status, 200);
+    assert_eq!(cancel(&mut h, &mut b).0, 200);
+    assert_eq!(key_delete(&mut h).status, 200);
+}
+
+/// A key change may remove nobody: after a Recover that kept every device the
+/// key changes all the same.
+fn a_key_change_that_removes_nobody_is_taken_impl<S: TestServer>() {
+    let mut h = Harness::<S>::new(CreationGate::Open);
+    let mut a = Client::new(1);
+    let mut b = Client::new(2);
+    vault_of(&mut h, &mut a, &[&b]);
+    let root = h.hold_root(&mut a, 200, 2);
+    let req = a.signed_at(
+        "POST",
+        &h.vpath("/epochs"),
+        &change_body(&[&a, &b], root),
+        h.now_ms,
+    );
+    let resp = h.call(&req);
+    assert_eq!(resp.status, 201, "{}", error_code(&resp));
+    assert_eq!(json(&resp)["removed"], serde_json::json!([]));
+    for client in [&mut a, &mut b] {
+        assert_eq!(json(&h.changes(client, "since=0"))["epoch"], 2);
+    }
+}
+
 /// What `POST …/epochs` answers: the status and the error code.
 fn remove<S: TestServer>(h: &mut Harness<S>, client: &mut Client, body: &[u8]) -> (u16, String) {
     let req = client.signed_at("POST", &h.vpath("/epochs"), body, h.now_ms);
@@ -1477,12 +2102,11 @@ fn a_new_epoch_removes_and_refuses_old_keys_impl<S: TestServer>() {
     );
 
     let path = h.vpath("/epochs");
-    let refused: [(Vec<u8>, u16, &str); 3] = [
+    let refused: [(Vec<u8>, u16, &str); 2] = [
         // Not the next epoch.
         (epoch_body(3, &[&b], no_root()), 409, "stale_epoch"),
-        // Removing itself, or nobody.
+        // Removing itself.
         (epoch_body(2, &[&a], no_root()), 409, "self_remove"),
-        (epoch_body(2, &[], no_root()), 400, "bad_request"),
     ];
     for (body, status, code) in refused {
         let req = a.signed_at("POST", &path, &body, h.now_ms);
@@ -1565,6 +2189,7 @@ fn wrong_scope_device_is_refused_impl<S: TestServer>() {
         ed_pub: reader.ed_pub,
         x25519_pub: reader.x_pub,
         scope: "read".into(),
+        added_ms: 0,
     };
     h.peek(|s, v| s.add_device(&v, record)).unwrap();
     let path = h.vpath("/devices");
@@ -2115,17 +2740,19 @@ fn recovery_flow_slot_holder_enrols_nobody_impl<S: TestServer>() {
         },
     )
     .unwrap();
-    let signature = sign_enrolment(
+    let signature = sign_recover(
         &wrapping,
         h.vault_id,
         &challenge,
         &recovered.ed_pub,
         &recovered.x_pub,
+        &[],
     )
     .unwrap();
     let body = serde_json::json!({
         "ed_pub": b64(&recovered.ed_pub),
         "x25519_pub": b64(&recovered.x_pub),
+        "keep": [],
         "signature": b64(&signature),
         "expires_at_ms": expires1,
         "scope": "admin",
@@ -2165,17 +2792,19 @@ fn recovery_flow_slot_holder_enrols_nobody_impl<S: TestServer>() {
         },
     )
     .unwrap();
-    let bad_sig = sign_enrolment(
+    let bad_sig = sign_recover(
         &wrong_wrapping,
         h.vault_id,
         &challenge2,
         &stranger.ed_pub,
         &stranger.x_pub,
+        &[],
     )
     .unwrap();
     let body = serde_json::json!({
         "ed_pub": b64(&stranger.ed_pub),
         "x25519_pub": b64(&stranger.x_pub),
+        "keep": [],
         "signature": b64(&bad_sig),
         "expires_at_ms": expires2,
     })
@@ -2193,17 +2822,19 @@ fn recovery_flow_slot_holder_enrols_nobody_impl<S: TestServer>() {
         let fp = device_fingerprint(&stranger.ed_pub);
         h.peek(move |s, v| s.device(&v, &fp)).is_none()
     });
-    let good_sig = sign_enrolment(
+    let good_sig = sign_recover(
         &wrapping,
         h.vault_id,
         &challenge2,
         &stranger.ed_pub,
         &stranger.x_pub,
+        &[],
     )
     .unwrap();
     let body = serde_json::json!({
         "ed_pub": b64(&stranger.ed_pub),
         "x25519_pub": b64(&stranger.x_pub),
+        "keep": [],
         "signature": b64(&good_sig),
         "expires_at_ms": expires2,
     })
@@ -2223,18 +2854,20 @@ fn recovery_flow_slot_holder_enrols_nobody_impl<S: TestServer>() {
     let challenge3 = b64_decode(json(&resp)["challenge"].as_str().unwrap());
     let expires3 = json(&resp)["expires_at_ms"].as_i64().unwrap();
     let challenge3: [u8; 32] = challenge3.try_into().expect("32-byte challenge");
-    let sig3 = sign_enrolment(
+    let sig3 = sign_recover(
         &wrapping,
         h.vault_id,
         &challenge3,
         &stranger.ed_pub,
         &stranger.x_pub,
+        &[],
     )
     .unwrap();
     h.now_ms += 600_001;
     let body = serde_json::json!({
         "ed_pub": b64(&stranger.ed_pub),
         "x25519_pub": b64(&stranger.x_pub),
+        "keep": [],
         "signature": b64(&sig3),
         "expires_at_ms": expires3,
     })
@@ -2530,18 +3163,22 @@ fn vault_delete_grace_cancel_and_purge_impl<S: TestServer>() {
         (200, Some("deleting"))
     );
 
-    // Everything answers 410 vault_deleting during the grace.
+    // A device's calls answer 410 during the grace, with the date and who can
+    // cancel. The recovery key's way in stays open.
     let slot_path = h.vpath("/slot");
     let resp = h.call(&Client::unsigned("GET", &slot_path, b""));
-    assert_eq!(
-        (resp.status, error_code(&resp).as_str()),
-        (410, "vault_deleting")
-    );
+    assert_eq!(resp.status, 200);
     let resp = h.get_blob(&mut a, blob);
     assert_eq!(
         (resp.status, error_code(&resp).as_str()),
         (410, "vault_deleting")
     );
+
+    assert_eq!(
+        json(&resp)["error"]["purge_after_ms"],
+        h.now_ms + 7 * 24 * 60 * 60 * 1000
+    );
+    assert_eq!(json(&resp)["error"]["by_key"], false);
 
     // Signed cancel inside the grace restores the vault.
     let cancel_path = h.vpath("/cancel-delete");
@@ -2637,17 +3274,19 @@ fn recovery_challenges_outstanding_survive_junk_impl<S: TestServer>() {
                  challenge: &[u8; 32],
                  wrapping: &delu_crypt::RecoveryWrappingKey,
                  expires_at_ms: i64| {
-        let sig = sign_enrolment(
+        let sig = sign_recover(
             wrapping,
             h.vault_id,
             challenge,
             &device.ed_pub,
             &device.x_pub,
+            &[],
         )
         .unwrap();
         let body = serde_json::json!({
             "ed_pub": b64(&device.ed_pub),
             "x25519_pub": b64(&device.x_pub),
+            "keep": [],
             "signature": b64(&sig),
             "expires_at_ms": expires_at_ms,
         })
@@ -2925,6 +3564,11 @@ macro_rules! conformance {
 }
 
 conformance! {
+    no_device_is_added_or_removed_while_a_recover_waits: no_device_is_added_or_removed_while_a_recover_waits_impl,
+    a_later_recover_takes_over_the_wait: a_later_recover_takes_over_the_wait_impl,
+    a_delete_is_not_held_by_a_waiting_recover: a_delete_is_not_held_by_a_waiting_recover_impl,
+    a_recover_that_owes_no_change_holds_nobody: a_recover_that_owes_no_change_holds_nobody_impl,
+    a_key_change_that_removes_nobody_is_taken: a_key_change_that_removes_nobody_is_taken_impl,
     create_vault_gate_and_duplicate: create_vault_gate_and_duplicate_impl,
     create_vault_bad_signature_writes_nothing: create_vault_bad_signature_writes_nothing_impl,
     put_get_roundtrip_and_feed: put_get_roundtrip_and_feed_impl,
@@ -2974,6 +3618,16 @@ conformance! {
     manual_hello_and_pake_msg_flow: manual_hello_and_pake_msg_flow_impl,
     lower_case_vault_id_in_path_is_refused: lower_case_vault_id_in_path_is_refused_impl,
     pairing_creation_rate_cap_and_prune: pairing_creation_rate_cap_and_prune_impl,
+    the_key_deletes_while_a_thief_deletes_or_holds: the_key_deletes_while_a_thief_deletes_or_holds_impl,
+    a_delete_made_with_the_recovery_key_is_cancelled_by_no_device: a_delete_made_with_the_recovery_key_is_cancelled_by_no_device_impl,
+    a_signature_to_add_a_device_does_not_delete: a_signature_to_add_a_device_does_not_delete_impl,
+    the_recovery_key_reads_and_writes_nothing: the_recovery_key_reads_and_writes_nothing_impl,
+    recover_leaves_one_device_whatever_was_added: recover_leaves_one_device_whatever_was_added_impl,
+    recover_keeps_only_the_devices_named: recover_keeps_only_the_devices_named_impl,
+    recover_stops_a_thiefs_delete: recover_stops_a_thiefs_delete_impl,
+    recover_sent_twice_answers_the_same: recover_sent_twice_answers_the_same_impl,
+    a_device_list_is_taken_only_under_the_current_key: a_device_list_is_taken_only_under_the_current_key_impl,
+    the_recovery_key_keeps_a_copy_and_signs_nobody_out: the_recovery_key_keeps_a_copy_and_signs_nobody_out_impl,
 }
 
 #[test]
