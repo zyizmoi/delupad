@@ -111,7 +111,7 @@ pub(crate) struct Rect {
 }
 
 impl Rect {
-    fn below(&self) -> f32 {
+    pub(crate) fn below(&self) -> f32 {
         self.y + self.h
     }
 }

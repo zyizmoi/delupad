@@ -1228,6 +1228,7 @@ impl Workspace {
         let canvas = AnyView::from(canvas)
             .cached(StyleRefinement::default().absolute().inset_0())
             .into_any_element();
+        let overlay = self.gx_cached_overlay(cx);
         // A cached view is painted again when its element's slot is new. A scope change only dims
         // and relabels the same scene, so the canvas entity is notified (its input is read again)
         // but its cached paint could be reused: the scope is part of the host's identity, so a new
@@ -1244,10 +1245,10 @@ impl Workspace {
             .flex_1()
             .min_w_0()
             .h_full()
-            .overflow_hidden()
+            .when(self.lines_turn.is_none(), |d| d.overflow_hidden())
             .bg(c(Token::Paper))
             .child(canvas)
-            .child(self.gx_cached_overlay(cx))
+            .child(self.lines_fade(overlay))
     }
 
     /// What the canvas reports: a line to peek at, or a click.
@@ -2788,7 +2789,8 @@ impl Workspace {
                     .child(host)
                     .children(sheet)
                     .children(scrim)
-                    .children(side)
+                    .children(side.map(|s| self.lines_fade(s)))
+                    .children(self.lines_over(cx))
                     .into_any_element()
             }
             _ => div().flex_1().into_any_element(),
@@ -2798,8 +2800,10 @@ impl Workspace {
         let strip = if self.gx_touch_phone() && mode == Mode::Table {
             div().into_any_element()
         } else {
-            self.gx_cached_strip(cx)
+            let strip = self.gx_cached_strip(cx);
+            self.lines_fade(strip)
         };
+        let second = self.lines_fade(second);
         let toast = self.gx_toast(cx);
         let slide = crate::delu_mobile::metrics::slide();
         div()

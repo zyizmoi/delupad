@@ -462,6 +462,28 @@ impl Scene {
 }
 
 impl Scene {
+    /// Gives the notes the names `name` has for them, and the areas named after one of them its name.
+    pub(crate) fn name_notes(
+        &mut self,
+        areas: &[AreaView],
+        name: impl Fn(&NoteKey) -> Option<String>,
+    ) {
+        for av in areas {
+            let hub = self.by_path.get(av.hub.as_str());
+            if hub.is_some_and(|ix| self.nodes[*ix as usize].title == av.label)
+                && let Some(name) = name(&av.hub)
+                && let Some(area) = self.areas.iter_mut().find(|a| a.id == av.id.0)
+            {
+                area.label = name;
+            }
+        }
+        for n in &mut self.nodes {
+            if let Some(name) = name(&n.key) {
+                n.title = name;
+            }
+        }
+    }
+
     /// Builds the scene from the graph data, the layout and the areas. Notes with no position yet sit at the origin.
     pub(crate) fn build(
         data: &GraphData,
@@ -696,27 +718,18 @@ impl Scene {
         }
     }
 
-    /// The camera that has the note `ix` in the middle of `usable`, near enough to tell it from the
-    /// notes around it, and as far out as the notes it is connected with ask for.
-    pub(crate) fn around(&self, ix: u32, mask: u16, size: [f32; 2], usable: [f32; 4]) -> Camera {
+    /// The camera that has the note `ix` in the middle of `usable`, at a zoom where the note nearest
+    /// to it stands clear of it and every note has its name. Those further off may be out of sight.
+    pub(crate) fn around(&self, ix: u32, size: [f32; 2], usable: [f32; 4]) -> Camera {
         let at = self.centre_on(ix, 1.);
-        let far = self
-            .neighbourhood(ix, 1, mask)
+        let near = self
+            .nodes
             .iter()
-            .filter_map(|n| self.nodes.get(*n as usize))
-            .fold([1_f32; 2], |far, n| {
-                [
-                    far[0].max((n.p[0] - at.x).abs()),
-                    far[1].max((n.p[1] - at.y).abs()),
-                ]
-            });
-        let half = [
-            (usable[2] - usable[0]).max(10.) / 2.,
-            (usable[3] - usable[1]).max(10.) / 2.,
-        ];
-        let zoom = (half[0] / far[0])
-            .min(half[1] / far[1])
-            .clamp(APART_ZOOM, 1.);
+            .enumerate()
+            .filter(|(i, n)| *i != ix as usize && !n.loose)
+            .map(|(_, n)| (n.p[0] - at.x).hypot(n.p[1] - at.y))
+            .fold(f32::INFINITY, f32::min);
+        let zoom = (APART / near.max(1.)).clamp(NOTE_ZOOM + STAGE_BAND, APART_MAX);
         self.centre_in(ix, zoom, size, usable)
     }
 
@@ -835,6 +848,68 @@ pub(crate) struct DrawEdge {
     pub(crate) mark: [f32; 2],
 }
 
+impl Frame {
+    /// A sign that would lie on the note picked goes: its line is too short to carry it.
+    fn clear_picked(&mut self) {
+        let picked = self.nodes.iter().find(|n| n.style == NodeStyle::Current);
+        let Some((p, r)) = picked.map(|n| (n.p, n.r)) else {
+            return;
+        };
+        for e in &mut self.edges {
+            if (e.mark[0] - p[0]).hypot(e.mark[1] - p[1]) < r + 14. {
+                e.tile = None;
+            }
+        }
+    }
+
+    /// Puts the name of the note picked where it reads as its name: at the right of its dot or at the
+    /// left, or else right outside the ring of its ideas. `taken` has the `signs` of the lines
+    /// first: with no side free of them, the ones under the name go.
+    fn name_picked(
+        &mut self,
+        l: &mut DrawLabel,
+        taken: &mut Vec<[f32; 4]>,
+        signs: usize,
+        size: [f32; 2],
+    ) {
+        let picked = self.nodes.iter().find(|n| Some(n.ix) == l.node);
+        let Some((ix, p, r)) = picked.map(|n| (n.ix, n.p, n.r)) else {
+            return;
+        };
+        let at = label_rect(l);
+        let wide = at[2] - at[0];
+        let ring = self.ideas.iter().filter(|i| i.note == ix);
+        let ring = ring.map(|i| (i.p[0] - p[0]).hypot(i.p[1] - p[1]) + i.r + 2.);
+        let ring = ring.fold(r, f32::max);
+        let sides = [r, ring].map(|r| [p[0] + r + 5., p[0] - r - 5. - wide]);
+        let rect = |x: f32| [x, at[1], x + wide, at[3]];
+        let free = |x: f32, taken: &[[f32; 4]]| {
+            x >= 0. && x + wide <= size[0] && !taken.iter().any(|t| rects_meet(rect(x), *t, 3.))
+        };
+        let mut sides = sides.into_iter().flatten();
+        let side = sides
+            .clone()
+            .find(|x| free(*x, taken))
+            .or_else(|| sides.find(|x| free(*x, &taken[signs..])));
+        let Some(x) = side else { return };
+        l.p[0] = x;
+        let under = |t: [f32; 4]| rects_meet(rect(x), t, 3.);
+        for e in self.edges.iter_mut().filter(|e| under(sign_rect(e.mark))) {
+            e.tile = None;
+        }
+        let mut i = 0;
+        taken.retain(|t| {
+            i += 1;
+            i > signs || !under(*t)
+        });
+    }
+}
+
+/// The box of a line's sign.
+fn sign_rect([x, y]: [f32; 2]) -> [f32; 4] {
+    [x - 12., y - 12., x + 12., y + 12.]
+}
+
 /// The middle of the stretch of line seen between two circles, for the line's tile: halfway between
 /// their centres it would lie on the larger one and cover its number.
 pub(crate) fn between(a: [f32; 2], ra: f32, b: [f32; 2], rb: f32) -> [f32; 2] {
@@ -906,8 +981,8 @@ pub(crate) struct DrawLabel {
     pub(crate) text: String,
     pub(crate) p: [f32; 2],
     pub(crate) style: LabelStyle,
-    /// A note the user scoped the Graph to: when labels collide, this one moves to another side of
-    /// its note before it is dropped.
+    /// The note picked, or one the user scoped the Graph to: when labels collide, this one moves to
+    /// another side of its note before it is dropped.
     pub(crate) scoped: bool,
     /// How far its stage has arrived (0 to 1): a semantic-zoom label fades in across its threshold.
     pub(crate) alpha: f32,
@@ -1080,8 +1155,10 @@ const MAX_EDGES: usize = 3000;
 /// threshold is 0.80 for labels, fully arrived at 0.96; hubs come one step earlier so the graph names itself before
 /// the leaves arrive, the way area discs give way to the notes inside them.
 pub(crate) const HUB_ZOOM: f32 = 0.42;
-/// From here the dots of an area stand clear of each other: Show in graph comes at least this near.
-const APART_ZOOM: f32 = 0.55;
+/// Show in graph leaves this much between the note it shows and the nearest one, on the screen: a dot,
+/// a sign and some air. It comes no nearer than `APART_MAX` for it.
+const APART: f32 = 46.;
+const APART_MAX: f32 = 2.4;
 /// Every visible note is named from here.
 pub(crate) const NOTE_ZOOM: f32 = 0.80;
 /// The zoom band over which a stage arrives (a label fades rather than pops). `NOTE_ZOOM + STAGE_BAND` is the
@@ -1192,6 +1269,23 @@ fn edge_style(ty: EdgeType, focus: bool) -> EdgeStyle {
         EdgeType::Tagged => EdgeStyle::Tag,
         _ if focus => EdgeStyle::LinkFocus,
         _ => EdgeStyle::Link,
+    }
+}
+
+impl Filter {
+    /// The line and the sign of this kind, between two notes one of which is in focus.
+    pub(crate) fn look(self) -> (EdgeStyle, Option<Tile>) {
+        let ty = match self {
+            Self::Links => EdgeType::LinksTo,
+            Self::Similar => EdgeType::SimilarTo,
+            Self::Pulls => EdgeType::PullsAgainst,
+            Self::Backs => EdgeType::Supports,
+            Self::Expands => EdgeType::ExpandsOn,
+            Self::SameQuestion => EdgeType::SameQuestion,
+            Self::Cites => EdgeType::Cites,
+            Self::Tags => EdgeType::Tagged,
+        };
+        (edge_style(ty, true), tile_of(ty))
     }
 }
 
@@ -1572,14 +1666,16 @@ impl Scene {
                 mark,
             });
         }
+        f.clear_picked();
         f.lines = f.edges.iter().filter(|e| e.vis).count();
+        // the signs of the lines first, then what stays where it is
         let mut occupied: Vec<[f32; 4]> = Vec::new();
         for e in &f.edges {
             if e.vis && e.tile.is_some() {
-                let [x, y] = e.mark;
-                occupied.push([x - 12., y - 12., x + 12., y + 12.]);
+                occupied.push(sign_rect(e.mark));
             }
         }
+        let signs = occupied.len();
         if let Some(card) = p.card {
             occupied.push(card);
         }
@@ -1799,22 +1895,31 @@ impl Scene {
                 text: short(&n.title),
                 p: [lx, dn.p[1]],
                 style,
-                scoped,
+                scoped: scoped || tier == 0,
                 alpha: label_alpha(i),
                 node: Some(i),
                 excerpt: None,
                 excerpt_alpha: 0.,
             });
         }
-        if p.scope.is_some() {
-            // When labels crowd, the notes the user scoped to are named first; area names and
-            // keyword lists give way (QA 45 item 6).
-            let mut scoped_first = labels;
-            scoped_first.append(&mut f.labels);
-            f.labels = scoped_first;
-        } else {
-            f.labels.extend(labels);
+        let opens = zoom_card.as_ref().map(|c| c.node);
+        if let Some(l) = labels.first_mut()
+            && p.selected
+                .is_some_and(|i| l.node == Some(i) && opens != Some(i))
+        {
+            f.name_picked(l, &mut occupied, signs, p.size);
         }
+        // When labels crowd, the note picked and the notes the user scoped to are named first; area
+        // names and keyword lists give way (QA 45 item 6).
+        let first = if p.scope.is_some() {
+            labels.len()
+        } else {
+            usize::from(labels.first().is_some_and(|l| l.scoped))
+        };
+        let rest = labels.split_off(first);
+        labels.append(&mut f.labels);
+        labels.extend(rest);
+        f.labels = labels;
         // G5: the label plane sits in front of the notes while the camera moves
         if !p.depth.is_zero() {
             for l in &mut f.labels {
@@ -2284,8 +2389,9 @@ fn declutter(
             return !dropped_counts.contains(&i);
         }
         let positions: Vec<[f32; 2]> = if l.scoped {
-            // above and below the dot, then the same on its other side
-            let left = l.p[0] - (label_rect(l)[2] - label_rect(l)[0]) - 20.;
+            // above and below the dot, then the same on its other side: past the dot and the air
+            // on both sides of it
+            let left = label_rect(l)[0] - label_rect(l)[2] - 26.;
             SIDES
                 .iter()
                 .map(|s| [0., s[1]])
@@ -3298,6 +3404,40 @@ mod tests {
         )
     }
 
+    /// The Graph has a note's title from its front matter; on screen it has the name its card has, and
+    /// so has an area named after it. An area with a name of its own keeps that.
+    #[test]
+    fn a_note_and_its_area_have_the_name_of_the_card() {
+        let mut g = GraphData::default();
+        let mut pos = Vec::new();
+        for (i, title) in ["Written", "Same", "Gone"].into_iter().enumerate() {
+            let k = NoteKey::new(format!("n{i}.md")).unwrap();
+            pos.push((k.clone(), [i as f32 * 10., 0.]));
+            g.add_note(k, title.to_owned(), 10, i as u64, false);
+        }
+        let area = |id: u32, label: &str| AreaView {
+            id: delu_graph::AreaId(id),
+            label: label.into(),
+            hub: NoteKey::new(format!("n{id}.md")).unwrap(),
+            keywords: Vec::new(),
+            size: 1,
+        };
+        let areas = [
+            area(0, "Written"),
+            area(1, "Named by hand"),
+            area(2, "Gone"),
+        ];
+        let own = |k: &NoteKey| k.as_str()[1..2].parse().ok();
+        let mut s = Scene::build(&g, &cards_of(&g), &pos, &areas, own, &HashMap::new());
+        s.name_notes(&areas, |k| {
+            (k.as_str() != "n2.md").then(|| k.title_hint().to_uppercase())
+        });
+        let titles: Vec<_> = s.nodes.iter().map(|n| n.title.as_str()).collect();
+        assert_eq!(titles, ["N0", "N1", "Gone"]);
+        let labels: Vec<_> = s.areas.iter().map(|a| a.label.as_str()).collect();
+        assert_eq!(labels, ["N0", "Named by hand", "Gone"]);
+    }
+
     #[test]
     fn loose_notes_are_never_drawn_and_never_fitted() {
         let s = with_loose();
@@ -3453,36 +3593,160 @@ mod tests {
         assert_eq!(hit_node(&f, [-500., -500.], 8.), None);
     }
 
-    /// Show in graph: the note stands in the middle of the room there is, near enough to tell the
-    /// dots apart, and what it is connected with is in sight when that is far enough out.
+    /// Show in graph: the note stands in the middle of the room there is, and the note nearest to it
+    /// clear of it, near or far as they are in the layout.
     #[test]
-    fn around_a_note_is_what_it_is_connected_with() {
-        let s = ring(12, 2);
+    fn around_a_note_the_nearest_ones_stand_apart() {
         let (size, usable) = ([1100., 700.], [410., 46., 1054., 654.]);
-        let ix = (0..12)
-            .find(|i| s.neighbourhood(*i, 1, ALL_ON).len() > 1)
-            .expect("a line");
-        let cam = s.around(ix, ALL_ON, size, usable);
-        assert!((APART_ZOOM..=1.).contains(&cam.zoom));
-        let on = |n: u32| {
-            let p = s.nodes[n as usize].p;
-            [
-                (p[0] - cam.x) * cam.zoom + size[0] / 2.,
-                (p[1] - cam.y) * cam.zoom + size[1] / 2.,
-            ]
-        };
-        let me = on(ix);
-        assert!(
-            (me[0] - 732.).abs() < 1. && (me[1] - 350.).abs() < 1.,
-            "{me:?}"
-        );
-        if cam.zoom > APART_ZOOM {
-            for n in s.neighbourhood(ix, 1, ALL_ON) {
-                let [x, y] = on(n);
-                assert!((usable[0] - 1.0..=usable[2] + 1.).contains(&x), "{x}");
-                assert!((usable[1] - 1.0..=usable[3] + 1.).contains(&y), "{y}");
+        for by in [1., 0.2] {
+            let mut s = ring(12, 2);
+            for n in &mut s.nodes {
+                n.p = n.p.map(|v| v * by);
             }
+            let cam = s.around(3, size, usable);
+            assert!((NOTE_ZOOM + STAGE_BAND..=APART_MAX).contains(&cam.zoom));
+            let on = |n: usize| {
+                let p = s.nodes[n].p;
+                [
+                    (p[0] - cam.x) * cam.zoom + size[0] / 2.,
+                    (p[1] - cam.y) * cam.zoom + size[1] / 2.,
+                ]
+            };
+            let me = on(3);
+            assert!(
+                (me[0] - 732.).abs() < 1. && (me[1] - 350.).abs() < 1.,
+                "{me:?}"
+            );
+            let near = (0..12)
+                .filter(|i| *i != 3)
+                .map(|i| (on(i)[0] - me[0]).hypot(on(i)[1] - me[1]))
+                .fold(f32::INFINITY, f32::min);
+            assert!(near >= APART - 1. || cam.zoom == APART_MAX, "{near}");
         }
+    }
+
+    /// The sign of a short line would lie on the note picked: the line shows without it.
+    #[test]
+    fn a_sign_never_covers_the_note_picked() {
+        for (far, signed) in [(30., false), (120., true)] {
+            let mut f = Frame::default();
+            f.nodes.push(DrawNode {
+                ix: 0,
+                p: [100., 100.],
+                r: 6.,
+                style: NodeStyle::Current,
+            });
+            let (a, b) = ([100., 100.], [100. + far, 100.]);
+            f.edges.push(DrawEdge {
+                a,
+                b,
+                style: EdgeStyle::Supports,
+                arrow: false,
+                tile: Some(Tile::Equal),
+                count: 1,
+                src: None,
+                vis: true,
+                mark: between(a, 0., b, 0.),
+            });
+            f.clear_picked();
+            assert_eq!(f.edges[0].tile.is_some(), signed);
+        }
+    }
+
+    /// The note picked has its name, whatever stands beside it: the name goes to the other side of the
+    /// dot, and an area's name gives way to it.
+    #[test]
+    fn the_note_picked_always_has_its_name() {
+        let mut s = ring(6, 0);
+        s.nodes[0].p = [0., 0.];
+        s.areas.push(SArea {
+            id: 0,
+            label: "The bench test".into(),
+            keywords: Vec::new(),
+            size: 6,
+            c: [30., 40.],
+            r: 40.,
+        });
+        let mut p = params(1.);
+        p.selected = Some(0);
+        let name = |f: &Frame| {
+            let l = f.labels.iter().find(|l| l.node == Some(0));
+            l.map(label_rect).expect("it has its name")
+        };
+        let right = name(&s.frame(&p));
+        assert!(right[0] > 500. && right[0] < 520., "{right:?}");
+
+        // something lies where the name would be
+        p.card = Some([505., 330., 700., 370.]);
+        let left = name(&s.frame(&p));
+        assert!(left[2] < 500. && left[2] > 475., "{left:?}");
+        assert_eq!((left[1], left[3]), (right[1], right[3]));
+    }
+
+    /// Where the name of the note picked goes, with signs of lines and its ideas round it: always on
+    /// the level of its dot. A sign gives way only when both sides have one.
+    #[test]
+    fn the_name_picked_stays_beside_its_dot() {
+        let name = |signs: &[f32], ideas: &[f32]| {
+            let mut f = Frame::default();
+            let p = [400., 100.];
+            f.nodes.push(DrawNode {
+                ix: 0,
+                p,
+                r: 6.,
+                style: NodeStyle::Current,
+            });
+            let mut taken = Vec::new();
+            for x in signs {
+                f.edges.push(DrawEdge {
+                    a: p,
+                    b: [p[0] + 2. * x, p[1]],
+                    style: EdgeStyle::Supports,
+                    arrow: false,
+                    tile: Some(Tile::Equal),
+                    count: 1,
+                    src: None,
+                    vis: true,
+                    mark: [p[0] + x, p[1]],
+                });
+                taken.push(sign_rect([p[0] + x, p[1]]));
+            }
+            for x in ideas {
+                let at = [p[0] + x, p[1]];
+                f.ideas.push(DrawIdea {
+                    note: 0,
+                    id: delu_graph::IdeaId::derive(&NoteKey::new("n.md").unwrap(), 7, 0),
+                    p: at,
+                    r: 3.,
+                    style: IdeaStyle::Normal,
+                    alpha: 1.,
+                });
+                taken.push([at[0] - 5., at[1] - 5., at[0] + 5., at[1] + 5.]);
+            }
+            let mut l = DrawLabel {
+                text: "The bench test".into(),
+                p: [411., 100.],
+                style: LabelStyle::NoteBold,
+                scoped: true,
+                alpha: 1.,
+                node: Some(0),
+                excerpt: None,
+                excerpt_alpha: 0.,
+            };
+            f.name_picked(&mut l, &mut taken, signs.len(), [800., 200.]);
+            let r = label_rect(&l);
+            assert!(!taken.iter().any(|t| rects_meet(r, *t, 3.)));
+            let left = f.edges.iter().filter(|e| e.tile.is_some()).count();
+            assert_eq!(taken.len(), left + ideas.len());
+            ([(r[0] - p[0]).round(), (r[2] - p[0]).round()], left)
+        };
+        assert_eq!(name(&[], &[]).0[0], 11.);
+        let ([_, right], left) = name(&[30.], &[]);
+        assert_eq!((right, left), (-11., 1), "the other side is free");
+        assert_eq!(name(&[30., -30.], &[]).0[0], 11.);
+        assert_eq!(name(&[30., -30.], &[]).1, 1, "one sign gave way");
+        let ([from, _], _) = name(&[], &[-37., 37.]);
+        assert_eq!(from, 47., "outside the ring");
     }
 
     /// F03: fitting into the rect right of the first-open card keeps every node's screen

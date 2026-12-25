@@ -31,9 +31,9 @@ It lives in [`platforms/web/delu-demo/`](../../platforms/web/delu-demo), in six 
 | `Ideas/The city at night.md` | A second differing `title:`, used by wikilinks under the file name |
 | `Inbox/Working title.md` | `title:` plus a first H1: the H1 wins in `delu_md::title` |
 | `Projects/The bench survey.md` | Two Markdown images in a note with a table; lazy-loaded by the web bundle |
-| `Reading notes/*` | `author:` and `title:` front matter and no H1, so the graph title comes from `title:` |
+| `Reading notes/*` | `author:` and `title:` front matter and no H1, so the graph data has another title than the file name |
 
-`delu_md::title` reads the first H1, then front-matter `title`, then the file stem. The page title uses the full title, and an author's `title:` that the file name can hold whole is not rewritten.
+`delu_md::title` reads the first H1, then front-matter `title`, then the file stem. The Graph's canvas shows a note under the name its card has, not under this title. The page title uses the full title, and an author's `title:` that the file name can hold whole is not rewritten.
 
 The seed uses both the new relation keys (`supports`, `expands_on`, `pulls_against`, `same_question`) and the legacy read-only keys (`related`, `up`, `elaborates`, `contradicts`) on purpose, so the Graph's alias reading is exercised.
 

@@ -35,7 +35,7 @@ const SOFT: f32 = 0.75;
 /// The title's emoji, with the air after it.
 const ICON: f32 = 22.;
 /// Under the title.
-const TITLE_AIR: f32 = 8.;
+pub(crate) const TITLE_AIR: f32 = 8.;
 /// What a list in a list steps in by.
 const STEP: f32 = 12.;
 /// A word longer than this is cut inside: an address, or a script written without spaces.
@@ -528,11 +528,7 @@ impl Shown {
         // its words are on the card already, so a note without a title is not called by them here
         let titled = !crate::store::is_untitled(&e.title);
         let title: SharedString = display_title(if titled { &e.title } else { "" }).into();
-        let icon = if e.icon.is_some() {
-            ICON * system_text_scale()
-        } else {
-            0.
-        };
+        let icon = icon_room(e);
         let face = Face::title();
         let (name, rows) = cut(&title, 2, &face, w - before - after - icon - 1., window);
         let mut left = room - rows as f32 * face.tall() - TITLE_AIR;
@@ -602,6 +598,15 @@ impl Shown {
                 Item::Table(rows) => rows.iter().flatten().map(ToString::to_string).collect(),
             })
             .collect()
+    }
+}
+
+/// What a note's own sign takes before its title.
+pub(super) fn icon_room(e: &Entry) -> f32 {
+    if e.icon.is_some() {
+        ICON * system_text_scale()
+    } else {
+        0.
     }
 }
 

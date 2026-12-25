@@ -6,7 +6,8 @@ use std::collections::HashMap;
 
 use gpui::*;
 
-use super::scene::{DrawEdge, EdgeStyle, Frame, LabelStyle, NodeStyle, Tile};
+use super::from_page::{EdgeAt, NoteAt, P, Turn, beside, middle};
+use super::scene::{DrawEdge, DrawLabel, DrawNode, EdgeStyle, Frame, LabelStyle, NodeStyle, Tile};
 use crate::delu_reader::kinds;
 use crate::delu_theme::{self as delu, Token};
 use crate::theme;
@@ -162,6 +163,15 @@ fn shape_inner(
     line
 }
 
+/// The paper behind a label whose left middle is at `p`, so a line never runs through a letter.
+fn halo_quad(o: Point<Pixels>, p: [f32; 2], w: f32, lh: f32) -> PaintQuad {
+    let b = Bounds::new(
+        pt([p[0] - 2., p[1] - lh / 2. - 1.], o),
+        gpui::size(px(w + 4.), px(lh + 2.)),
+    );
+    fill(b, tok(Token::Paper)).corner_radii(px(3.))
+}
+
 /// Paints text with its left edge (or centre) at x and its middle at y, over a paper halo so a line never runs through a letter.
 pub(crate) fn text(
     window: &mut Window,
@@ -181,11 +191,7 @@ pub(crate) fn text(
     let lh = size * 1.25;
     let x = if centre { p[0] - w / 2. } else { p[0] };
     if halo {
-        let b = Bounds::new(
-            pt([x - 2., p[1] - lh / 2. - 1.], o),
-            gpui::size(px(w + 4.), px(lh + 2.)),
-        );
-        window.paint_quad(fill(b, tok(Token::Paper)).corner_radii(px(3.)));
+        window.paint_quad(halo_quad(o, [x, p[1]], w, lh));
     }
     let _ = line.paint(
         pt([x, p[1] - lh / 2.], o),
@@ -215,11 +221,7 @@ pub(crate) fn text_serif(
     let lh = size * 1.25;
     let x = if centre { p[0] - w / 2. } else { p[0] };
     if halo {
-        let b = Bounds::new(
-            pt([x - 2., p[1] - lh / 2. - 1.], o),
-            gpui::size(px(w + 4.), px(lh + 2.)),
-        );
-        window.paint_quad(fill(b, tok(Token::Paper)).corner_radii(px(3.)));
+        window.paint_quad(halo_quad(o, [x, p[1]], w, lh));
     }
     let _ = line.paint(
         pt([x, p[1] - lh / 2.], o),
@@ -328,6 +330,16 @@ fn arrows_path(edges: &[&DrawEdge], o: Point<Pixels>) -> Option<Path> {
     if any { b.build().ok() } else { None }
 }
 
+/// Adds an arrowhead with its point at `tip`, in the direction `[ux, uy]` (of length 1).
+fn add_head(b: &mut PathBuilder, o: Point<Pixels>, tip: [f32; 2], [ux, uy]: [f32; 2]) {
+    let base = [tip[0] - ux * 5., tip[1] - uy * 5.];
+    let (px_, py_) = (-uy * 2.6, ux * 2.6);
+    b.move_to(pt(tip, o));
+    b.line_to(pt([base[0] + px_, base[1] + py_], o));
+    b.line_to(pt([base[0] - px_, base[1] - py_], o));
+    b.close();
+}
+
 /// Adds one arrowhead to `b`; false when the line is too short for one.
 fn add_arrow(b: &mut PathBuilder, o: Point<Pixels>, e: &DrawEdge) -> bool {
     let (dx, dy) = (e.b[0] - e.a[0], e.b[1] - e.a[1]);
@@ -337,13 +349,7 @@ fn add_arrow(b: &mut PathBuilder, o: Point<Pixels>, e: &DrawEdge) -> bool {
     }
     let (ux, uy) = (dx / l, dy / l);
     // Stop at the note's edge, not its centre.
-    let tip = [e.b[0] - ux * 7., e.b[1] - uy * 7.];
-    let base = [tip[0] - ux * 5., tip[1] - uy * 5.];
-    let (px_, py_) = (-uy * 2.6, ux * 2.6);
-    b.move_to(pt(tip, o));
-    b.line_to(pt([base[0] + px_, base[1] + py_], o));
-    b.line_to(pt([base[0] - px_, base[1] - py_], o));
-    b.close();
+    add_head(b, o, [e.b[0] - ux * 7., e.b[1] - uy * 7.], [ux, uy]);
     true
 }
 
@@ -406,6 +412,16 @@ impl View {
     }
 }
 
+/// What the lines of one path share: style, width class, faded, and the step at which they appear
+/// while the Connections page turns into the Graph (0 when it does not, see [`TIED`]).
+type Group = (u8, u16, bool, u8);
+
+/// Steps above this one are of lines that follow a note of the page: new on every frame, not kept.
+const TIED: u8 = 8;
+
+/// A group and its stroke's width, or `u32::MAX` for its arrowheads.
+type GroupKey = (Group, u32);
+
 /// A line group's paths and the view they were built for.
 struct Built {
     view: View,
@@ -421,7 +437,7 @@ struct Built {
 /// because lines past the margin were never collected.
 #[derive(Default)]
 pub(crate) struct PathCache {
-    groups: HashMap<(u8, u16, bool, u32), Built>,
+    groups: HashMap<GroupKey, Built>,
     /// Groups stroked, and groups moved or reused, since the cache was made (for tests and the probe).
     pub(crate) built: usize,
     pub(crate) reused: usize,
@@ -437,7 +453,7 @@ impl PathCache {
 
     fn get(
         &mut self,
-        key: (u8, u16, bool, u32),
+        key: GroupKey,
         view: View,
         visible_only: bool,
         make: impl FnOnce() -> Vec<Path>,
@@ -473,7 +489,7 @@ impl PathCache {
 
     /// Keeps a group this frame leaves out (dashed lines while moving), so the settle frame moves it into place
     /// instead of stroking it again.
-    fn keep(&mut self, key: (u8, u16, bool, u32)) {
+    fn keep(&mut self, key: GroupKey) {
         if let Some(b) = self.groups.get_mut(&key) {
             b.used = true;
         }
@@ -493,22 +509,218 @@ pub(crate) fn paint_frame(f: &Frame, o: Point<Pixels>, window: &mut Window, cx: 
         View::default(),
         &mut PathCache::default(),
         Detail::Full,
+        None,
         window,
         cx,
     );
 }
 
-/// [paint_frame] taking the line paths from `cache` when the view only panned.
+/// A dot's fill, and the width and colour of its ring.
+fn dot_look(n: &DrawNode, f: &Frame) -> (Hsla, f32, Hsla) {
+    let plain = |fill: Hsla| (fill, 0., gpui::transparent_black());
+    match n.style {
+        NodeStyle::Normal if f.dim_t > 0. && !f.dim_keep.contains(&n.ix) => {
+            plain(tok(Token::Ink3).blend(tok(Token::Rule2).opacity(f.dim_t)))
+        }
+        NodeStyle::Normal => plain(tok(Token::Ink3)),
+        NodeStyle::Dim => plain(tok(Token::Rule2)),
+        NodeStyle::OnPath => plain(tok(Token::Ink)),
+        NodeStyle::Current => (tok(Token::Hl), 1.5, tok(Token::HlEdge)),
+        NodeStyle::Fold => (tok(Token::Paper3), 1., tok(Token::Rule2)),
+        // no note of it in the scope: its fill leaves the page and its ring is the faintest rule
+        NodeStyle::FoldDim => (tok(Token::Paper), 1., tok(Token::Rule)),
+    }
+}
+
+/// A line's sign (or, on a line of several relations, how many) with its middle at `m`.
+fn paint_sign(
+    m: [f32; 2],
+    t: Tile,
+    count: Option<u16>,
+    o: Point<Pixels>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let (glyph, hue) = tile_look(t);
+    let s = tile_size(t);
+    let b = Bounds::new(pt([m[0] - s / 2., m[1] - s / 2.], o), size(px(s), px(s)));
+    window.paint_quad(tile_quad(b, hue, tok(Token::Paper)));
+    if let Some(n) = count {
+        text(
+            window,
+            cx,
+            o,
+            [m[0], m[1] + 1.],
+            &n.to_string(),
+            10.5,
+            500.,
+            true,
+            plum().ink,
+            true,
+            false,
+        );
+    } else {
+        text(
+            window,
+            cx,
+            o,
+            m,
+            glyph,
+            11.,
+            700.,
+            false,
+            hue.map_or(tok(Token::Ink2), |h| h.ink),
+            true,
+            false,
+        );
+    }
+}
+
+fn tile_size(t: Tile) -> f32 {
+    if t == Tile::NotEqual { 20. } else { 16. }
+}
+
+/// The page's lines on their way to be the Graph's.
+fn paint_page_lines(turn: &Turn<'_>, f: &Frame, o: Point<Pixels>, window: &mut Window) -> usize {
+    let mut paths = 0;
+    for l in &turn.lines {
+        let own = l.kind.look().0;
+        let next = l.edge.and_then(|i| f.edges.get(i)).map_or(own, |e| e.style);
+        let looks = if next == own {
+            [(own, l.fade), (own, 0.)]
+        } else {
+            [(own, l.fade * (1. - l.turned)), (next, l.fade * l.turned)]
+        };
+        for (style, shown) in looks.into_iter().filter(|(_, shown)| *shown > 0.) {
+            let st = stroke_of(style, 1).faded(shown);
+            for by in sides(style) {
+                if let Some(path) = bent_path(&beside(&l.path, *by), o, &st) {
+                    window.paint_path(path, st.color);
+                    paths += 1;
+                }
+            }
+        }
+        if let Some((tip, way, shown)) = l.arrow.filter(|a| a.2 > 0.) {
+            let mut head = PathBuilder::fill();
+            add_head(&mut head, o, tip, way);
+            if let Ok(head) = head.build() {
+                let st = stroke_of(next, 1).faded(l.fade * shown);
+                window.paint_path(head, st.color);
+                paths += 1;
+            }
+        }
+    }
+    paths
+}
+
+/// How far to its sides a line's strokes run: two for notes that disagree.
+fn sides(style: EdgeStyle) -> &'static [f32] {
+    if style == EdgeStyle::Tension {
+        &[-1.75, 1.75]
+    } else {
+        &[0.]
+    }
+}
+
+/// A note of the page on its way to be a dot.
+fn paint_page_note(n: &NoteAt<'_>, f: &Frame, o: Point<Pixels>, window: &mut Window, cx: &mut App) {
+    let [x, y, w, h] = n.sheet.rect;
+    let b = Bounds::new(pt([x, y], o), size(px(w), px(h)));
+    let r = px(n.sheet.radius);
+    let look = n.look;
+    if look.shadow > 0. && !n.held {
+        window.with_element_opacity(Some(look.shadow), |window| {
+            window.paint_drop_shadows(b, Corners::all(r), &crate::design::shadow::sheet());
+        });
+    }
+    let (edge_w, edge) = if n.held {
+        (1.5, tok(Token::Ink3))
+    } else {
+        (crate::folder_card::EDGE, theme::Theme::line_sheet())
+    };
+    let paper = theme::Theme::bg_body();
+    let faint = edge.opacity(look.outline);
+    let (fill, ring_w, ring) = match n.dot.and_then(|d| f.nodes.get(d)) {
+        Some(d) if look.dot > 0. => {
+            let (fill, w, ring) = dot_look(d, f);
+            let fill = paper.blend(fill.opacity(look.dot));
+            if w > 0. {
+                let ring = edge.blend(ring.opacity(look.dot));
+                (fill, edge_w + (w - edge_w) * look.dot, ring)
+            } else {
+                (fill, edge_w, faint)
+            }
+        }
+        _ => (paper, edge_w, faint),
+    };
+    window.paint_quad(quad(b, r, fill, px(ring_w), ring, BorderStyle::Solid));
+    if look.title > 0. {
+        window.with_content_mask(Some(ContentMask { bounds: b }), |window| {
+            window.with_element_opacity(Some(look.title), |window| {
+                text(
+                    window,
+                    cx,
+                    o,
+                    n.title_at,
+                    n.title,
+                    n.title_size,
+                    700.,
+                    false,
+                    tok(Token::Ink),
+                    false,
+                    false,
+                );
+            });
+        });
+    }
+}
+
+/// The held note's title on its way to be its name `l`.
+fn paint_name(
+    turn: &Turn<'_>,
+    l: &DrawLabel,
+    (p, size): (P, f32),
+    o: Point<Pixels>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let (weight, color) = name_look(l.style);
+    let line = shape(&l.text, size, weight, false, color, window);
+    let lh = size * 1.25;
+    window.with_element_opacity(Some(turn.names()), |window| {
+        window.paint_quad(halo_quad(o, p, f32::from(line.width), lh));
+    });
+    let at = pt([p[0], p[1] - lh / 2.], o);
+    let _ = line.paint(at, px(lh), TextAlign::Left, None, window, cx);
+}
+
+/// The size of a note's name.
+const NAME: f32 = 12.;
+
+/// The weight and colour of a note's name.
+fn name_look(style: LabelStyle) -> (f32, Hsla) {
+    match style {
+        LabelStyle::NoteBold => (650., tok(Token::Ink)),
+        LabelStyle::NoteDim => (500., tok(Token::Ink3)),
+        _ => (500., tok(Token::Ink2)),
+    }
+}
+
+/// [paint_frame] taking the line paths from `cache` when the view only panned. `turn`: the
+/// Connections page is on its way to be this frame.
 pub(crate) fn paint_frame_cached(
     f: &Frame,
     o: Point<Pixels>,
     view: View,
     cache: &mut PathCache,
     detail: Detail,
+    turn: Option<&Turn<'_>>,
     window: &mut Window,
     cx: &mut App,
 ) -> PaintStats {
     let mut stats = PaintStats::default();
+    let rings = turn.map_or(1., Turn::rings);
+    let names = turn.map_or(1., Turn::names);
     // rings round opened areas
     for (c, r) in &f.rings {
         let b = Bounds::new(pt([c[0] - r, c[1] - r], o), size(px(2. * r), px(2. * r)));
@@ -517,21 +729,27 @@ pub(crate) fn paint_frame_cached(
             px(*r),
             gpui::transparent_black(),
             px(1.),
-            tok(Token::Rule),
+            tok(Token::Rule).opacity(rings),
             BorderStyle::Solid,
         ));
         stats.quads += 1;
     }
     // lines: one path per style
-    let mut groups: HashMap<(u8, u16, bool), Vec<&DrawEdge>> = HashMap::new();
+    let mut groups: HashMap<Group, Vec<&DrawEdge>> = HashMap::new();
     for (i, e) in f.edges.iter().enumerate() {
+        let (e, step) = match turn.and_then(|t| t.edges.get(i)) {
+            None => (e, 0),
+            Some(EdgeAt::Page) => continue,
+            Some(EdgeAt::Rest(step)) => (e, step + 1),
+            Some(EdgeAt::Tied(step, moved)) => (moved, step + 1 + TIED),
+        };
         let w = if e.style == EdgeStyle::Agg {
             e.count.min(36) / 4
         } else {
             0
         };
         groups
-            .entry((e.style as u8, w, f.faded.binary_search(&i).is_ok()))
+            .entry((e.style as u8, w, f.faded.binary_search(&i).is_ok(), step))
             .or_default()
             .push(e);
     }
@@ -544,8 +762,15 @@ pub(crate) fn paint_frame_cached(
             // the lines of notes that are not hovered fade towards 35 % with the note labels (--dur-micro)
             st.color = st.color.opacity(1. - 0.65 * f.dim_t);
         }
-        let key = (k.0, k.1, k.2, st.width.to_bits());
-        let akey = (k.0, k.1, k.2, u32::MAX);
+        let tied = k.3 > TIED;
+        let step = k.3.saturating_sub(if tied { TIED + 1 } else { 1 });
+        let shown = turn.map_or(1., |t| t.lines_at(step));
+        if tied && shown <= 0. {
+            continue;
+        }
+        st.color = st.color.opacity(shown);
+        let key = (k, st.width.to_bits());
+        let akey = (k, u32::MAX);
         if detail.moving() && st.dash.is_some() {
             // dashed lines wait for the settle (kept, so it moves them rather than stroking them again)
             cache.keep(key);
@@ -560,99 +785,87 @@ pub(crate) fn paint_frame_cached(
                 es.to_vec()
             }
         }
-        let paths = cache.get(key, view, visible_only, || {
-            let offsets: &[f32] = if es[0].style == EdgeStyle::Tension {
-                &[-1.75, 1.75]
+        // lines that do not show yet are cut all the same, with the first frame: none is held up
+        // when they appear
+        let mut kept = |key: GroupKey, make: &dyn Fn() -> Vec<Path>| {
+            let paths = if tied {
+                make()
             } else {
-                &[0.]
+                cache.get(key, view, visible_only, make)
             };
+            for p in paths.into_iter().filter(|_| shown > 0.) {
+                window.paint_path(p, st.color);
+                stats.paths += 1;
+            }
+        };
+        let offsets = sides(es[0].style);
+        kept(key, &|| {
             let es = shown_of(es, visible_only);
             offsets
                 .iter()
                 .filter_map(|off| line_path(&es, o, &st, *off))
                 .collect()
         });
-        for p in paths {
-            window.paint_path(p, st.color);
-            stats.paths += 1;
-        }
         // the arrowheads of the group are one path too, kept and moved like the lines (an edge past the canvas but inside
         // the margin has its head already, for when a pan brings it in)
         if es.iter().any(|e| e.arrow) {
-            let heads = cache.get(akey, view, visible_only, || {
+            kept(akey, &|| {
                 arrows_path(&shown_of(es, visible_only), o)
                     .into_iter()
                     .collect()
             });
-            for p in heads {
-                window.paint_path(p, st.color);
-                stats.paths += 1;
-            }
         }
     }
     cache.sweep();
+    if let Some(t) = turn.filter(|t| t.small()) {
+        stats.paths += paint_page_lines(t, f, o, window);
+    }
     // notes
     for n in &f.nodes {
         // The zoom card's note is drawn as the card below, not as a dot.
         if f.card.as_ref().is_some_and(|c| c.node == n.ix) {
             continue;
         }
-        let b = Bounds::new(
-            pt([n.p[0] - n.r, n.p[1] - n.r], o),
-            size(px(2. * n.r), px(2. * n.r)),
-        );
-        let q = match n.style {
-            NodeStyle::Normal if f.dim_t > 0. && !f.dim_keep.contains(&n.ix) => fill(
-                b,
-                tok(Token::Ink3).blend(tok(Token::Rule2).opacity(f.dim_t)),
-            ),
-            NodeStyle::Normal => fill(b, tok(Token::Ink3)),
-            NodeStyle::Dim => fill(b, tok(Token::Rule2)),
-            NodeStyle::OnPath => fill(b, tok(Token::Ink)),
-            NodeStyle::Current => quad(
-                b,
-                px(n.r),
-                tok(Token::Hl),
-                px(1.5),
-                tok(Token::HlEdge),
-                BorderStyle::Solid,
-            ),
-            NodeStyle::Fold => quad(
-                b,
-                px(n.r),
-                tok(Token::Paper3),
-                px(1.),
-                tok(Token::Rule2),
-                BorderStyle::Solid,
-            ),
-            // no note of it in the scope: its fill leaves the page and its ring is the faintest rule
-            NodeStyle::FoldDim => quad(
-                b,
-                px(n.r),
-                tok(Token::Paper),
-                px(1.),
-                tok(Token::Rule),
-                BorderStyle::Solid,
-            ),
-        };
-        window.paint_quad(
-            if matches!(
-                n.style,
-                NodeStyle::Normal | NodeStyle::Dim | NodeStyle::OnPath
-            ) {
-                q.corner_radii(px(n.r))
-            } else {
-                q
+        let (r, shown) = match turn {
+            None => (n.r, 1.),
+            Some(t) => match t.node(n) {
+                Some(at) => at,
+                None => continue,
             },
+        };
+        let b = Bounds::new(
+            pt([n.p[0] - r, n.p[1] - r], o),
+            size(px(2. * r), px(2. * r)),
         );
+        let (fill, ring_w, ring) = dot_look(n, f);
+        window.paint_quad(quad(
+            b,
+            px(r),
+            fill.opacity(shown),
+            px(ring_w),
+            ring.opacity(shown),
+            BorderStyle::Solid,
+        ));
         stats.quads += 1;
+    }
+    if let Some(t) = turn {
+        for n in t.notes.iter().filter(|n| n.look.paper > 0.) {
+            window.with_element_opacity(Some(n.look.paper), |window| {
+                paint_page_note(n, f, o, window, cx);
+            });
+            stats.quads += 1;
+        }
+        // the page's lines run over its sheets, to the words
+        if !t.small() {
+            stats.paths += paint_page_lines(t, f, o, window);
+        }
     }
     // Idea rings (slice 6): lines behind the discs, then the discs in the mockup's
     // treatments (paper + ink-3, pear when selected, ink on a path, hollow when loose).
     for e in &f.idea_edges {
         let solid = stroke_of(e.style, e.count);
         if let Some(path) = line_path(&[e], o, &solid, 0.) {
-            window.paint_path(path, solid.color);
+            window.paint_path(path, solid.color.opacity(names));
             stats.paths += 1;
         }
     }
@@ -694,7 +907,7 @@ pub(crate) fn paint_frame_cached(
                 BorderStyle::Solid,
             ),
         };
-        window.with_element_opacity(Some(idea.alpha), |window| {
+        window.with_element_opacity(Some(idea.alpha * names), |window| {
             window.paint_quad(q.corner_radii(px(idea.r)));
         });
         stats.quads += 1;
@@ -719,7 +932,7 @@ pub(crate) fn paint_frame_cached(
             window.paint_quad(
                 fill(
                     sb,
-                    tok(Token::Ink).opacity(if theme::dark() { 0.4 } else { 0.07 }),
+                    tok(Token::Ink).opacity(names * if theme::dark() { 0.4 } else { 0.07 }),
                 )
                 .corner_radii(px(c.radius + 1.)),
             );
@@ -728,9 +941,9 @@ pub(crate) fn paint_frame_cached(
         window.paint_quad(quad(
             b,
             px(c.radius),
-            lerp_hsla(tok(Token::Ink3), tok(Token::Raised), c.fill_mix),
+            lerp_hsla(tok(Token::Ink3), tok(Token::Raised), c.fill_mix).opacity(names),
             px(1.),
-            tok(Token::Rule2).opacity(c.fill_mix),
+            tok(Token::Rule2).opacity(c.fill_mix * names),
             BorderStyle::Solid,
         ));
         stats.quads += 1;
@@ -741,48 +954,47 @@ pub(crate) fn paint_frame_cached(
     let clash = |placed: &Vec<[f32; 4]>, r: [f32; 4]| {
         placed.iter().any(|k| super::scene::rects_meet(r, *k, 2.))
     };
-    for e in f.edges.iter().filter(|e| e.vis && !detail.moving()) {
+    // the page's lines whose sign has room in the Graph
+    let mut signed: Vec<usize> = Vec::new();
+    for (i, e) in f.edges.iter().enumerate() {
+        if !e.vis || detail.moving() {
+            continue;
+        }
         stats.tiles += 1;
         let m = e.mark;
         if let Some(t) = e.tile {
-            let (glyph, hue) = tile_look(t);
-            let s = if t == Tile::NotEqual { 20. } else { 16. };
-            let col = hue.map_or(tok(Token::Ink2), |h| h.ink);
-            let b = Bounds::new(pt([m[0] - s / 2., m[1] - s / 2.], o), size(px(s), px(s)));
+            let s = tile_size(t);
             let tile_r = [m[0] - s / 2., m[1] - s / 2., m[0] + s / 2., m[1] + s / 2.];
             if clash(&placed, tile_r) {
                 continue;
             }
             placed.push(tile_r);
-            window.paint_quad(tile_quad(b, hue, tok(Token::Paper)));
-            if e.src.is_none() && e.count > 1 {
-                text(
-                    window,
-                    cx,
-                    o,
-                    [m[0], m[1] + 1.],
-                    &e.count.to_string(),
-                    10.5,
-                    500.,
-                    true,
-                    plum().ink,
-                    true,
-                    false,
-                );
-            } else {
-                text(
-                    window,
-                    cx,
-                    o,
-                    [m[0], m[1]],
-                    glyph,
-                    11.,
-                    700.,
-                    false,
-                    col,
-                    true,
-                    false,
-                );
+            let (m, shown) = match turn.and_then(|t| Some((t, t.edges.get(i)?))) {
+                None => (m, 1.),
+                Some((_, EdgeAt::Page)) => {
+                    signed.push(i);
+                    continue;
+                }
+                Some((t, EdgeAt::Rest(step))) => (m, t.lines_at(*step)),
+                Some((t, EdgeAt::Tied(step, moved))) => (moved.mark, t.lines_at(*step)),
+            };
+            let count = (e.src.is_none() && e.count > 1).then_some(e.count);
+            window.with_element_opacity(Some(shown), |window| {
+                paint_sign(m, t, count, o, window, cx);
+            });
+        }
+    }
+    if let Some(turn) = turn {
+        for l in &turn.lines {
+            let next = l.edge.filter(|i| signed.contains(i));
+            let next = next.and_then(|i| f.edges.get(i)?.tile);
+            let Some(m) = middle(&l.path) else { continue };
+            for (sign, shown) in turn.signs(l, next) {
+                if let Some(sign) = sign.filter(|_| shown > 0.) {
+                    window.with_element_opacity(Some(shown), |window| {
+                        paint_sign(m, sign, None, o, window, cx);
+                    });
+                }
             }
         }
     }
@@ -794,53 +1006,27 @@ pub(crate) fn paint_frame_cached(
     };
     for l in f.labels.iter().take(shown_labels) {
         stats.labels += 1;
+        if let Some(t) = turn
+            && let Some(at) = t.name(l, NAME)
+        {
+            paint_name(t, l, at, o, window, cx);
+            continue;
+        }
+        let (p, shown) = turn.map_or((l.p, 1.), |t| t.label(l));
         // a label's stage has arrived this far: the whole label (halo included) fades in at its semantic-zoom
         // threshold (G5). The layer opacity leaves the shaped line's cached colour alone.
-        window.with_element_opacity(Some(l.alpha), |window| match l.style {
-            LabelStyle::Note => text(
-                window,
-                cx,
-                o,
-                l.p,
-                &l.text,
-                12.,
-                500.,
-                false,
-                tok(Token::Ink2),
-                false,
-                true,
-            ),
-            LabelStyle::NoteBold => text(
-                window,
-                cx,
-                o,
-                l.p,
-                &l.text,
-                12.,
-                650.,
-                false,
-                tok(Token::Ink),
-                false,
-                true,
-            ),
-            LabelStyle::NoteDim => text(
-                window,
-                cx,
-                o,
-                l.p,
-                &l.text,
-                12.,
-                500.,
-                false,
-                tok(Token::Ink3),
-                false,
-                true,
-            ),
+        window.with_element_opacity(Some(l.alpha * shown), |window| match l.style {
+            LabelStyle::Note | LabelStyle::NoteBold | LabelStyle::NoteDim => {
+                let (weight, color) = name_look(l.style);
+                text(
+                    window, cx, o, p, &l.text, NAME, weight, false, color, false, true,
+                );
+            }
             LabelStyle::Area => text(
                 window,
                 cx,
                 o,
-                [l.p[0], l.p[1] + 7.],
+                [p[0], p[1] + 7.],
                 &l.text,
                 13.,
                 650.,
@@ -853,7 +1039,7 @@ pub(crate) fn paint_frame_cached(
                 window,
                 cx,
                 o,
-                [l.p[0], l.p[1] + 6.],
+                [p[0], p[1] + 6.],
                 &l.text,
                 11.,
                 400.,
@@ -866,7 +1052,7 @@ pub(crate) fn paint_frame_cached(
                 window,
                 cx,
                 o,
-                l.p,
+                p,
                 &l.text,
                 11.,
                 400.,
@@ -879,7 +1065,7 @@ pub(crate) fn paint_frame_cached(
                 window,
                 cx,
                 o,
-                l.p,
+                p,
                 &l.text,
                 12.,
                 400.,
@@ -892,7 +1078,7 @@ pub(crate) fn paint_frame_cached(
                 window,
                 cx,
                 o,
-                l.p,
+                p,
                 &l.text,
                 12.,
                 400.,

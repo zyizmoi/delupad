@@ -11,6 +11,7 @@ pub(crate) mod card_spike;
 pub(crate) mod compare;
 pub(crate) mod compass;
 pub(crate) mod excerpts;
+pub(crate) mod from_page;
 pub(crate) mod graph_view;
 pub(crate) mod last_line;
 pub(crate) mod lines;
@@ -816,6 +817,11 @@ impl Workspace {
     /// The scene of the current build, made once per change.
     pub(crate) fn gx_scene(&mut self, cx: &mut Context<Self>) -> Option<Rc<Scene>> {
         if self.gx.scene.is_none() || self.gx.dirty {
+            // on the way from a Connections page or back no note is given another place
+            let travels = self.lines_turn.as_ref().and_then(|t| t.picture());
+            if self.gx.scene.is_some() && travels.is_some() {
+                return self.gx.scene.clone();
+            }
             self.graph.update(cx, |g, cx| g.retry_pending_layout(cx));
             let g = self.graph.read(cx);
             // engine busy (a big library updating in the background): keep the last drawn state
@@ -846,8 +852,10 @@ impl Workspace {
                 }
             };
             // a layout that moved the notes settles them from where they were (design/motion.md, "Graph")
-            let s = Scene::build(data, cards, g.positions(), &areas, |k| g.area_of(k), &days)
-                .settle_from(self.gx.scene.as_deref());
+            let mut s = Scene::build(data, cards, g.positions(), &areas, |k| g.area_of(k), &days);
+            // a note has the name its card has, whatever title its front matter gives it
+            s.name_notes(&areas, self.gx_card_names());
+            let s = s.settle_from(self.gx.scene.as_deref());
             // a camera Back restored follows a layout that came out at another scale or place
             if let Some((rel, cam)) = self.gx.restored
                 && self.gx.cam.get() == Some(cam)
@@ -860,6 +868,23 @@ impl Workspace {
             self.gx.dirty = false;
         }
         self.gx.scene.clone()
+    }
+
+    /// The name each note of the Graph's library has on its card. The Graph's own title may be another:
+    /// it is the front matter's or the first heading's.
+    fn gx_card_names(&self) -> impl Fn(&delu_graph::NoteKey) -> Option<String> + '_ {
+        let top = self.working_top();
+        let names: HashMap<&str, &str> = self
+            .entries
+            .iter()
+            .filter(|e| e.meta.folder.is_none() && top.as_ref().is_none_or(|t| e.top == *t))
+            .map(|e| (e.meta.rel.as_str(), e.title.as_str()))
+            .collect();
+        move |k| {
+            names
+                .get(k.as_str())
+                .map(|t| crate::settings::display_title(t))
+        }
     }
 
     /// The local edit day of each note in the library, keyed as the graph keys notes.
@@ -884,8 +909,7 @@ impl Workspace {
     /// The model changed: the scene is rebuilt on the next draw.
     pub(crate) fn gx_changed(&mut self, cx: &mut Context<Self>) {
         self.gx.dirty = true;
-        *self.gx.memo.borrow_mut() = Memo::default();
-        // The peek card indexes the scene by position; a rebuilt scene may have
+        *self.gx.memo.borrow_mut() = Memo::default(); // The peek card indexes the scene by position; a rebuilt scene may have
         // reordered or shrunk since the click that set it, so it does not survive
         // a model change (the bounds checks in `gx_peek`/`gx_click` are the second line).
         self.gx.peek = None;
@@ -1092,7 +1116,19 @@ impl Workspace {
         if let Some(v) = kept {
             return v;
         }
-        let v = Rc::new(self.graph.read(cx).tensions(scope));
+        let mut v = self.graph.read(cx).tensions(scope);
+        let name = self.gx_card_names();
+        for end in v
+            .iter_mut()
+            .flat_map(|t| [&mut t.edge.from, &mut t.edge.to])
+        {
+            if let delu_graph::Endpoint::Note { path, title } = end
+                && let Some(name) = name(path)
+            {
+                *title = name;
+            }
+        }
+        let v = Rc::new(v);
         let mut memo = self.gx.memo.borrow_mut();
         match scope {
             None => memo.tensions = Some(v.clone()),

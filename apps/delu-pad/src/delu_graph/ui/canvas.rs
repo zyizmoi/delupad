@@ -14,12 +14,14 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 
+use gpui::prelude::FluentBuilder as _;
 use gpui::*;
 
 use super::HoverFade;
 use super::atoms::{c, mono};
 use super::card::{CardText, CardTexts};
 use super::excerpts::{self, Entry, Excerpts};
+use super::from_page::{FromPage, Turn, names_at};
 use super::paint::{self, Detail, PaintStats, PathCache, View};
 use super::scene::{
     Camera, CardParams, Depth, ExcerptParams, ExcerptReady, Frame, PAGE_ZOOM, Params, PathMark,
@@ -232,6 +234,8 @@ pub(crate) struct GraphCanvas {
     zoom_bits: u32,
     /// The depth planes of the last wheel, pinch or drag step (G5), gone on the settle frame.
     depth: Option<Depth>,
+    /// The Connections page this canvas is coming from, and how far it is (0 to 1).
+    from_page: Option<(Rc<FromPage>, f32)>,
     /// What the last paint drew.
     pub(crate) stats: PaintStats,
     epoch: Option<Key>,
@@ -301,6 +305,7 @@ impl GraphCanvas {
             settle: None,
             zoom_bits: 0,
             depth: None,
+            from_page: None,
             stats: PaintStats::default(),
             epoch: None,
             guard: false,
@@ -339,6 +344,37 @@ impl GraphCanvas {
     pub(crate) fn follow(&mut self, ws: &Entity<Workspace>, cx: &mut Context<Self>) {
         self.ws = Some(ws.downgrade());
         self._follow = Some(cx.observe(ws, |_, _, cx| cx.notify()));
+    }
+
+    /// Draws the Graph on its way from a Connections page: `t` of the way there, 0 the page and 1
+    /// the Graph. The caller moves `t`, in either direction; below 1 the pointer does nothing here.
+    fn set_from_page(&mut self, from: Option<Rc<FromPage>>, t: f32, cx: &mut Context<Self>) {
+        let t = if t.is_finite() { t.clamp(0., 1.) } else { 1. };
+        let same = match (&self.from_page, &from) {
+            (Some((old, at)), Some(new)) => {
+                let page = Rc::ptr_eq(old, new);
+                if page && *at == t {
+                    return;
+                }
+                page
+            }
+            (None, None) => return,
+            (_, new) => new.is_none(),
+        };
+        if !same {
+            // which lines are the page's is part of the kept paths, and not of their keys
+            self.paths.clear();
+        }
+        if t < 1. {
+            self.drag = None;
+        }
+        self.from_page = from.map(|page| (page, t));
+        cx.notify();
+    }
+
+    /// It is on its way from a page.
+    fn coming(&self) -> bool {
+        self.from_page.as_ref().is_some_and(|(_, t)| *t < 1.)
     }
 
     /// Tests and the web QA probe: the labels of the frame this canvas last painted — what is
@@ -910,7 +946,7 @@ impl GraphCanvas {
 
     /// Zooms by `f` about the canvas point `at` (the centre when None).
     pub(crate) fn zoom(&mut self, f: f32, at: Option<[f32; 2]>, cx: &mut Context<Self>) {
-        if !f.is_finite() || f <= 0. {
+        if !f.is_finite() || f <= 0. || self.coming() {
             return;
         }
         let Some(cam) = self.cells.cam.get() else {
@@ -941,7 +977,7 @@ impl GraphCanvas {
     /// `ScrollSource::Touch` steps, and the platform's fling after the finger lifts:
     /// vendor/gpui/crates/gpui/src/gestures.rs). Idea-visualisation §7.2: one-finger drag pans the canvas.
     pub(crate) fn pan_by(&mut self, dx: f32, dy: f32, cx: &mut Context<Self>) {
-        if !dx.is_finite() || !dy.is_finite() {
+        if !dx.is_finite() || !dy.is_finite() || self.coming() {
             return;
         }
         if dx == 0. && dy == 0. {
@@ -988,6 +1024,9 @@ impl GraphCanvas {
     }
 
     pub(crate) fn pointer_down(&mut self, at: [f32; 2]) {
+        if self.coming() {
+            return;
+        }
         if self.cam_move.take().is_some() {
             // a click takes the camera where it is; the next drag is direct
             self.moving = false;
@@ -999,6 +1038,9 @@ impl GraphCanvas {
     }
 
     pub(crate) fn pointer_move(&mut self, pos: Point<Pixels>, cx: &mut Context<Self>) {
+        if self.coming() {
+            return;
+        }
         let at = [f32::from(pos.x), f32::from(pos.y)];
         if let Some((start, cam, moved)) = self.drag {
             let (dx, dy) = (at[0] - start[0], at[1] - start[1]);
@@ -1145,12 +1187,11 @@ impl GraphCanvas {
             // there, and the current note's area is the one that is open. Opening zoomed on the
             // note left the rest far off screen ("I don't see the graph").
             let fit = self.fit_for(&scene, size);
-            // Show in graph (item 20) asked for its note: that note in the middle, with the
-            // notes it is connected with, instead of wherever the fit of them all leaves it.
+            // Show in graph (item 20) asked for its note: that note in the middle and clear of its
+            // neighbours, instead of wherever the fit of them all leaves it.
             let cam = if inp.centre_selected {
-                inp.selected.map_or(fit, |ix| {
-                    scene.around(ix, inp.mask, size, self.usable(size))
-                })
+                inp.selected
+                    .map_or(fit, |ix| scene.around(ix, size, self.usable(size)))
             } else {
                 fit
             };
@@ -1165,7 +1206,7 @@ impl GraphCanvas {
         let cam = if inp.centre_selected && !self.cells.touched.get() && self.cam_move.is_none() {
             match inp.selected {
                 Some(ix) => {
-                    let cam = scene.centre_in(ix, cam.zoom, size, self.usable(size));
+                    let cam = scene.around(ix, size, self.usable(size));
                     self.cells.cam.set(Some(cam));
                     self.fitted = Some((cam, size));
                     cam
@@ -1429,8 +1470,30 @@ impl GraphCanvas {
             (true, false) => Detail::Zoom,
         };
         self.zoom_bits = cam.zoom.to_bits();
-        self.stats =
-            paint::paint_frame_cached(&frame, b.origin, view, &mut self.paths, detail, window, cx);
+        let coming = self.from_page.as_ref().filter(|(_, t)| *t < 1.);
+        let turn = coming.map(|(page, t)| {
+            let phone = inp.touch && size[0] < 600.;
+            let text = crate::themes::system_text_scale();
+            let b = [origin[0], origin[1], size[0], size[1]];
+            Turn::new(page, *t, &frame, &scene, b, text, phone)
+        });
+        let names = turn.as_ref().map_or(1., Turn::names);
+        let room = coming.map_or(b, |(page, _)| {
+            let [x, y, w, h] = page.pane.map(px);
+            b.union(&Bounds::new(point(x, y), gpui::size(w, h)))
+        });
+        self.stats = window.with_content_mask(Some(ContentMask { bounds: room }), |window| {
+            paint::paint_frame_cached(
+                &frame,
+                b.origin,
+                view,
+                &mut self.paths,
+                detail,
+                turn.as_ref(),
+                window,
+                cx,
+            )
+        });
         #[cfg(any(test, feature = "dev-seed"))]
         self.paint_spike(b, cam.zoom, window, cx);
         #[cfg(test)]
@@ -1438,7 +1501,9 @@ impl GraphCanvas {
             self.card_painted = false;
         }
         if inp.excerpts {
-            self.paint_zoom_card(&frame, &scene, b, size, window, cx);
+            window.with_element_opacity(Some(names), |window| {
+                self.paint_zoom_card(&frame, &scene, b, size, window, cx);
+            });
         }
         *self.cells.frame.borrow_mut() = Some(frame);
         #[cfg(test)]
@@ -1451,6 +1516,9 @@ impl Render for GraphCanvas {
         #[cfg(test)]
         COUNTS.with(|k| k.set((k.get().0 + 1, k.get().1, k.get().2)));
         if let Some(ws) = self.ws.as_ref().and_then(WeakEntity::upgrade) {
+            let from = ws.read(cx).lines_turn.as_ref().and_then(|t| t.picture());
+            let (page, t) = from.map_or((None, 1.), |(page, t)| (Some(page), t));
+            self.set_from_page(page, t, cx);
             self.input = ws.update(cx, |w, wcx| w.gx_input(wcx));
         }
         // frames only while something moves: a layout settling, a camera easing, a hover fading, a
@@ -1476,7 +1544,8 @@ impl Render for GraphCanvas {
             .id("gx-canvas")
             .absolute()
             .inset_0()
-            .overflow_hidden()
+            // on the way from a page its notes are over the whole pane
+            .when(!self.coming(), |d| d.overflow_hidden())
             // A finger's pan follows both axes here: the Graph is a map, not a list, so its content stays under the
             // finger on a diagonal (GPUI's `free_touch_pan`; lists keep the recognizer's axis lock). The wheel and a
             // trackpad's scroll still zoom, in the handler below.
@@ -1500,6 +1569,7 @@ impl Render for GraphCanvas {
                     .font_family(mono())
                     .text_size(px(11.))
                     .text_color(c(Token::Ink3))
+                    .when_some(self.from_page.as_ref(), |d, (_, t)| d.opacity(names_at(*t)))
                     .debug_selector(|| "gx-zoom-pct".into())
                     .child(format!("{pct}%")),
             )
@@ -1541,5 +1611,125 @@ impl Render for GraphCanvas {
                 let at = t.local(ev.position);
                 t.zoom(Camera::pinch_factor(ev.delta), Some(at), cx);
             }))
+    }
+}
+
+#[cfg(test)]
+mod from_page_tests {
+    use super::super::from_page::{FromPage, PageLine, PageNote};
+    use super::super::perf_tests::grid_scene;
+    use super::super::scene::{ALL_ON, Filter, Scene};
+    // by name: GPUI's own `test` would hide the plain one
+    use super::{COUNTS, Cells, GraphCanvas, Input, Sink};
+    use gpui::prelude::*;
+    use gpui::{
+        Context, Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, Window, div,
+        point, px,
+    };
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    struct Host(Entity<GraphCanvas>);
+
+    impl Render for Host {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .relative()
+                .w(px(1200.))
+                .h(px(800.))
+                .child(self.0.clone())
+        }
+    }
+
+    fn input(scene: Rc<Scene>, selected: u32) -> Input {
+        Input {
+            scene,
+            selected: Some(selected),
+            centre_selected: false,
+            depth: 1,
+            mask: ALL_ON,
+            show_all: false,
+            touch: false,
+            path: None,
+            scope: None,
+            animate: false,
+            hold: false,
+            onboarding: false,
+            excerpts: false,
+            idea_nodes: false,
+            selected_idea: None,
+            root: None,
+            excerpt_drops: Vec::new(),
+            page_dy: 0.,
+        }
+    }
+
+    /// On the way the pointer does nothing. At the end, and with the page let go, the picture is the
+    /// usual one; and with no page there is no frame for it.
+    #[gpui::test]
+    fn a_page_turns_into_the_usual_picture(cx: &mut TestAppContext) {
+        cx.update(|_| {
+            crate::themes::load(&crate::settings::prefs().theme_id(), false, Vec::new);
+        });
+        let scene = Rc::new(grid_scene(60));
+        let (a, b) = (scene.edges[0].a, scene.edges[0].b);
+        let note = |ix: u32, held: bool| PageNote {
+            key: scene.nodes[ix as usize].key.clone(),
+            rect: [if held { 40. } else { 700. }, 60., 320., 260.],
+            title: scene.nodes[ix as usize].title.clone(),
+            held,
+        };
+        let (held, other) = (note(a, true), note(b, false));
+        let page = Rc::new(FromPage {
+            pane: [0., 0., 1200., 800.],
+            lines: vec![PageLine {
+                a: held.key.clone(),
+                b: other.key.clone(),
+                kind: Filter::Links,
+                path: vec![[200., 100.], [500., 100.], [720., 180.]],
+            }],
+            notes: vec![held, other],
+        });
+        let cells = Cells::default();
+        let sink: Sink = Rc::new(|_, _| {});
+        let canvas = cx.new(|_| GraphCanvas::new(sink, cells.clone()));
+        canvas.update(cx, |c, _| c.input = Some(input(scene.clone(), a)));
+        let host = canvas.clone();
+        let (_, vcx) = cx.add_window_view(move |_, _| Host(host));
+        vcx.run_until_parked();
+        let usual = canvas.read_with(vcx, |c, _| c.stats);
+        let cam = cells.cam.get();
+        let go = |vcx: &mut VisualTestContext, page: Option<Rc<FromPage>>, t: f32| {
+            canvas.update(vcx, |c, cx| c.set_from_page(page, t, cx));
+            vcx.run_until_parked();
+            canvas.read_with(vcx, |c, _| c.stats)
+        };
+
+        COUNTS.with(|k| k.set((0, 0, 0)));
+        go(vcx, None, 0.5);
+        assert_eq!(COUNTS.with(Cell::get), (0, 0, 0), "no page, no frame");
+
+        for t in [0., 0.3, 0.7, 0.99] {
+            go(vcx, Some(page.clone()), t);
+            vcx.simulate_mouse_down(
+                point(px(600.), px(400.)),
+                MouseButton::Left,
+                Modifiers::none(),
+            );
+            vcx.simulate_mouse_move(
+                point(px(660.), px(400.)),
+                MouseButton::Left,
+                Modifiers::none(),
+            );
+            vcx.simulate_mouse_up(
+                point(px(660.), px(400.)),
+                MouseButton::Left,
+                Modifiers::none(),
+            );
+            vcx.run_until_parked();
+            assert!(!cells.touched.get() && cells.cam.get() == cam, "at {t}");
+        }
+        assert_eq!(go(vcx, Some(page), 1.), usual);
+        assert_eq!(go(vcx, None, 1.), usual);
     }
 }

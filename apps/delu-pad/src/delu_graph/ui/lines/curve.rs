@@ -89,6 +89,22 @@ pub(crate) fn point_at(path: &[P], mut along: f32) -> Option<P> {
     path.last().copied()
 }
 
+/// The first `along` px of the path.
+pub(crate) fn cut(path: &[P], mut along: f32) -> Vec<P> {
+    let mut out: Vec<P> = path.first().copied().into_iter().collect();
+    for w in path.windows(2) {
+        let l = step(w[0], w[1]);
+        if along < l {
+            let t = along / l;
+            out.push([lerp(w[0][0], w[1][0], t), lerp(w[0][1], w[1][1], t)]);
+            break;
+        }
+        along -= l;
+        out.push(w[1]);
+    }
+    out
+}
+
 /// How far `p` is from the path.
 pub(crate) fn distance(path: &[P], p: P) -> f32 {
     path.windows(2)
@@ -161,6 +177,9 @@ mod tests {
         assert_eq!(point_at(&path, 15.), Some([10., 5.]));
         assert_eq!(point_at(&path, 99.), Some([10., 10.]));
         assert_eq!(point_at(&[], 1.), None);
+        assert_eq!(cut(&path, 15.), [[0., 0.], [10., 0.], [10., 5.]]);
+        assert_eq!(cut(&path, 99.), path);
+        assert_eq!(cut(&path, 0.), [[0., 0.], [0., 0.]]);
         assert_eq!(distance(&path, [5., 3.]), 3.);
         assert_eq!(beside(&path[..2], 2.), [[0., 2.], [10., 2.]]);
     }

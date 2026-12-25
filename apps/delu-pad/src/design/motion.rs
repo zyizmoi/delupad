@@ -1525,6 +1525,12 @@ impl PaintOffset {
         self.mute = true;
         self
     }
+
+    /// How much of it is seen, 0 to 1.
+    pub fn seen(mut self, opacity: f32) -> Self {
+        self.opacity = opacity.clamp(0., 1.);
+        self
+    }
 }
 
 impl Element for PaintOffset {
