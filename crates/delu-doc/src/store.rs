@@ -3933,7 +3933,13 @@ impl Store {
             let mut up = parent_rel(&rel);
             while !up.is_empty() {
                 if folders.insert(up.to_string()) {
-                    let t = now();
+                    // Its own time on the disk, as `list` gives the folders it finds: with the
+                    // clock, those met here would stand in a chance order.
+                    let t = crate::vfs::metadata(self.abs(up))
+                        .ok()
+                        .and_then(|m| m.modified().ok())
+                        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                        .map_or_else(now, |d| d.as_secs());
                     index.insert(
                         uuid::Uuid::new_v4().to_string(),
                         Meta {
@@ -13271,6 +13277,48 @@ mod tests {
         assert!(e.meta.pinned, "the device file pins it");
         assert_eq!(e.meta.modified, t, "the file's own last change, not 1970");
         assert!(e.meta.created > 0, "and a made time, not 1970");
+    }
+
+    /// A folder first met through a note a device file names has its own time from the disk, so
+    /// two of them stand newest first, and not as the clock and random ids have it.
+    #[cfg(unix)]
+    #[test]
+    fn folders_met_through_their_notes_keep_their_times() {
+        let lib = Lib::new("met-folders");
+        let folders = [("older", 1_600_000_000), ("newer", 1_700_000_000)];
+        let mut items = serde_json::Map::new();
+        for (name, t) in folders {
+            let dir = lib.0.join(name);
+            crate::vfs::create_dir_all(&dir).unwrap();
+            crate::vfs::write(dir.join("note.md"), "body\n").unwrap();
+            std::fs::File::open(&dir)
+                .unwrap()
+                .set_modified(UNIX_EPOCH + std::time::Duration::from_secs(t))
+                .unwrap();
+            items.insert(
+                format!("pin-{name}"),
+                serde_json::json!({ "path": [format!("{name}/note.md"), 1], "pinned": [true, 1] }),
+            );
+        }
+        crate::vfs::create_dir_all(meta::dir(&lib.0)).unwrap();
+        crate::vfs::write(
+            meta::dir(&lib.0).join("other.json"),
+            serde_json::to_vec(&serde_json::json!({
+                "v": 1,
+                "device": { "id": "other", "name": "Other" },
+                "items": items
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let mut list = lib.open().list();
+        list.retain(|e| e.meta.folder.is_some());
+        list.sort_by(|a, b| (a.meta.place(), &a.id).cmp(&(b.meta.place(), &b.id)));
+        let met: Vec<(&str, u64)> = list
+            .iter()
+            .map(|e| (e.title.as_str(), e.meta.modified))
+            .collect();
+        assert_eq!(met, [("newer", 1_700_000_000), ("older", 1_600_000_000)]);
     }
 
     #[test]
