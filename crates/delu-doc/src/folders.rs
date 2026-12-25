@@ -114,7 +114,7 @@ impl Store {
             save_job: None,
             ledger: self.ledger.clone(),
             relinked: self.relinked.clone(),
-            rewrites: vec![],
+            rewrites: None,
             relink_turn: self.relink_turn.clone(),
             deferring: false,
             slim: only.is_some(),

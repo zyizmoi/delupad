@@ -1531,6 +1531,37 @@ impl<'a, V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'a,
         }
     }
 
+    /// Whether the server has `waiting`, a manifest whose PUT was not
+    /// acknowledged: the change feed is read from `cursor` to its end, and
+    /// every row up to there was compared with it when it was read. `None` is
+    /// not known, after any reply that is not a whole feed.
+    async fn feed_has(&mut self, waiting: &str, cursor: &str) -> Option<bool> {
+        let mut since = cursor.parse::<u64>().ok()?;
+        loop {
+            let path = format!(
+                "/v1/vaults/{}/changes?since={since}&limit=500",
+                self.session.vault_id
+            );
+            let body = self.signed_get(&path).await.ok()?;
+            let page: serde_json::Value = serde_json::from_slice(&body).ok()?;
+            let rows = page["changes"].as_array()?;
+            if rows
+                .iter()
+                .any(|row| row["blob_id"].as_str() == Some(waiting))
+            {
+                return Some(true);
+            }
+            if !page["has_more"].as_bool()? {
+                return Some(false);
+            }
+            let next = page["next_cursor"].as_str()?.parse::<u64>().ok()?;
+            if next <= since {
+                return None;
+            }
+            since = next;
+        }
+    }
+
     /// Fetches, decrypts and returns one blob's plaintext (cached per round).
     async fn fetch_blob_plain(
         &mut self,
@@ -3431,9 +3462,10 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
     /// chosen so that it can neither delete nor replace newer text.
     ///
     /// A path on both sides starts from what this device last synced when
-    /// the server still holds exactly that, else from the newest state both
-    /// have held, else from nothing, as when joining (both versions are
-    /// kept). A path on one side only is copied to the other.
+    /// the server still holds exactly that, or got it again from another
+    /// device since the newest state both have held, else from that state,
+    /// else from nothing, as when joining (both versions are kept). A path on
+    /// one side only is copied to the other.
     ///
     /// Stopping it at any point is safe: until the last write the device
     /// still reports the older server, and running it again gives the same
@@ -3567,6 +3599,14 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         }
         self.forget_copies(&behind).await?;
         let shared = crate::graph::entry_merge_snapshot(&graph, &common)?;
+        // What was written on the server after that state. Without one, a
+        // version there may be older than what this device had synced.
+        let held_before = reachable_from(&graph, &common);
+        let since: Vec<&DeltaManifest> = reachable_from(&graph, &heads)
+            .difference(&held_before)
+            .filter(|_| !common.is_empty())
+            .filter_map(|id| graph.get(id)?.delta.as_ref())
+            .collect();
         let (local, ..) = self
             .scan_local(&state.local_index, state.last_scan_ms)
             .await?;
@@ -3575,12 +3615,14 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             let Some(their) = theirs.get(path) else {
                 continue;
             };
-            let synced = state.snapshot.get(path).is_some_and(|e| e.h == their.h);
-            if let Some(entry) = if synced {
-                Some(their)
-            } else {
-                shared.get(path)
-            } {
+            // What this device last synced, where the server has it now or got
+            // it again from another device: theirs was made from it.
+            let synced = state.snapshot.get(path).and_then(|mine| {
+                std::iter::once(their)
+                    .chain(since.iter().filter_map(|delta| delta.upserts.get(path)))
+                    .find(|entry| entry.h == mine.h)
+            });
+            if let Some(entry) = synced.or_else(|| shared.get(path)) {
                 base.insert(path.clone(), entry.clone());
             }
         }
@@ -4348,8 +4390,21 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                 !parse_header(bytes).is_ok_and(|header| header.epoch < state.history)
             });
             if let Some((bytes, blob_id)) = sealed {
-                if let Ok(node) = self.decode_manifest(blob_id, &bytes) {
-                    let mut resend_graph = self.load_graph(&state).await?.unwrap_or_default();
+                let mut resend_graph = self.load_graph(&state).await?.unwrap_or_default();
+                let node = self.decode_manifest(blob_id, &bytes).ok();
+                // Since it was refused, this device may have taken in changes
+                // it does not build on. Sent now, it would put the base back
+                // to before them, and a later merge would add them again. So
+                // one the server never took is dropped. Its changes were never
+                // recorded as synced: this round sends them from the files, on
+                // top of what was taken in, under a new id.
+                let outdated = node.as_ref().is_some_and(|node| {
+                    let behind = reachable_from(&resend_graph, &node.parents);
+                    !state.synced.iter().all(|(id, _)| behind.contains(id))
+                });
+                let drop_it =
+                    outdated && self.feed_has(&existing, &state.cursor).await == Some(false);
+                if let Some(node) = node.filter(|_| !drop_it) {
                     resend_graph.insert(existing.clone(), node.clone());
                     // Refetch loop (design A, P4): parents fetched by id
                     // recompute the delta and fold; a 404 keeps the
@@ -5683,6 +5738,18 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         self.take_notes(&mut state, &mut report, again);
         self.save_state_and_compact(&state, &mut journal).await?;
         report.head = state.head.as_ref().and_then(|h| h.parse().ok());
+        if self.session.head_manifest_id.is_none()
+            && let Some(head) = report.head
+        {
+            let mut client = Client::try_new(
+                self.http,
+                self.secrets,
+                self.clock,
+                self.config.clone(),
+                self.rng,
+            )?;
+            client.keep_anchor(&mut self.session, head).await?;
+        }
         self.blob_cache.clear();
         Ok(report)
     }

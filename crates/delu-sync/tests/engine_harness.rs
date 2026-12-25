@@ -101,6 +101,10 @@ struct FakeServer {
     lose_removal_reply: bool,
     /// The next manifest is stored and its reply never arrives.
     lose_manifest_reply: bool,
+    /// The next manifest is stored and answered with a 500.
+    fail_stored_manifest: bool,
+    /// The next read of the change feed is answered with a 500.
+    fail_feed_read: bool,
     /// The recovery public key a dishonest server says the vault was made
     /// with.
     shown_recovery: Option<[u8; 32]>,
@@ -433,6 +437,16 @@ impl HttpClient for FakeHttp {
                 guard.lose_manifest_reply = false;
                 return Err(PortError::Io("the reply was lost".into()));
             }
+            let is_feed_read = path.contains("/changes?") && path.ends_with("limit=500");
+            if (is_manifest_put && std::mem::take(&mut guard.fail_stored_manifest))
+                || (is_feed_read && std::mem::take(&mut guard.fail_feed_read))
+            {
+                return Ok(HttpResponse {
+                    status: 500,
+                    headers: vec![],
+                    body: br#"{"error":{"code":"internal_error","message":"boom"}}"#.to_vec(),
+                });
+            }
             if method_is_removal && std::mem::take(&mut guard.lose_removal_reply) {
                 return Err(PortError::Io("the reply was lost".into()));
             }
@@ -540,6 +554,8 @@ impl Harness {
             old_server: false,
             lose_removal_reply: false,
             lose_manifest_reply: false,
+            fail_stored_manifest: false,
+            fail_feed_read: false,
             before_removal: None,
             after_records: None,
             real: None,

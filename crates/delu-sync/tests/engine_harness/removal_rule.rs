@@ -1718,6 +1718,12 @@ fn a_restored_false_list_takes_a_word_into_its_writers_history() {
     assert!(case.history_has(1, "w2q"), "device 1 wrote w2q");
 }
 
+/// A note with a pair goes into a version of a new pair, more than once.
+#[test]
+fn a_pair_that_goes_into_another_says_each_line_once() {
+    run_as_found(6_990);
+}
+
 #[test]
 fn a_refused_join_under_a_late_cut_of_an_item_loses_nothing() {
     scene(10_089);

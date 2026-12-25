@@ -2318,11 +2318,7 @@ impl Workspace {
                     .load_session(vault_id)
                     .await?
                     .ok_or(delu_sync::client::ClientError::BadResponse)?;
-                let head = super::dsync::approver_head(&session).ok_or(
-                    delu_sync::client::ClientError::WrongState(
-                        "sync once first, then add a device",
-                    ),
-                )?;
+                let head = super::dsync::approver_head(&session)?;
                 let invite = client.open_pairing(&session).await?;
                 let (_hello, approver) = client
                     .start_manual_approver(&session, invite.pairing_id, head, &code)
@@ -2629,9 +2625,7 @@ impl Workspace {
                         .load_session(vault_id)
                         .await?
                         .ok_or(delu_sync::client::ClientError::BadResponse)?;
-                    let head = super::dsync::approver_head(&session).ok_or(
-                        delu_sync::client::ClientError::WrongState("sync once first, then approve"),
-                    )?;
+                    let head = super::dsync::approver_head(&session)?;
                     if let (Some(key), Some(ctx)) = (&manual_key, manual_ctx) {
                         let mut arr = [0u8; 32];
                         if key.len() == 32 {

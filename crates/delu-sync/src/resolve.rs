@@ -809,8 +809,9 @@ pub(crate) fn mark_sequence(text: &str) -> Vec<&'static str> {
 
 /// `text` with no clash mark left and every version kept, each pair as Keep
 /// both would leave it. A version of a new pair goes through this, so that a
-/// pair never holds another.
-pub(crate) fn without_marks(text: &str) -> String {
+/// pair never holds another. In a note (`shared_once`) what the two versions
+/// both have is written once ([`old_versions`](crate::markdown::old_versions)).
+pub(crate) fn without_marks(text: &str, shared_once: bool) -> String {
     // Each pair is taken off in a piece of its own, from the line it opens on
     // to the next such line, so a note of many pairs is not read again for
     // every one of them.
@@ -829,14 +830,17 @@ pub(crate) fn without_marks(text: &str) -> String {
     cuts.push(text.len());
     cuts.windows(2)
         .filter_map(|w| text.get(*w.first()?..*w.get(1)?))
-        .map(keep_both_in)
+        .map(|piece| keep_both_in(piece, shared_once))
         .collect()
 }
 
 /// [`without_marks`] for one piece.
-fn keep_both_in(text: &str) -> String {
+fn keep_both_in(text: &str, shared_once: bool) -> String {
     let mut out = text.to_string();
-    while let Some(pair) = find_clashes(&out).into_iter().next() {
+    while let Some(mut pair) = find_clashes(&out).into_iter().next() {
+        if shared_once {
+            (pair.first, pair.second) = crate::markdown::old_versions(&pair.first, &pair.second);
+        }
         let next = apply_clash_action(&out, &pair, ClashAction::KeepBoth, true);
         if next.len() >= out.len() {
             break;
