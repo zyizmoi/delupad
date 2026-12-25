@@ -21,19 +21,21 @@ case $distro in
     ;;
   fedora-*)
     dnf install -y -q \
-      ca-certificates openssl-libs xz xorg-x11-server-Xvfb xorg-x11-utils \
-      mesa-vulkan-drivers vulkan-loader libxkbcommon libxcb libX11 fontconfig freetype
+      ca-certificates openssl-libs xz tar xorg-x11-server-Xvfb xwininfo \
+      mesa-vulkan-drivers vulkan-loader libxkbcommon libxkbcommon-x11 libxcb libX11 \
+      fontconfig freetype dejavu-sans-fonts
     ;;
   arch-*)
-    pacman -Syu --noconfirm --needed \
-      ca-certificates openssl xz xorg-server xorg-x11-utils mesa vulkan-icd-loader \
-      libxkbcommon libxcb libx11 freetype fontconfig
+    # pacman's own sandbox needs kernel calls that an emulated container refuses.
+    pacman -Syu --noconfirm --needed --disable-sandbox \
+      ca-certificates openssl xz xorg-server-xvfb xorg-xwininfo vulkan-swrast vulkan-icd-loader \
+      libxkbcommon libxkbcommon-x11 libxcb libx11 freetype2 fontconfig ttf-dejavu
     ;;
   opensuse-*)
     zypper --non-interactive install \
-      ca-certificates libopenssl3 xz xorg-x11-server-extra xorg-x11-utils \
-      mesa-vulkan-drivers vulkan-loader libxkbcommon0 libxkbcommon-x11-0 \
-      libxcb1 libX11-6 libfontconfig1 libfreetype6
+      ca-certificates libopenssl3 xz bsdtar findutils xorg-x11-server-Xvfb xwininfo \
+      libvulkan_lvp libvulkan1 libxkbcommon0 libxkbcommon-x11-0 \
+      libxcb1 libX11-6 libfontconfig1 libfreetype6 dejavu-fonts
     ;;
   *) echo "unknown distro: $distro" >&2; exit 2 ;;
 esac
@@ -47,7 +49,10 @@ smoke() {
   log "$name: mapped window and no panic"
 }
 
-tar -xzf /in/tarball.tar.gz -C "$work"
+# Newer GNU tar needs a kernel call (openat2) that Rosetta does not offer; bsdtar does without it.
+untar=tar
+if command -v bsdtar > /dev/null; then untar=bsdtar; fi
+"$untar" -xzf /in/tarball.tar.gz -C "$work"
 bin_dir=$(find "$work" -type d -name bin -print -quit)
 [ -n "$bin_dir" ] && [ -x "$bin_dir/delu-pad" ] || { echo "no delu-pad in the tarball" >&2; exit 1; }
 "$bin_dir/delu" version
@@ -57,6 +62,8 @@ smoke tarball "$bin_dir/delu-pad"
 export APPIMAGE_EXTRACT_AND_RUN=1
 ln -s /in/app.AppImage "$work/delu"
 "$work/delu" --cli version
-smoke appimage "$work/delu"
+# A link named delu is the command line tool; any other name opens the app.
+ln -s /in/app.AppImage "$work/Delupad.AppImage"
+smoke appimage "$work/Delupad.AppImage"
 
 log "tarball and AppImage both passed"
