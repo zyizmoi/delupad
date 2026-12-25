@@ -1,6 +1,8 @@
 //! Dragging notes and folders onto folders: the sidebar's rows and a folder page's cards, with
 //! real mouse events.
 
+#[cfg(unix)]
+use super::PermGuard;
 use super::{draw, open_files};
 use crate::app::Workspace;
 use crate::sidebar_drag::TreeLit;
@@ -26,8 +28,8 @@ fn library<'a>(
     (ws, cx)
 }
 
-/// A window over main folders "a" and "b", each with a "Note.md" saying which it is, and "a" with
-/// a subfolder "Sub".
+/// A window over main folders "a" and "b", each with a "Note.md" saying which it is, "a" with a
+/// subfolder "Sub" and "b" with a "Three.md".
 fn two_mains(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext, [PathBuf; 2]) {
     crate::test_state::fresh(cx);
     let root = delu_doc::test_dir::test_dir("delu-tree-drag");
@@ -41,6 +43,7 @@ fn two_mains(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestCont
     }
     std::fs::create_dir_all(dirs[0].join("Sub")).expect("folder");
     std::fs::write(dirs[0].join("Sub/Keep.md"), "kept\n").expect("note");
+    std::fs::write(dirs[1].join("Three.md"), "only b\n").expect("note");
     cx.update(|cx| {
         crate::input::bind_keys(cx);
         crate::editor::keymap::bind_keys(cx);
@@ -120,12 +123,13 @@ fn row_index(w: &Workspace, key: &EntryKey) -> usize {
         .expect("a row of the tree")
 }
 
-/// The middle of `key`'s row in the sidebar.
+/// The middle of `key`'s row in the sidebar, which has to be in view.
 fn at_row(ws: &Entity<Workspace>, cx: &mut VisualTestContext, key: &EntryKey) -> Point<Pixels> {
     ws.read_with(cx, |w, _| {
-        w.tree_row_at(row_index(w, key))
-            .expect("the list is drawn")
-            .center()
+        let row = row_index(w, key);
+        let at = w.tree_row_at(row).expect("the list is drawn").center();
+        assert_eq!(w.tree_row_under(at), Some(row), "the row is in view");
+        at
     })
 }
 
@@ -364,15 +368,15 @@ fn between_two_main_folders_a_namesake_is_refused_and_each_keeps_its_note(cx: &m
         "from b\n"
     );
 
-    // and b's, dragged out of b, lands at a's top level
-    let note_b = key_in(&ws, cx, "b", "Note.md");
-    let (from, to) = (at_row(&ws, cx, &note_b), at_row(&ws, cx, &main_a));
+    // and one only b has, dragged out of b, lands at a's top level
+    let three = key_in(&ws, cx, "b", "Three.md");
+    let (from, to) = (at_row(&ws, cx, &three), at_row(&ws, cx, &main_a));
     drag(&ws, cx, from, to);
     assert_eq!(
-        std::fs::read_to_string(a.join("Note.md")).unwrap(),
-        "from b\n"
+        std::fs::read_to_string(a.join("Three.md")).unwrap(),
+        "only b\n"
     );
-    assert!(!b.join("Note.md").exists());
+    assert!(!b.join("Three.md").exists());
 }
 
 #[gpui::test]
@@ -388,10 +392,9 @@ fn a_closed_folder_opens_after_a_hold(cx: &mut TestAppContext) {
     let open = |cx: &mut VisualTestContext| ws.read_with(cx, |w, _| w.expanded.contains(&dest));
     hold(&ws, cx, from, to);
     assert!(!open(cx), "not at once");
-    for _ in 0..3 {
-        draw(cx, &ws, DESK);
-    }
-    assert!(open(cx));
+    crate::clock::advance(crate::folder_card::DWELL);
+    draw(cx, &ws, DESK);
+    assert!(open(cx), "after a short hold");
     assert_eq!(lit(&ws, cx).len(), 2, "lit with what it shows now");
     up(&ws, cx, to);
 }
@@ -401,7 +404,11 @@ fn the_list_scrolls_while_a_row_is_held_at_its_edge(cx: &mut TestAppContext) {
     let names: Vec<String> = (0..60).map(|i| format!("N{i:02}")).collect();
     let names: Vec<&str> = names.iter().map(String::as_str).collect();
     let (ws, cx) = library(cx, &names);
-    let first = key(&ws, cx, "N00.md");
+    // the rows are not in the order of their names
+    let first = ws.read_with(cx, |w, _| {
+        let row = &w.sidebar_model.rows[0];
+        EntryKey::new(&row.top, &row.id)
+    });
     let list = |cx: &mut VisualTestContext| {
         ws.read_with(cx, |w, _| {
             let l = w.tree_list().expect("shown");
@@ -422,6 +429,17 @@ fn the_list_scrolls_while_a_row_is_held_at_its_edge(cx: &mut TestAppContext) {
     up(&ws, cx, edge);
 }
 
+/// Draws until the carried one, let go over nothing, has flown back to its place.
+fn fly_back(ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
+    for _ in 0..120 {
+        if !ws.read_with(cx, |w, _| w.has_card_drag()) {
+            return;
+        }
+        draw(cx, ws, DESK);
+    }
+    panic!("it is still flying back");
+}
+
 #[gpui::test]
 fn esc_or_letting_go_elsewhere_cancels_and_a_click_opens(cx: &mut TestAppContext) {
     let (ws, cx) = library(cx, &["Alpha", "Beta", "Dest/Keep"]);
@@ -438,6 +456,8 @@ fn esc_or_letting_go_elsewhere_cancels_and_a_click_opens(cx: &mut TestAppContext
     assert!(root.join("Beta.md").exists(), "Esc");
 
     drag(&ws, cx, from, point(px(900.), px(500.)));
+    assert!(!carrying(&ws, cx), "let go over the note");
+    fly_back(&ws, cx);
     assert!(root.join("Beta.md").exists(), "let go over the note");
     assert_eq!(undo_name(&ws, cx), None);
 
@@ -448,6 +468,40 @@ fn esc_or_letting_go_elsewhere_cancels_and_a_click_opens(cx: &mut TestAppContext
         assert_eq!(w.current.as_deref(), Some(beta.id()), "a click opens");
         assert!(!w.has_card_drag(), "nothing left armed");
     });
+}
+
+/// With a block selected in the open note, Esc puts the carried row back and leaves the note as it
+/// is; with nothing carried the next Esc is the note's again.
+#[gpui::test]
+fn esc_during_a_row_drag_is_not_the_notes(cx: &mut TestAppContext) {
+    let (ws, cx) = library(cx, &["Alpha", "Dest/Keep"]);
+    let (alpha, dest) = (key(&ws, cx, "Alpha.md"), key(&ws, cx, "Dest"));
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("a note is open");
+        ed.update(cx, |e, cx| {
+            let block = e.core.doc.blocks[0].id;
+            e.core.select_block(block);
+            window.focus(&e.focus, cx);
+        });
+    });
+    draw(cx, &ws, DESK);
+    let selected = |cx: &mut VisualTestContext| {
+        ws.read_with(cx, |w, cx| {
+            let ed = w.editor.as_ref().expect("a note is open");
+            ed.read(cx).core.in_block_mode()
+        })
+    };
+    let (from, to) = (at_row(&ws, cx, &alpha), at_row(&ws, cx, &dest));
+    hold(&ws, cx, from, to);
+    assert!(carrying(&ws, cx) && selected(cx));
+    cx.simulate_keystrokes("escape");
+    draw(cx, &ws, DESK);
+    assert!(!carrying(&ws, cx), "the row is put back");
+    assert!(selected(cx), "the note is as it was");
+    up(&ws, cx, to);
+    cx.simulate_keystrokes("escape");
+    draw(cx, &ws, DESK);
+    assert!(!selected(cx), "nothing is carried: the note's own Esc");
 }
 
 #[gpui::test]
@@ -485,29 +539,38 @@ fn a_card_drops_on_a_sidebar_folder_and_a_row_on_a_folder_card(cx: &mut TestAppC
     );
 }
 
+/// Of three ticked cards one is a folder that cannot be moved, and one has a namesake where it goes:
+/// it takes a free name beside it, as in the Finder, and both notes are kept.
+#[cfg(unix)]
 #[gpui::test]
-fn ticked_cards_move_together_with_one_undo_and_one_message(cx: &mut TestAppContext) {
+fn ticked_cards_move_together_with_one_message_and_both_namesakes_kept(cx: &mut TestAppContext) {
     let (ws, cx) = library(
         cx,
         &[
             "Project/Alpha",
             "Project/Beta",
             "Project/Gamma",
+            "Project/Held/Note",
             "Project/Sub/Gamma",
         ],
     );
     let root = dir(&ws, cx);
-    let (project, alpha, beta, gamma, sub) = (
-        key(&ws, cx, "Project"),
-        key(&ws, cx, "Project/Alpha.md"),
-        key(&ws, cx, "Project/Beta.md"),
-        key(&ws, cx, "Project/Gamma.md"),
-        key(&ws, cx, "Project/Sub"),
-    );
+    std::fs::write(root.join("Project/Gamma.md"), "the one moved\n").expect("note");
+    std::fs::write(root.join("Project/Sub/Gamma.md"), "the one there\n").expect("note");
+    let [project, alpha, beta, gamma, held, sub] = [
+        "Project",
+        "Project/Alpha.md",
+        "Project/Beta.md",
+        "Project/Gamma.md",
+        "Project/Held",
+        "Project/Sub",
+    ]
+    .map(|rel| key(&ws, cx, rel));
     cx.update(|window, cx| ws.update(cx, |w, cx| w.open(project.id(), window, cx)));
     ws.update(cx, |w, cx| {
-        assert!(w.toggle_check(&alpha));
-        assert!(w.toggle_check(&gamma));
+        for card in [&alpha, &gamma, &held] {
+            assert!(w.toggle_check(card));
+        }
         cx.notify();
     });
     draw(cx, &ws, DESK);
@@ -520,20 +583,69 @@ fn ticked_cards_move_together_with_one_undo_and_one_message(cx: &mut TestAppCont
     ws.read_with(cx, |w, _| {
         assert_eq!(
             w.batch.as_ref().map(Vec::len),
-            Some(2),
+            Some(3),
             "ticks as they were"
         );
     });
 
-    // Gamma has a namesake in Sub: Alpha goes, Gamma stays, one line says so
+    let mut guard = PermGuard::new();
+    guard.freeze(&root.join("Project/Held"), 0o555);
     let (from, to) = (at_card(&ws, cx, &alpha), at_card(&ws, cx, &sub));
     hold(&ws, cx, from, to);
     assert!(cx.debug_bounds("drag-count").is_some(), "how many");
     up(&ws, cx, to);
+    let says = |rel: &str, words: &str| {
+        std::fs::read_to_string(root.join(rel)).is_ok_and(|t| t.ends_with(words))
+    };
     assert!(root.join("Project/Sub/Alpha.md").exists());
-    assert!(root.join("Project/Gamma.md").exists());
-    assert_one_toast(cx, "Moved 1 of 2. A file with this name is already there");
+    assert!(root.join("Project/Held/Note.md").exists(), "it stays");
+    assert!(!root.join("Project/Gamma.md").exists());
+    assert!(says("Project/Sub/Gamma.md", "the one there\n"));
+    assert!(says("Project/Sub/Gamma (2).md", "the one moved\n"));
+    assert_one_toast(cx, "Moved 2 of 3. ");
     ws.read_with(cx, |w, _| assert!(w.batch.is_none()));
+
+    history(&ws, cx, "cmd-z");
+    assert!(root.join("Project/Alpha.md").exists());
+    assert!(says("Project/Gamma.md", "the one moved\n"), "its own name");
+    assert!(says("Project/Sub/Gamma.md", "the one there\n"));
+    assert!(!root.join("Project/Sub/Gamma (2).md").exists());
+}
+
+/// Esc puts a carried card back too, and takes nothing else with it: the ticks stay.
+#[gpui::test]
+fn esc_cancels_a_card_drag_and_keeps_the_ticks(cx: &mut TestAppContext) {
+    let (ws, cx) = library(cx, &["Project/Alpha", "Project/Beta", "Project/Sub/Keep"]);
+    let root = dir(&ws, cx);
+    let [project, alpha, beta, sub] = [
+        "Project",
+        "Project/Alpha.md",
+        "Project/Beta.md",
+        "Project/Sub",
+    ]
+    .map(|rel| key(&ws, cx, rel));
+    cx.update(|window, cx| ws.update(cx, |w, cx| w.open(project.id(), window, cx)));
+    for ticked in [false, true] {
+        if ticked {
+            ws.update(cx, |w, cx| {
+                assert!(w.toggle_check(&alpha));
+                assert!(w.toggle_check(&beta));
+                cx.notify();
+            });
+        }
+        draw(cx, &ws, DESK);
+        let (from, to) = (at_card(&ws, cx, &alpha), at_card(&ws, cx, &sub));
+        hold(&ws, cx, from, to);
+        assert!(carrying(&ws, cx), "ticked {ticked}");
+        cx.simulate_keystrokes("escape");
+        draw(cx, &ws, DESK);
+        assert!(!carrying(&ws, cx), "ticked {ticked}");
+        up(&ws, cx, to);
+        assert!(root.join("Project/Alpha.md").exists(), "ticked {ticked}");
+        assert_eq!(undo_name(&ws, cx), None);
+        let ticks = ws.read_with(cx, |w, _| w.batch.as_ref().map(Vec::len));
+        assert_eq!(ticks, ticked.then_some(2), "the ticks stay");
+    }
 }
 
 #[gpui::test]
@@ -593,21 +705,24 @@ fn there<'a>(root: &std::path::Path, files: &[&'a str]) -> Vec<&'a str> {
         .collect()
 }
 
+/// Beta is in a folder that cannot be changed, so it cannot leave it.
+#[cfg(unix)]
 #[gpui::test]
 fn undo_after_a_refusal_takes_back_the_notes_that_moved_and_redo_moves_them_again(
     cx: &mut TestAppContext,
 ) {
-    let (ws, cx) = library(cx, &["Alpha", "Beta", "Gamma", "Delta", "Dest/Beta"]);
+    let (ws, cx) = library(cx, &["Alpha", "Held/Beta", "Gamma", "Delta", "Dest/Keep"]);
     let root = dir(&ws, cx);
-    std::fs::write(root.join("Dest/Beta.md"), "the namesake\n").expect("note");
     let [alpha, beta, gamma, delta, dest] =
-        ["Alpha.md", "Beta.md", "Gamma.md", "Delta.md", "Dest"].map(|rel| key(&ws, cx, rel));
+        ["Alpha.md", "Held/Beta.md", "Gamma.md", "Delta.md", "Dest"].map(|rel| key(&ws, cx, rel));
+    let mut guard = PermGuard::new();
+    guard.freeze(&root.join("Held"), 0o555);
     move_to(&ws, cx, &[&alpha, &beta, &gamma, &delta], &dest);
     cx.run_until_parked();
 
     let all = [
         "Alpha.md",
-        "Beta.md",
+        "Held/Beta.md",
         "Gamma.md",
         "Delta.md",
         "Dest/Alpha.md",
@@ -616,41 +731,35 @@ fn undo_after_a_refusal_takes_back_the_notes_that_moved_and_redo_moves_them_agai
         "Dest/Delta.md",
     ];
     let moved = [
-        "Beta.md",
+        "Held/Beta.md",
         "Dest/Alpha.md",
-        "Dest/Beta.md",
         "Dest/Gamma.md",
         "Dest/Delta.md",
     ];
-    let back = [
-        "Alpha.md",
-        "Beta.md",
-        "Gamma.md",
-        "Delta.md",
-        "Dest/Beta.md",
-    ];
     assert_eq!(there(&root, &all), moved);
-    assert_one_toast(cx, "Moved 3 of 4. A file with this name is already there");
+    assert_one_toast(cx, "Moved 3 of 4. ");
 
     history(&ws, cx, "cmd-z");
-    assert_eq!(there(&root, &all), back);
+    assert_eq!(there(&root, &all), all[..4]);
     history(&ws, cx, "cmd-shift-z");
     assert_eq!(there(&root, &all), moved);
-    let namesake = std::fs::read_to_string(root.join("Dest/Beta.md")).unwrap();
-    assert!(namesake.ends_with("the namesake\n"), "{namesake:?}");
 }
 
+#[cfg(unix)]
 #[gpui::test]
 fn a_move_refused_whole_offers_no_undo(cx: &mut TestAppContext) {
-    let (ws, cx) = library(cx, &["Alpha", "Beta", "Dest/Alpha", "Dest/Beta"]);
-    let [alpha, beta, dest] = ["Alpha.md", "Beta.md", "Dest"].map(|rel| key(&ws, cx, rel));
+    let (ws, cx) = library(cx, &["Held/Alpha", "Held/Beta", "Dest/Keep"]);
+    let root = dir(&ws, cx);
+    let [alpha, beta, dest] =
+        ["Held/Alpha.md", "Held/Beta.md", "Dest"].map(|rel| key(&ws, cx, rel));
+    let mut guard = PermGuard::new();
+    guard.freeze(&root.join("Held"), 0o555);
     move_to(&ws, cx, &[&alpha, &beta], &dest);
     cx.run_until_parked();
-    assert_one_toast(
-        cx,
-        "Couldn't move these notes. A file with this name is already there",
-    );
+    assert_one_toast(cx, "Couldn't move these notes. ");
     assert_eq!(undo_name(&ws, cx), None);
+    let all = ["Held/Alpha.md", "Held/Beta.md"];
+    assert_eq!(there(&root, &all), all);
 }
 
 #[gpui::test]
@@ -681,22 +790,35 @@ fn between_two_main_folders_undo_takes_back_what_went_with_a_folders_contents(
     assert!(read(&b).ends_with("from b\n"));
 }
 
+/// Beta's folder cannot be changed while the first move is made, and can by the second.
+#[cfg(unix)]
 #[gpui::test]
 fn a_move_queued_behind_a_refused_one_undoes_from_where_its_pages_really_were(
     cx: &mut TestAppContext,
 ) {
-    let (ws, cx) = library(cx, &["Alpha", "Beta", "Gamma", "Dest/Beta", "Other/Keep"]);
+    let (ws, cx) = library(
+        cx,
+        &["Alpha", "Held/Beta", "Gamma", "Dest/Keep", "Other/Keep"],
+    );
     let root = dir(&ws, cx);
     let [alpha, beta, gamma, dest, other] =
-        ["Alpha.md", "Beta.md", "Gamma.md", "Dest", "Other"].map(|rel| key(&ws, cx, rel));
+        ["Alpha.md", "Held/Beta.md", "Gamma.md", "Dest", "Other"].map(|rel| key(&ws, cx, rel));
+    let mut guard = PermGuard::new();
+    guard.freeze(&root.join("Held"), 0o555);
     // the second is asked for before anything of the first has landed
     move_to(&ws, cx, &[&alpha, &beta], &dest);
     move_to(&ws, cx, &[&beta, &gamma], &other);
+    // the first move's message comes before the second's first write is made
+    while toasts(cx).is_empty() {
+        assert!(cx.executor().tick(), "the first move is answered");
+    }
+    assert_one_toast(cx, "Moved 1 of 2. ");
+    guard.thaw();
     cx.run_until_parked();
 
     let all = [
         "Alpha.md",
-        "Beta.md",
+        "Held/Beta.md",
         "Gamma.md",
         "Dest/Alpha.md",
         "Dest/Beta.md",
@@ -705,22 +827,15 @@ fn a_move_queued_behind_a_refused_one_undoes_from_where_its_pages_really_were(
     ];
     assert_eq!(
         there(&root, &all),
-        [
-            "Dest/Alpha.md",
-            "Dest/Beta.md",
-            "Other/Beta.md",
-            "Other/Gamma.md"
-        ]
+        ["Dest/Alpha.md", "Other/Beta.md", "Other/Gamma.md"]
     );
+    assert_one_toast(cx, "Moved 1 of 2. ");
 
     history(&ws, cx, "cmd-z");
     assert_eq!(
         there(&root, &all),
-        ["Beta.md", "Gamma.md", "Dest/Alpha.md", "Dest/Beta.md"]
+        ["Held/Beta.md", "Gamma.md", "Dest/Alpha.md"]
     );
     history(&ws, cx, "cmd-z");
-    assert_eq!(
-        there(&root, &all),
-        ["Alpha.md", "Beta.md", "Gamma.md", "Dest/Beta.md"]
-    );
+    assert_eq!(there(&root, &all), all[..3]);
 }

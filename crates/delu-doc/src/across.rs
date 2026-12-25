@@ -799,13 +799,14 @@ impl Store {
             })
             .map(|(k, _)| k.clone())
             .collect();
-        anyhow::ensure!(
-            ids.iter().all(|k| !to.index.contains_key(k)),
-            crate::model::tr(
-                "目标文件夹里已有相同编号的文档",
-                "That folder already has a page with this ID"
-            )
-        );
+        // The id comes from the name, so what holds it there is its namesake.
+        if let Some(there) = ids.iter().find_map(|k| to.index.get(k)) {
+            anyhow::bail!(crate::localized_format!(
+                "已存在同名文件：{}",
+                "A file with this name is already there: {}",
+                there.rel
+            ));
+        }
         let rel = to.rel_for(&m, parent);
         let new_rel: HashMap<String, String> = ids
             .iter()
@@ -2287,6 +2288,27 @@ mod tests {
             assert_eq!(lb.read("甲.md"), "theirs\n");
             assert_eq!(la.read("甲.md"), "from a\n");
             assert_eq!(entry_at(&mut a, "甲.md"), was);
+        }
+    }
+
+    /// Both folders have the note, or the moved folder holds one the other has too: nothing
+    /// moves, and the refusal names the file that is there, never an id.
+    #[test]
+    fn a_namesake_in_the_other_folder_is_named_in_the_refusal() {
+        for (rel, moved) in [("Note.md", "Note.md"), ("Sub/Note.md", "Sub")] {
+            let (la, lb) = (Lib::new("name-a"), Lib::new("name-b"));
+            put_file(&la, rel, "from a\n");
+            put_file(&lb, rel, "from b\n");
+            let (mut a, mut b) = (la.open(), lb.open());
+            let id = entry_at(&mut a, moved);
+            let _ = b.list();
+            let why = over(&mut a, &mut b, &id, false).unwrap_err().to_string();
+            assert!(
+                why.starts_with("A file with this name is already there: "),
+                "{why}"
+            );
+            assert_eq!(la.read(rel), "from a\n");
+            assert_eq!(lb.read(rel), "from b\n");
         }
     }
 

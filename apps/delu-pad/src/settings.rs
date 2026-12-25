@@ -6525,10 +6525,6 @@ pub fn diagnostic(message: &str) -> String {
             "A file opened on its own is copied into a folder, not moved",
         ),
         ("目标位置已改变，请重试", "The folder changed. Try again."),
-        (
-            "目标文件夹里已有相同编号的文档",
-            "That folder already has a page with this ID",
-        ),
     ];
     // In Chinese the core already speaks it (its strings go through its own tr()); the
     // templates below only translate the messages it still words in Chinese.
