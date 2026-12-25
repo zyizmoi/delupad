@@ -2,7 +2,7 @@
 //! nothing to clean up. The first letter makes the file, and no file that is there is touched.
 
 use super::{draw, open_files, open_in_subfolder};
-use crate::app::{SaveStatus, View, Workspace};
+use crate::app::{View, Workspace};
 use gpui::{Context, Entity, TestAppContext, VisualTestContext, Window};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -210,7 +210,7 @@ fn a_new_note_that_cannot_be_written_keeps_its_words(cx: &mut TestAppContext) {
                 .map(|e| e.read(cx).core.doc.plain_text())
                 .unwrap_or_default(),
             w.confirm.is_some(),
-            matches!(w.status, SaveStatus::Failed(_)),
+            matches!(w.status, crate::app::SaveStatus::Failed(_)),
         )
     });
     mode(0o755);
@@ -435,7 +435,10 @@ fn a_new_note_that_cannot_be_recorded_is_one_file_with_every_word(cx: &mut TestA
     let (failed, listed) = ws.read_with(cx, |w, _| {
         let open = w.current.as_ref().expect("the note is made");
         let listed = w.entries.iter().any(|e| e.id == *open);
-        (matches!(w.status, SaveStatus::Failed(_)), listed)
+        (
+            matches!(w.status, crate::app::SaveStatus::Failed(_)),
+            listed,
+        )
     });
     lock(0o755);
     assert_eq!(locked.len(), before.len() + 1, "{:?}", locked.keys());
