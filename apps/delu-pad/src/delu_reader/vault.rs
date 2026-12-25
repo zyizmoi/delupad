@@ -340,7 +340,7 @@ impl SidecarVault {
         if !self.cached_records(&root).iter().any(|r| r.did == did) {
             return;
         }
-        let end = delu_doc::store::resolve_move_chain(&root, &did);
+        let (end, as_did) = delu_doc::store::resolve_move_chain(&root, &did);
         if end == root || !end.fs_is_dir() {
             return;
         }
@@ -362,8 +362,12 @@ impl SidecarVault {
         let Ok(text) = delu_doc::vfs::read_to_string(&src_log) else {
             return;
         };
-        let dst_log = end.join(path.as_str());
-        if settle_file(&dst_log, &text).is_ok()
+        let dst_log = end.join(format!("{SIDECARS}/annotations/{as_did}.jsonl"));
+        if settle_file(
+            &dst_log,
+            &delu_doc::store::carried_log(&text, as_did != did),
+        )
+        .is_ok()
             && let Ok(mut g) = self.follow.lock()
         {
             g.settled.insert(did, (end, stamp.0, stamp.1));

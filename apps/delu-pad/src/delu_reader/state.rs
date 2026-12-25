@@ -1490,6 +1490,15 @@ impl DeluReader {
             .map(|(_, b)| b)
     }
 
+    /// Comment logs a move has just written in `top`, read into the bridge that covers it.
+    pub(crate) fn take_logs(&mut self, top: &str, ids: &[String]) {
+        if let Some(b) = self.bridge_for(Some(top)) {
+            for id in ids {
+                b.take_log(id);
+            }
+        }
+    }
+
     /// Takes back the bridge parked for `top` (its folder is shown again while its check is out).
     pub(crate) fn take_parked(&mut self, top: Option<&str>) -> Option<Bridge> {
         let at = self.parked.iter().position(|(k, _)| k.as_deref() == top)?;

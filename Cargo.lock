@@ -1603,6 +1603,7 @@ dependencies = [
  "delu-annot",
  "delu-doc",
  "delu-md",
+ "delu-ports",
  "delu-sync",
  "dhat",
  "dirs 7.0.0",

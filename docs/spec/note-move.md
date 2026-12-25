@@ -1,6 +1,6 @@
 # Moving a note never loses a word, and Undo gives back what was there
 
-Status: design, 25 December 2026. Nothing here is built. It follows [note-identity.md](note-identity.md),
+Status, 25 December 2026: slices 1 to 6 are built. It follows [note-identity.md](note-identity.md),
 slice 7, which lets a note move beside a namesake. Line numbers are of commit `b639023af`, which holds
 12 failing tests for the faults below. "By reading" marks what no test has shown yet.
 
@@ -44,7 +44,12 @@ Three rules for every write:
   changed, read it and work the links out again, three times at most; then leave it and name the note.
   A Markdown note changes only in the addresses that no longer lead there (`delu_md::addresses`) and in
   `[[…]]` names, never read and written again whole. A DocxXML page is written again.
-- **Remove** only what still has the bytes that were copied.
+- **Remove** an original, a note's, a History file's or a comment log, in one function, `release`. First
+  everything written over it and the folders made for it are flushed to disk (folders on Unix). Then the copy
+  is read back: a file and its original both have the sum that was copied, and a comment log has every event
+  of the old one. Then the original goes, at once. Any "no" or error keeps it.
+- **The gap left.** Another program can still delete or change the copy between that read and the delete.
+  No file system can do both in one step, so this is accepted.
 
 ### The steps
 
@@ -52,10 +57,10 @@ Three rules for every write:
 |---|---|---|
 | 1 | **Plan.** Names, ids, and the pages with links to follow. Nothing is written. | Nothing happened |
 | 2 | **Journal**, in the source. Then the comments are copied to the target. | Back |
-| 3 | **Arrive.** One disk: `rename_new`. Another disk: copy to `.delu/library/moving/`, note the SHA-256 of each file as it is copied, flush, `rename_new`. | One disk: forward. Another: forward if both sides still have those bytes, else both stay |
-| 4 | **Let go** (another disk only). Rename the source out of the listing, compare it with the noted sums, delete what is equal, put back what is not. Journal: `left`. | Forward |
+| 3 | **Arrive.** One disk: `rename_new`. Another disk: copy to `.delu/library/moving/`, note the SHA-256 of each file as it is copied, flush, `rename_new`. | Forward if the file at the target has the journal's number or sum, else back |
+| 4 | **Let go** (another disk only). Rename the source out of the listing, delete each file whose copy is proved (`release`), put back what is not. Then, on one disk too, journal: `left`. | Forward |
 | 5 | **Follow.** History, both indexes, then links in the moved pages, the pages that stay and the target's pages, by `relink_files`. | Forward |
-| 6 | **Done.** The old History and the journal go. | - |
+| 6 | **Done.** The History originals whose copies are proved go, then the journal. History goes over file by file (one disk: `rename_new`), only the files listed in the journal. | - |
 
 - The target's index still names what comes before it arrives, as today. Going back takes the names out.
 - A gesture that moves several times (a folder's own page renamed) is followed once, after its last move, as one
@@ -74,15 +79,54 @@ Three rules for every write:
 
 ### The journal
 
-Token, target, `begin` or `left`, one disk or not; for each entry its two paths, two ids and index fields; the
-sums from step 3, written before the arrival; and a sum of each moved page that has links to rewrite.
+Token, target, `begin` or `left`, one disk or not; for each entry its two paths, two ids (its own, and the one the
+target's copy takes if it has to stay behind) and index fields; the sums from step 3, written before the arrival;
+the mark of what moves (the file's number with its creation time, and a file's sum); a sum of each page that has
+links to rewrite, moved or not; the History files; and, once `left`, what went back.
 
-- **Back** when the source is still there and nothing proves an arrival. A file at the target is then not ours.
-- **Forward** when the source is gone and the target is there, or the step is `left`.
+Each move and rename keeps its record in a file of its own, named by its token (`.delu/moves/`, `.delu/renames/`),
+so one that waits for its target is never written over, and each is finished on its own. Beta 5 had one file,
+`.delu/move-journal.json`: this build finishes what it left there, and beta 5 does not see the new ones (its rules
+would finish such a move and strand what is under `leaving`).
+
+**A path is not a note.** A file standing somewhere never shows by itself that it is the one that moved.
+**Unsure means keep.**
+
+- **Not arrived**, decided first: on one disk, the original still at its old place with the journal's number
+  (its bytes only where no number was recorded) is the note, whatever is at the other name. From another disk,
+  a copy still staged never arrived.
+- **Arrived** at the name it was going to, or where that index now lists the id: there is a file with the
+  number or the sum in the journal. The step `left` is no proof, however much later. The journal notes the
+  mark of what arrived, and the moved page's again as soon as the move has rewritten it.
+- **Renamed there outside the app**: else the one file or folder of the target folder with the number, told
+  with its creation time. Never by its bytes (empty notes, templates and copies are equal).
+- **Back** when it is nowhere in the target and either originals under `leaving` could all be put back, or the
+  step is not `left` and what was to move is still at the old place (its number on one disk, the sum it was
+  copied with from another). A file at the target is then not ours: its entry and History stay. If the note
+  never went in (the source, or from another disk the copy, is still there), the entry loses only what the
+  move wrote in it.
+- **At its old place after its History went over** (a note dragged back): the History comes back with it. If
+  it cannot, the journal stays and Delupad says where the versions are.
+- **To another disk**, each original's number is noted before it is let go: only a file at the old place with
+  that number stayed behind, not one made there since.
+- **Unsure** otherwise: delete nothing, move no History, turn no link, and keep the journal. Delupad says once:
+  "Delupad cannot tell where “Plan” went when a move was interrupted. Its earlier versions are kept in Work."
+  A comment log named by a journal that is still there is not cleared.
+- Recovery writes `left` before it follows anything, as the move does, so a stop during it is finished too.
+- A file at an old place that did not go back is another note: it keeps its entry and History, and then links
+  change only in pages that still have the journal's sum.
+- A new file takes the id its path gives. An id belongs to a note also while its file is away: where a record
+  under another name, or a page in Trash, holds that id, it takes the next one. The same name gets it back.
+  A note moved in asks the same of the folder it goes to.
+  Emptying Trash deletes History only of an id that no page outside Trash has.
 - Following links twice is safe in a page that stayed: its new link no longer names an old place. In a page
   that moved it is not, so it is done only while the page still has the journal's sum.
-- Neither file there: only the journal goes. Target folder not reachable: wait, as today.
-- Inside one folder the same journal is written, but only when links must follow.
+- Target folder not reachable: wait, as today.
+- Inside one folder the same journal is written, but only when links must follow. A rename lets the library's lock
+  go between files, so while it runs it holds a lock of its own: another process that opens the folder leaves a
+  rename still running alone.
+- Taking names out of an index, first write that nothing is said of them: ids can come from paths, and a file found
+  there later must not get the note's pin and place.
 
 ### How others do it
 
@@ -123,13 +167,23 @@ For each file, in this order:
 
 ## Links that cross two folders
 
-Inside one folder a mention (old-format pages) is a path. Between two it is an id today, and an id can mean the
-namesake. **A mention that crosses is written as a path as well**, and `open_linked` opens a path as a relative
-link. The note-identity rule for bare ids stays for old files.
+Inside one folder a mention (old-format pages) is a path. **Between two it stays an id.** The app knows a
+mention by its id: written as a path it would read "This document was deleted" and open nothing. So a mention
+can mean a namesake only when that one has the same id, as the note-identity rule for bare ids already says.
 
-**`[[Plan]]` has the same fault, and it is the link Delupad itself writes.** A name is looked up in its own folder
-only (local_files.rs:285), and a move between folders leaves it alone. So afterwards `[[Plan]]` opens nothing, or
-the other folder's Plan (by reading). See the question at the end.
+**`[[Plan]]` has the same fault, and it is the link Delupad itself writes.** A name is looked up in one folder
+only, so a link that opened a note before the move is written as a path when the note is then out of its reach:
+`[[Plan]]` becomes `[Plan](../Work/Plan.md)`, in the pages that stay and in the moved pages' own links to what
+stayed. Only the link's own bytes change, and Undo brings `[[Plan]]` back.
+
+- `[[Plan|my words]]` keeps "my words" as the text; `[[Plan#Heading]]` keeps the heading as the address's anchor.
+- A link that led nowhere, or to a namesake that stays, is left. A move inside one folder changes nothing.
+- A vault set not to update links (`alwaysUpdateLinks`) is left alone.
+- **Known limit.** A note's words change only where the result is the same link, still working. No ordinary
+  link embeds a page, so `![[Plan]]` stays as written, as do `![[pic.png]]` and `[[file.pdf]]` whose file
+  left with a folder (a page that moved has its own copies of its pictures). Links in front matter, such as
+  `related: "[[Plan]]"`, stay too: a property cannot hold an ordinary link. After such a move they open
+  nothing until the note or file is back.
 
 ## Two copies with one `delu-id`
 
@@ -164,7 +218,6 @@ each other, one id would name two logs.
 | `a_stranger_at_the_free_name_never_takes_the_versions` | Recovery goes back; History goes in step 5 |
 | `undo_of_a_move_puts_a_link_back`, `undo_of_a_move_beside_a_namesake_puts_a_link_back` | Undo, case 1 |
 | `undo_of_a_move_keeps_how_a_link_was_written`, `undo_of_a_move_gives_the_picture_its_name_back` | Undo, case 1 |
-| `a_moved_pages_mention_of_a_page_left_behind_keeps_its_meaning` | A mention that crosses is a path |
 | `undo_beside_a_copy_gives_the_note_only_its_own_comments`, `a_settle_after_a_move_beside_a_copy_keeps_the_comments_apart` | Rule B |
 
 **One hook for the rest.** Each write of a move calls `step(name)`; a test stops there, or acts as another
@@ -175,9 +228,9 @@ folder, two on one disk, two disks; a note, a folder; with and without a namesak
   link is dead; the second start changes nothing.
 - **Another program at each step**: appends to the source, the target and a page with a link; makes a file at the
   target name; adds one to the folder. Its words are all in a note or in History, and its own files unchanged.
-- **Move, then Undo**: a property test over random links (plain, `./`, escaped, `[[ ]]`, pictures, mentions).
+- **Move, then Undo**: a property test over random links (plain, `./`, escaped, `[[ ]]`, pictures).
   All files have their first bytes. With an edit in between, the edit is there and all links work.
-- Existing tests that keep both copies after a stop still hold; those with a crossing mention as an id change.
+- Existing tests that keep both copies after a stop still hold.
 
 ## Slices
 
@@ -187,11 +240,10 @@ folder, two on one disk, two disks; a note, a folder; with and without a namesak
 | 2 | **Undo between folders gives links back.** `move_across` uses `Rewrite`; `Moved` keeps the lines; pictures are copied last; the app's compare by folder. | The 4 Undo tests, the property test, and the edit before links |
 | 3 | **Nothing is lost between folders.** Steps 3 and 4. | Made at the target, edited while copied, added to a folder |
 | 4 | **A stop is finished or taken back.** The journal and its two directions, for both moves. | The stranger, a stop at each step |
-| 5 | **Links that cross keep their meaning.** Mentions as paths; `[[ ]]` as decided. | The mention, `[[ ]]` both ways |
+| 5 | **Links that cross keep their meaning.** `[[ ]]` written as paths; mentions stay by id. | `[[ ]]` both ways, what stays as written |
 | 6 | **Copies keep their own comments.** Rule B. | The 2 comment tests, the reader with two equal copies |
 
-Slice 2 needs slice 1. Slice 3 is small and needs neither, so it can go earlier. Until slice 6 a move beside a
-copy mixes comments, so `note-identity-rest` should not be released without it.
+Slice 2 needs slice 1. Slice 3 is small and needs neither, so it can go earlier.
 
 ## Left out
 
@@ -200,9 +252,11 @@ copy mixes comments, so `note-identity-rest` should not be released without it.
 - Links in a third folder: they break when a note moves on from the second (by reading).
 - Undo after a restart. History has every text a move rewrote.
 - Folders inside each other, symlinks, and one folder spread over two disks: as today.
-
-## For the owner
-
-After a move between folders, should `[[Plan]]` become `[Plan](../Work/Plan.md)`?
-**Recommended: yes.** The link keeps opening the same note, and Undo brings `[[Plan]]` back; it looks like a
-plain link, not a note link. A vault set not to update links is left alone.
+- The web gives a folder neither a number nor a sum: after a stop there, a folder found where it was going is
+  taken for the moved one.
+- Two stopped moves of notes that link to each other leave one of the two links dead: the first to be finished
+  rewrites a page the second then takes for changed.
+- A rename that waits, followed by a move of the renamed folder to another top folder, leaves its links as they were.
+- Records are in `.delu/`, which iCloud or Dropbox carry, but the locks that show their owner lives are each
+  computer's own. Delu Sync does not carry them.
+- A rename made while another process holds the rename lock has no record, so a stop leaves its links as they were.

@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc e08276b323a5f30fa7252037b8a2565513ccec8a6f74baa7b5e1fec42cb4b995 # shrinks to moved_links = ["a ![p](.assets/p.png) in a line"], staying_links = ["[a][n]\n\n[n]: 甲.md"], other = false, namesake = false, clash = false, edit = 0

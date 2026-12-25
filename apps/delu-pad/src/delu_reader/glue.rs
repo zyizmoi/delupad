@@ -5318,7 +5318,7 @@ impl Workspace {
         let Some(from_dir) = self.store.top_path(from) else {
             return;
         };
-        let end = delu_doc::store::resolve_move_chain(&from_dir, did);
+        let (end, as_did) = delu_doc::store::resolve_move_chain(&from_dir, did);
         if end == from_dir {
             return;
         }
@@ -5328,8 +5328,8 @@ impl Workspace {
         let Some(db) = self.reader.bridge_for(Some(&dest_key)) else {
             return;
         };
-        db.refresh_log(did);
-        if let Some(path) = db.path_of_id(did)
+        db.refresh_log(&as_did);
+        if let Some(path) = db.path_of_id(&as_did)
             && let Ok(text) = delu_doc::vfs::read_to_string(end.join(&path))
         {
             let _ = db.sync_note(&path, &text);

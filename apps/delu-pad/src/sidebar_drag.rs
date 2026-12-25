@@ -372,9 +372,13 @@ impl Workspace {
             joined: false,
         };
         let file_before = self.entries.to_vec();
+        let beside = self.takes_new_id(&movement);
         self.apply_tree_move(&movement);
-        movement.history =
-            self.remember_tree_move(file_before, crate::settings::tr("拖拽移动", "Drag move"));
+        movement.history = self.remember_tree_move(
+            file_before,
+            crate::settings::tr("拖拽移动", "Drag move"),
+            beside,
+        );
         self.queue_tree_write(TreeWrite::Move(movement), cx);
         self.sync_sub_pages(cx);
         cx.notify();
