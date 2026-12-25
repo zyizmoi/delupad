@@ -49,6 +49,12 @@ fn purge_report(errors: &[String], warnings: &[String]) -> (Option<String>, Opti
     (join(failed), join(warned))
 }
 
+/// The list's columns beside the title, on a pane wider than a phone's: the title keeps what
+/// is left, so they are no wider than their words.
+const LOCATION_W: f32 = 140.;
+const DELETED_W: f32 = 108.;
+const LEFT_W: f32 = 140.;
+
 /// 自动删除's choices; 自定义 steps through the days between them.
 const DAY_CHOICES: [u64; 5] = [1, 3, 7, 14, 30];
 
@@ -570,9 +576,16 @@ impl Workspace {
             .border_b_1()
             .border_color(row_line(lit(0)))
             .child(col(None, crate::settings::tr("标题", "Title")))
-            .child(col(Some(168.), crate::settings::tr("位置", "Location")))
             .child(col(
-                Some(168.),
+                Some(LOCATION_W),
+                crate::settings::tr("位置", "Location"),
+            ))
+            .child(col(
+                Some(DELETED_W),
+                crate::settings::tr("删除时间", "Deleted"),
+            ))
+            .child(col(
+                Some(LEFT_W),
                 crate::settings::tr("剩余时间", "Time remaining"),
             ))
             .child(div().w(px(48.)).flex_none());
@@ -688,7 +701,8 @@ impl Workspace {
                                             .text_ellipsis()
                                             .child(ui_text(title)),
                                     )
-                                    // a phone stacks the row: the title, then where it goes back to and when it goes
+                                    // a phone stacks the row: the title, then when it was deleted, where it
+                                    // goes back to and when it goes
                                     .when(phone, |d| {
                                         d.child(
                                             div()
@@ -700,7 +714,8 @@ impl Workspace {
                                                 .whitespace_nowrap()
                                                 .text_ellipsis()
                                                 .child(ui_text(format!(
-                                                    "{} \u{b7} {}",
+                                                    "{} \u{b7} {} \u{b7} {}",
+                                                    crate::ui::when(t.deleted),
                                                     self.trash_location(t),
                                                     remaining(t.deleted, days)
                                                 ))),
@@ -711,7 +726,7 @@ impl Workspace {
                     .when(!phone, |d| {
                         d.child(
                             div()
-                                .w(px(168.))
+                                .w(px(LOCATION_W))
                                 .flex_none()
                                 .pl(px(16.))
                                 .flex()
@@ -731,7 +746,18 @@ impl Workspace {
                         )
                         .child(
                             div()
-                                .w(px(168.))
+                                .w(px(DELETED_W))
+                                .flex_none()
+                                .pl(px(20.))
+                                .text_size(px(13.))
+                                .text_color(Theme::text_caption())
+                                .whitespace_nowrap()
+                                .debug_selector(|| "trash-deleted".into())
+                                .child(crate::ui::when(t.deleted)),
+                        )
+                        .child(
+                            div()
+                                .w(px(LEFT_W))
                                 .flex_none()
                                 .pl(px(20.))
                                 .text_size(px(13.))
