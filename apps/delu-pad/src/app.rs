@@ -1723,9 +1723,21 @@ impl Workspace {
             // The press being handled, which a handler's claim takes.
             press_handling(cx, window, &ks.key, event.is_held);
             if ks.key == "escape" {
-                w.update(cx, |w, _cx| {
+                let dropped = w.update(cx, |w, cx| {
                     w.esc_press = w.esc_press.wrapping_add(1);
+                    // A carried card or row is the top layer, wherever the keys are: a row is
+                    // dragged with the caret still in the note, whose Esc would take the press.
+                    let carried = w.has_card_drag();
+                    if carried {
+                        w.cancel_card_drag(cx);
+                        w.esc_spend();
+                    }
+                    carried
                 });
+                if dropped {
+                    cx.stop_propagation();
+                    return;
+                }
             }
             // Press ownership (PressGuard above): a held repeat acts only
             // if the fresh press was taken by the note's text or by a
@@ -8051,12 +8063,6 @@ impl Workspace {
                     let pages = if k.key == "pagedown" { 1 } else { -1 };
                     press_took(cx, window, PressTook::Repeatable);
                     editor.update(cx, |e, cx| e.scroll_pages(pages, cx));
-                    cx.stop_propagation();
-                    return;
-                }
-                if ev.keystroke.key == "escape" && w.has_card_drag() {
-                    w.cancel_card_drag(cx);
-                    w.esc_spend();
                     cx.stop_propagation();
                     return;
                 }

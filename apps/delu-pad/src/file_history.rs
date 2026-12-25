@@ -37,6 +37,27 @@ fn rows_only(c: &FileDelta) -> bool {
     })
 }
 
+/// Each write of a 移动到 of several counts a page's place without the pages that left before it.
+/// `rows` has the place from before any did, which is where Undo puts it back.
+fn first_place(wrote: &mut FileDelta, rows: &FileDelta) {
+    let (Some(was), Some(shown)) = (&mut wrote.before, &rows.before) else {
+        return;
+    };
+    // a top-level folder's row stands for its top level
+    let folder = shown
+        .parent
+        .as_deref()
+        .filter(|p| crate::shared_store::top_of_row(p).is_none());
+    if was.parent.as_deref() != folder {
+        return;
+    }
+    if folder.is_some() {
+        was.order = shown.order;
+    } else if was.top_order.is_some() {
+        was.top_order = shown.top_order;
+    }
+}
+
 /// A page (or folder) moved from top-level folder `from` to `to`, with its place in each as that library has it.
 #[derive(Clone)]
 struct Across {
@@ -142,14 +163,31 @@ impl Workspace {
         }
     }
 
-    /// A 移动到 of several is all written and a move was refused. Its record keeps what the
-    /// writes put on disk (`written`, and the moves between top-level folders that went), so Undo
-    /// takes back those and leaves every other page where it is. `None`: a write did not say
-    /// what it did, and there is no Undo, for a wrong one is worse than none.
+    /// A 移动到 of several is all written. Its record keeps what the writes put on disk
+    /// (`written`, and the moves between top-level folders that went), so Undo takes back those
+    /// and leaves every other page where it is. `None`: a move was refused and another did not
+    /// say what it did, and there is no Undo, for a wrong one is worse than none.
     pub(crate) fn keep_written_history(&mut self, token: u64, written: Option<Vec<FileDelta>>) {
         let Some(mut changes) = written else {
             return self.forget_file_change(token);
         };
+        if let Some(record) = self
+            .file_history
+            .undo
+            .iter()
+            .chain(&self.file_history.redo)
+            .find(|r| r.token == token)
+        {
+            for c in &mut changes {
+                if let Some(rows) = record
+                    .changes
+                    .iter()
+                    .find(|r| r.id == c.id && r.top == c.top)
+                {
+                    first_place(c, rows);
+                }
+            }
+        }
         changes.retain(|c| c.before != c.after);
         let entries = self.file_record_entries(&changes);
         let Some(record) = self

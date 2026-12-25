@@ -111,8 +111,8 @@ struct Batch {
     written: Vec<FileDelta>,
     /// One of them did not say what it did.
     unsure: bool,
-    /// A move was refused while it waited, so what the rows recorded cannot stand
-    /// (`keep_written_history`).
+    /// A move was refused while it waited, so what the rows recorded cannot stand, also if a
+    /// write did not say what it did (`keep_written_history`).
     rewrite: bool,
 }
 
@@ -450,7 +450,7 @@ impl Workspace {
     }
 
     /// The one toast of each batch with no write left waiting, and its record of the file
-    /// history made good if a move was refused.
+    /// history as it was written, not as the rows showed it ahead.
     fn say_batches(&mut self, cx: &mut Context<Self>) {
         let waiting = &self.tree_writes.pending;
         let mut said = vec![];
@@ -465,7 +465,7 @@ impl Workspace {
                 if !batch.rewrite && !batch.moved.is_empty() {
                     moved.push((std::mem::take(&mut batch.moved), *history));
                 }
-                if batch.rewrite {
+                if batch.rewrite || !batch.unsure {
                     let written = (!batch.unsure).then(|| std::mem::take(&mut batch.written));
                     rewritten.push((*history, written));
                 }

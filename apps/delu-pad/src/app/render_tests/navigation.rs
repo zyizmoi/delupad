@@ -2023,7 +2023,9 @@ fn a_drawer_row_has_an_always_drawn_more_button(cx: &mut TestAppContext) {
     crate::design::motion::freeze(Some(std::time::Duration::from_millis(400)));
     draw(cx, &ws, (390., 844.));
     let id = ws.read_with(cx, |w, _| w.current.clone().expect("a note is open"));
-    let slot = format!("touch-more-{id}");
+    let slot = ws.read_with(cx, |w, _| {
+        format!("touch-more-{}/{id}", w.store.key(&id).folder())
+    });
     let more = ws
         .read_with(cx, |w, _| w.more_bounds.borrow().get(&slot).copied())
         .expect("the row's more button is drawn without hover");
@@ -2110,7 +2112,9 @@ fn a_drawer_rows_menu_opens_by_long_press_and_right_click(cx: &mut TestAppContex
     crate::design::motion::freeze(Some(std::time::Duration::from_millis(400)));
     draw(cx, &ws, (390., 844.));
     let id = ws.read_with(cx, |w, _| w.current.clone().expect("a note is open"));
-    let slot = format!("touch-more-{id}");
+    let slot = ws.read_with(cx, |w, _| {
+        format!("touch-more-{}/{id}", w.store.key(&id).folder())
+    });
     let more = ws
         .read_with(cx, |w, _| w.more_bounds.borrow().get(&slot).copied())
         .expect("the row is drawn");
@@ -2169,7 +2173,9 @@ fn the_long_press_probe_opens_the_menu_without_taking_the_keys(cx: &mut TestAppC
     crate::design::motion::freeze(Some(std::time::Duration::from_millis(400)));
     draw(cx, &ws, (390., 844.));
     let id = ws.read_with(cx, |w, _| w.current.clone().expect("a note is open"));
-    let slot = format!("touch-more-{id}");
+    let slot = ws.read_with(cx, |w, _| {
+        format!("touch-more-{}/{id}", w.store.key(&id).folder())
+    });
     let more = ws
         .read_with(cx, |w, _| w.more_bounds.borrow().get(&slot).copied())
         .expect("the row is drawn");
