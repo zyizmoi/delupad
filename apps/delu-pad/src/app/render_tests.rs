@@ -59,6 +59,7 @@ mod fit;
 
 mod formatting;
 
+mod fresh_note;
 mod getting_started;
 mod graph;
 

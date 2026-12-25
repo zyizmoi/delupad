@@ -528,6 +528,9 @@ fn the_palettes_new_note_works_on_the_trash_page(cx: &mut TestAppContext) {
         })
     });
     cx.run_until_parked();
+    draw(cx, &ws, (1360., 900.));
+    cx.simulate_input("a");
+    cx.run_until_parked();
     ws.read_with(cx, |w, _| {
         assert_eq!(w.entries.len(), before + 1, "a note was made");
         assert!(w.current.is_some(), "and it is open");

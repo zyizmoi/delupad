@@ -457,36 +457,11 @@ impl Workspace {
             self.store.choose(parent);
             return self.create_doc(Some(parent.id().to_string()), window, cx);
         }
-        let p = parent.clone();
-        if !self.save_before(cx, move |w, window, cx| w.new_child_at(&p, window, cx)) {
-            return;
-        }
-        let file_before = self.store.track_file_changes();
-        let made = self
-            .store
-            .create_child(parent, &crate::model::Document::default());
-        match made {
-            Ok(id) => {
-                let made = EntryKey::new(parent.folder(), &id);
-                self.entries.set(self.store.list());
-                self.sort();
-                if let Some(folder) = self.entry_at(&made).and_then(|e| e.meta.parent.clone()) {
-                    self.set_unfolded(&EntryKey::new(parent.folder(), &folder), true);
-                    self.reveal_in_tree(&folder);
-                }
-                self.open_entry(&made, window, cx);
-                if let Some(ed) = &self.editor {
-                    let f = ed.read(cx).focus.clone();
-                    window.focus(&f, cx);
-                }
-            }
-            Err(e) => self.create_failed(&e, cx),
-        }
-        self.remember_files(
-            file_before,
-            crate::settings::tr("新建子文档", "New child note"),
+        self.open_fresh(
+            crate::fresh_note::FreshPlace::Under(parent.clone()),
+            window,
+            cx,
         );
-        cx.notify();
     }
 
     pub(crate) fn open_move(

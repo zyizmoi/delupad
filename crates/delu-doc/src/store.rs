@@ -1627,7 +1627,12 @@ pub(crate) fn write_atomic_checked_then(
     sync_dir: bool,
 ) -> Result<()> {
     let verify = |p: &std::path::Path| -> Result<()> {
-        let now = crate::vfs::read(p).ok();
+        let now = match crate::vfs::read(p) {
+            Ok(bytes) => Some(bytes),
+            // Only a file that is not there is absent: one that cannot be read is not free.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => return Err(e.into()),
+        };
         let unchanged = match (expected, now.as_deref()) {
             (None, None) => true,
             (Some(want), Some(got)) => want == got,
@@ -7791,8 +7796,9 @@ impl Store {
             // address changed what a neighbour means): the note is written fresh, as a new one is.
             text = self.serialize_as(&id, doc, None, true).0;
         }
+        // A free name was looked for above; a file that came to it since stays as it is.
         if let Err(e) = self
-            .write_file(&self.path(&id), text.as_bytes())
+            .write_file_expected(&self.path(&id), text.as_bytes(), None)
             .and_then(|_| self.save_index())
         {
             self.index.remove(&id);
@@ -13555,6 +13561,35 @@ mod tests {
         crate::vfs::create_dir_all(lib.0.join("target")).unwrap();
         assert!(write_atomic(&lib.0.join("target"), b"new").is_err());
         assert_eq!(crate::vfs::read_dir(&lib.0).unwrap().count(), 1);
+    }
+
+    /// A file for a new note is made only where there is none: not over an empty one, one with
+    /// words, or one that cannot be read.
+    #[test]
+    fn a_file_expected_to_be_new_is_never_written_over_another() {
+        let lib = Lib::new("expected-new");
+        let path = lib.0.join("Untitled.md");
+        crate::vfs::create_dir_all(&lib.0).unwrap();
+        for there in [b"".as_slice(), b"Written elsewhere.\n"] {
+            crate::vfs::write(&path, there).unwrap();
+            assert!(write_atomic_checked(&path, b"Mine\n", None).is_err());
+            assert_eq!(crate::vfs::read(&path).unwrap(), there);
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = |m| {
+                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(m)).unwrap();
+            };
+            mode(0o000);
+            let written = write_atomic_checked(&path, b"Mine\n", None);
+            mode(0o644);
+            assert!(written.is_err(), "not read is not absent");
+            assert_eq!(crate::vfs::read(&path).unwrap(), b"Written elsewhere.\n");
+        }
+        crate::vfs::remove_file(&path).unwrap();
+        write_atomic_checked(&path, b"Mine\n", None).unwrap();
+        assert_eq!(crate::vfs::read(&path).unwrap(), b"Mine\n");
     }
 
     #[test]

@@ -971,6 +971,8 @@ fn a_crumb_and_a_new_note_stay_in_the_folder_on_screen(cx: &mut TestAppContext) 
     look(cx);
     ws.update_in(cx, |w, window, cx| w.new_doc(window, cx));
     cx.run_until_parked();
+    cx.simulate_input("a");
+    cx.run_until_parked();
     save(&ws, cx);
     assert_eq!((count(&dirs[0]), count(&dirs[1])), (1, 2), "the new note");
 }

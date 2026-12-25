@@ -518,10 +518,9 @@ impl Run {
 
     /// ⌘N's document: typed into, then saved by the app on its own.
     async fn new_document(&mut self) -> Step {
-        let before = self.ws(|w, _, _| w.entries.len())?;
         self.ws(|w, window, cx| w.create_doc(None, window, cx))?;
-        self.until("the new document to open", 10, move |w, _, _| {
-            w.entries.len() > before && w.editor.is_some()
+        self.until("the new document to open", 10, |w, _, _| {
+            w.fresh_note().is_some()
         })
         .await?;
         // A real window routes action keys (Enter) by the focus path of the
@@ -588,10 +587,11 @@ impl Run {
                 .unwrap_or_default();
             return Err(format!("{e}; workspace: {dump}"));
         }
+        self.type_text(TITLE)?;
+        // the first letter made its file
         let id = self
             .ws(|w, _, _| w.current.clone())?
-            .ok_or("nothing open")?;
-        self.type_text(TITLE)?;
+            .ok_or("the first letter made no note")?;
         self.key("enter")?;
         self.type_text(BODY)?;
         self.until("the editor to have the text", 5, |w, _, cx| {

@@ -1982,6 +1982,8 @@ fn the_drawer_owns_every_touch_and_its_pencil_opens_the_note(cx: &mut TestAppCon
     phone_touch(cx, 91, gpui::TouchPhase::Ended, pencil.center());
     crate::clock::advance(std::time::Duration::from_millis(300));
     draw(cx, &ws, (390., 844.));
+    cx.simulate_input("a");
+    cx.run_until_parked();
     let (after, opened, drawer) = ws.update(cx, |w, _| {
         (w.store.list().len(), w.current.clone(), w.mobile.drawer)
     });

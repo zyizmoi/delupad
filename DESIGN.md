@@ -555,6 +555,10 @@ Every card has its "…" at the top right, 8 from the edges on a note's card, 8 
 
 A list calls it by its first words, in `--ink-3`. With no words either it is "Untitled" in `--ink-3`, and in the sidebar the time of its last edit stands at the right, in mono 11, where a folder has its number. On its card, over its own words, it is "Untitled". This is what is shown, never the file: its name stays.
 
+### A new note
+
+New note opens an empty page with the keys in its title. It has no file and no row until its first letter; left empty it is gone, with nothing in the Trash. The top bar names the folder it goes into. New note again on an empty page stays on that page. If the file cannot be made the words stay on the page and the app says so. A quick note is the exception: its name is written in, so its file is made at once.
+
 ### Moving
 
 The dialog's title says what goes: Move “Untitled” to, or Move 3 notes to. Below are a search field and the main folders' trees, drawn as in the sidebar. The folder the notes are in says "now here" in mono 11 and cannot be picked. The button is "Move".

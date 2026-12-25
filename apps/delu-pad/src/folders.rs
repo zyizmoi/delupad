@@ -22,17 +22,19 @@ pub(crate) struct CreateNav {
 }
 
 impl Workspace {
-    /// A new Markdown note under `parent` (None = top level), opened and focused.
+    /// A new Markdown note under `parent` (None = top level), opened and focused: an empty page,
+    /// whose file is made at its first letter (`fresh_note.rs`).
     pub(crate) fn create_doc(
         &mut self,
         parent: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.create_titled(parent, String::new(), window, cx);
+        let parent = parent.map(|p| self.store.key(&p));
+        self.open_fresh(crate::fresh_note::FreshPlace::In(parent), window, cx);
     }
 
-    /// `create_doc` with `title` already written in (a 快速笔记's 名称格式).
+    /// A new note with `title` already written in (a 快速笔记's 名称格式): its file is made now.
     pub(crate) fn create_titled(
         &mut self,
         parent: Option<String>,
@@ -77,23 +79,7 @@ impl Workspace {
                 self.reveal_in_tree(&id);
                 self.search.update(cx, |s, cx| s.set_text("", cx));
                 self.open(&id, window, cx);
-                if let Some(ed) = &self.editor {
-                    {
-                        let f = ed.read(cx).focus.clone();
-                        window.focus(&f, cx);
-                    }
-                    // The press that made the note means to type in it: a keyboard put away
-                    // earlier stays down when a note is only focused.
-                    crate::editor::view::ask_for_keyboard(window);
-                    // A new note starts in its empty title (audit #53): the name
-                    // is what the writer types first, and the title is not a block.
-                    ed.update(cx, |e, cx| {
-                        e.core.sel = delu_doc::editor::core::Selection::caret(
-                            delu_doc::editor::core::Pos::new(delu_doc::editor::core::TITLE, 0),
-                        );
-                        cx.notify();
-                    });
-                }
+                self.start_in_title(window, cx);
             }
             Err(e) => self.create_failed(&e, cx),
         }
@@ -103,19 +89,28 @@ impl Workspace {
 
     /// Says why no note was made: in the status bar, and in a toast, the only one a phone has.
     pub(crate) fn create_failed(&mut self, e: &anyhow::Error, cx: &mut Context<Self>) {
-        let said = crate::localized_format!(
+        let said = Self::create_error(e);
+        self.show_toast_kind(crate::ui::ToastKind::Error, &said, cx);
+        self.status = crate::app::SaveStatus::Failed(said);
+    }
+
+    pub(crate) fn create_error(e: &anyhow::Error) -> String {
+        crate::localized_format!(
             "新建失败：{}",
             "Could not create note: {}",
             crate::settings::diagnostic(&e.to_string())
-        );
-        self.show_toast_kind(crate::ui::ToastKind::Error, &said, cx);
-        self.status = crate::app::SaveStatus::Failed(said);
+        )
     }
 
     /// Where a new note goes: beside what is on screen, as long as that is in the library in
     /// front. One picked in the sidebar since (the page left on screen is another's) takes the
     /// note at its own top level.
     pub(crate) fn creation_parent(&self) -> Option<EntryKey> {
+        if self.view == View::Doc
+            && let Some(fresh) = self.fresh_note()
+        {
+            return fresh.folder().cloned();
+        }
         let shown = match self.view {
             View::Folder => self.folder_current.as_deref(),
             View::Doc => self.current.as_deref(),

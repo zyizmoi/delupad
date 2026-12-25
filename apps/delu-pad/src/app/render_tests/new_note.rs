@@ -11,6 +11,12 @@ use super::{
 use crate::app::View;
 use gpui::{TestAppContext, px};
 
+/// The first letter in the empty page of a new note, which makes its file.
+fn first_letter(cx: &mut gpui::VisualTestContext) {
+    cx.simulate_input("a");
+    cx.run_until_parked();
+}
+
 /// Make an empty top-level folder through the app's own create path, cancel its
 /// rename, and land on its page (as in empty_states.rs).
 fn open_empty_folder(
@@ -233,9 +239,6 @@ fn phone_library_and_open_note_each_have_one_tap_new_note(cx: &mut TestAppContex
     cx.simulate_click(btn.center(), gpui::Modifiers::none());
     cx.run_until_parked();
     draw(cx, &ws, (360., 844.));
-    let (after, opened) = ws.update(cx, |w, _| (w.store.list().len(), w.current.clone()));
-    assert_eq!(after, before + 1, "the dock pen created one note");
-    assert_ne!(opened, old, "and opened it");
     assert!(editor_focused(&ws, cx), "the new note takes the keys");
     ws.read_with(cx, |w, cx| {
         let e = w.editor.as_ref().expect("the new note is open").read(cx);
@@ -246,6 +249,10 @@ fn phone_library_and_open_note_each_have_one_tap_new_note(cx: &mut TestAppContex
         );
         assert_eq!(e.core.doc.title.text, "", "the title starts empty");
     });
+    first_letter(cx);
+    let (after, opened) = ws.update(cx, |w, _| (w.store.list().len(), w.current.clone()));
+    assert_eq!(after, before + 1, "the dock pen created one note");
+    assert_ne!(opened, old, "and opened it");
     // The library screen: the footer's pill, one tap, the same result. (The
     // guard's window is aged first: two deliberate taps in one test would
     // otherwise read as one double tap -- that case has its own test below.)
@@ -266,12 +273,13 @@ fn phone_library_and_open_note_each_have_one_tap_new_note(cx: &mut TestAppContex
     cx.simulate_click(pill.center(), gpui::Modifiers::none());
     cx.run_until_parked();
     draw(cx, &ws, (360., 844.));
+    assert!(editor_focused(&ws, cx), "it opens focused");
+    first_letter(cx);
     assert_eq!(
         ws.update(cx, |w, _| w.store.list().len()),
         after + 1,
         "the library pill created one note"
     );
-    assert!(editor_focused(&ws, cx), "and it opens focused");
 }
 
 /// From a note inside a folder the button's tooltip names that folder ("New note
@@ -319,6 +327,16 @@ fn sidebar_new_note_creates_where_cmd_n_does_in_the_open_folder(cx: &mut TestApp
     cx.simulate_click(btn.center(), gpui::Modifiers::none());
     cx.run_until_parked();
     draw(cx, &ws, (1440., 900.));
+    assert!(editor_focused(&ws, cx), "the new note is focused");
+    ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the new note is open").read(cx);
+        assert_eq!(
+            e.core.sel.head.block,
+            delu_doc::editor::core::TITLE,
+            "the caret starts in the title"
+        );
+    });
+    first_letter(cx);
     assert_eq!(
         ws.update(cx, |w, _| w.store.list().len()),
         before + 1,
@@ -329,19 +347,11 @@ fn sidebar_new_note_creates_where_cmd_n_does_in_the_open_folder(cx: &mut TestApp
         Some(essays.as_str()),
         "in the open note's folder, where ⌘N creates"
     );
-    assert!(editor_focused(&ws, cx), "the new note is focused");
-    ws.read_with(cx, |w, cx| {
-        let e = w.editor.as_ref().expect("the new note is open").read(cx);
-        assert_eq!(
-            e.core.sel.head.block,
-            delu_doc::editor::core::TITLE,
-            "the caret starts in the title"
-        );
-    });
     // ⌘N itself lands in the same folder: one path, two doors.
     cx.simulate_keystrokes("cmd-n");
     cx.run_until_parked();
     draw(cx, &ws, (1440., 900.));
+    first_letter(cx);
     assert_eq!(
         ws.update(cx, |w, _| w.store.list().len()),
         before + 2,
@@ -435,11 +445,12 @@ fn tab_reaches_sidebar_new_note_and_enter_creates(cx: &mut TestAppContext) {
         window.dispatch_event(gpui::KeyUpEvent { keystroke }.to_platform_input(), cx);
     });
     cx.run_until_parked();
+    assert!(editor_focused(&ws, cx), "the new note takes the keys");
+    first_letter(cx);
     assert!(
         ws.update(cx, |w, _| w.store.list().len()) > before,
         "Enter on the row created a note"
     );
-    assert!(editor_focused(&ws, cx), "the created note takes the keys");
 }
 
 /// Tab-walk until the focused control is the one painted at `selector`'s bounds,
@@ -524,9 +535,9 @@ fn enter_on_focused(cx: &mut gpui::VisualTestContext) {
 
 /// F1: a fast double click on a New note button makes one note, not two -- the
 /// second press of the double click is ignored (count or the tap window) --
-/// while two deliberate ⌘N presses still make two.
+/// and ⌘N on a new note that is still empty stays on it.
 #[gpui::test]
-fn a_double_press_makes_one_note_but_double_cmd_n_makes_two(cx: &mut TestAppContext) {
+fn a_double_press_makes_one_note_and_cmd_n_on_an_empty_one_stays(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
     ws.update(cx, |w, cx| {
         w.sidebar_open = true;
@@ -540,14 +551,18 @@ fn a_double_press_makes_one_note_but_double_cmd_n_makes_two(cx: &mut TestAppCont
         .debug_bounds("sb-new-note")
         .expect("the sidebar New note");
     cx.simulate_click(btn.center(), gpui::Modifiers::none());
-    cx.simulate_click(btn.center(), gpui::Modifiers::none());
     let pressed = crate::clock::now();
+    // the letter lands between the two presses, so a second note would show
+    first_letter(cx);
+    let first = ws.read_with(cx, |w, _| w.current.clone());
+    assert!(first.is_some(), "the press and a letter made a note");
+    cx.simulate_click(btn.center(), gpui::Modifiers::none());
     cx.run_until_parked();
     draw(cx, &ws, (1440., 900.));
     assert_eq!(
-        ws.update(cx, |w, _| w.store.list().len()),
-        before + 1,
-        "the double press made exactly one note"
+        ws.read_with(cx, |w, _| w.current.clone()),
+        first,
+        "the double press stays on the one note"
     );
     // The window is the app clock's: just inside it (399 ms after the press) a press is still
     // the double press; just outside (401 ms) it is a new one. The draw above took a frame.
@@ -557,26 +572,24 @@ fn a_double_press_makes_one_note_but_double_cmd_n_makes_two(cx: &mut TestAppCont
     cx.simulate_click(btn.center(), gpui::Modifiers::none());
     cx.run_until_parked();
     assert_eq!(
-        ws.update(cx, |w, _| w.store.list().len()),
-        before + 1,
+        ws.read_with(cx, |w, _| w.current.clone()),
+        first,
         "a press just inside the window makes no note"
     );
     crate::clock::advance(std::time::Duration::from_millis(2));
     cx.simulate_click(btn.center(), gpui::Modifiers::none());
     cx.run_until_parked();
+    assert!(
+        ws.read_with(cx, |w, _| w.fresh_note().is_some()),
+        "a press just outside the window opens a new one"
+    );
+    cx.simulate_keystrokes("cmd-n");
+    cx.simulate_keystrokes("cmd-n");
+    first_letter(cx);
     assert_eq!(
         ws.update(cx, |w, _| w.store.list().len()),
         before + 2,
-        "a press just outside the window makes its note"
-    );
-    cx.simulate_keystrokes("cmd-n");
-    cx.run_until_parked();
-    cx.simulate_keystrokes("cmd-n");
-    cx.run_until_parked();
-    assert_eq!(
-        ws.update(cx, |w, _| w.store.list().len()),
-        before + 4,
-        "two deliberate ⌘N presses made two notes"
+        "⌘N on an empty new note is that note"
     );
 }
 
@@ -640,6 +653,7 @@ fn list_pages_carry_new_note_with_the_sidebar_closed(cx: &mut TestAppContext) {
     cx.simulate_click(btn.center(), gpui::Modifiers::none());
     cx.run_until_parked();
     draw(cx, &ws, (1440., 900.));
+    first_letter(cx);
     assert_eq!(
         ws.update(cx, |w, _| w.store.list().len()),
         before + 1,
@@ -703,6 +717,7 @@ fn graph_carries_the_pen_with_the_sidebar_closed(cx: &mut TestAppContext) {
     cx.simulate_click(btn.center(), gpui::Modifiers::none());
     cx.run_until_parked();
     draw(cx, &ws, (1440., 900.));
+    first_letter(cx);
     assert_eq!(
         ws.update(cx, |w, _| w.store.list().len()),
         before + 1,
@@ -759,6 +774,7 @@ fn touch_drawer_new_note_row_is_tab_reachable(cx: &mut TestAppContext) {
     );
     enter_on_focused(cx);
     draw(cx, &ws, (768., 1024.));
+    first_letter(cx);
     assert_eq!(
         ws.update(cx, |w, _| w.store.list().len()),
         before + 1,

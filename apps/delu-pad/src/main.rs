@@ -195,6 +195,7 @@ mod folders;
 mod font_classes;
 mod font_downloads;
 mod fonts;
+mod fresh_note;
 #[cfg(any(not(target_family = "wasm"), feature = "dev-seed"))]
 mod gallery;
 mod getting_started;

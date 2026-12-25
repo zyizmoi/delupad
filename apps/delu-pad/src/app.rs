@@ -1154,6 +1154,8 @@ pub struct Workspace {
     /// The note this 快速笔记 window made, and the title it was given: closed
     /// as it was made, it goes to the 回收站 (设置 › 关闭时删除空白笔记).
     quick_made: Option<(String, String)>,
+    /// The new note on screen that has no file yet (`fresh_note.rs`); read through `fresh_note()`.
+    pub(crate) fresh: Option<crate::fresh_note::FreshNote>,
     /// When a New note button last made its note (the double-press guard's memory).
     last_new_note_press: Option<Instant>,
     pub shortcut_recording: Option<String>,
@@ -1272,12 +1274,12 @@ pub struct Workspace {
     /// not in `Arrive`'s element state (which a cached editor's replay sweeps) and not on the
     /// first frame that happens to draw the editor (a tab whose first frame lands after a freeze
     /// restarted the fade, web QA 74 N1).
-    note_arrive: Option<(String, Instant)>,
+    pub(crate) note_arrive: Option<(String, Instant)>,
     /// Title travels: where the last row open came from, set by the row's handler
     /// just before `open` and consumed when the note lands; `None` at rest.
     pub(crate) title_seed: Option<crate::design::title_travel::TitleSeed>,
     /// A title travel in progress (240 ms), cleared when it lands or is cancelled.
-    title_travel: Option<crate::design::title_travel::TitleTravel>,
+    pub(crate) title_travel: Option<crate::design::title_travel::TitleTravel>,
     /// Row label boxes by note id, recorded by each visible row's prepaint canvas
     /// (bounded: cleared whole past 512 entries, rows re-record as drawn).
     pub(crate) title_labels: std::rc::Rc<
@@ -1359,7 +1361,7 @@ pub struct Workspace {
     /// opened when it is ready unless another was opened, or another view shown, meanwhile;
     /// and what was read for it, taken by `try_open`.
     pub opening: Option<String>,
-    preloaded: Option<(String, anyhow::Result<crate::store::ReadMarkdown>)>,
+    pub(crate) preloaded: Option<(String, anyhow::Result<crate::store::ReadMarkdown>)>,
     pub status: SaveStatus,
     pub row_menu: Option<RowMenu>,
     pub rename: Option<Rename>,
@@ -2038,6 +2040,7 @@ impl Workspace {
             quick_note: quick,
             frame,
             quick_made: None,
+            fresh: None,
             last_new_note_press: None,
             shortcut_recording: None,
             shortcut_strokes: vec![],
@@ -2419,7 +2422,7 @@ impl Workspace {
     /// A note was opened: its row ([`Self::apply_open_row`]), then everything that follows the
     /// open note and starts fresh with it: the reader (its path, bridge and margin, which decide
     /// the top bar's Delu mark, Connections and Check me) and the Graph's model of its library.
-    fn bind_open_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn bind_open_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.apply_open_row(cx);
         self.reader_open(window, cx);
         self.graph_open(cx);
@@ -3190,9 +3193,9 @@ impl Workspace {
         self.try_open_at(key.id(), false, window, cx)
     }
 
-    /// The open note goes before another folder's note takes its id: its history and its opened
-    /// text are kept or dropped while the id still names it.
-    fn leave_for_namesake(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// The open note goes before what replaces it is there (another folder's note under the same id,
+    /// a new note): its history and its opened text are kept or dropped while the id still names it.
+    pub(crate) fn leave_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(previous) = self.current.clone() else {
             return;
         };
@@ -3321,7 +3324,7 @@ impl Workspace {
         if let Some(top) = &top {
             if self.store.top_of(id).as_ref() != Some(top) {
                 if namesake {
-                    self.leave_for_namesake(window, cx);
+                    self.leave_note(window, cx);
                 }
                 self.opening = None;
                 self.downloading = None;
@@ -3431,8 +3434,103 @@ impl Workspace {
         // 阅读位置: back to where this document was left, on its first frame.
         let top = self.store.scroll_top(&self.store.key(id));
         editor.update(cx, |e, _| e.restore_top = top);
-        self.editor_sub = Some(cx.subscribe_in(
-            &editor,
+        self.editor_sub = Some(self.watch_editor(&editor, window, cx));
+        // Opening a document puts the caret in it, unless the user is typing a search.
+        // Not on iOS, where a focused editor brings up the keyboard: a tap in the text does.
+        // Not on an Android cold launch either (owner, 11 Dec 2026): the restored note
+        // opens keyboard-down and caret-less, and a tap in the text focuses the editor
+        // and asks for the IME inside the gesture (the editor tap's B4 rule). The split
+        // is Android IME input only: desktop, web and a hardware keyboard keep the
+        // launch focus, and a warm resume never reopens the note, so the focus it left
+        // (keyboard up or down) is exactly the focus it finds.
+        let unfocused = self.open_unfocused.take().is_some_and(|n| n == id);
+        if !unfocused
+            && Self::open_focuses_editor(
+                launch_restore,
+                self.search_open,
+                cfg!(target_os = "android"),
+                cfg!(target_os = "ios"),
+            )
+        {
+            let f = editor.read(cx).focus.clone();
+            window.focus(&f, cx);
+        }
+        self.schedule_view_state(cx);
+        if let Some(previous) = self.current.clone().filter(|previous| previous != id) {
+            self.share_left(&previous, cx);
+        }
+        if let Some(previous) = self.current.clone()
+            && self.document_peers(&previous, window, cx).is_empty()
+        {
+            if let Some(left) = self.editor.clone() {
+                self.keep_undo(&previous, &left, cx);
+            }
+            // A window in History's preview of it still saves against what was opened.
+            if !self.shown_elsewhere(&previous, window, cx) {
+                self.forget_loaded(&previous, cx);
+            }
+        }
+        self.drop_restore_undo(cx);
+        self.title_was = title_was;
+        self.watch_title(&editor, window, cx);
+        self.editor = Some(editor);
+        // Another note starts its panel at the top (review Low): the previous
+        // note's panel scroll and preview do not carry over. Back/Forward apply
+        // their saved panel state after this, in the history restore.
+        if self.current.as_deref() != Some(id) {
+            self.gx
+                .scroll
+                .set_offset(gpui::point(gpui::px(0.), gpui::px(0.)));
+            self.gx.expanded = None;
+        }
+        self.current = Some(id.to_string());
+        // The note's opening fade starts when it opens, not on the first frame that happens to
+        // draw the editor: a tab whose first editor frame lands after a resize (or a pinned
+        // clock) must not fade the note in again (web QA 74 N1).
+        self.note_arrive = Some((id.to_string(), crate::design::motion::now()));
+        if let Some(ed) = self.editor.clone() {
+            self.begin_title_travel(id, &ed, cx);
+        }
+        self.bind_open_note(window, cx);
+        // Pasted images belong to this document's top-level folder, and it has its own look.
+        if self.store.set_active(&self.store.key(id)) {
+            cx.defer(crate::settings::top_switched);
+        }
+        // Web images pasted earlier whose download landed after it closed (#220).
+        if let Some(e) = self.editor.clone() {
+            e.update(cx, |e, cx| e.adopt_remote(cx));
+        }
+        crate::quick_note::used(self.store.key(id), cx);
+        self.nav_here(cx);
+        self.status = SaveStatus::Idle;
+        self.close_note_layers(cx);
+        cx.notify();
+        true
+    }
+
+    /// The menus and sheets of the page that another note replaces.
+    pub(crate) fn close_note_layers(&mut self, cx: &mut Context<Self>) {
+        self.row_menu = None;
+        self.doc_menu = false;
+        self.doc_sub = None;
+        self.outline_sheet = false;
+        self.doc_sheet = None;
+        self.close_share_panel(cx);
+        self.close_whats_new(cx);
+        self.shell.lib_open = false;
+        self.gx.scope.open = false;
+        self.gx.more.open = false;
+    }
+
+    /// What the open note's editor says, and what this window does about it.
+    pub(crate) fn watch_editor(
+        &self,
+        editor: &Entity<Editor>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Subscription {
+        cx.subscribe_in(
+            editor,
             window,
             |this, _, ev: &EditorEvent, window, cx| match ev {
                 EditorEvent::Changed => {
@@ -3441,7 +3539,8 @@ impl Workspace {
                         .editor
                         .clone()
                         .is_some_and(|ed| ed.update(cx, |e, cx| e.reject_read_only_edit(cx)));
-                    if !rejected {
+                    // A new note's first letter makes its file; before it there is nothing to save.
+                    if !rejected && this.fresh_changed(cx) {
                         this.sync.native.delu_strip.typed(crate::clock::unix_ms());
                         if let Some(moved) = this
                             .editor
@@ -3604,91 +3703,15 @@ impl Workspace {
                     }
                 }
             },
-        ));
-        // Opening a document puts the caret in it, unless the user is typing a search.
-        // Not on iOS, where a focused editor brings up the keyboard: a tap in the text does.
-        // Not on an Android cold launch either (owner, 11 Dec 2026): the restored note
-        // opens keyboard-down and caret-less, and a tap in the text focuses the editor
-        // and asks for the IME inside the gesture (the editor tap's B4 rule). The split
-        // is Android IME input only: desktop, web and a hardware keyboard keep the
-        // launch focus, and a warm resume never reopens the note, so the focus it left
-        // (keyboard up or down) is exactly the focus it finds.
-        let unfocused = self.open_unfocused.take().is_some_and(|n| n == id);
-        if !unfocused
-            && Self::open_focuses_editor(
-                launch_restore,
-                self.search_open,
-                cfg!(target_os = "android"),
-                cfg!(target_os = "ios"),
-            )
-        {
-            let f = editor.read(cx).focus.clone();
-            window.focus(&f, cx);
-        }
-        self.schedule_view_state(cx);
-        if let Some(previous) = self.current.clone().filter(|previous| previous != id) {
-            self.share_left(&previous, cx);
-        }
-        if let Some(previous) = self.current.clone()
-            && self.document_peers(&previous, window, cx).is_empty()
-        {
-            if let Some(left) = self.editor.clone() {
-                self.keep_undo(&previous, &left, cx);
-            }
-            // A window in History's preview of it still saves against what was opened.
-            if !self.shown_elsewhere(&previous, window, cx) {
-                self.forget_loaded(&previous, cx);
-            }
-        }
-        self.drop_restore_undo(cx);
-        self.title_was = title_was;
-        self.watch_title(&editor, window, cx);
-        self.editor = Some(editor);
-        // Another note starts its panel at the top (review Low): the previous
-        // note's panel scroll and preview do not carry over. Back/Forward apply
-        // their saved panel state after this, in the history restore.
-        if self.current.as_deref() != Some(id) {
-            self.gx
-                .scroll
-                .set_offset(gpui::point(gpui::px(0.), gpui::px(0.)));
-            self.gx.expanded = None;
-        }
-        self.current = Some(id.to_string());
-        // The note's opening fade starts when it opens, not on the first frame that happens to
-        // draw the editor: a tab whose first editor frame lands after a resize (or a pinned
-        // clock) must not fade the note in again (web QA 74 N1).
-        self.note_arrive = Some((id.to_string(), crate::design::motion::now()));
-        if let Some(ed) = self.editor.clone() {
-            self.begin_title_travel(id, &ed, cx);
-        }
-        self.bind_open_note(window, cx);
-        // Pasted images belong to this document's top-level folder, and it has its own look.
-        if self.store.set_active(&self.store.key(id)) {
-            cx.defer(crate::settings::top_switched);
-        }
-        // Web images pasted earlier whose download landed after it closed (#220).
-        if let Some(e) = self.editor.clone() {
-            e.update(cx, |e, cx| e.adopt_remote(cx));
-        }
-        crate::quick_note::used(self.store.key(id), cx);
-        self.nav_here(cx);
-        self.status = SaveStatus::Idle;
-        self.row_menu = None;
-        self.doc_menu = false;
-        self.doc_sub = None;
-        self.outline_sheet = false;
-        self.doc_sheet = None;
-        self.close_share_panel(cx);
-        self.close_whats_new(cx);
-        self.shell.lib_open = false;
-        self.gx.scope.open = false;
-        self.gx.more.open = false;
-        cx.notify();
-        true
+        )
     }
 
-    /// ⌘N / the 文件 menu: a new note in the current place.
+    /// ⌘N / the 文件 menu: a new note in the current place. With an empty one on screen already it
+    /// is that one.
     pub fn new_doc(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.view == View::Doc && self.fresh_note().is_some() {
+            return self.start_in_title(window, cx);
+        }
         let parent = self.creation_parent().map(|row| {
             self.store.choose(&row);
             row.id().to_string()
@@ -3700,8 +3723,7 @@ impl Workspace {
     /// comes through here with its click count, so the second press of a double
     /// click or tap -- count above 1, or (where the platform does not count taps
     /// on the moved key) a second press inside the double-tap window -- is
-    /// ignored and makes no second note. ⌘N itself never comes through here:
-    /// two deliberate ⌘N presses still make two notes.
+    /// ignored and makes no second note. ⌘N itself never comes through here.
     pub(crate) fn new_note_from_button(
         &mut self,
         click_count: usize,
@@ -4762,7 +4784,7 @@ impl Workspace {
 
     /// 阅读位置: hand the open document's scroll offset to the library, so
     /// coming back to it lands where it was left.
-    fn remember_scroll(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn remember_scroll(&mut self, cx: &mut Context<Self>) {
         // After a data removal nothing may queue a view-state write: the
         // store's drop would flush it and recreate the removed folder.
         if cx.try_global::<DataRemoved>().is_some() {
@@ -5628,13 +5650,23 @@ impl Workspace {
     /// discards it (see `discard_pause_copies`), so returning and typing, or pausing twice,
     /// never leaves an older copy to resurrect as a second note.
     fn keep_pause_copy(&mut self, cx: &App) {
-        let (Some(id), Some(ed)) = (self.current.clone(), self.editor.clone()) else {
+        let Some(ed) = self.editor.clone() else {
             return;
         };
-        match self
-            .store
-            .recover_later_for(&self.store.key(&id), &ed.read(cx).core.doc)
-        {
+        let doc = &ed.read(cx).core.doc;
+        let (id, kept) = match self.current.clone() {
+            Some(id) => {
+                let kept = self.store.recover_later_for(&self.store.key(&id), doc);
+                (id, kept)
+            }
+            // A new note whose file is still to be made: under no id, until it has one.
+            None if self.fresh_note().is_some() => {
+                self.discard_pause_copies("", u64::MAX);
+                (String::new(), self.store.recover_later(doc))
+            }
+            None => return,
+        };
+        match kept {
             Ok(path) => {
                 self.pause_copies.insert(id, (path, self.edits));
             }
@@ -5712,6 +5744,10 @@ impl Workspace {
         self.save_task = None;
         // A save on its way off this thread lands first: this one then follows it.
         self.settle_autosave(cx);
+        // A new note with words and no file yet gets its file, and is then saved like any other.
+        if !self.write_fresh(cx) {
+            return false;
+        }
         // Read once, here: the file may have become non-UTF-8 since the last look (⌘S, quit,
         // opening another note), and a save would write UTF-8 over it (§4.3).
         if self.unsaved
@@ -5900,12 +5936,13 @@ impl Workspace {
     }
 
     /// Whether what is given up in the open note is kept in History: not for a file outside
-    /// the library's tree (本机文件).
+    /// the library's tree (本机文件), nor for a new note that has no file yet.
     pub(crate) fn current_has_history(&self) -> bool {
-        !self
-            .entries
-            .iter()
-            .any(|e| Some(e.id.as_str()) == self.current.as_deref() && e.meta.local())
+        self.current.is_some()
+            && !self
+                .entries
+                .iter()
+                .any(|e| Some(e.id.as_str()) == self.current.as_deref() && e.meta.local())
     }
 
     /// Which save-failed dialog a failed flush gets: the comment's own
@@ -6005,6 +6042,14 @@ impl Workspace {
             // the author's choice here and nowhere else.
             self.reader_drop_editing(cx);
             let Some(id) = self.current.clone() else {
+                // A new note that has no file: it was only on this page.
+                if self.drop_fresh() {
+                    match self.after_save.take() {
+                        Some(then) => then(self, window, cx),
+                        None => self.show_view(View::Default, cx),
+                    }
+                    cx.notify();
+                }
                 return;
             };
             // The edits given up stay in 版本历史 (#488): the file changed elsewhere meanwhile, say.
@@ -6054,10 +6099,11 @@ impl Workspace {
             doc.title.text,
             crate::settings::tr("（恢复副本）", " (recovered copy)")
         ));
+        // A new note without a file yet would be Markdown.
         let from_markdown = self
             .current
             .as_ref()
-            .is_some_and(|id| self.store.is_markdown(&self.store.key(id)));
+            .is_none_or(|id| self.store.is_markdown(&self.store.key(id)));
         match self.store.create_copy(&doc, from_markdown) {
             Ok(_) => {
                 self.entries.set(self.store.list());

@@ -3578,17 +3578,30 @@ impl Workspace {
             let name = dir.file_name().unwrap_or(dir.as_os_str());
             return (name.to_string_lossy().into_owned(), None);
         }
+        let named = |e: &crate::store::Entry| {
+            (crate::settings::display_title(&e.title), Some(e.id.clone()))
+        };
+        // a new note that has no file yet: the folder it goes into
+        if let Some(folder) = self.fresh_note().and_then(|f| f.folder())
+            && crate::shared_store::top_of_row(folder.id()).is_none()
+            && let Some(e) = self.entry_at(folder)
+        {
+            return named(e);
+        }
         current
             .and_then(|id| {
                 self.ancestors(id)
                     .into_iter()
                     .find(|e| crate::shared_store::top_of_row(&e.id).is_none())
-                    .map(|e| (crate::settings::display_title(&e.title), Some(e.id.clone())))
+                    .map(named)
             })
             .or_else(|| {
                 // at the top of its library: that library, which is not always the first
                 let tops = self.store.shown_tops();
-                let own = current.and_then(|id| self.store.top_of(id));
+                let own = match current {
+                    Some(id) => self.store.top_of(id),
+                    None => self.fresh_note().and_then(|_| self.store.active_top()),
+                };
                 tops.iter()
                     .find(|t| Some(&t.0) == own.as_ref())
                     .or(tops.first())

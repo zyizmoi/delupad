@@ -1485,8 +1485,7 @@ fn the_touch_sidebar_answers_where_it_paints_through_its_slide(cx: &mut TestAppC
 }
 
 /// The sidebar's pencil, touched for real with the drawer open: the new note opens with the
-/// drawer closed, the library gains exactly one note, and the empty note stays (the only
-/// deliberate empty-note drop is a quick-note window's, `drop_blank_quick_note`).
+/// drawer closed, and the library gains exactly one note, at its first letter.
 #[gpui::test]
 fn the_sidebar_pencil_opens_a_new_note_with_the_drawer_closed(cx: &mut TestAppContext) {
     cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
@@ -1515,8 +1514,8 @@ fn the_sidebar_pencil_opens_a_new_note_with_the_drawer_closed(cx: &mut TestAppCo
         (w.store.list().len(), w.current.clone(), w.mobile.drawer)
     });
     assert!(!drawer, "the pencil closes the drawer");
-    assert_ne!(opened, old, "a new note is open");
-    assert_eq!(after, before + 1, "exactly one note was added");
+    assert_ne!(opened, old, "the note before it is left");
+    assert_eq!(after, before, "no file for an empty page");
     let title = ws.read_with(cx, |w, cx| {
         w.editor
             .as_ref()
@@ -1526,14 +1525,13 @@ fn the_sidebar_pencil_opens_a_new_note_with_the_drawer_closed(cx: &mut TestAppCo
     // (a placeholder stem must not become title text — see delu-doc
     // `full_title`; typing would prepend the typed title to it).
     assert_eq!(title.as_deref(), Some(""), "the new note's title is empty");
-    // The empty note is not dropped: a redraw and a close keep the count.
-    draw(cx, &ws, (390., 844.));
-    cx.simulate_click(point(px(350.), px(400.)), gpui::Modifiers::none());
+    cx.simulate_input("a");
+    cx.run_until_parked();
     draw(cx, &ws, (390., 844.));
     assert_eq!(
         ws.update(cx, |w, _| w.store.list().len()),
-        after,
-        "the new note persists"
+        before + 1,
+        "exactly one note was added"
     );
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }

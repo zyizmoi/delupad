@@ -45,6 +45,9 @@ pub enum Dir {
 pub enum Place {
     Note(EntryKey),
     Folder(EntryKey),
+    /// A new note that has no file yet (`fresh_note.rs`). Its first letter makes it a `Note`
+    /// (`new_note_is`); left empty, it is nowhere to go back to.
+    New,
     /// The default page ("Notes").
     Default,
     Graph,
@@ -358,6 +361,21 @@ impl NavHistory {
         None
     }
 
+    /// The new note has its file: its entry is `place` from now on, the same step in the history.
+    /// True when it is the entry on screen.
+    pub fn new_note_is(&mut self, place: Place) -> bool {
+        if let Some(at) = self.at.as_mut().filter(|e| e.place == Place::New) {
+            at.place = place;
+            self.switched = true;
+            return true;
+        }
+        // Looked away from (Settings over it) while its words waited to be saved.
+        if let Some(e) = self.back.iter_mut().rev().find(|e| e.place == Place::New) {
+            e.place = place;
+        }
+        false
+    }
+
     fn take_seq(&mut self) -> u64 {
         self.next_seq += 1;
         self.next_seq
@@ -532,7 +550,8 @@ mod mirror {
         match p {
             Place::Note(k) => json!(["n", k.id(), k.folder()]),
             Place::Folder(k) => json!(["f", k.id(), k.folder()]),
-            Place::Default => json!(["d"]),
+            // An empty page does not outlive a reload: the library is there instead.
+            Place::New | Place::Default => json!(["d"]),
             Place::Graph => json!(["g"]),
             Place::Tensions => json!(["gt"]),
             Place::Table => json!(["gb"]),
@@ -756,7 +775,8 @@ pub fn route_from_hash(hash: &str, known: impl Fn(&str) -> bool) -> Route {
         (Some("graph"), _) => Route::Open(Place::Graph),
         (Some("trash"), None) => Route::Open(Place::Trash),
         (Some("settings"), _) => Route::Open(Place::Settings),
-        (Some(""), None) => Route::Open(Place::Default),
+        // `new` is a page that was never written: it lands on the library.
+        (Some("" | "new"), None) => Route::Open(Place::Default),
         (Some("today"), None) => Route::Open(Place::Quick(crate::delu_shell::Quick::Today)),
         (Some("inbox"), None) => Route::Open(Place::Quick(crate::delu_shell::Quick::Inbox)),
         (Some("pinned"), None) => Route::Open(Place::Quick(crate::delu_shell::Quick::Pinned)),
@@ -778,6 +798,7 @@ pub fn hash_for(place: &Place, settings_page: &str) -> String {
     match place {
         Place::Note(k) => format!("#/n/{}", at(k)),
         Place::Folder(k) => format!("#/f/{}", at(k)),
+        Place::New => "#/new".to_string(),
         Place::Default => "#/".to_string(),
         Place::Graph => "#/graph".to_string(),
         Place::Tensions => "#/graph/tensions".to_string(),
@@ -866,8 +887,9 @@ pub fn menu() -> Menu {
 /// Whether `p` is still in `entries` to open: a note that is a note, a
 /// folder that is a folder. The one existence test behind `nav_exists`,
 /// `step` and the arrow tooltips (A13-11).
-fn place_exists(entries: &[crate::store::Entry], p: &Place) -> bool {
+fn place_exists(entries: &[crate::store::Entry], fresh: bool, p: &Place) -> bool {
     match p {
+        Place::New => fresh,
         Place::Note(k) => entries
             .iter()
             .any(|e| is_at(e, k) && e.meta.folder.is_none()),
@@ -886,7 +908,7 @@ fn is_at(e: &crate::store::Entry, key: &EntryKey) -> bool {
 impl Workspace {
     /// Whether `p` is still there to open (see [`place_exists`]).
     pub(crate) fn nav_exists(&self, p: &Place) -> bool {
-        place_exists(&self.entries, p)
+        place_exists(&self.entries, self.fresh_note().is_some(), p)
     }
 
     /// The open note's place.
@@ -894,6 +916,18 @@ impl Workspace {
         self.current
             .as_deref()
             .map(|id| Place::Note(self.store.key(id)))
+            .or_else(|| self.fresh_note().map(|_| Place::New))
+    }
+
+    /// The new note has its file: its step in the history, and its address on the web, say so.
+    pub(crate) fn nav_new_note_is(&mut self, place: Place, cx: &mut Context<Self>) {
+        let on_screen = self.nav.new_note_is(place.clone());
+        #[cfg(target_family = "wasm")]
+        if on_screen {
+            self.web_mirror(&place, cx);
+        }
+        #[cfg(not(target_family = "wasm"))]
+        let _ = (on_screen, place, cx);
     }
 
     /// What the main pane shows now.
@@ -1129,6 +1163,7 @@ impl Workspace {
                 .find(|e| is_at(e, key))
                 .map(|e| display_title(&e.title))
                 .unwrap_or_default(),
+            Place::New => "New note".into(),
             Place::Default => "Notes".into(),
             Place::Graph => "Graph".into(),
             Place::Tensions => "Tensions".into(),
@@ -1267,8 +1302,8 @@ impl Workspace {
     fn step(&mut self, dir: Dir, n: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.nav_menu = None;
         self.gx.zoom_landed = None;
-        let entries = &self.entries;
-        let target = self.nav.target(dir, n, |p| place_exists(entries, p));
+        let (entries, fresh) = (&self.entries, self.fresh_note().is_some());
+        let target = self.nav.target(dir, n, |p| place_exists(entries, fresh, p));
         // the browser's history is the stack on the web: it steps, popstate tells the app. With no
         // entry of ours before it, the step is the default page, an in-app move: a browser step
         // would leave the app (QA 54 B: a fresh note's Back did nothing).
@@ -1315,6 +1350,13 @@ impl Workspace {
                 let key = self.said(key);
                 self.open_key(&key, window, cx);
             }
+            // Still empty behind what was opened over it; after a browser step onto one that was
+            // left, an empty page again.
+            Place::New if self.fresh_note().is_some() => {
+                self.show_view(crate::app::View::Doc, cx);
+                self.focus_editor(window, cx);
+            }
+            Place::New => self.new_doc(window, cx),
             Place::Default => self.show_view(crate::app::View::Default, cx),
             // the Graph's own opening readies the model; a step then restores where it was left
             Place::Graph => self.gx_open(crate::delu_graph::ui::Mode::Graph, cx),
@@ -2229,6 +2271,27 @@ mod tests {
         let to = h.target(dir, k, live)?;
         h.visit(to.clone());
         Some(to)
+    }
+
+    /// A new note's step becomes the note's once it has a file; left empty it is passed over.
+    #[test]
+    fn a_new_notes_step_becomes_the_note() {
+        let mut h = NavHistory::default();
+        h.visit(n("a"));
+        h.visit(Place::New);
+        assert!(h.new_note_is(n("b")), "it is on screen");
+        assert_eq!(h.here(), Some(&n("b")));
+        assert_eq!(h.target(Dir::Back, 0, all), Some(n("a")), "one step");
+
+        let mut h = NavHistory::default();
+        h.visit(n("a"));
+        h.visit(Place::New);
+        h.visit(n("c"));
+        assert_eq!(
+            h.target(Dir::Back, 0, |p| *p != Place::New),
+            Some(n("a")),
+            "an empty page that was left is not a place"
+        );
     }
 
     #[test]
