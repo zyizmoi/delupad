@@ -62,6 +62,8 @@ struct World {
     /// `None`: there is no mirror directory.
     mirror: Option<Files>,
     trash: Vec<u32>,
+    /// How often the app was asked to trash.
+    batches: usize,
     /// The texts kept in History before a pull replaced them.
     history: Vec<Vec<u32>>,
     /// History cannot be written.
@@ -453,16 +455,22 @@ impl Phone for World {
         }
     }
 
-    fn trash(&mut self, rel: &str) -> bool {
+    fn trash(&mut self, rels: &[&str]) -> Vec<bool> {
         self.call();
-        if !self.step() {
-            return false;
-        }
-        let Some(f) = self.mirror.as_mut().and_then(|m| m.remove(rel)) else {
-            return false;
-        };
-        self.trash.extend(f.words);
-        true
+        self.batches += 1;
+        // One file at a time, so that a kill can fall between two.
+        rels.iter()
+            .map(|&rel| {
+                if !self.step() {
+                    return false;
+                }
+                let Some(f) = self.mirror.as_mut().and_then(|m| m.remove(rel)) else {
+                    return false;
+                };
+                self.trash.extend(f.words);
+                true
+            })
+            .collect()
     }
 }
 
@@ -612,6 +620,26 @@ fn a_file_deleted_elsewhere_goes_to_the_trash() {
     w.rescan(None, &[]);
     assert!(!w.mirror.as_ref().unwrap().contains_key("a.md"));
     assert_eq!(w.trash, was);
+}
+
+#[test]
+fn files_deleted_elsewhere_go_to_the_trash_in_one_go() {
+    // Stopped after none, one or both of them: the next rescan takes the rest.
+    for kill in [None, Some(0), Some(1), Some(2)] {
+        let mut w = picked(&[A, B]);
+        let was = [in_mirror(&w, "a.md"), in_mirror(&w, "b.md")].concat();
+        w.shared.remove("a.md");
+        w.shared.remove("b.md");
+        // The other app keeps one file: a folder listing nothing deletes nothing.
+        w.act(Act::Theirs(2));
+        w.batches = 0;
+        w.rescan(kill, &[]);
+        assert_eq!(w.batches, 1, "killed after {kill:?}");
+        assert_eq!(w.lost(), [0u32; 0], "killed after {kill:?}");
+        w.rescan(None, &[]);
+        assert_eq!(w.trash, was, "killed after {kill:?}");
+        assert_eq!(names(&w.shared), ["d/c.md"]);
+    }
 }
 
 #[test]

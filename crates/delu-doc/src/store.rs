@@ -8417,38 +8417,86 @@ impl Store {
         (gone, r)
     }
 
-    /// Take out the file at `rel` (under the top folder, `/` between names), for one another app
-    /// removed from the folder this one mirrors. A page goes to the 回收站 as a deleted page does.
-    /// Any other file (a picture) is removed: the delete was the person's, in the other app, and
-    /// the 回收站 shows pages only. A directory this leaves empty goes too: a folder renamed over
-    /// there would otherwise stay listed under both names.
+    /// Take out the files at `rels` (each under the top folder, `/` between names), ones another
+    /// app removed from the folder this one mirrors. Pages go to the 回收站 as deleted pages do,
+    /// all in one go: each list is written once, not once a file. Any other file (a picture) is
+    /// removed: the delete was the person's, in the other app, and the 回收站 shows pages only. A
+    /// directory this leaves empty goes too: a folder renamed over there would otherwise stay
+    /// listed under both names.
     ///
-    /// # Errors
-    ///
-    /// The file could not be moved or removed, or `rel` is not a plain relative path.
-    pub fn trash_file(&mut self, rel: &str) -> Result<()> {
-        anyhow::ensure!(
-            !rel.is_empty() && rel.split('/').all(|part| !matches!(part, "" | "." | "..")),
-            "Not a path in this folder"
-        );
-        if self.ids_at(rel).is_empty() {
+    /// Says for each of `rels` whether it is gone, and the first thing that went wrong. What did
+    /// not go is still there, to be tried again.
+    pub fn trash_files(&mut self, rels: &[&str]) -> (Vec<bool>, Result<()>) {
+        let plain = |rel: &str| {
+            !rel.is_empty() && rel.split('/').all(|part| !matches!(part, "" | "." | ".."))
+        };
+        let pages = |s: &Self| -> Vec<Option<String>> {
+            let ids: HashMap<&str, &String> = s
+                .index
+                .iter()
+                .filter(|(_, m)| !m.local())
+                .map(|(id, m)| (m.rel.as_str(), id))
+                .collect();
+            rels.iter()
+                .map(|rel| ids.get(rel).filter(|_| plain(rel)).map(|id| (*id).clone()))
+                .collect()
+        };
+        let mut ids = pages(self);
+        // Not listed yet, or no page at all: the library looks first, once.
+        if rels
+            .iter()
+            .zip(&ids)
+            .any(|(rel, id)| plain(rel) && id.is_none())
+        {
             self.list();
+            ids = pages(self);
         }
-        if let Some(id) = self.ids_at(rel).into_iter().next() {
-            self.delete(&id, None)?;
+        let list: Vec<(String, Option<String>)> =
+            ids.iter().flatten().map(|id| (id.clone(), None)).collect();
+        let before = self.warnings.len();
+        let (went, mut result) = self.delete_many(&list);
+        let went: HashSet<String> = went.into_iter().collect();
+        let warned = self.warnings.split_off(before);
+        if result.is_ok() && !warned.is_empty() {
+            result = Err(anyhow::anyhow!(warned.join("; ")));
         }
-        let from = self.top_dir.join(rel);
-        if from.fs_is_file() {
-            let _lock = self.begin_write()?;
-            crate::vfs::remove_file(&from)?;
-        }
-        for dir in from.ancestors().skip(1).take_while(|d| *d != self.top_dir) {
-            // Fails on one that still holds anything, and so on every one above it.
-            if crate::vfs::remove_dir(dir).is_err() {
-                break;
+        let lock = self.begin_write();
+        let gone: Vec<bool> = rels
+            .iter()
+            .zip(&ids)
+            .map(|(rel, id)| {
+                let from = self.top_dir.join(rel);
+                // A page that could not go keeps its file.
+                if let Some(id) = id {
+                    return went.contains(id) && !from.fs_is_file();
+                }
+                let removed = if !plain(rel) {
+                    Err(anyhow::anyhow!("Not a path in this folder"))
+                } else if !from.fs_is_file() {
+                    Ok(())
+                } else if let Err(e) = &lock {
+                    Err(anyhow::anyhow!("{e}"))
+                } else {
+                    crate::vfs::remove_file(&from).map_err(Into::into)
+                };
+                let ok = removed.is_ok();
+                if result.is_ok() {
+                    result = removed;
+                }
+                ok
+            })
+            .collect();
+        drop(lock);
+        for (rel, _) in rels.iter().zip(&gone).filter(|(_, gone)| **gone) {
+            let from = self.top_dir.join(rel);
+            for dir in from.ancestors().skip(1).take_while(|d| *d != self.top_dir) {
+                // Fails on one that still holds anything, and so on every one above it.
+                if crate::vfs::remove_dir(dir).is_err() {
+                    break;
+                }
             }
         }
-        Ok(())
+        (gone, result)
     }
 
     /// Keep the text of the page at `rel` (under the top folder, `/` between names) as a version
@@ -8493,8 +8541,8 @@ impl Store {
     fn trash_many(&mut self, items: &[(String, Option<String>)], record: bool) -> Result<()> {
         for (id, _) in items {
             anyhow::ensure!(safe_entry_id(id), BAD_ID);
-            self.set_aside(id)?;
         }
+        self.set_aside(items.iter().map(|(id, _)| id.as_str()))?;
         let mut trash = self.trash.clone();
         let mut targets = vec![];
         for (id, root) in items {
@@ -8564,42 +8612,50 @@ impl Store {
             None => Ok(()),
         }
     }
-    /// Moves what the 回收站 holds under `id` to a key of its own, `<id>~<time>`, so that a page
-    /// of that id can go in beside it. A file found on disk has the id its path gives it, so one
-    /// deleted, made again and deleted again has it both times. The newest keeps the id, which is
-    /// what 撤销 and links mean by it.
-    fn set_aside(&mut self, id: &str) -> Result<()> {
-        if !self.index.contains_key(id) {
+    /// Moves what the 回收站 holds under each of `ids` to a key of its own, `<id>~<time>`, so that
+    /// a page of that id can go in beside it. A file found on disk has the id its path gives it,
+    /// so one deleted, made again and deleted again has it both times. The newest keeps the id,
+    /// which is what 撤销 and links mean by it. The 回收站's index is written once for them all.
+    fn set_aside<'a>(&mut self, ids: impl Iterator<Item = &'a str>) -> Result<()> {
+        let again: Vec<&str> = ids
+            .filter(|id| self.index.contains_key(*id) && self.trash.contains_key(*id))
+            .collect();
+        if again.is_empty() {
             return Ok(());
         }
-        let Some(older) = self.trash.get(id).cloned() else {
-            return Ok(());
-        };
-        let mut n = meta::now_ms();
-        while self.trash.contains_key(&format!("{id}~{n}")) {
-            n += 1;
-        }
-        let key = format!("{id}~{n}");
-        let from = self.trash_path(id);
         let mut trash = self.trash.clone();
-        for t in trash.values_mut() {
-            if t.root.as_deref() == Some(id) {
-                t.root = Some(key.clone());
+        let mut moves = vec![];
+        let mut n = meta::now_ms();
+        for id in again {
+            let Some(older) = trash.get(id).cloned() else {
+                continue;
+            };
+            while trash.contains_key(&format!("{id}~{n}")) {
+                n += 1;
             }
+            let key = format!("{id}~{n}");
+            for t in trash.values_mut() {
+                if t.root.as_deref() == Some(id) {
+                    t.root = Some(key.clone());
+                }
+            }
+            trash.insert(key.clone(), older);
+            moves.push((id, self.trash_path(id), key));
         }
-        trash.insert(key.clone(), older);
-        // Both records before the file moves: a move cut off leaves a spare record, never a
+        // Every record before a file moves: a move cut off leaves a spare record, never a
         // file without one.
         self.write_trash(&trash)?;
         self.trash = trash;
-        match crate::vfs::rename(&from, self.trash_path(&key)) {
-            Ok(()) => {}
-            // Its file has not arrived here.
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(e.into()),
+        for (id, from, key) in moves {
+            match crate::vfs::rename(&from, self.trash_path(&key)) {
+                Ok(()) => {}
+                // Its file has not arrived here.
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e.into()),
+            }
+            crate::versions::rekey_trash(&self.history_base(), id, &key);
+            self.trash.remove(id);
         }
-        crate::versions::rekey_trash(&self.history_base(), id, &key);
-        self.trash.remove(id);
         Ok(())
     }
 
@@ -16441,6 +16497,84 @@ mod tests {
         assert!(s.list_trash().is_empty());
     }
 
+    /// `trash_files` for one.
+    fn trash_file(s: &mut Store, rel: &str) -> Result<()> {
+        s.trash_files(&[rel]).1
+    }
+
+    /// Files another app removed go to the 回收站 in one go: each list is written once however
+    /// many there are, also for files that were deleted before. One that cannot move stops the
+    /// rest, and nothing is lost: they go the next time.
+    #[test]
+    fn files_removed_elsewhere_are_written_down_once() {
+        let lib = Lib::new("trash-files");
+        let mut s = lib.open();
+        let names: Vec<String> = (0..300).map(|i| format!("sub/{i}.md")).collect();
+        let rels: Vec<&str> = names.iter().map(String::as_str).collect();
+        let make = |s: &mut Store| {
+            crate::vfs::create_dir_all(lib.0.join("sub")).unwrap();
+            for rel in &rels {
+                crate::vfs::write(lib.0.join(rel), format!("{rel}\n")).unwrap();
+            }
+            s.list();
+        };
+        for round in 0..2 {
+            make(&mut s);
+            SYNCED_WRITES.with(|n| n.set(0));
+            let (gone, r) = s.trash_files(&rels);
+            r.unwrap();
+            assert!(gone.iter().all(|gone| *gone), "round {round}");
+            let writes = SYNCED_WRITES.with(|n| n.get());
+            // At most each shard three times (what was there moving aside, the 回收站, the
+            // index) and the local state; one file at a time would be 600 and more.
+            let most = 3 * usize::from(meta::SHARDS) + 4;
+            assert!(writes <= most, "round {round}: {writes} synced writes");
+            assert!(!lib.0.join("sub").fs_exists());
+        }
+        assert_eq!(s.list_trash().len(), 600);
+        assert!(lib.open().list().is_empty());
+    }
+
+    /// Stopped half way (a file that cannot move), the ones gone are in the 回收站, the rest are
+    /// still there with their words, and the next try takes them.
+    #[cfg(unix)]
+    #[test]
+    fn files_removed_elsewhere_stopped_half_way_lose_nothing() {
+        let lib = Lib::new("trash-files-stopped");
+        let mut s = lib.open();
+        for rel in ["a/one.md", "b/two.md", "c/three.md"] {
+            let at = lib.0.join(rel);
+            crate::vfs::create_dir_all(at.parent().unwrap()).unwrap();
+            crate::vfs::write(&at, format!("{rel}\n")).unwrap();
+        }
+        s.list();
+        let mut guard = PermGuard::new();
+        guard.freeze(&lib.0.join("b"), 0o555);
+        let rels = ["a/one.md", "b/two.md", "c/three.md"];
+        let (gone, r) = s.trash_files(&rels);
+        guard.thaw();
+        assert!(r.is_err());
+        assert_eq!(gone, [true, false, false]);
+        for rel in &rels[1..] {
+            let text = crate::vfs::read_to_string(lib.0.join(rel)).unwrap();
+            assert_eq!(text, format!("{rel}\n"));
+        }
+        let mut s = lib.open();
+        assert_eq!(s.list_trash().len(), 1);
+        let (gone, r) = s.trash_files(&rels[1..]);
+        r.unwrap();
+        assert_eq!(gone, [true, true]);
+        assert_eq!(s.list_trash().len(), 3);
+        let mut kept: Vec<String> = crate::vfs::read_dir(s.trash_dir())
+            .unwrap()
+            .flatten()
+            .filter(|e| e.path().extension().is_some_and(|x| x == "md"))
+            .map(|e| crate::vfs::read_to_string(e.path()).unwrap())
+            .collect();
+        kept.sort();
+        assert_eq!(kept, ["a/one.md\n", "b/two.md\n", "c/three.md\n"]);
+    }
+
     /// A file another app removed from the folder a mirror copies: a note goes to the Trash, as
     /// often as it happens to one path, and anything else is removed.
     #[test]
@@ -16450,17 +16584,17 @@ mod tests {
         crate::vfs::create_dir_all(lib.0.join("sub")).unwrap();
         let (note, pic) = (lib.0.join("sub/theirs.md"), lib.0.join("sub/pic.png"));
         crate::vfs::write(&pic, "p").unwrap();
-        s.trash_file("sub/pic.png").unwrap();
+        trash_file(&mut s, "sub/pic.png").unwrap();
         assert!(!pic.fs_exists());
         // Not listed yet when it goes: the library looks first.
         crate::vfs::create_dir_all(lib.0.join("sub")).unwrap();
         crate::vfs::write(&note, "their words\n").unwrap();
-        s.trash_file("sub/theirs.md").unwrap();
+        trash_file(&mut s, "sub/theirs.md").unwrap();
         assert!(!note.fs_exists());
         // Made again and removed again, by a rescan and then in the app.
         crate::vfs::create_dir_all(lib.0.join("sub")).unwrap();
         crate::vfs::write(&note, "their words, again\n").unwrap();
-        s.trash_file("sub/theirs.md").unwrap();
+        trash_file(&mut s, "sub/theirs.md").unwrap();
         assert!(!note.fs_exists());
         crate::vfs::create_dir_all(lib.0.join("sub")).unwrap();
         crate::vfs::write(&note, "a third time\n").unwrap();
@@ -16474,7 +16608,7 @@ mod tests {
         assert_eq!(t.len(), 3);
         assert!(!s.restore(&id).unwrap());
         assert_eq!(crate::vfs::read_to_string(&note).unwrap(), "a third time\n");
-        assert!(s.trash_file("../out.md").is_err());
+        assert!(trash_file(&mut s, "../out.md").is_err());
     }
 
     /// A folder another app renamed or removed is not left behind: the mirror's directories are
@@ -16500,7 +16634,7 @@ mod tests {
         };
         assert_eq!(folders(&mut s), ["deep", "kept", "sub"]);
         for rel in ["sub/deep/c.md", "sub/same.md", "kept/a.md"] {
-            s.trash_file(rel).unwrap();
+            trash_file(&mut s, rel).unwrap();
         }
         assert_eq!(folders(&mut s), ["kept"]);
         assert_eq!(folders(&mut lib.open()), ["kept"]);
