@@ -376,7 +376,7 @@ pub(crate) fn t(s: &str) -> Div {
 pub(crate) fn faint(s: &str) -> Div {
     div()
         .text_size(px(text_sm()))
-        .text_color(color::placeholder())
+        .text_color(color::muted_foreground())
         .whitespace_nowrap()
         .child(s.to_string())
 }
@@ -462,7 +462,7 @@ pub(crate) fn small_in(
         .focused(typing(e, window, cx))
         .gap(px(6.))
         .when(!glyph.is_empty(), |d| {
-            d.child(icon(glyph, 14., color::placeholder()))
+            d.child(icon(glyph, 14., color::muted_foreground()))
         });
     text_in(e, base, cx)
 }

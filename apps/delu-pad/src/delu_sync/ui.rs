@@ -9,6 +9,7 @@ use super::model::Status;
 use super::native::{shared_secrets, shared_secrets_if_opened};
 use super::prefs;
 use crate::app::Workspace;
+#[cfg(not(target_family = "wasm"))]
 use crate::delu_theme::{self as delu, Token};
 use crate::design::{Badge, Field, FieldSize, Switch};
 #[cfg(not(target_family = "wasm"))]

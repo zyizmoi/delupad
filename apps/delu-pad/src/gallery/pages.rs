@@ -1856,7 +1856,7 @@ pub fn panels(g: &mut Gallery, w: &mut Window, cx: &mut Cx) -> Div {
             .gap(px(6.))
             .border_b_1()
             .border_color(color::border())
-            .child(icon("search", 14., color::placeholder()))
+            .child(icon("search", 14., color::muted_foreground()))
             .child(faint("Search fields")),
     );
     for (i, (glyph, name)) in FIELDS.iter().enumerate() {
@@ -1865,24 +1865,16 @@ pub fn panels(g: &mut Gallery, w: &mut Window, cx: &mut Cx) -> Div {
         let fg = if shown {
             color::foreground()
         } else {
-            color::placeholder()
+            color::muted_foreground()
         };
         list = list.child(
             list_row(("pl", i))
                 .h(px(34.))
                 .gap(px(6.))
                 .when(!first, |d| {
-                    d.child(icon("grip-vertical", 14., color::placeholder()))
+                    d.child(icon("grip-vertical", 14., color::muted_foreground()))
                 })
-                .child(icon(
-                    glyph,
-                    15.,
-                    if shown {
-                        color::muted_foreground()
-                    } else {
-                        color::placeholder()
-                    },
-                ))
+                .child(icon(glyph, 15., color::muted_foreground()))
                 .child(div().text_color(fg).child(name.to_string()))
                 .when(first, |d| {
                     d.child(icon("ft-lock", 14., color::muted_foreground()))
@@ -2052,7 +2044,7 @@ pub fn bars(g: &mut Gallery, _w: &mut Window, cx: &mut Cx) -> Div {
             .flex_row()
             .items_center()
             .gap(px(6.))
-            .child(icon("search", 14., color::placeholder()))
+            .child(icon("search", 14., color::muted_foreground()))
             .child(text_in(
                 &g.inputs.find,
                 div().flex_1().min_w_0().flex().items_center(),
