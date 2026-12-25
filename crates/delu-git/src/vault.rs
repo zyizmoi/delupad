@@ -451,8 +451,9 @@ impl GitVault {
         Ok(())
     }
 
-    /// Calls `on_presync` with this device's current bytes for each file
-    /// checking out `target` would overwrite or delete, in path order.
+    /// Calls `on_presync` with this device's current bytes, and the bytes
+    /// coming in (none for a deletion), for each file checking out
+    /// `target` would overwrite or delete, in path order.
     /// Bytes come from the working file when it can be read (it is
     /// the version on the device), else from the HEAD blob. A file the
     /// target adds is snapshotted only when an untracked working file
@@ -484,7 +485,12 @@ impl GitVault {
                 Some(b) => b,
                 None => self.repo.find_blob(*oid)?.content().to_vec(),
             };
-            hook(path, &bytes).map_err(|detail| Error::History {
+            let incoming = theirs
+                .get(path)
+                .map(|oid| self.repo.find_blob(*oid))
+                .transpose()?;
+            let incoming = incoming.as_ref().map_or(&[][..], |blob| blob.content());
+            hook(path, &bytes, incoming).map_err(|detail| Error::History {
                 path: path.clone(),
                 detail,
             })?;
@@ -493,10 +499,11 @@ impl GitVault {
             if ours.contains_key(path) {
                 continue;
             }
+            let incoming = self.repo.find_blob(*oid)?;
             if let Some(bytes) = working(path)
-                && bytes != self.repo.find_blob(*oid)?.content()
+                && bytes != incoming.content()
             {
-                hook(path, &bytes).map_err(|detail| Error::History {
+                hook(path, &bytes, incoming.content()).map_err(|detail| Error::History {
                     path: path.clone(),
                     detail,
                 })?;
@@ -690,9 +697,11 @@ mod tests {
             .repo
             .commit(None, &sig, &sig, "theirs", &tree, &[&head])
             .unwrap();
-        let seen = std::sync::Mutex::new(Vec::<(String, Vec<u8>)>::new());
-        let hook = |path: &str, bytes: &[u8]| -> Result<(), String> {
-            seen.lock().unwrap().push((path.to_owned(), bytes.to_vec()));
+        let seen = std::sync::Mutex::new(Vec::<(String, Vec<u8>, Vec<u8>)>::new());
+        let hook = |path: &str, bytes: &[u8], incoming: &[u8]| -> Result<(), String> {
+            seen.lock()
+                .unwrap()
+                .push((path.to_owned(), bytes.to_vec(), incoming.to_vec()));
             Ok(())
         };
         v.checkout_and_move(&tree, theirs, "fast-forward", Some(&hook))
@@ -700,10 +709,18 @@ mod tests {
         assert_eq!(
             *seen.lock().unwrap(),
             vec![
-                ("Gone.md".to_owned(), b"to be deleted\n".to_vec()),
-                ("Plan.md".to_owned(), b"ours\n".to_vec()),
+                (
+                    "Gone.md".to_owned(),
+                    b"to be deleted\n".to_vec(),
+                    Vec::new()
+                ),
+                (
+                    "Plan.md".to_owned(),
+                    b"ours\n".to_vec(),
+                    b"theirs\n".to_vec()
+                ),
             ],
-            "the deleted and the overwritten file are both snapshotted first"
+            "the deleted and the overwritten file are both snapshotted first, with what comes in"
         );
         assert_eq!(std::fs::read_to_string(&plan).unwrap(), "theirs\n");
         assert!(!gone.exists());
@@ -726,7 +743,8 @@ mod tests {
             .repo
             .commit(None, &sig, &sig, "theirs", &tree, &[&head])
             .unwrap();
-        let hook = |_: &str, _: &[u8]| -> Result<(), String> { Err("no room".to_owned()) };
+        let hook =
+            |_: &str, _: &[u8], _: &[u8]| -> Result<(), String> { Err("no room".to_owned()) };
         let err = v
             .checkout_and_move(&tree, theirs, "fast-forward", Some(&hook))
             .unwrap_err();
@@ -767,7 +785,7 @@ mod tests {
                 .commit(None, &sig, &sig, "theirs", &tree, &[&head])
                 .unwrap();
             let seen = std::sync::Mutex::new(Vec::<(String, Vec<u8>)>::new());
-            let hook = |path: &str, bytes: &[u8]| -> Result<(), String> {
+            let hook = |path: &str, bytes: &[u8], _: &[u8]| -> Result<(), String> {
                 seen.lock().unwrap().push((path.to_owned(), bytes.to_vec()));
                 Ok(())
             };

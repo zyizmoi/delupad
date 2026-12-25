@@ -47,6 +47,7 @@ use crate::planner::{
     FileState, FileStates, PlannedAction, PlannedConflict, PlannerError, PlannerNames, Side,
     TextLoader, plan_paths, plan_some_paths,
 };
+use crate::resolve::CLASH_OPEN;
 use crate::rotation::{Follow, Keys, entry_fingerprint, signed_its_wrap_key};
 
 mod own_words;
@@ -249,6 +250,33 @@ pub trait HistoryHook {
         _other_device: &str,
     ) {
     }
+
+    /// Called after a write that replaced `path` with text holding a clash
+    /// pair, on the device that merged it and on every device that pulls it:
+    /// what the note read before, what it reads now, and who else is in the
+    /// library. The app works out from the two texts which version was this
+    /// device's. The default does nothing.
+    fn after_clash_write(
+        &mut self,
+        _path: &str,
+        _old_bytes: &[u8],
+        _new_bytes: &[u8],
+        _devices: &LibraryDevices,
+    ) {
+    }
+}
+
+/// Who else is in the library, as far as it names the other version of a clash.
+///
+/// ```
+/// assert_eq!(delu_sync::engine::LibraryDevices::default().other, None);
+/// ```
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LibraryDevices {
+    /// The other device's name, where the library has exactly two devices.
+    pub other: Option<String>,
+    /// Two devices, and never a third: none was ever removed.
+    pub never_a_third: bool,
 }
 
 /// A history hook that does nothing (tests and headless runs).
@@ -957,6 +985,8 @@ pub struct SyncEngine<'a, V: Vault + Sync, R: RandomSource + Send, H: HistoryHoo
     /// The [`FolderMark::id`] of the saved record, once it is known to be
     /// this folder's.
     folder: Option<String>,
+    /// The device list the round's merged heads name.
+    listed: Vec<RosterEntry>,
 }
 
 impl<'a, V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'a, V, R, H> {
@@ -993,6 +1023,7 @@ impl<'a, V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'a,
             scan_rehashed: false,
             allow_mass_delete: false,
             folder: None,
+            listed: Vec::new(),
         }
     }
 
@@ -2879,6 +2910,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         let Ok(vault_path) = VaultPath::new(path) else {
             return Ok(Err(SkipReason::UnwritablePath));
         };
+        let mut replaced = None;
         if had_old {
             let old_bytes = match self.vault.read(&vault_path).await {
                 Ok(bytes) if content_hash(&bytes).to_string() == expected_hash => bytes,
@@ -2890,15 +2922,58 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             if self.history.before_overwrite(path, &old_bytes).is_err() {
                 return Ok(Err(SkipReason::HistoryRefused));
             }
+            replaced = Some(old_bytes);
         }
         match self
             .vault
             .write_if_unchanged(&vault_path, expected_hash, new_bytes)
             .await
         {
-            Ok(()) => Ok(Ok(())),
+            Ok(()) => {
+                let mark = CLASH_OPEN.as_bytes();
+                if let Some(old_bytes) = replaced
+                    && new_bytes.windows(mark.len()).any(|w| w == mark)
+                {
+                    let devices = self.library_devices().await;
+                    self.history
+                        .after_clash_write(path, &old_bytes, new_bytes, &devices);
+                }
+                Ok(Ok(()))
+            }
             Err(PortError::Changed(_)) => Ok(Err(SkipReason::ChangedDuringRound)),
             Err(_) => Ok(Err(SkipReason::UnwritablePath)),
+        }
+    }
+
+    /// Who else is in the library, to name the other version of a clash by.
+    /// Whatever cannot be read leaves it unnamed.
+    async fn library_devices(&mut self) -> LibraryDevices {
+        let listed = self.listed.clone();
+        let Ok(present) = self.list_to_publish(&listed).await else {
+            return LibraryDevices::default();
+        };
+        let own = device_fingerprint_text(&self.session.identity.ed_pub());
+        let mut others = present.iter().filter(|d| d.fingerprint != own);
+        let (Some(other), None) = (others.next(), others.next()) else {
+            return LibraryDevices::default();
+        };
+        let vault_id = self.session.vault_id;
+        let removed = match self.client() {
+            Ok(client) => client.removed_devices(vault_id).await.ok(),
+            Err(_) => None,
+        };
+        LibraryDevices {
+            // By what it last called itself, not what it was called when added.
+            other: Some(
+                listed
+                    .iter()
+                    .find(|d| d.fingerprint == other.fingerprint)
+                    .unwrap_or(other)
+                    .name
+                    .clone(),
+            ),
+            never_a_third: self.session.trust.removed.is_empty()
+                && removed.is_some_and(|gone| gone.is_empty()),
         }
     }
 
@@ -4590,6 +4665,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         let remote = self.resolve_remote(&mut state, &mut graph, &folded).await?;
         report.conflicts.extend(remote.conflicts.iter().cloned());
         report.clashes.extend(remote.clashes.iter().cloned());
+        self.listed.clone_from(&remote.roster);
         let remote_files: BTreeMap<String, ManifestEntry> = remote
             .files
             .iter()

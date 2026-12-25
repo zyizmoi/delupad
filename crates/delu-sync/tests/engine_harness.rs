@@ -12,7 +12,7 @@ use delu_ports::{
     VaultPath,
 };
 use delu_sync::client::{Client, ClientConfig, DeviceIdentity, VaultSession};
-use delu_sync::engine::{HistoryHook, SyncEngine};
+use delu_sync::engine::{HistoryHook, LibraryDevices, SyncEngine};
 use delu_sync_server::{CreationGate, Limits, MemoryStore, ServerConfig, Store, handle};
 
 const ORIGIN: &str = "https://sync.example";
@@ -22,6 +22,9 @@ fn b64(bytes: &[u8]) -> String {
     delu_crypt::b64_encode(bytes)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "engine_harness/clash_names.rs"]
+mod clash_names;
 #[cfg(not(target_arch = "wasm32"))]
 #[path = "engine_harness/real_server.rs"]
 mod real_server;
@@ -639,6 +642,8 @@ impl Harness {
     }
 }
 
+/// One `after_clash_write` call: (what the note read, what it reads now, the devices).
+type ClashWrite = (String, String, LibraryDevices);
 /// One `on_clash` call: (path, local bytes, remote bytes, other device).
 type ClashCall = (String, Vec<u8>, Vec<u8>, String);
 #[derive(Clone, Default)]
@@ -647,6 +652,7 @@ struct RecordingHistory {
     /// What a note held before each write or removal: its version history.
     replaced: Arc<Mutex<Vec<String>>>,
     clashes: Arc<Mutex<Vec<ClashCall>>>,
+    written: Arc<Mutex<Vec<ClashWrite>>>,
 }
 
 impl HistoryHook for RecordingHistory {
@@ -677,6 +683,20 @@ impl HistoryHook for RecordingHistory {
             remote_bytes.to_vec(),
             other_device.to_string(),
         ));
+    }
+
+    fn after_clash_write(
+        &mut self,
+        _path: &str,
+        old_bytes: &[u8],
+        new_bytes: &[u8],
+        devices: &LibraryDevices,
+    ) {
+        let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+        self.written
+            .lock()
+            .unwrap()
+            .push((text(old_bytes), text(new_bytes), devices.clone()));
     }
 }
 

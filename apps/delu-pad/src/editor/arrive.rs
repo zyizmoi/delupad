@@ -71,34 +71,17 @@ impl Editor {
             .flatten()
             .filter(|c| c.top() >= view.top() && c.bottom() <= view.bottom())
             .map(|c| c.top() - view.top());
-        // The clash whose choices are open, by block: its number among the pairs may change.
+        // The pairs as they were numbered.
         self.refresh_clashes();
-        let choosing = match self.menu {
-            Some(Menu::Clash { ordinal, .. }) => self.clash_holding(ordinal),
-            _ => None,
-        };
 
         self.core.arrive(arrival);
 
-        self.invalidate_clashes();
-        self.refresh_clashes();
+        self.follow_clashes(arrival);
         self.marked = self
             .marked
             .take()
             .and_then(|(block, range)| arrival.map_range(block, range));
         self.menu = self.menu.take().and_then(|menu| match menu {
-            Menu::Clash {
-                ordinal: _,
-                selected,
-                first,
-            } => {
-                let (id, pair) = choosing.filter(|&(id, _)| !arrival.touches(id))?;
-                Some(Menu::Clash {
-                    ordinal: self.clash_place(id)? + pair,
-                    selected,
-                    first,
-                })
-            }
             Menu::Link {
                 block,
                 range,
@@ -127,7 +110,9 @@ impl Editor {
                 target: EmojiTarget::Callout(block),
                 ..
             } => (!arrival.touches(block)).then_some(menu),
-            Menu::Emoji {
+            // `follow_clashes` has seen to the choices of a clash.
+            Menu::Clash { .. }
+            | Menu::Emoji {
                 target: EmojiTarget::DocIcon,
                 ..
             } => Some(menu),
@@ -177,6 +162,8 @@ impl Editor {
         self.vim.flash = Default::default();
         self.refresh_find(false, cx);
 
+        // What is anchored to the last paint is placed once more.
+        self.place_again = self.menu.is_some();
         self.keep_rows = rows;
         self.reveal = line.map(|y| (Reveal::Stay(f32::from(y)), 0));
         self.autoscroll = false;

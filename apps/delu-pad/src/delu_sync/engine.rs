@@ -56,10 +56,14 @@ pub(crate) fn sync_once(
     // or a true delete is decided after the pull, by id, in the
     // shared pass below — never here.
     let hook_history = history.clone();
-    let on_presync = move |path: &str, bytes: &[u8]| {
+    // The same texts, before and after, say which version of a clash is this
+    // device's. Git has no device list: the other one is not named, and nothing
+    // is read as deleted here.
+    let on_presync = move |path: &str, bytes: &[u8], incoming: &[u8]| {
         let outcome = hook_history.snapshot_presync_path(path, bytes);
         if let Ok(id) = &outcome {
             hook_history.record_hint(path, bytes, id.clone());
+            hook_history.record_clash_versions(path, bytes, incoming, &Default::default());
         }
         outcome.map(|_| ())
     };
@@ -218,6 +222,51 @@ mod tests {
         // of refusing (surfaced in the log).
         sync_once(&ta, &none, now + 4).unwrap();
         assert_eq!(std::fs::read_to_string(a.join("Plan.md")).unwrap(), text);
+    }
+
+    #[test]
+    fn over_git_both_devices_know_their_own_words() {
+        use std::path::Path;
+        let remote = temp("remote-own");
+        git2::Repository::init_bare(&remote).unwrap();
+        let (a, b) = (temp("a-own"), temp("b-own"));
+        std::fs::write(a.join("Plan.md"), "# Plan\n\nOne.\n").unwrap();
+        let ta = target(&a, "laptop", &remote);
+        let tb = target(&b, "phone", &remote);
+        let none = Credentials::none();
+        let now = 1_796_342_400;
+        sync_once(&ta, &none, now).unwrap();
+        sync_once(&tb, &none, now + 1).unwrap();
+        let plan_id = |root: &Path| {
+            let mut store = delu_doc::store::Store::open_library(root.to_path_buf()).unwrap();
+            let _ = store.list();
+            store.ids_at("Plan.md").into_iter().next().unwrap()
+        };
+        let (id_a, id_b) = (plan_id(&a), plan_id(&b));
+
+        std::fs::write(a.join("Plan.md"), "# Plan\n\nLaptop.\n").unwrap();
+        std::fs::write(b.join("Plan.md"), "# Plan\n\nPhone.\n").unwrap();
+        sync_once(&ta, &none, now + 2).unwrap();
+        sync_once(&tb, &none, now + 3).unwrap();
+        sync_once(&ta, &none, now + 4).unwrap();
+
+        let told = |root: &Path, id: &str| {
+            let internal = root.join(delu_doc::store::INTERNAL);
+            crate::history::clash_findings(&internal, id)
+                .into_iter()
+                .map(|f| (f.mine, f.theirs, f.device))
+                .collect::<Vec<_>>()
+        };
+        let hash = |s: &str| delu_crypt::sha256_hex(s.as_bytes());
+        // The pulling device and the merging one; git names no device.
+        assert_eq!(
+            told(&a, &id_a),
+            [(hash("Laptop."), hash("Phone."), String::new())]
+        );
+        assert_eq!(
+            told(&b, &id_b),
+            [(hash("Phone."), hash("Laptop."), String::new())]
+        );
     }
 
     #[test]

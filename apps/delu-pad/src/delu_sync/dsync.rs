@@ -29,7 +29,9 @@ use delu_ports::{
 use delu_sync::client::{
     Client, ClientConfig, DeviceIdentity, PreparedVault, RemovedDevice, VaultSession,
 };
-use delu_sync::engine::{HistoryHook, JoinPreview, NoopHistory, RoundReport, SyncEngine};
+use delu_sync::engine::{
+    HistoryHook, JoinPreview, LibraryDevices, NoopHistory, RoundReport, SyncEngine,
+};
 use serde::{Deserialize, Serialize};
 #[cfg(any(target_family = "wasm", test))]
 use std::future::ready;
@@ -667,6 +669,48 @@ impl AppHistory {
         }
     }
 
+    /// Records, for each clash pair `after` brought to the note at `path` which read `before`,
+    /// which version was this device's (sync-clash-and-caret §2.4): the two versions' hashes and
+    /// the other device's name, in the sidecar beside the note's snapshots, never synced.
+    /// Best-effort: without it the pair says "Two versions".
+    pub(crate) fn record_clash_versions(
+        &self,
+        path: &str,
+        before: &[u8],
+        after: &[u8],
+        devices: &LibraryDevices,
+    ) {
+        let HistoryStore::Ready(store) = &self.store else {
+            return;
+        };
+        let after = String::from_utf8_lossy(after);
+        if !path.ends_with(".md") || !after.contains(delu_sync::CLASH_OPEN) {
+            return;
+        }
+        let before = String::from_utf8_lossy(before);
+        let own = delu_sync::own_versions(&before, &after, devices.never_a_third);
+        if own.is_empty() {
+            return;
+        }
+        let Some(id) = store
+            .lock()
+            .ok()
+            .and_then(|store| store.ids_at(path).into_iter().next())
+        else {
+            return;
+        };
+        let ts = delu_doc::time::now_ms();
+        for version in own {
+            let line = serde_json::json!({
+                "ts": ts,
+                "device": devices.other.as_deref().unwrap_or_default(),
+                "mine": delu_crypt::sha256_hex(version.mine.as_bytes()),
+                "theirs": delu_crypt::sha256_hex(version.theirs.as_bytes()),
+            });
+            append_clash_line(&self.internal, &id, path, &line.to_string());
+        }
+    }
+
     /// Snapshot `path`'s current bytes into History as a protected
     /// pre-sync version (the sync round must not apply its change when
     /// this fails), returning the note's store id when the path has
@@ -869,6 +913,16 @@ impl HistoryHook for AppHistory {
         );
         self.clash_local_done = Some((path.to_string(), local_bytes.to_vec()));
     }
+
+    fn after_clash_write(
+        &mut self,
+        path: &str,
+        old_bytes: &[u8],
+        new_bytes: &[u8],
+        devices: &LibraryDevices,
+    ) {
+        self.record_clash_versions(path, old_bytes, new_bytes, devices);
+    }
 }
 
 /// Snapshots both sides of one clash into the note's version history before
@@ -933,19 +987,24 @@ pub(crate) fn snapshot_clash_pair(
             "other": written[1].1,
         })
         .to_string();
-        let sidecar = internal.join("history").join(&id).join("clash-pairs.jsonl");
-        let mut text = delu_doc::vfs::read_to_string(&sidecar).unwrap_or_default();
-        text.push_str(&line);
-        text.push('\n');
-        if let Err(e) = delu_doc::vfs::write(&sidecar, text) {
-            crate::logging::write(&format!(
-                "[delu-sync] clash pair record failed for {path}: {e}"
-            ));
-        }
+        append_clash_line(internal, &id, path, &line);
     } else {
         crate::logging::write(&format!(
             "[delu-sync] clash snapshot incomplete for {path}: {} of 2 sides written",
             written.len()
+        ));
+    }
+}
+
+/// One more line of `id`'s clash sidecar (`clash-pairs.jsonl` beside its snapshots).
+fn append_clash_line(internal: &Path, id: &str, path: &str, line: &str) {
+    let sidecar = internal.join("history").join(id).join("clash-pairs.jsonl");
+    let mut text = delu_doc::vfs::read_to_string(&sidecar).unwrap_or_default();
+    text.push_str(line);
+    text.push('\n');
+    if let Err(e) = delu_doc::vfs::write(&sidecar, text) {
+        crate::logging::write(&format!(
+            "[delu-sync] clash pair record failed for {path}: {e}"
         ));
     }
 }

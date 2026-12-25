@@ -2,12 +2,14 @@
 //! note reads here with each other version under its label. The versions are read from the block's
 //! own bytes and drawn as a still copy: nothing in them takes a caret or a press.
 
-use super::render::{Env, R};
+use super::core::{Pos, Selection};
+use super::render::{Env, R, Reveal};
 use super::text::LayoutCache;
-use super::view::{Editor, LabelWhich, Menu};
+use super::view::{Deleted, Editor, Menu};
 use crate::feishu_theme::Theme;
 use crate::model::*;
 use delu_doc::clash::Clash;
+use delu_doc::editor::arrive::Arrival;
 use gpui::*;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -34,6 +36,15 @@ struct Drawn {
     words: Vec<Block>,
     /// Each other version, with its pair's place among the note's.
     others: Vec<(usize, Vec<Block>)>,
+}
+
+/// The clash block holding pair `ordinal`, and which of its own pairs that is.
+fn holding(places: &HashMap<BlockId, usize>, ordinal: usize) -> Option<(BlockId, usize)> {
+    places
+        .iter()
+        .filter(|&(_, &first)| first <= ordinal)
+        .max_by_key(|&(_, &first)| first)
+        .map(|(&id, &first)| (id, ordinal - first))
 }
 
 /// `other` as it hangs under `words`.
@@ -108,14 +119,72 @@ impl Editor {
         self.clashes.places.get(&id).copied()
     }
 
-    /// The clash block holding pair `ordinal`, and which of its own pairs that is.
-    pub(crate) fn clash_holding(&self, ordinal: usize) -> Option<(BlockId, usize)> {
-        self.clashes
-            .places
-            .iter()
-            .filter(|&(_, &first)| first <= ordinal)
-            .max_by_key(|&(_, &first)| first)
-            .map(|(&id, &first)| (id, ordinal - first))
+    /// The clash block pair `ordinal` is in, where it is on the page: a property's is not.
+    pub(super) fn clash_block_of(&self, ordinal: usize) -> Option<BlockId> {
+        let (id, _) = holding(&self.clashes.places, ordinal)?;
+        let property = matches!(self.core.block(id).map(|b| &b.kind), Some(BlockKind::Clash(c)) if c.is_property());
+        (!property).then_some(id)
+    }
+
+    /// Counts the clashes of a change the note now holds; [`Self::refresh_clashes`] was called
+    /// before it. The change may bring or take another clash above a pair, so what is kept by a
+    /// pair's number (the open choices, the phone's sheet, a label's keys and where it was
+    /// painted) moves to the number the pair has now. The choices of a pair the change reached
+    /// close: they were read from it.
+    pub(super) fn follow_clashes(&mut self, arrival: &Arrival) {
+        let was = std::mem::take(&mut self.clashes).places;
+        self.refresh_clashes();
+        let places = &self.clashes.places;
+        let now = |ordinal: usize| {
+            let (id, pair) = holding(&was, ordinal)?;
+            Some((id, places.get(&id)? + pair))
+        };
+        let kept = |ordinal: usize| {
+            now(ordinal)
+                .filter(|&(id, _)| !arrival.touches(id))
+                .map(|(_, ordinal)| ordinal)
+        };
+        self.menu = match self.menu.take() {
+            Some(Menu::Clash { ordinal, selected }) => {
+                kept(ordinal).map(|ordinal| Menu::Clash { ordinal, selected })
+            }
+            menu => menu,
+        };
+        self.clash_sheet.set(
+            self.clash_sheet
+                .get()
+                .and_then(|(of, top)| Some((kept(of)?, top))),
+        );
+        // The page makes way again: what arrived may have pushed the pair under the sheet.
+        self.clash_sheet_seen = None;
+        let handles = self.clash_focus.get_mut();
+        *handles = std::mem::take(handles)
+            .into_iter()
+            .filter_map(|(of, handle)| Some((now(of)?.1, handle)))
+            .collect();
+        let mut bounds = self.clash_bounds.borrow_mut();
+        *bounds = std::mem::take(&mut *bounds)
+            .into_iter()
+            .filter_map(|(of, at)| Some((now(of)?.1, at)))
+            .collect();
+    }
+
+    /// Once the phone's sheet is painted, scrolls its pair into view above it: nobody chooses
+    /// between versions they cannot see.
+    pub(super) fn make_way_for_clash_sheet(&mut self) {
+        let sheet = match self.menu {
+            Some(Menu::Clash { ordinal, .. }) if self.phone => {
+                self.clash_sheet.get().filter(|(of, _)| *of == ordinal)
+            }
+            _ => None,
+        };
+        if sheet == self.clash_sheet_seen {
+            return;
+        }
+        self.clash_sheet_seen = sheet;
+        if let Some(id) = sheet.and_then(|(ordinal, _)| self.clash_block_of(ordinal)) {
+            self.reveal = Some((Reveal::Above(id), 0));
+        }
     }
 
     /// Whether the property clash `id` wears the ring.
@@ -152,7 +221,6 @@ impl Editor {
         self.menu = Some(Menu::Clash {
             ordinal,
             selected: 0,
-            first: true,
         });
         cx.notify();
         true
@@ -178,6 +246,33 @@ impl Editor {
         true
     }
 
+    /// Puts `doc`, the note with pair `ordinal` settled, in place as one undo step, and the
+    /// caret at the end of what was kept: the line that as many lines follow as followed the clash.
+    pub(crate) fn settle_clash(&mut self, ordinal: usize, doc: Document, cx: &mut Context<Self>) {
+        self.refresh_clashes();
+        let clash = self.clash_block_of(ordinal);
+        let units = self.core.units();
+        // None for a property's clash, which is no line of the page.
+        let after = units
+            .iter()
+            .position(|u| Some(u.id) == clash)
+            .map(|at| units.len() - at - 1);
+        self.replace_document_undoable(doc, cx);
+        let Some(after) = after else {
+            return;
+        };
+        let units = self.core.units();
+        let kept = units.len().checked_sub(after + 1).map(|at| units[at].id);
+        let caret = match (kept, units.first()) {
+            (Some(id), _) => Pos::new(id, self.core.len_of(id)),
+            // Nothing stands before what followed: the start of the note.
+            (None, Some(first)) => Pos::new(first.id, 0),
+            (None, None) => return,
+        };
+        self.core.sel = Selection::caret(caret);
+        cx.notify();
+    }
+
     /// Says so when an edit took a clash out of the note: it goes on the other devices too. An
     /// Undo or a Redo is no new act, and a choice replaces the note, which counts it afresh.
     pub(super) fn say_clash_deleted(&mut self, cx: &mut Context<Self>) {
@@ -200,7 +295,8 @@ impl Editor {
         }
         let place = self.clash_place(id).unwrap_or_default();
         let info = &self.clash_info;
-        let reading = clash.reading(&|pair| !info.mine_first_at(place + pair));
+        // Yours is read first; where that is not known, the file's order.
+        let reading = clash.reading(&|pair| info.pair(place + pair).mine_first == Some(false));
         // A version's pictures are beside the note, as the note's own are.
         let beside = |mut blocks: Vec<Block>, dir: Option<&Path>| {
             if let Some(dir) = dir {
@@ -271,7 +367,7 @@ impl R<'_> {
         };
         let color = crate::delu_theme::color;
         use crate::delu_theme::Token;
-        let gone = |words: &'static str| {
+        let gone = |words: SharedString| {
             div()
                 .font_family(crate::editor_theme::DOC_UI_FONT)
                 .text_size(px(14.))
@@ -291,24 +387,26 @@ impl R<'_> {
             .flex()
             .flex_col()
             .w_full();
-        let first = drawn.others.first().map(|(place, _)| *place);
-        if let Some(place) = first.filter(|p| !info.is_proven(*p)) {
-            col = col.child(ed.clash_label_el(place, &[id], LabelWhich::VersionA, ringed, cx));
+        // Whose words come first is not known: one label at the top names both.
+        let first = drawn.others.first().map(|(place, _)| info.pair(*place));
+        let top = drawn
+            .others
+            .first()
+            .map(|(place, _)| *place)
+            .filter(|place| !info.pair(*place).known());
+        if let Some(place) = top {
+            col = col.child(ed.clash_label_el(place, ringed, cx));
         }
         col = if !drawn.words.is_empty() {
             col.child(still.blocks(&drawn.words, mine, cx))
-        } else if first.is_some_and(|p| info.is_proven(p)) {
-            col.child(gone("You deleted this paragraph."))
+        } else if first.is_some_and(|p| p.known() && p.deleted() == Some(Deleted::Here)) {
+            col.child(gone("You deleted this paragraph.".into()))
         } else {
-            col.child(gone("Deleted in this version"))
+            col.child(gone("Deleted in this version".into()))
         };
         for (place, other) in &drawn.others {
-            let which = if info.is_proven(*place) {
-                LabelWhich::Other
-            } else {
-                LabelWhich::VersionB
-            };
-            let under = div()
+            let pair = info.pair(*place);
+            let mut under = div()
                 .mt(px(12.))
                 .pl(px(16.))
                 .border_l_2()
@@ -316,12 +414,18 @@ impl R<'_> {
                 .flex()
                 .flex_col()
                 .w_full()
-                .hover(|s| s.bg(Theme::fill_hover()))
-                .child(ed.clash_label_el(*place, &[id], which, ringed, cx));
-            col = col.child(if other.is_empty() {
-                under.child(gone("Deleted in this version"))
+                .hover(|s| s.bg(Theme::fill_hover()));
+            under = if top == Some(*place) {
+                under.pt(px(2.))
             } else {
+                under.child(ed.clash_label_el(*place, ringed, cx))
+            };
+            col = col.child(if !other.is_empty() {
                 under.child(still.blocks(other, theirs, cx))
+            } else if pair.deleted() == Some(Deleted::There) {
+                under.child(gone(format!("Deleted on {}", pair.device()).into()))
+            } else {
+                under.child(gone("Deleted in this version".into()))
             });
         }
         if ringed {

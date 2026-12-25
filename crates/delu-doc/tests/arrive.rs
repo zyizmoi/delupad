@@ -576,6 +576,39 @@ const WORDS: [&str; 12] = [
     "the", "a", "maps", "ferry", "we", "took", "old", "I", "cat.", "and,", "東京", "é",
 ];
 
+/// The bytes and block of every pair of two versions, in order.
+fn pairs(doc: &Document) -> Vec<(BlockId, String)> {
+    let mut out = vec![];
+    doc.for_each_block(|b| {
+        if let BlockKind::Clash(c) = &b.kind {
+            out.push((b.id, c.raw().to_owned()));
+        }
+    });
+    out
+}
+
+#[test]
+fn a_change_round_an_open_pair_neither_settles_nor_splits_it() {
+    let pair = "<!-- delu-clash -->\nOurs here.\n<!-- delu-clash-also -->\nTheirs there.\n<!-- /delu-clash -->";
+    let newer = pair.replace("here", "now").replace("there", "then");
+    let old = format!("Intro.\n\n{pair}\n\nTail.\n");
+    let changes = [
+        format!("Intro, longer.\n\n{pair}\n\nTail.\n"),
+        format!("Intro.\n\n{newer}\n\n{pair}\n\nTail.\n"),
+        format!("{pair}\n\nOurs here. Theirs there.\n\nTail.\n"),
+        format!("Tail.\n\n{pair}\n"),
+        format!("Intro.\n\n- Item.\n\n{pair}\n\n{newer}\n"),
+    ];
+    for new in changes {
+        let mut core = Core::new(note(&old));
+        let (id, raw) = pairs(&core.doc).remove(0);
+        let arrival = arrive(&mut core, &new);
+        assert!(pairs(&core.doc).contains(&(id, raw)), "{new:?}");
+        assert_eq!(pairs(&core.doc).len(), pairs(&note(&new)).len(), "{new:?}");
+        assert!(!arrival.touches(id), "{new:?}");
+    }
+}
+
 fn words() -> impl Strategy<Value = String> {
     proptest::collection::vec(proptest::sample::select(&WORDS[..]), 1..8).prop_map(|w| w.join(" "))
 }

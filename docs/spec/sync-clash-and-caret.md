@@ -122,6 +122,12 @@ A device that pulls a merge still has the bytes it is about to replace. For each
 - A person's own edit after the last sync is in those bytes too, so a dirty note works the same way.
 - The Git path does the same with the text it had before the merge.
 - "Version A" and "Version B" go, everywhere.
+- A deletion leaves no words to look for. A device whose earlier text does not hold the other version takes the deletion for its own ("You deleted this paragraph") only where the library has two devices and never had a third, a removed one counted. Otherwise it is not known: a wrong "you deleted" is worse than "Two versions" (24 December 2026).
+- Git has no device list, and authors do not tell devices apart: one person may use one author on two computers, or two on one. The Git path says "Also from another device", and never takes a deletion for its own (24 December 2026).
+- A clash left open from a beta, whose list holds only snapshot lines, reads "Two versions". Sync has never been switched on in a release (24 December 2026).
+- Not known, the sheet on a phone is headed "Two versions" and quotes neither. Under "Keep the first" and "Keep the second", in the sheet and in the menu, stand the first words of that version, cut to one line (25 December 2026).
+- Nobody chooses between versions they cannot see. A phone scrolls the pair up clear of its sheet as the sheet opens; a desktop menu opens below the pair where there is room, else under the label (25 December 2026).
+- The list keeps fingerprints of the two versions, so a version edited since, or one in which a rename rewrote a link, reads "Two versions".
 
 On the screen yours comes first, whatever the order in the file. If not known, the order is that of the file.
 
@@ -141,6 +147,8 @@ On the screen yours comes first, whatever the order in the file. If not known, t
 | Your paragraph becomes a clash | Ring on the clash, choices closed |
 | The clash you are on is settled by the other device | The end of the kept words. Open choices close |
 | The title | The same rules |
+
+**An open pair.** A change elsewhere in the note may bring or settle another pair above this one. The ring, the open choices, a label that has the keys and the phone's sheet stay on their pair, and the sheet's pair stays in sight above it. A choice made as a change lands, before the screen shows it, settles the pair that was chosen, found by its two versions. A change to the pair itself closes its choices.
 
 **Scroll.** The line with the caret keeps its height on the screen. If the caret is out of view, the first line in view keeps its height instead. Nothing glides.
 

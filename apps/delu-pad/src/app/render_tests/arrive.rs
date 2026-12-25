@@ -418,3 +418,133 @@ fn undo_in_a_caption_keeps_the_words_that_arrived(cx: &mut TestAppContext) {
     });
     assert_eq!(caption.as_deref(), Some("a small dog on the beach"));
 }
+
+/// A pair of two versions, as a sync writes it.
+const PAIR: &str = "<!-- delu-clash -->\nOurs here.\n<!-- delu-clash-also -->\nTheirs there.\n<!-- /delu-clash -->\n";
+/// Another, for a change to bring above the first.
+const NEWER: &str = "<!-- delu-clash -->\nNewer mine.\n<!-- delu-clash-also -->\nNewer theirs.\n<!-- /delu-clash -->\n";
+
+fn pair_note() -> String {
+    format!("Intro.\n\n{PAIR}\nTail.\n")
+}
+
+/// A sync brings `NEWER` in above the pair already there, and the watcher sees it.
+fn newer_arrives(ws: &Entity<Workspace>, cx: &mut VisualTestContext, path: &PathBuf) {
+    outside(path, "Intro.\n", &format!("Intro.\n\n{NEWER}"));
+    look(ws, cx);
+}
+
+fn press(ws: &Entity<Workspace>, cx: &mut VisualTestContext, on: &'static str, size: (f32, f32)) {
+    let at = cx.debug_bounds(on).expect("it is drawn").center();
+    cx.simulate_click(at, gpui::Modifiers::none());
+    cx.run_until_parked();
+    draw(cx, ws, size);
+}
+
+/// The pair whose choices are open, by its number on screen.
+fn choosing(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<usize> {
+    ws.read_with(cx, |w, cx| {
+        match w.editor.as_ref().expect("editor").read(cx).menu {
+            Some(crate::editor::view::Menu::Clash { ordinal, .. }) => Some(ordinal),
+            _ => None,
+        }
+    })
+}
+
+/// The first version of the pair already there is kept, and the one that arrived is untouched.
+fn assert_first_pair_settled_alone(text: &str) {
+    assert!(text.contains(NEWER), "the new pair is whole: {text:?}");
+    assert!(text.contains("Ours here."), "{text:?}");
+    assert!(!text.contains("Theirs there."), "{text:?}");
+}
+
+#[gpui::test]
+fn a_change_above_leaves_the_ring_and_the_choices_on_their_pair(cx: &mut TestAppContext) {
+    let (ws, cx, _, path) = open(cx, &pair_note());
+    let pair = ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("editor");
+        window.focus(&ed.read(cx).focus.clone(), cx);
+        ed.update(cx, |e, cx| {
+            let id = e.core.units().into_iter().find(|u| e.core.is_clash(u.id));
+            let id = id.expect("the pair").id;
+            e.core.sel = Selection::caret(Pos::new(id, 0));
+            cx.notify();
+            id
+        })
+    });
+    draw(cx, &ws, (1360., 900.));
+    cx.simulate_keystrokes("enter");
+    draw(cx, &ws, (1360., 900.));
+    assert_eq!(choosing(&ws, cx), Some(0));
+
+    newer_arrives(&ws, cx, &path);
+    draw(cx, &ws, (1360., 900.));
+    draw(cx, &ws, (1360., 900.));
+    assert_eq!(choosing(&ws, cx), Some(1), "the same pair, now the second");
+    ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("editor").read(cx);
+        assert_eq!(e.core.sel.head.block, pair);
+        assert_eq!(e.clash_info.pairs.len(), 2, "the labels are read again");
+    });
+    let ring = cx.debug_bounds("clash-ring").expect("the ring");
+    let row = cx.debug_bounds("clash-keep-first").expect("the choices");
+    assert!(row.top() >= ring.bottom(), "{row:?} not under {ring:?}");
+
+    press(&ws, cx, "clash-keep-first", (1360., 900.));
+    assert_first_pair_settled_alone(&read(&path));
+}
+
+/// The change is on disk, and nothing has seen it yet: the choice finds its own pair.
+#[gpui::test]
+fn a_choice_made_as_a_change_lands_settles_its_own_pair(cx: &mut TestAppContext) {
+    let (ws, cx, _, path) = open(cx, &pair_note());
+    press(&ws, cx, "clash-label-0", (1360., 900.));
+    outside(&path, "Intro.\n", &format!("Intro.\n\n{NEWER}"));
+    press(&ws, cx, "clash-keep-first", (1360., 900.));
+    assert_first_pair_settled_alone(&read(&path));
+}
+
+#[gpui::test]
+fn a_change_above_leaves_the_phone_sheet_on_its_pair(cx: &mut TestAppContext) {
+    let intro = "A paragraph that stands before the versions and takes its room.\n\n".repeat(3);
+    let (ws, cx, _, path) = open(cx, &format!("{intro}{}", pair_note()));
+    let phone = (390., 844.);
+    draw(cx, &ws, phone);
+    press(&ws, cx, "clash-label-0", phone);
+    draw(cx, &ws, phone);
+    newer_arrives(&ws, cx, &path);
+    for _ in 0..3 {
+        draw(cx, &ws, phone);
+    }
+    assert_eq!(choosing(&ws, cx), Some(1));
+    let sheet = cx.debug_bounds("clash-sheet").expect("the sheet");
+    // The last pair drawn: the one the sheet is for.
+    let pair = cx.debug_bounds("clash").expect("the pair");
+    assert!(pair.bottom() <= sheet.top(), "{pair:?} under {sheet:?}");
+}
+
+/// The keys are on a label: they stay on it, so Enter opens the choices of the same pair.
+#[gpui::test]
+fn a_change_above_leaves_the_keys_on_their_label(cx: &mut TestAppContext) {
+    let (ws, cx, _, path) = open(cx, &pair_note());
+    press(&ws, cx, "clash-label-0", (1360., 900.));
+    cx.simulate_keystrokes("escape");
+    draw(cx, &ws, (1360., 900.));
+    newer_arrives(&ws, cx, &path);
+    draw(cx, &ws, (1360., 900.));
+    cx.simulate_keystrokes("enter");
+    draw(cx, &ws, (1360., 900.));
+    assert_eq!(choosing(&ws, cx), Some(1));
+}
+
+/// The other device changed the pair being chosen: what the choices were read from is gone.
+#[gpui::test]
+fn a_change_to_the_pair_closes_its_choices(cx: &mut TestAppContext) {
+    let (ws, cx, _, path) = open(cx, &pair_note());
+    press(&ws, cx, "clash-label-0", (1360., 900.));
+    outside(&path, "Theirs there.", "Theirs, later.");
+    look(&ws, cx);
+    draw(cx, &ws, (1360., 900.));
+    assert_eq!(choosing(&ws, cx), None);
+    assert!(read(&path).contains("Theirs, later."));
+}
