@@ -5690,6 +5690,20 @@ mod tests {
         }
     }
 
+    /// An embed before a link on one line is not one picture that takes the words between them.
+    #[test]
+    fn an_embed_before_a_link_is_no_picture() {
+        for (src, words) in [
+            ("![[Tasks]] and [s](https://a.cn)\n", "Tasks and s"),
+            ("![[Tasks|a]][s](https://a.cn)\n", "as"),
+        ] {
+            let doc = parse_file(src, "", None);
+            assert_eq!(doc.blocks[0].kind, BlockKind::Text, "{src}");
+            assert_eq!(doc.blocks[0].text.text, words, "{src}");
+            assert_eq!(write_file(&doc, "", None), src);
+        }
+    }
+
     /// A space typed at the end of a block with a block id is held as `&#32;`, and the id after it
     /// is still the id.
     #[test]

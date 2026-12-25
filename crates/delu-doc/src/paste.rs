@@ -2059,6 +2059,17 @@ fn image_line(s: &str) -> Option<(&str, &str)> {
         .map(|(k, _)| k)
         .find(|&k| !escaped(rest.as_bytes(), k))?;
     let (alt, tail) = (&rest[..at], &rest[at + 2..]);
+    // (a `]` closing more than the alt opened ends it earlier: `![[note]] and [a](b)` is an embed
+    // and a link, as CommonMark reads it too)
+    let mut open = 0usize;
+    for (k, c) in alt.match_indices(['[', ']']) {
+        if escaped(alt.as_bytes(), k) {
+        } else if c == "[" {
+            open += 1;
+        } else {
+            open = open.checked_sub(1)?;
+        }
+    }
     let inner = tail.strip_suffix(')')?;
     let src = if let Some(angled) = inner.strip_prefix('<') {
         // `<…>`: everything up to the `>`, then nothing but a title.
