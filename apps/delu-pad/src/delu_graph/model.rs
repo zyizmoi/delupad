@@ -59,15 +59,31 @@ const DECISION_DEBOUNCE: Duration = Duration::from_millis(600);
 const CACHE_FLUSH: Duration = Duration::from_secs(60);
 /// Passages a live query may return ("similar while you write" shows at most five).
 const LIVE_QUERY_K: usize = 5;
-/// Notes per idle slice on the web (about 5 ms), and the pause between slices.
+/// Notes per step of a build on the web (at most about 5 ms), and the pause between slices.
 #[cfg(target_family = "wasm")]
 const WEB_SLICE: usize = 12;
 #[cfg(target_family = "wasm")]
 const WEB_PAUSE: Duration = Duration::from_millis(8);
-/// Layout ticks per idle slice on the web (about 6 ms at 2,000 notes), and the most ticks a layout runs.
+/// Layout ticks per step on the web (about 6 ms at 2,000 notes), and the most ticks a layout runs.
 #[cfg(target_family = "wasm")]
 const WEB_TICKS: u32 = 12;
 const MAX_TICKS: u32 = 1_000;
+/// A slice on the web takes steps until this long has gone. A pause costs about 20 ms however short the step
+/// before it was: a small library waited seconds for a tenth of a second's work.
+#[cfg(any(target_family = "wasm", test))]
+const WEB_BUDGET: Duration = Duration::from_millis(4);
+
+/// One slice of work on the web: steps until one has the answer, or the slice's time is up.
+#[cfg(any(target_family = "wasm", test))]
+fn web_slice<T>(mut step: impl FnMut() -> Option<T>) -> Option<T> {
+    let from = crate::clock::now();
+    loop {
+        let out = step();
+        if out.is_some() || crate::clock::since(from) >= WEB_BUDGET {
+            return out;
+        }
+    }
+}
 
 /// What the model tells the rest of the window.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -852,8 +868,16 @@ impl GraphModel {
         cx.spawn(async move |this, cx| {
             let mut job = job;
             loop {
-                match job.step(WEB_SLICE) {
-                    Step::More { done, total } => {
+                let (mut done, mut total) = (0, 0);
+                let built = web_slice(|| match job.step(WEB_SLICE) {
+                    Step::More { done: d, total: t } => {
+                        (done, total) = (d, t);
+                        None
+                    }
+                    Step::Done(b) => Some(b),
+                });
+                match built {
+                    None => {
                         let _ = this.update(cx, |m, cx| {
                             m.phase = Phase::Building { done, total };
                             // Index progress is news to the panel footer, not only to the model.
@@ -862,7 +886,7 @@ impl GraphModel {
                         });
                         cx.background_executor().timer(WEB_PAUSE).await;
                     }
-                    Step::Done(b) => {
+                    Some(b) => {
                         let _ = this.update(cx, |m, cx| m.finish_build(*b, cx));
                         break;
                     }
@@ -1113,9 +1137,12 @@ impl GraphModel {
             self.layout_task = Some(cx.spawn(async move |this, cx| {
                 let mut ticks = 0;
                 loop {
-                    let progress = layout.step(WEB_TICKS);
-                    ticks += WEB_TICKS;
-                    let settled = matches!(progress, LayoutProgress::Settled) || ticks >= cap;
+                    let settled = web_slice(|| {
+                        let progress = layout.step(WEB_TICKS);
+                        ticks += WEB_TICKS;
+                        (matches!(progress, LayoutProgress::Settled) || ticks >= cap).then_some(())
+                    })
+                    .is_some();
                     if settled {
                         layout.pack();
                     }
@@ -2004,6 +2031,30 @@ impl GraphModel {
         self.evaluate_checks(cx);
         cx.emit(GraphEvent::Changed);
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod slice_tests {
+    use super::{WEB_BUDGET, web_slice};
+    use std::time::Duration;
+
+    /// Short steps share a slice: each took a pause of its own, and a small library waited for those.
+    #[gpui::test]
+    fn a_slice_takes_steps_until_its_time_is_up(_: &mut gpui::TestAppContext) {
+        let mut steps = 0;
+        let out = web_slice(|| {
+            steps += 1;
+            (steps == 40).then_some("done")
+        });
+        assert_eq!((out, steps), (Some("done"), 40));
+        steps = 0;
+        let out: Option<()> = web_slice(|| {
+            steps += 1;
+            crate::clock::advance(Duration::from_millis(1));
+            None
+        });
+        assert_eq!((out, steps), (None, WEB_BUDGET.as_millis()));
     }
 }
 

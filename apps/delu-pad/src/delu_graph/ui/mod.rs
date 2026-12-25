@@ -852,8 +852,10 @@ impl Workspace {
                 }
             };
             // a layout that moved the notes settles them from where they were (design/motion.md, "Graph")
-            let s = Scene::build(data, cards, g.positions(), &areas, |k| g.area_of(k), &days)
-                .settle_from(self.gx.scene.as_deref());
+            let mut s = Scene::build(data, cards, g.positions(), &areas, |k| g.area_of(k), &days);
+            // a note has the name its card has, whatever title its front matter gives it
+            s.name_notes(&areas, self.gx_card_names());
+            let s = s.settle_from(self.gx.scene.as_deref());
             // a camera Back restored follows a layout that came out at another scale or place
             if let Some((rel, cam)) = self.gx.restored
                 && self.gx.cam.get() == Some(cam)
@@ -866,6 +868,23 @@ impl Workspace {
             self.gx.dirty = false;
         }
         self.gx.scene.clone()
+    }
+
+    /// The name each note of the Graph's library has on its card. The Graph's own title may be another:
+    /// it is the front matter's or the first heading's.
+    fn gx_card_names(&self) -> impl Fn(&delu_graph::NoteKey) -> Option<String> + '_ {
+        let top = self.working_top();
+        let names: HashMap<&str, &str> = self
+            .entries
+            .iter()
+            .filter(|e| e.meta.folder.is_none() && top.as_ref().is_none_or(|t| e.top == *t))
+            .map(|e| (e.meta.rel.as_str(), e.title.as_str()))
+            .collect();
+        move |k| {
+            names
+                .get(k.as_str())
+                .map(|t| crate::settings::display_title(t))
+        }
     }
 
     /// The local edit day of each note in the library, keyed as the graph keys notes.
@@ -1097,7 +1116,19 @@ impl Workspace {
         if let Some(v) = kept {
             return v;
         }
-        let v = Rc::new(self.graph.read(cx).tensions(scope));
+        let mut v = self.graph.read(cx).tensions(scope);
+        let name = self.gx_card_names();
+        for end in v
+            .iter_mut()
+            .flat_map(|t| [&mut t.edge.from, &mut t.edge.to])
+        {
+            if let delu_graph::Endpoint::Note { path, title } = end
+                && let Some(name) = name(path)
+            {
+                *title = name;
+            }
+        }
+        let v = Rc::new(v);
         let mut memo = self.gx.memo.borrow_mut();
         match scope {
             None => memo.tensions = Some(v.clone()),

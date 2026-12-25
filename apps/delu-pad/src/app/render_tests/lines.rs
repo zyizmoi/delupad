@@ -643,6 +643,49 @@ fn the_first_way_into_the_graph_goes_to_places_that_stay(cx: &mut TestAppContext
     turned(&ws, cx);
 }
 
+/// The held note's title goes all the way to be its name in the Graph, so it is one name there and on
+/// the page, whatever title the front matter gives.
+#[gpui::test]
+fn a_note_has_the_name_of_its_card_in_the_graph(cx: &mut TestAppContext) {
+    let files = [
+        (
+            "Box/Trees".to_owned(),
+            "---\ntitle: The wood\npulls_against: \"[[Shade]]\"\n---\n\nThey give [[Shade]] in July.\n"
+                .to_owned(),
+        ),
+        (
+            "Box/Shade".to_owned(),
+            "Shade is cooler than sun.\n".to_owned(),
+        ),
+    ];
+    let (ws, cx) = open_files(cx, &files);
+    motion::set_test_level(Some(motion::Level::Off));
+    ws.update(cx, |w, cx| w.graph_open(cx));
+    draw_until_graph_built(cx, &ws, DESK);
+    let trees = key(&ws, cx, "Trees");
+    ws.update(cx, |w, cx| w.lines_open(&trees, cx));
+    draw(cx, &ws, DESK);
+    ws.update(cx, |w, cx| w.lines_in_graph(cx));
+    draw(cx, &ws, DESK);
+    ws.read_with(cx, |w, _| {
+        let scene = w.gx.scene.as_ref().expect("the Graph's notes");
+        let node = |path: &str| &scene.nodes[scene.by_path[path] as usize].title;
+        assert_eq!(node("Box/Trees.md"), "Trees");
+        assert_eq!(node("Box/Shade.md"), "Shade");
+    });
+    ws.read_with(cx, |w, cx| {
+        let list = w.gx_tensions_of(None, cx);
+        let row = &list.first().expect("the tension it states").edge;
+        let name = |end: &delu_graph::Endpoint| match end {
+            delu_graph::Endpoint::Note { title, .. } => title.clone(),
+            _ => String::new(),
+        };
+        let mut names = [name(&row.from), name(&row.to)];
+        names.sort();
+        assert_eq!(names, ["Shade", "Trees"]);
+    });
+}
+
 /// Folder, page, Graph, page, folder: the last step goes into the cards as it does without the visit
 /// to the Graph, however the page was opened. So it does after a note was opened from the page. The
 /// folder has another size by then, and its cards other places.

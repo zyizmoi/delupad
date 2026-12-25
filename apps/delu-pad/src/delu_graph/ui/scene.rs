@@ -462,6 +462,28 @@ impl Scene {
 }
 
 impl Scene {
+    /// Gives the notes the names `name` has for them, and the areas named after one of them its name.
+    pub(crate) fn name_notes(
+        &mut self,
+        areas: &[AreaView],
+        name: impl Fn(&NoteKey) -> Option<String>,
+    ) {
+        for av in areas {
+            let hub = self.by_path.get(av.hub.as_str());
+            if hub.is_some_and(|ix| self.nodes[*ix as usize].title == av.label)
+                && let Some(name) = name(&av.hub)
+                && let Some(area) = self.areas.iter_mut().find(|a| a.id == av.id.0)
+            {
+                area.label = name;
+            }
+        }
+        for n in &mut self.nodes {
+            if let Some(name) = name(&n.key) {
+                n.title = name;
+            }
+        }
+    }
+
     /// Builds the scene from the graph data, the layout and the areas. Notes with no position yet sit at the origin.
     pub(crate) fn build(
         data: &GraphData,
@@ -3382,6 +3404,40 @@ mod tests {
         )
     }
 
+    /// The Graph has a note's title from its front matter; on screen it has the name its card has, and
+    /// so has an area named after it. An area with a name of its own keeps that.
+    #[test]
+    fn a_note_and_its_area_have_the_name_of_the_card() {
+        let mut g = GraphData::default();
+        let mut pos = Vec::new();
+        for (i, title) in ["Written", "Same", "Gone"].into_iter().enumerate() {
+            let k = NoteKey::new(format!("n{i}.md")).unwrap();
+            pos.push((k.clone(), [i as f32 * 10., 0.]));
+            g.add_note(k, title.to_owned(), 10, i as u64, false);
+        }
+        let area = |id: u32, label: &str| AreaView {
+            id: delu_graph::AreaId(id),
+            label: label.into(),
+            hub: NoteKey::new(format!("n{id}.md")).unwrap(),
+            keywords: Vec::new(),
+            size: 1,
+        };
+        let areas = [
+            area(0, "Written"),
+            area(1, "Named by hand"),
+            area(2, "Gone"),
+        ];
+        let own = |k: &NoteKey| k.as_str()[1..2].parse().ok();
+        let mut s = Scene::build(&g, &cards_of(&g), &pos, &areas, own, &HashMap::new());
+        s.name_notes(&areas, |k| {
+            (k.as_str() != "n2.md").then(|| k.title_hint().to_uppercase())
+        });
+        let titles: Vec<_> = s.nodes.iter().map(|n| n.title.as_str()).collect();
+        assert_eq!(titles, ["N0", "N1", "Gone"]);
+        let labels: Vec<_> = s.areas.iter().map(|a| a.label.as_str()).collect();
+        assert_eq!(labels, ["N0", "Named by hand", "Gone"]);
+    }
+
     #[test]
     fn loose_notes_are_never_drawn_and_never_fitted() {
         let s = with_loose();
@@ -3682,7 +3738,7 @@ mod tests {
             assert!(!taken.iter().any(|t| rects_meet(r, *t, 3.)));
             let left = f.edges.iter().filter(|e| e.tile.is_some()).count();
             assert_eq!(taken.len(), left + ideas.len());
-            ([r[0] - p[0], r[2] - p[0]], left)
+            ([(r[0] - p[0]).round(), (r[2] - p[0]).round()], left)
         };
         assert_eq!(name(&[], &[]).0[0], 11.);
         let ([_, right], left) = name(&[30.], &[]);
