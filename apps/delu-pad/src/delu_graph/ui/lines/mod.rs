@@ -61,6 +61,8 @@ pub(crate) struct Page {
     hot: Hot,
     /// The held note's focus, then each note's.
     keys: Vec<FocusHandle>,
+    /// The note the page last scrolled to because the keyboard went there.
+    followed: Option<usize>,
     /// The pane's top left in the window.
     at: Point<Pixels>,
     bar: Rc<crate::design::ScrollBar>,
@@ -80,6 +82,7 @@ impl Page {
             shown: Rc::default(),
             hot: Hot::default(),
             keys: Vec::new(),
+            followed: None,
             at: Point::default(),
             bar: Rc::default(),
         }

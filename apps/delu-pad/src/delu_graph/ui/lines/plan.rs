@@ -400,6 +400,16 @@ impl Placed {
         };
         (side, (deep - (eye - self.held.y)).clamp(0., self.over_held))
     }
+
+    /// The scroll nearest to `by` that shows a related note at `r`, a place on the page at its top.
+    pub(crate) fn reach(&self, r: &Rect, by: f32, h: f32) -> f32 {
+        if self.over <= 0. || self.over_side <= 0. {
+            return by;
+        }
+        let ratio = self.over_side / self.over;
+        let side = (by * ratio).max(r.below() + 16. - h).min(r.y - 16.);
+        side.clamp(0., self.over_side) / ratio
+    }
 }
 
 #[cfg(test)]
@@ -525,9 +535,17 @@ mod tests {
         assert_eq!(p.scrolled(p.over + 500.), p.scrolled(p.over));
         let mut was = 0.;
         for i in 0..=100 {
-            let (side, _) = p.scrolled(p.over * i as f32 / 100.);
+            let by = p.over * i as f32 / 100.;
+            let (side, _) = p.scrolled(by);
             assert!(side >= was);
             was = side;
+        }
+        // the keyboard goes to the last note and back to the first: each is whole in the pane
+        let mut by = 0.;
+        for r in [p.cards[5].rect, p.cards[0].rect] {
+            by = p.reach(&r, by, c.stage.h);
+            let side = p.scrolled(by).0;
+            assert!(r.y - side >= 0. && r.below() - side <= c.stage.h + 0.5);
         }
     }
 

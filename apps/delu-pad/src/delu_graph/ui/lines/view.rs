@@ -1160,15 +1160,12 @@ impl Laid {
         }
     }
 
-    /// How far down the page the list's top is at the pane's.
-    pub(super) fn list_at(&self) -> f32 {
-        let list = self.placed.list.map_or(0., |l| l.rect.y);
-        let side = self.placed.scrolled(self.placed.over).0;
-        if side > 0. {
-            (list - 16.).clamp(0., side) * self.placed.over / side
-        } else {
-            0.
-        }
+    /// The scroll that brings the list's top to the pane's.
+    fn list_at(&self) -> f32 {
+        let tall = self.stage.h;
+        self.placed.list.map_or(0., |l| {
+            self.placed.reach(&Rect { h: tall, ..l.rect }, 0., tall)
+        })
     }
 }
 
@@ -1349,7 +1346,15 @@ impl Workspace {
                 laid
             }
         };
-        let by = (-f32::from(page.scroll.offset().y)).clamp(0., laid.over());
+        let mut by = (-f32::from(page.scroll.offset().y)).clamp(0., laid.over());
+        // the keyboard moved to a note: the page follows it, once
+        let on = page.keyed(window);
+        if std::mem::replace(&mut page.followed, on) != on
+            && let Some(r) = on.and_then(|i| laid.shown(&content, 0.).notes.get(i).copied())
+        {
+            by = laid.placed.reach(&r, by, stage.h);
+            page.scroll.set_offset(point(px(0.), px(-by)));
+        }
         let hot = page.pointed(&content, window);
         let mut shown = laid.shown(&content, by);
         let pinned = phone && by > 30.;
@@ -1386,6 +1391,9 @@ impl Workspace {
         for (i, r) in shown.notes.iter().enumerate() {
             if in_sight(r) {
                 body = body.child(self.lines_note(&content, &laid, i, down(r), &hot, window, cx));
+            } else if let Some(keys) = self.lines.as_ref().and_then(|p| p.keys.get(i + 1)) {
+                // out of sight: only a place for Tab to go to
+                body = body.child(div().id(("lines-note", i)).absolute().holds(keys));
             }
         }
         let below = shown
@@ -1422,8 +1430,7 @@ impl Workspace {
                         .on_click(cx.listener(|w, ev: &ClickEvent, window, cx| {
                             w.lines_click(ev.position(), window, cx);
                         }))
-                        .child(body)
-                        .child(focus::follow(&scroll)),
+                        .child(body),
                 )
                 .child(
                     canvas(
@@ -1683,16 +1690,18 @@ impl Workspace {
 impl Page {
     /// What stands out: what is pointed at, or the note the keyboard is on.
     fn pointed(&self, content: &Content, window: &Window) -> Hot {
-        if self.hot.on() || !focus::visible() {
-            return self.hot.clone();
-        }
-        let on = self.keys.iter().position(|k| k.is_focused(window));
-        match on.and_then(|i| i.checked_sub(1)) {
-            Some(i) => Hot {
+        match self.keyed(window) {
+            Some(i) if !self.hot.on() => Hot {
                 lines: content.notes[i].lines.clone(),
                 list: false,
             },
-            None => Hot::default(),
+            _ => self.hot.clone(),
         }
+    }
+
+    /// The related note the keyboard is on.
+    fn keyed(&self, window: &Window) -> Option<usize> {
+        let on = self.keys.iter().position(|k| k.is_focused(window))?;
+        on.checked_sub(1).filter(|_| focus::visible())
     }
 }
