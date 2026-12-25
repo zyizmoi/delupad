@@ -671,6 +671,7 @@ mod tests {
 
         data.no_room = false;
         assert_eq!(ask(&mut data, signed("DELETE", &path, b"", 3)).status, 200);
-        assert_eq!(ask(&mut data, slot).status, 410);
+        let devices = signed("GET", &format!("{path}/devices"), b"", 4);
+        assert_eq!(ask(&mut data, devices).status, 410);
     }
 }

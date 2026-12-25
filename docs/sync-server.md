@@ -84,7 +84,19 @@ In Settings, under Sync, press **Remove…** next to the device. From then on it
 
 Anything the removed device had written but not yet synced stays on that device, in its own files. Nothing on it is deleted.
 
-If your recovery key is saved on the device you remove, removing is not enough: the recovery key can add it again. Delete the synced copy and turn sync on again to get a new one.
+If your recovery key is saved on the device you remove, removing is not enough: the recovery key can add it again. Press **Make a new copy…** instead (below).
+
+## The recovery key
+
+Keep the printed or saved page away from your devices: whoever has it can open your synced notes, sign out your devices and delete the synced copy. It names the server, the Library ID and the key, which is what **Use key** asks for. It works with no device left, and against a device that will not be removed:
+
+- While the synced copy is being deleted, **Keep the synced copy** cancels the delete. It signs nobody out.
+- **Recover** asks which devices stay, with nothing ticked. Every other one is signed out, and a delete that is running is cancelled. The synced copy then gets a new key that only this device and the ticked ones are given. Until it has it, on a full server for example, this device only reads, and Sync says why, with **Try again** and **Make a new copy…**.
+- **Delete the synced copy** removes it 7 days later. Only the recovery key can cancel that: no device can.
+- When **Remove** fails, or this device was removed, **Use recovery key…** leads to **Recover** and deletes nothing.
+- When the key was saved on a device you want out, **Make a new copy…** makes a new synced copy from the notes on this device and then deletes the old one, which is gone 7 days later. Add your other devices again and keep the new recovery key.
+
+Deleting from an added device, without the key, also takes 7 days, and any added device can cancel it.
 
 **Turn off** is different. It stops syncing on one device, and that device stays on your list.
 
@@ -206,7 +218,7 @@ Check two things as well:
 
 If you did not restore the server, find out why it went back before you press anything.
 
-If you have lost every device, restore the backup and choose **Recover…** with your recovery key.
+If you have lost every device, restore the backup and choose **Use key** with your recovery key.
 
 ## Update it
 
