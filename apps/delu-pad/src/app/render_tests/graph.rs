@@ -6350,3 +6350,70 @@ fn the_graph_strip_keeps_its_last_words_only_where_they_fit(cx: &mut TestAppCont
         "whole, or wrapped out of the line: {words:?} {link:?}"
     );
 }
+
+/// The picture is fitted beside the first-open card. When the card goes it takes the whole page,
+/// once; a picture the person moved stays where they put it.
+#[gpui::test]
+fn closing_the_first_open_card_fits_a_picture_nobody_moved(cx: &mut TestAppContext) {
+    let wide = (1352., 900.);
+    let files: Vec<(String, String)> = (0..14)
+        .map(|i| {
+            (
+                format!("Note {i}"),
+                format!(
+                    "# Note {i}\n\nSee [[Note {}]] and [[Note {}]].\n",
+                    (i + 1) % 14,
+                    (i + 3) % 14
+                ),
+            )
+        })
+        .collect();
+    let (ws, cx) = open_files(cx, &files);
+    crate::delu_graph::ui::canvas::force_camera_off(true);
+    ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
+    draw_graph_until_ready(cx, &ws, wide);
+    let settle = |cx: &mut VisualTestContext| {
+        for _ in 0..4 {
+            draw(cx, &ws, wide);
+            cx.run_until_parked();
+        }
+    };
+    let cam =
+        |cx: &mut VisualTestContext| ws.read_with(cx, |w, _| w.gx.cam.get().expect("a camera"));
+    let got_it = |cx: &mut VisualTestContext| {
+        let ok = cx.debug_bounds("ob-ok").expect("the card is up");
+        cx.simulate_click(ok.center(), gpui::Modifiers::none());
+    };
+    settle(cx);
+    let whole = ws.update(cx, |w, cx| {
+        let scene = w.gx_scene(cx).expect("a scene");
+        scene.fit(w.gx.size.get(), 72.)
+    });
+    let beside = cam(cx);
+    assert!(beside.x < whole.x, "it stands right of the card");
+    got_it(cx);
+    settle(cx);
+    let after = cam(cx);
+    assert!(
+        (after.zoom - whole.zoom).abs() < 1e-3 && (after.x - whole.x).abs() < 1e-2,
+        "the whole page: {after:?} against {whole:?}"
+    );
+
+    // the card again, and this time the person zooms before they close it
+    ws.update(cx, |w, cx| {
+        w.gx.onboarding_dismissed = false;
+        w.set_pref(|p| p.graph.onboarded = false, cx);
+        cx.notify();
+    });
+    settle(cx);
+    ws.update(cx, |w, cx| w.gx_fit(cx));
+    settle(cx);
+    assert!((cam(cx).x - beside.x).abs() < 1e-2, "beside the card again");
+    ws.update(cx, |w, cx| w.gx_zoom(1.3, None, cx));
+    settle(cx);
+    let moved = cam(cx);
+    got_it(cx);
+    settle(cx);
+    assert_eq!(cam(cx), moved, "their picture is left alone");
+    crate::delu_graph::ui::canvas::force_camera_off(false);
+}
