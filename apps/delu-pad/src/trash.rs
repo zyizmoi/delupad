@@ -133,19 +133,21 @@ pub(crate) fn page_header(
 /// `page_header` with any title element (a folder page puts its breadcrumbs there). The caller
 /// styles it with [`crate::shell::chrome::crumb`]; everything to its left is the shared cluster.
 /// A folder page appends its own right-hand controls (its pen among them), so no New note
-/// button is added here for it.
+/// button is added here for it. `back`: on the phone the bar carries the Back chevron, the only
+/// way out it draws; a bar whose own Done is the way out says no.
 pub(crate) fn page_header_with(
     ws: &Workspace,
     title: impl IntoElement,
+    back: bool,
     window: &mut Window,
     cx: &mut Context<Workspace>,
 ) -> Stateful<Div> {
-    page_header_impl(ws, title, false, false, false, 0., 0., window, cx)
+    page_header_impl(ws, title, back, false, false, 0., 0., window, cx)
 }
 
 /// `page_header_with` for a quick page (Today/Inbox/Pinned): on the phone its bar
-/// also carries the Back chevron, the way out to the place behind the page. Other
-/// list pages (Trash, folders) keep their close controls where they are.
+/// also carries the Back chevron, the way out to the place behind the page. The
+/// Trash keeps its close control where it is.
 pub(crate) fn quick_page_header_with(
     ws: &Workspace,
     title: impl IntoElement,

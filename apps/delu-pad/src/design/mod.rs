@@ -207,13 +207,9 @@ pub mod color {
     pub fn muted() -> Hsla {
         delu::color(Token::Paper3)
     }
-    /// Captions, icons, row numbers.
+    /// Captions, icons, row numbers, placeholders.
     pub fn muted_foreground() -> Hsla {
         delu::color(Token::Ink3)
-    }
-    /// Placeholders: shadcn's `muted-foreground`.
-    pub fn placeholder() -> Hsla {
-        muted_foreground()
     }
     /// Under the pointer; a ghost button that is on.
     pub fn accent() -> Hsla {
