@@ -2233,16 +2233,14 @@ fn take_md_ids(blocks: &mut Vec<Block>) -> Vec<usize> {
     }
     fn walk(blocks: &mut Vec<Block>) -> Vec<usize> {
         for b in blocks.iter_mut() {
-            let titled = matches!(b.kind, BlockKind::Callout { md: Some(_), .. });
-            let mut title_done = false;
-            for c in b.children.iter_mut() {
-                let relaxed = titled && !title_done && callout_title(c);
-                if relaxed {
-                    title_done = true;
-                }
-                walk(&mut c.children);
-                lift(c, relaxed);
+            if matches!(b.kind, BlockKind::Callout { md: Some(_), .. })
+                && let Some(title) = b.children.iter_mut().find(|c| callout_title(c))
+            {
+                lift(title, true);
             }
+            // (a quote's, a callout's and an item's own blocks have their `^id` lines too; where
+            // those were is no line of the file's, so only the top ones are told)
+            walk(&mut b.children);
             lift(b, false);
         }
         let mut taken = vec![];
@@ -5583,6 +5581,25 @@ mod tests {
         let typed = parse_file("## ^a1\n", "", None);
         assert_eq!(typed.blocks[0].text.text, "^a1");
         assert_eq!(typed.blocks[0].md_id, None);
+    }
+
+    /// A `^id` line of its own names the block before it inside a quote or a callout too.
+    #[test]
+    fn a_block_id_inside_a_quote_is_read_back() {
+        for src in ["> ```\n> x\n> ```\n", "> [!note]\n> ```\n> x\n> ```\n"] {
+            let mut doc = parse_file(src, "", None);
+            doc.blocks[0].children.last_mut().unwrap().md_id = Some("a1".into());
+            let md = write_file(&doc, "", None);
+            let back = parse_file(&md, "", None);
+            let kids = &back.blocks[0].children;
+            assert_eq!(
+                kids.last().unwrap().md_id.as_deref(),
+                Some("a1"),
+                "{md:?} {kids:?}"
+            );
+            assert!(kids.iter().all(|k| !k.text.text.contains('^')), "{kids:?}");
+            assert_eq!(write_file(&back, "", None), md);
+        }
     }
 
     /// A picture in a cell reads back as the picture it was, with its width, and turns no other
