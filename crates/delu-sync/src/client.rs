@@ -90,6 +90,10 @@ pub enum ClientError {
     /// One side ended the invite. Only its two sides are told.
     #[error("the invite was ended")]
     Ended(InviteEnd),
+    /// No round has ended on this device yet, so it has no head to sign into
+    /// the wrap of a device it adds.
+    #[error("no round has ended on this device yet")]
+    NotSyncedYet,
     /// The session is not in the state this step needs.
     #[error("unexpected session state: {0}")]
     WrongState(&'static str),
@@ -899,6 +903,24 @@ impl<'a, R: RandomSource + Send> Client<'a, R> {
             .await?;
         Ok(())
     }
+
+    /// Keeps `head` as the rollback anchor of a device that joined with none
+    /// (recovery): it signs it into the wrap of a device it adds.
+    pub(crate) async fn keep_anchor(
+        &mut self,
+        session: &mut VaultSession,
+        head: BlobId,
+    ) -> Result<(), ClientError> {
+        self.secrets
+            .set(
+                &secret_key(session.vault_id, "head"),
+                SecretValue::new(head.to_string()),
+            )
+            .await?;
+        session.head_manifest_id = Some(head);
+        Ok(())
+    }
+
     /// The devices this one knows were removed (`removed/<vault>`): a server
     /// restored from an older backup lets them in again.
     pub(crate) async fn removed_devices(
