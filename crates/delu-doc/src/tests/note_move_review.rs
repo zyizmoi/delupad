@@ -76,47 +76,51 @@ fn recovery_keeps_the_originals_when_the_copy_is_gone() {
 // Blocker: the next move writes its journal over one that is still to be finished.
 
 /// Another program typed into the note after it was copied, and the move died with the original set
-/// aside. Before it is finished (a second running copy, or the other disk unplugged over a restart),
-/// another note moves. The typed words must still come back where a person finds them.
+/// aside. A second window, open since before, then moves another note. The typed words must still
+/// come back where a person finds them. (The disk is there the whole time.)
 #[test]
-fn a_later_move_does_not_forget_an_unfinished_one() {
-    let mut lost = vec![];
-    for unplugged in [false, true] {
-        let (la, lb, lc) = (Lib::new("two-a"), Lib::new("two-b"), Lib::new("two-c"));
-        put_file(&la, "甲.md", "first words\n");
-        put_file(&la, "乙.md", "second\n");
-        let (mut a, mut b, mut c) = (la.open(), lb.open(), lc.open());
-        let mut second_window = la.open();
-        let was = entry_at(&mut a, "甲.md");
-        let second = entry_at(&mut second_window, "乙.md");
-        let _ = b.list();
-        let source = la.0.join("甲.md");
-        dies(
-            move |step| match step {
-                "let go" => assert!(append(&source, "typed meanwhile\n")),
-                "compare" => panic!("stopped"),
-                _ => {}
-            },
-            || drop(over(&mut a, &mut b, &was, true)),
-        );
-        drop((a, b));
-        let away = lb.0.with_extension("away");
-        if unplugged {
-            crate::vfs::rename(&lb.0, &away).unwrap();
-            drop(second_window);
-            second_window = la.open();
-        }
-        over(&mut second_window, &mut c, &second, false).unwrap();
-        drop(second_window);
-        if unplugged {
-            crate::vfs::rename(&away, &lb.0).unwrap();
-        }
-        let (_a, _b) = (la.open(), lb.open());
-        if !visible(&la, "typed meanwhile") && !visible(&lb, "typed meanwhile") {
-            lost.push(format!("unplugged {unplugged}"));
-        }
-    }
-    assert_eq!(lost, Vec::<String>::new());
+fn a_second_window_does_not_forget_an_unfinished_move() {
+    let (la, lb, lc) = (Lib::new("two-a"), Lib::new("two-b"), Lib::new("two-c"));
+    put_file(&la, "甲.md", "first words\n");
+    put_file(&la, "乙.md", "second\n");
+    let (mut a, mut b, mut c) = (la.open(), lb.open(), lc.open());
+    let mut second_window = la.open();
+    let was = entry_at(&mut a, "甲.md");
+    let second = entry_at(&mut second_window, "乙.md");
+    let _ = b.list();
+    stopped_with_typed_words(&la, &mut a, &mut b, &was);
+    drop((a, b));
+    over(&mut second_window, &mut c, &second, false).unwrap();
+    drop(second_window);
+    let (_a, _b) = (la.open(), lb.open());
+    assert!(visible(&la, "typed meanwhile") || visible(&lb, "typed meanwhile"));
+}
+
+/// To another disk: another program types into the note after the copy, and the process dies with
+/// the original set aside and not yet compared.
+fn stopped_with_typed_words(la: &Lib, a: &mut Store, b: &mut Store, id: &str) {
+    let source = la.0.join("甲.md");
+    dies(
+        move |step| match step {
+            "let go" => assert!(append(&source, "typed meanwhile\n")),
+            "compare" => panic!("stopped"),
+            _ => {}
+        },
+        || drop(over(a, b, id, true)),
+    );
+}
+
+/// Beta 5 cannot read this build's record, but writes its own to the same file at its next move
+/// (`write_journal`) and then removes it. An unfinished record must not be where it does that.
+#[test]
+fn an_unfinished_move_record_is_out_of_beta_5s_way() {
+    let (la, lb) = (Lib::new("path-a"), Lib::new("path-b"));
+    put_file(&la, "甲.md", "first words\n");
+    let (mut a, mut b) = (la.open(), lb.open());
+    let was = entry_at(&mut a, "甲.md");
+    let _ = b.list();
+    stopped_with_typed_words(&la, &mut a, &mut b, &was);
+    assert!(!la.0.join(".delu/move-journal.json").fs_exists());
 }
 
 /// The same for the rename record: a second window, open since before, renames another note, and the
@@ -213,6 +217,39 @@ fn a_new_file_at_the_old_name_does_not_take_the_renamed_note() {
         }
         if lib.read("Out.md") != "[plan](Road.md)\n" {
             wrong.push(format!("{at}: link {:?}", lib.read("Out.md")));
+        }
+    }
+    assert_eq!(wrong, Vec::<String>::new());
+}
+
+/// A rename died while its links followed, and another program then renamed the note again. The
+/// recovery has nothing to move, and the note keeps its pin and History.
+#[test]
+fn a_note_renamed_again_after_a_stopped_rename_keeps_its_pin_and_history() {
+    let mut wrong = vec![];
+    for again in [false, true] {
+        let lib = Lib::new("renamed-again");
+        put_file(&lib, "Plan.md", "words\n");
+        put_file(&lib, "Out.md", "[plan](Plan.md)\n");
+        let mut s = lib.open();
+        let id = entry_at(&mut s, "Plan.md");
+        s.keep_version(&id, "earlier words\n", true, true);
+        s.set_pinned(&id, true).unwrap();
+        stopped_at("relink", || drop(s.rename(&id, "Road")));
+        drop(s);
+        let now = if again { "Street.md" } else { "Road.md" };
+        if again {
+            crate::vfs::rename(lib.0.join("Road.md"), lib.0.join(now)).unwrap();
+        }
+        let mut s = lib.open();
+        let found = entry_at(&mut s, now);
+        let found = entry(&mut s, &found).unwrap();
+        if !found.meta.pinned || s.versions(&found.id).is_empty() {
+            wrong.push(format!(
+                "again {again}: pinned {}, versions {}",
+                found.meta.pinned,
+                s.versions(&found.id).len()
+            ));
         }
     }
     assert_eq!(wrong, Vec::<String>::new());
@@ -362,6 +399,11 @@ fn a_rename_changes_links_and_no_other_byte() {
         "*  item\n*  [a](to.md)\n\n\n\nx_y\t\n",
         "- [ ] [a](to.md)\n\n> q [b](to.md)",
         "note[^1]\n\n[^1]: [a](to.md)\n",
+        "Some _em_ and __strong__ words\nwrapped over\nthree lines [a](to.md) &copy; &amp; more.\n",
+        "+ one\n+ [a](to.md)\n\n1) two [a](to.md)\n",
+        "Setext\n===\n\n<!-- kept --> [a](to.md)  \nbreak\\\nagain ~~x~~ <br> end\n",
+        "[b](Other.md \"words the person typed\") beside [a](to.md)\n",
+        "> [!note] Head\n> [a](to.md)\n\n$$\nx_1\n$$\n",
     ] {
         let lib = Lib::new("bytes");
         put_file(&lib, "to.md", "words\n");
