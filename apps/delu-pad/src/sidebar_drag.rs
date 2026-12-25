@@ -1,16 +1,38 @@
 //! The sidebar tree's shared pieces: row clicks and keyboard rows
-//! (`tree_rows`), drops onto folder cards and 手动排序 reorders from the
-//! folder page, and the `Spring`/`Fade` animation primitives the folder
-//! cards use. Sidebar row dragging and pin dragging were removed with
-//! their last callers in the shell rewrite (A13-01): nothing armed them,
-//! and the Move dialog plus folder-page card drags are the ways pages move.
+//! (`tree_rows`), where a carried card or row would drop in it, 手动排序
+//! reorders from the folder page, and the `Spring`/`Fade` animation
+//! primitives the folder cards use. The drag itself is one state for cards
+//! and rows (`folder_card::CardDrag`); a drop into a folder is 移动到
+//! (`move_keys`).
 
 use crate::app::Workspace;
+use crate::sidebar_model::ROW_H;
 use crate::store::{Entry, EntryKey};
 use crate::theme::Theme;
 use crate::tree_writes::{PendingMove, TreeWrite};
 use crate::ui::{icon, ui_text};
 use gpui::{prelude::FluentBuilder, *};
+use std::collections::HashSet;
+use std::ops::Range;
+
+/// Where a drag would drop.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Over {
+    /// A folder's card or list row on the page.
+    Card(String),
+    /// A folder of the sidebar's tree: its row is lit with all it holds, or the whole list when it
+    /// is the one library's top level, which has no row.
+    Tree(EntryKey),
+}
+
+/// The part of the tree lit for a drop.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum TreeLit {
+    /// A folder's row and the rows of all in it.
+    Rows(Range<usize>),
+    /// The whole list: the top level of the one library.
+    All,
+}
 
 /// A damped spring per axis; the layout uses (x, y, width), the drop wash (x, y, width, height).
 #[derive(Clone, Copy)]
@@ -210,32 +232,120 @@ impl Workspace {
             .map_or_else(|| self.store.key(id), Entry::key)
     }
 
-    /// Put `id` last in `folder` (a drop on a folder card), saved like a sidebar drop.
-    pub(crate) fn move_into_folder(&mut self, id: &str, folder: &str, cx: &mut Context<Self>) {
-        if self.tab_refuses(cx) {
-            return;
+    /// The tree's list as last drawn, while it can take a drop.
+    pub(crate) fn tree_list(&self) -> Option<ScrollHandle> {
+        self.sidebar_model
+            .takes_drops
+            .then(|| self.sidebar_model.scroll.0.borrow().base_handle.clone())
+    }
+
+    /// Whether `at` is in the sidebar's column, where the page's own targets are out of reach.
+    pub(crate) fn beside_tree(&self, at: Point<Pixels>) -> bool {
+        self.tree_list().is_some_and(|l| at.x < l.bounds().right())
+    }
+
+    /// The row of the tree's list under `at`, counted past its end too (`None`: not over the
+    /// list). Every row is `ROW_H` high, so the place is read from the scroll position.
+    pub(crate) fn tree_row_under(&self, at: Point<Pixels>) -> Option<usize> {
+        let list = self.tree_list()?;
+        let b = list.bounds();
+        b.contains(&at)
+            .then(|| (f32::from(at.y - b.top() - list.offset().y) / ROW_H).max(0.) as usize)
+    }
+
+    /// Where row `i` of the tree's list is drawn.
+    pub(crate) fn tree_row_at(&self, i: usize) -> Option<Bounds<Pixels>> {
+        let list = self.tree_list()?;
+        let b = list.bounds();
+        Some(Bounds::new(
+            point(
+                b.left() + px(8.),
+                b.top() + list.offset().y + px(i as f32 * ROW_H),
+            ),
+            size(b.size.width - px(16.), px(crate::sidebar::ROW_H)),
+        ))
+    }
+
+    /// The top level of the one library shown, which has no row of its own in the tree.
+    fn lone_top(&self) -> Option<EntryKey> {
+        match self.store.shown_tops().as_slice() {
+            [(key, ..)] => Some(EntryKey::new(key, &crate::shared_store::top_row(key))),
+            _ => None,
         }
-        let (row, into) = (self.shown_key(id), self.shown_key(folder));
-        let mut movement = PendingMove {
-            id: id.to_string(),
-            top: Some(row.folder().to_string()),
-            parent: Some(folder.to_string()),
-            into: Some(into.folder().to_string()),
-            before: None,
-            history: 0,
-            joined: false,
+    }
+
+    /// The folder a drop on row `i` of the list goes into, and the closed folder whose row it is.
+    /// A note counts as the folder holding it (as in Finder and VS Code); a note with sub-notes and
+    /// what is in it take nothing.
+    pub(crate) fn tree_aim(&self, i: usize) -> (Option<EntryKey>, Option<EntryKey>) {
+        let Some(r) = self.sidebar_model.rows.get(i) else {
+            // under the last row: the one library's top level (the refused files' rows are none)
+            let rows = crate::sidebar_model::Layout::new(
+                self.sidebar_model.rows.len(),
+                self.refused.len(),
+            );
+            return ((i >= rows.len()).then(|| self.lone_top()).flatten(), None);
         };
-        let file_before = self.entries.to_vec();
-        let beside = self.takes_new_id(&movement);
-        self.apply_tree_move(&movement);
-        movement.history = self.remember_tree_move(
-            file_before,
-            crate::settings::tr("拖拽移动", "Drag move"),
-            beside,
-        );
-        self.queue_tree_write(TreeWrite::Move(movement), cx);
-        self.sync_sub_pages(cx);
-        cx.notify();
+        if r.hidden.is_some() {
+            // "Show all n": part of its folder
+            let folder = r.id.trim_start_matches("more:");
+            return (Some(EntryKey::new(&r.top, folder)), None);
+        }
+        let key = EntryKey::new(&r.top, &r.id);
+        if r.folder {
+            return (Some(key.clone()), (!r.open).then_some(key));
+        }
+        let parent = self
+            .entry_at(&key)
+            .filter(|e| e.meta.folder.is_none())
+            .and_then(|e| e.meta.parent.as_deref());
+        (parent.map(|p| EntryKey::new(&r.top, p)), None)
+    }
+
+    /// Of the carried rows, those a drop on `into` moves. None when it is no plain folder, or is one
+    /// of them or in one (`within`); never one that is in it already.
+    pub(crate) fn drop_moves(
+        &self,
+        carried: &[EntryKey],
+        within: &HashSet<EntryKey>,
+        into: &EntryKey,
+    ) -> Vec<EntryKey> {
+        let folder = self
+            .entry_at(into)
+            .is_some_and(|e| e.meta.folder.is_some() && e.note.is_none());
+        if !folder || within.contains(into) {
+            return vec![];
+        }
+        carried
+            .iter()
+            .filter(|k| {
+                self.entry_at(k).is_some_and(|e| {
+                    e.top != into.folder() || e.meta.parent.as_deref() != Some(into.id())
+                })
+            })
+            .cloned()
+            .collect()
+    }
+
+    /// What of the tree is lit for the drop being aimed.
+    pub(crate) fn tree_lit(&self) -> Option<TreeLit> {
+        let Some(Over::Tree(into)) = self.live_drag().and_then(|d| d.over()) else {
+            return None;
+        };
+        let rows = &self.sidebar_model.rows;
+        let at = rows
+            .iter()
+            .position(|r| r.folder && r.id == into.id() && r.top == into.folder());
+        match at {
+            Some(i) => {
+                let inside = rows[i + 1..]
+                    .iter()
+                    .take_while(|r| r.depth > rows[i].depth)
+                    .count();
+                Some(TreeLit::Rows(i..i + 1 + inside))
+            }
+            None => (self.lone_top().as_ref() == Some(into)).then_some(TreeLit::All),
+        }
     }
 
     /// 手动排序 on a folder's page: `id` put before `before` among its siblings (`None`: last),

@@ -265,7 +265,7 @@ impl Workspace {
     }
 
     /// The checked rows, in list order, of the folder 批量管理 was entered from.
-    fn checked(&self) -> Vec<EntryKey> {
+    pub(crate) fn checked(&self) -> Vec<EntryKey> {
         let Some(sel) = &self.batch else {
             return vec![];
         };

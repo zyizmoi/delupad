@@ -1649,6 +1649,7 @@ impl Store {
                 if let Some(c) = to.index.get_mut(&root) {
                     (c.order, c.top_order) = (*order, *top_order);
                 }
+                to.make_room(&[&root]);
             }
             Place::Before(before) => {
                 let mut siblings: Vec<String> = to
@@ -1860,7 +1861,7 @@ impl Store {
                     s
                 })
             });
-            to.record_file_change(&root, before);
+            to.record_arrival(&root, before);
             for (k, _) in numbers(to)
                 .into_iter()
                 .filter(|(k, n)| was_numbered.get(k) != Some(n))
@@ -3624,6 +3625,27 @@ mod tests {
         }
     }
 
+    /// Both folders have the note, or the moved folder holds one the other has too: nothing
+    /// moves, and the refusal names the file that is there, never an id.
+    #[test]
+    fn a_namesake_in_the_other_folder_is_named_in_the_refusal() {
+        for (rel, moved) in [("Note.md", "Note.md"), ("Sub/Note.md", "Sub")] {
+            let (la, lb) = (Lib::new("name-a"), Lib::new("name-b"));
+            put_file(&la, rel, "from a\n");
+            put_file(&lb, rel, "from b\n");
+            let (mut a, mut b) = (la.open(), lb.open());
+            let id = entry_at(&mut a, moved);
+            let _ = b.list();
+            let why = over(&mut a, &mut b, &id, false).unwrap_err().to_string();
+            assert!(
+                why.starts_with("A file with this name is already there: "),
+                "{why}"
+            );
+            assert_eq!(la.read(rel), "from a\n");
+            assert_eq!(lb.read(rel), "from b\n");
+        }
+    }
+
     /// Another program writes into the note after it was copied to another disk: the note stays
     /// where it was with its words and id, the other folder has the copy, and the move says so.
     #[test]
@@ -4927,6 +4949,24 @@ mod tests {
         );
         assert!(la.0.join("夹/页.xml").fs_is_file() && !lb.0.join("页.xml").fs_exists());
         assert!(entry(&mut lb.open(), &p).is_none());
+    }
+
+    /// A page with the same place number in both folders has still moved: without a record of it
+    /// there would be nothing to undo.
+    #[test]
+    fn a_move_to_the_same_place_number_is_recorded() {
+        let (la, lb) = (Lib::new("a"), Lib::new("b"));
+        put_file(&la, "One.md", "one\n");
+        let (mut a, mut b) = (la.open(), lb.open());
+        let one = entry_at(&mut a, "One.md");
+        a.initialize_manual_order().unwrap();
+        let journal = b.track_file_changes();
+        a.move_across(&mut b, &one, None, Place::Before(None))
+            .unwrap();
+        let changes = journal.take();
+        assert_eq!(changes.len(), 1);
+        assert_eq!(changes[0].id, one);
+        assert_eq!(changes[0].before, changes[0].after, "the same number");
     }
 
     /// A step that fails leaves both libraries as they were.
