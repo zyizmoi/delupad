@@ -4380,6 +4380,54 @@ mod tests {
         undo_gives_back_the_page("![p](.assets/p.png)\n", true);
     }
 
+    /// `[[…]]` links a move to another folder carries across are written as paths, in the pages
+    /// that stay and in the page that moved, and only those; 撤销 gives them back.
+    #[test]
+    fn wiki_links_that_cross_are_written_as_paths_and_undo_gives_them_back() {
+        let (la, lb) = (Lib::new("wiki-a"), Lib::new("wiki-b"));
+        let linking = "[[Plan]], [[Plan|my words]], [[Plan#Next steps]], [[Nowhere]], ![[Plan]]\n\n\
+                       | a |\n| - |\n| [[Plan\\|in a cell]] |\n\n`[[Plan]]`\n";
+        let moved_page = "back to [[Notes]], and [[Plan]] itself\n";
+        put_file(&la, "Plan.md", moved_page);
+        put_file(&la, "Notes.md", linking);
+        // Its `[[Plan]]` opens the Plan beside it, which stays.
+        put_file(&la, "sub/Plan.md", "another\n");
+        put_file(&la, "sub/Other.md", "[[Plan]]\n");
+        let (mut a, mut b) = (la.open(), lb.open());
+        let was = entry_at(&mut a, "Plan.md");
+        let notes = entry_at(&mut a, "Notes.md");
+        a.load(&notes).unwrap();
+        let _ = b.list();
+        let moved = a
+            .move_across(&mut b, &was, None, Place::Before(None))
+            .unwrap();
+        let to_plan = crate::paths::portable(&lb.0.join("Plan.md"), &la.0).unwrap();
+        let to_notes = crate::paths::portable(&la.0.join("Notes.md"), &lb.0).unwrap();
+        assert_eq!(
+            la.read("Notes.md"),
+            linking
+                .replacen("[[Plan]]", &format!("[Plan]({to_plan})"), 1)
+                .replace("[[Plan|my words]]", &format!("[my words]({to_plan})"))
+                .replace(
+                    "[[Plan#Next steps]]",
+                    &format!("[Plan#Next steps]({to_plan}#Next%20steps)")
+                )
+                .replace("[[Plan\\|in a cell]]", &format!("[in a cell]({to_plan})"))
+        );
+        assert_eq!(
+            lb.read("Plan.md"),
+            format!("back to [Notes]({to_notes}), and [[Plan]] itself\n")
+        );
+        assert_eq!(la.read("sub/Other.md"), "[[Plan]]\n");
+        // An open editor holds the old links and follows.
+        let open = a.follow_relinks(&notes).expect("nothing to follow");
+        assert_eq!(open.url("delu-wiki:Plan|my words"), Some(to_plan));
+        b.move_across_as(&mut a, moved.id(), None, Place::Before(None), &moved.undo())
+            .unwrap();
+        assert_eq!(la.read("Notes.md"), linking);
+        assert_eq!(la.read("Plan.md"), moved_page);
+    }
+
     /// Links of a page that moves, as a person or another program writes them.
     const MOVED_LINKS: &[&str] = &[
         "see [f](./f.pdf)",
