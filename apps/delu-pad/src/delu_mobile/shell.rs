@@ -526,7 +526,7 @@ impl Workspace {
         // long press (design-notes: Library row, 500 ms) and a right-click
         let menu = (key == "doc" && field.is_none()).then(|| {
             let (slot, lookup, mid) = (
-                format!("touch-more-{id}"),
+                format!("touch-more-{top}/{id}"),
                 self.more_bounds.clone(),
                 open_key.clone(),
             );
