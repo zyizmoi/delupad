@@ -523,18 +523,32 @@ fn a_change_above_leaves_the_phone_sheet_on_its_pair(cx: &mut TestAppContext) {
     assert!(pair.bottom() <= sheet.top(), "{pair:?} under {sheet:?}");
 }
 
-/// The keys are on a label: they stay on it, so Enter opens the choices of the same pair.
+/// The keys are on a label (a screen reader puts them there, as Tab does): they stay on it, so
+/// Enter opens the choices of the same pair.
 #[gpui::test]
 fn a_change_above_leaves_the_keys_on_their_label(cx: &mut TestAppContext) {
     let (ws, cx, _, path) = open(cx, &pair_note());
-    press(&ws, cx, "clash-label-0", (1360., 900.));
+    focus_label(&ws, cx, 0);
+    cx.simulate_keystrokes("enter");
+    draw(cx, &ws, (1360., 900.));
+    assert_eq!(choosing(&ws, cx), Some(0), "Enter on the label opens them");
     cx.simulate_keystrokes("escape");
     draw(cx, &ws, (1360., 900.));
+    assert_eq!(choosing(&ws, cx), None);
+    focus_label(&ws, cx, 0);
     newer_arrives(&ws, cx, &path);
     draw(cx, &ws, (1360., 900.));
     cx.simulate_keystrokes("enter");
     draw(cx, &ws, (1360., 900.));
-    assert_eq!(choosing(&ws, cx), Some(1));
+    assert_eq!(choosing(&ws, cx), Some(1), "the same pair, now the second");
+}
+
+fn focus_label(ws: &Entity<Workspace>, cx: &mut VisualTestContext, ordinal: usize) {
+    let editor = ws.read_with(cx, |w, _| w.editor.clone().expect("open"));
+    editor.update_in(cx, |e, window, cx| {
+        e.test_focus_clash_label(ordinal, window, cx)
+    });
+    draw(cx, ws, (1360., 900.));
 }
 
 /// The other device changed the pair being chosen: what the choices were read from is gone.

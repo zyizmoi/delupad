@@ -38,6 +38,20 @@ struct Drawn {
     others: Vec<(usize, Vec<Block>)>,
 }
 
+#[cfg(test)]
+impl Editor {
+    /// Gives the keys to the label of pair `ordinal`, as a screen reader does.
+    pub(crate) fn test_focus_clash_label(
+        &self,
+        ordinal: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let handle = self.clash_focus.borrow().get(&ordinal).cloned();
+        handle.expect("the label is drawn").focus(window, cx);
+    }
+}
+
 /// The clash block holding pair `ordinal`, and which of its own pairs that is.
 fn holding(places: &HashMap<BlockId, usize>, ordinal: usize) -> Option<(BlockId, usize)> {
     places
