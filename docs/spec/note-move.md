@@ -44,7 +44,9 @@ Three rules for every write:
   changed, read it and work the links out again, three times at most; then leave it and name the note.
   A Markdown note changes only in the addresses that no longer lead there (`delu_md::addresses`) and in
   `[[…]]` names, never read and written again whole. A DocxXML page is written again.
-- **Remove** only what still has the bytes that were copied.
+- **Remove** an original, a note's or a History file's, only when the file at the target, read back, and the
+  original both have the sum that was copied, and the folders over the copy are flushed to disk (Unix). One
+  function, `release`, does this. Any "no" or error keeps the original.
 
 ### The steps
 
@@ -53,9 +55,9 @@ Three rules for every write:
 | 1 | **Plan.** Names, ids, and the pages with links to follow. Nothing is written. | Nothing happened |
 | 2 | **Journal**, in the source. Then the comments are copied to the target. | Back |
 | 3 | **Arrive.** One disk: `rename_new`. Another disk: copy to `.delu/library/moving/`, note the SHA-256 of each file as it is copied, flush, `rename_new`. | One disk: forward. Another: forward if both sides still have those bytes, else both stay |
-| 4 | **Let go** (another disk only). Rename the source out of the listing, compare it with the noted sums, delete what is equal, put back what is not. Journal: `left`. | Forward |
+| 4 | **Let go** (another disk only). Rename the source out of the listing, delete each file whose copy is proved (`release`), put back what is not. Journal: `left`. | Forward |
 | 5 | **Follow.** History, both indexes, then links in the moved pages, the pages that stay and the target's pages, by `relink_files`. | Forward |
-| 6 | **Done.** The old History and the journal go. | - |
+| 6 | **Done.** The History originals whose copies are proved go, then the journal. History goes over file by file (one disk: `rename_new`), only the files listed in the journal. | - |
 
 - The target's index still names what comes before it arrives, as today. Going back takes the names out.
 - A gesture that moves several times (a folder's own page renamed) is followed once, after its last move, as one

@@ -90,25 +90,81 @@ fn copy_tree(from: &Path, to: &Path, rel: &Path, sums: &mut Sums) -> Result<()> 
             copy_tree(&e.path(), &to.join(&name), &rel.join(&name), sums)?;
         }
     } else {
-        crate::vfs::copy(from, to)?;
-        // Opened for writing: Windows flushes no file through a read-only handle.
-        crate::vfs::OpenOptions::new()
-            .write(true)
-            .open(to)
-            .and_then(|f| crate::store::sync_file(&f, crate::store::Flush::Full))?;
-        sums.insert(rel.to_path_buf(), sum(to)?);
+        copy_file(from, to)
+            .and_then(|()| sum(to))
+            .map(|s| sums.insert(rel.to_path_buf(), s))
+            // A broken link says only that there is no such file.
+            .with_context(|| {
+                let name = from.file_name().unwrap_or_default().to_string_lossy();
+                crate::localized_format!("无法复制“{}”", "Could not copy “{}”", name)
+            })?;
+    }
+    Ok(())
+}
+
+fn copy_file(from: &Path, to: &Path) -> std::io::Result<()> {
+    crate::vfs::copy(from, to)?;
+    // Opened for writing: Windows flushes no file through a read-only handle.
+    crate::vfs::OpenOptions::new()
+        .write(true)
+        .open(to)
+        .and_then(|f| crate::store::sync_file(&f, crate::store::Flush::Full))
+}
+
+/// What has to be true of a copy before its original goes.
+struct Proof<'a> {
+    /// The sum of each file as it was copied, by its path from what was copied.
+    sums: &'a Sums,
+    /// Where the copy is now, and the top folder it is in.
+    copy: &'a Path,
+    top: &'a Path,
+}
+
+/// The one place an original is deleted: `copy`, read back, and the original both still have the
+/// sum that was copied, and the folders made over the copy are on disk (`flushed`: those that
+/// already are). `Ok(false)` or an error keeps the original.
+fn release(
+    original: &Path,
+    copy: &Path,
+    copied: &[u8; 32],
+    top: &Path,
+    flushed: &mut HashSet<PathBuf>,
+) -> std::io::Result<bool> {
+    if sum(copy)? != *copied || sum(original)? != *copied {
+        return Ok(false);
+    }
+    flush_over(copy, top, flushed)?;
+    crate::vfs::remove_file(original)?;
+    Ok(true)
+}
+
+/// Puts the names of the folders from `copy`'s own up to `top` on disk (Unix: elsewhere a folder
+/// cannot be flushed).
+fn flush_over(copy: &Path, top: &Path, flushed: &mut HashSet<PathBuf>) -> std::io::Result<()> {
+    if !cfg!(unix) {
+        return Ok(());
+    }
+    for dir in copy.ancestors().skip(1) {
+        if !flushed.contains(dir) {
+            let f = crate::vfs::File::open(dir)?;
+            crate::store::sync_file(&f, crate::store::Flush::Full)?;
+            flushed.insert(dir.to_path_buf());
+        }
+        if dir == top {
+            break;
+        }
     }
     Ok(())
 }
 
 /// The last step of a move to another disk: the originals leave every listing in one rename, to
-/// `out`, and only a file that still has the bytes that were copied is deleted. What changed, or
-/// was made since the copy, goes back where it was; those paths (from `from`) are returned. What
-/// cannot go back stays in `out`, which nothing clears.
+/// `out`, and only a file whose copy is proved is deleted (`release`). What changed, or was made
+/// since the copy, or has no good copy, goes back where it was; those paths (from `from`) are
+/// returned. What cannot go back stays in `out`, which nothing clears.
 fn let_go(
     from: &Path,
     out: &Path,
-    sums: &Sums,
+    proof: &Proof<'_>,
     warnings: &mut Vec<String>,
 ) -> std::io::Result<Vec<PathBuf>> {
     if let Some(dir) = out.parent() {
@@ -117,7 +173,16 @@ fn let_go(
     crate::vfs::rename(from, out)?;
     crate::store::step("compare");
     let mut back = vec![];
-    sort_out(from, out, Path::new(""), sums, &mut back, warnings);
+    let mut flushed = HashSet::new();
+    sort_out(
+        from,
+        out,
+        Path::new(""),
+        proof,
+        &mut flushed,
+        &mut back,
+        warnings,
+    );
     Ok(back)
 }
 
@@ -149,7 +214,8 @@ fn sort_out(
     from: &Path,
     at: &Path,
     rel: &Path,
-    sums: &Sums,
+    proof: &Proof<'_>,
+    flushed: &mut HashSet<PathBuf>,
     back: &mut Vec<PathBuf>,
     warnings: &mut Vec<String>,
 ) {
@@ -162,7 +228,8 @@ fn sort_out(
                 from,
                 &e.path(),
                 &rel.join(e.file_name()),
-                sums,
+                proof,
+                flushed,
                 back,
                 warnings,
             );
@@ -172,26 +239,35 @@ fn sort_out(
         return;
     }
     // A link is never followed: what it led to was copied, the link itself holds no words.
-    let copied = if found.file_type().is_symlink() {
-        sums.keys().any(|k| k.starts_with(rel))
+    let gone = if found.file_type().is_symlink() {
+        let mut led = proof.sums.iter().filter(|(k, _)| k.starts_with(rel));
+        let proved = |(k, s): (&PathBuf, &[u8; 32])| {
+            let copy = under(proof.copy, k);
+            sum(&copy).is_ok_and(|now| now == *s) && flush_over(&copy, proof.top, flushed).is_ok()
+        };
+        let mut proved = proved;
+        led.next().is_some_and(&mut proved)
+            && led.all(proved)
+            && crate::vfs::remove_file(at).is_ok()
     } else {
-        sums.get(rel)
-            .is_some_and(|s| sum(at).is_ok_and(|now| now == *s))
+        proof.sums.get(rel).is_some_and(|s| {
+            release(at, &under(proof.copy, rel), s, proof.top, flushed).unwrap_or(false)
+        })
     };
-    if copied && crate::vfs::remove_file(at).is_ok() {
+    if gone {
         return;
     }
-    back.push(rel.to_path_buf());
     let to = if rel.as_os_str().is_empty() {
         from.to_path_buf()
     } else {
         from.join(rel)
     };
-    if let Err(e) = put_back(at, &to) {
-        warnings.push(format!(
+    match put_back(at, &to) {
+        Ok(()) => back.push(rel.to_path_buf()),
+        Err(e) => warnings.push(format!(
             "Moved to the other folder, but a changed file could not be put back and is in {}: {e}",
             at.display()
-        ));
+        )),
     }
 }
 
@@ -278,8 +354,8 @@ struct Followed {
     /// This library's entries that went, as they were.
     gone: HashMap<String, Meta>,
     kept: HashSet<String>,
-    /// The ids whose History went over whole.
-    history: Vec<String>,
+    /// The History files copied over, each with its original (`release_history`).
+    versions: Vec<(PathBuf, PathBuf)>,
 }
 
 fn remove_tree(p: &Path) -> std::io::Result<()> {
@@ -530,6 +606,10 @@ struct MoveJournal {
     /// What changed while it was moving and went back (`left`).
     #[serde(default)]
     back: Vec<PathBuf>,
+    /// The History files of what moves, by id and name, as the move began: only these go along.
+    /// `None` in beta 5's record.
+    #[serde(default)]
+    history: Option<Vec<(String, String)>>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -938,6 +1018,10 @@ impl Store {
             sums: vec![],
             pages: HashMap::new(),
             back: vec![],
+            history: Some(history_files(
+                &self.history_base(),
+                ids.iter().map(String::as_str),
+            )),
         };
         // The pages that move and may have links, each with where it is in what moves: a stop
         // after they arrive follows only those that still read as they arrived.
@@ -1208,17 +1292,17 @@ impl Store {
             return Err(e);
         }
         let _ = crate::vfs::remove_dir(to.moving_dir().join(&token));
-        if let Some(dir) = dest.parent()
-            && let Ok(f) = crate::vfs::File::open(dir)
-        {
-            let _ = crate::store::sync_file(&f, crate::store::Flush::Full);
-        }
         // Another disk: the originals go, but only those that still are what was copied.
         let mut back = vec![];
         if !same_disk {
             crate::store::step("let go");
             let out = self.internal().join("leaving").join(&token);
-            match let_go(&from, &out.join(base_name(&m.rel)), &sums, &mut self.warnings) {
+            let proof = Proof {
+                sums: &sums,
+                copy: &dest,
+                top: &to.top_dir,
+            };
+            match let_go(&from, &out.join(base_name(&m.rel)), &proof, &mut self.warnings) {
                 Ok(went_back) => back = went_back,
                 Err(e) => self.warnings.push(format!(
                     "Moved to the other folder, but the original file could not be removed ({}): {e}",
@@ -1237,7 +1321,7 @@ impl Store {
         let Followed {
             gone,
             kept,
-            history,
+            versions,
         } = self.follow_move(
             to,
             Follow {
@@ -1250,10 +1334,8 @@ impl Store {
         );
         transfers.retain(|(k, _)| !kept.contains(k));
         crate::store::step("done");
-        // Only what went over whole: a copy that failed leaves the versions where they were.
-        for k in &history {
-            remove_history(&self.history_base(), k);
-        }
+        // A version whose copy is not good stays where it was.
+        release_history(&versions, &to.top_dir);
         // The move is whole in the target and let go of in the source: its journal goes.
         // The source logs stay where they are (a settle unions them into the
         // target; clearing happens at a later open, never here).
@@ -1409,17 +1491,17 @@ impl Store {
                 r.token == j.token && kept_rels.contains(r.path.as_str())
             });
         }
-        // 版本历史 goes along, by id.
+        // 版本历史 goes along, by id: the files listed when the move began.
         crate::store::step("history");
-        let history: Vec<String> = j
-            .files
-            .iter()
-            .map(|file| &file.id)
-            .filter(|k| {
-                !kept.contains(*k) && copy_history(&self.history_base(), &to.history_base(), k)
-            })
-            .cloned()
-            .collect();
+        let listed = j.history.clone().unwrap_or_else(|| {
+            history_files(&self.history_base(), j.files.iter().map(|f| f.id.as_str()))
+        });
+        let versions = carry_history(
+            &self.history_base(),
+            &to.history_base(),
+            listed.iter().filter(|(id, _)| !kept.contains(id)),
+            j.same_disk,
+        );
 
         // Where each page of this folder was, for the mentions written before the move.
         let mut mentionable: HashMap<PathBuf, String> = j
@@ -1518,7 +1600,7 @@ impl Store {
         Followed {
             gone,
             kept,
-            history,
+            versions,
         }
     }
 
@@ -1589,32 +1671,70 @@ impl Store {
     }
 }
 
-/// `id`'s 版本历史 (`.delu/library/history/<id>/`) into another library's, beside what is there;
-/// whether all of it is there now (none to move counts).
-fn copy_history(from: &Path, to: &Path, id: &str) -> bool {
-    let (a, b) = (from.join("history").join(id), to.join("history").join(id));
-    let Ok(list) = crate::vfs::read_dir(&a) else {
-        return true;
-    };
-    if crate::vfs::create_dir_all(&b).is_err() {
-        return false;
-    }
-    let mut whole = true;
-    for e in list {
-        let Ok(e) = e else {
-            whole = false;
-            continue;
-        };
-        let dest = b.join(e.file_name());
-        if !dest.fs_exists() && crate::vfs::rename(e.path(), &dest).is_err() {
-            whole &= crate::vfs::copy(e.path(), &dest).is_ok();
+/// The 版本历史 files of `ids` (`.delu/library/history/<id>/`), each with its id.
+fn history_files<'a>(base: &Path, ids: impl Iterator<Item = &'a str>) -> Vec<(String, String)> {
+    let mut found = vec![];
+    for id in ids {
+        for e in crate::vfs::read_dir(base.join("history").join(id))
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            if let Some(name) = e.file_name().to_str() {
+                found.push((id.to_string(), name.to_string()));
+            }
         }
     }
-    whole
+    found
 }
 
-fn remove_history(from: &Path, id: &str) {
-    let _ = crate::vfs::remove_dir_all(from.join("history").join(id));
+/// Takes the versions `files` into another library's History, beside what is there: on one disk a
+/// rename, else a copy. Returns each copy with its original, which `release_history` lets go of.
+fn carry_history<'a>(
+    from: &Path,
+    to: &Path,
+    files: impl Iterator<Item = &'a (String, String)>,
+    same_disk: bool,
+) -> Vec<(PathBuf, PathBuf)> {
+    let mut copies = vec![];
+    for (id, name) in files {
+        let original = from.join("history").join(id).join(name);
+        let dir = to.join("history").join(id);
+        let copy = dir.join(name);
+        if !original.fs_exists() || crate::vfs::create_dir_all(&dir).is_err() {
+            continue;
+        }
+        if same_disk && crate::vfs::rename_new(&original, &copy).is_ok() {
+            continue;
+        }
+        let Ok(bytes) = crate::vfs::read(&original) else {
+            continue;
+        };
+        // A copy cut short holds the start of the version and no more.
+        let cut = crate::vfs::read(&copy)
+            .map(|there| there.len() < bytes.len() && bytes.starts_with(&there))
+            .unwrap_or(true);
+        if cut && write_atomic(&copy, &bytes).is_err() {
+            continue;
+        }
+        copies.push((original, copy));
+    }
+    copies
+}
+
+/// Deletes the originals of the versions copied, each only when its copy is proved (`release`).
+fn release_history(copies: &[(PathBuf, PathBuf)], top: &Path) {
+    let mut flushed = HashSet::new();
+    for (original, copy) in copies {
+        if let Ok(s) = sum(original) {
+            let _ = release(original, copy, &s, top, &mut flushed);
+        }
+    }
+    for (original, _) in copies {
+        if let Some(dir) = original.parent() {
+            let _ = crate::vfs::remove_dir(dir);
+        }
+    }
 }
 
 impl Store {
@@ -1729,16 +1849,23 @@ impl Store {
         let base = base_name(&src_rel);
         let mut back = j.back.clone();
         if j.step != "left" && !j.same_disk {
+            let proof = Proof {
+                sums: &sums,
+                copy: &dest,
+                top: &to.top_dir,
+            };
             if letting_go {
                 sort_out(
                     &from,
                     &out.join(base),
                     Path::new(""),
-                    &sums,
+                    &proof,
+                    &mut HashSet::new(),
                     &mut vec![],
                     &mut self.warnings,
                 );
-            } else if here && let Err(e) = let_go(&from, &out.join(base), &sums, &mut self.warnings)
+            } else if here
+                && let Err(e) = let_go(&from, &out.join(base), &proof, &mut self.warnings)
             {
                 self.warnings.push(format!(
                     "Moved to the other folder, but the original file could not be removed ({src_rel}): {e}"
@@ -1780,9 +1907,7 @@ impl Store {
                 resumed: true,
             },
         );
-        for k in &done.history {
-            remove_history(&self.history_base(), k);
-        }
+        release_history(&done.versions, &to.top_dir);
         let _ = crate::vfs::remove_dir(&out);
         remove_journal(path);
         for q in [self.history_base(), to.history_base()] {
@@ -1895,6 +2020,7 @@ impl Store {
                 sums: vec![],
                 pages: HashMap::new(),
                 back: vec![],
+                history: None,
             },
             lock: None,
         });
