@@ -129,14 +129,49 @@ public abstract class ImeActivity extends GameActivity {
             requestFocus();
         }
 
-        private final View.OnKeyListener keys = (view, code, event) -> key(event);
+        private final View.OnKeyListener keys = (view, code, event) -> key(event, 0);
+
+        /**
+         * A shortcut goes to the app before the keyboard: Gboard keeps Ctrl+Z for an undo of its
+         * own, and a Ctrl let go while the keyboard starts over would be lost with its old
+         * connection. With Alt it types a letter (AltGr), and with Space it changes the
+         * keyboard's language, so those stay the keyboard's.
+         * https://developer.android.com/reference/android/view/View#onKeyPreIme(int,%20android.view.KeyEvent)
+         */
+        @Override
+        public boolean onKeyPreIme(int code, KeyEvent event) {
+            switch (code) {
+                case KeyEvent.KEYCODE_CTRL_LEFT:
+                case KeyEvent.KEYCODE_CTRL_RIGHT:
+                case KeyEvent.KEYCODE_META_LEFT:
+                case KeyEvent.KEYCODE_META_RIGHT:
+                    return key(event, 0);
+                case KeyEvent.KEYCODE_SHIFT_LEFT:
+                case KeyEvent.KEYCODE_SHIFT_RIGHT:
+                case KeyEvent.KEYCODE_ALT_LEFT:
+                case KeyEvent.KEYCODE_ALT_RIGHT:
+                    // The keyboard has a use for these; the app only must not miss the release.
+                    if (event.getAction() == KeyEvent.ACTION_UP) {
+                        key(event, 0);
+                    }
+                    break;
+                case KeyEvent.KEYCODE_SPACE:
+                    break;
+                default:
+                    if ((event.isCtrlPressed() || event.isMetaPressed()) && !event.isAltPressed()
+                            && key(event, 0)) {
+                        return true;
+                    }
+            }
+            return super.onKeyPreIme(code, event);
+        }
 
         /**
          * One key, soft or attached, queued with the text calls: a key sent after a word lands
-         * after it, and a held Ctrl is let go after the keys pressed with it. False for the
-         * system's own keys (Back, volume).
+         * after it. False for the system's own keys (Back, volume). `madeFor` is the field a key
+         * the keyboard sent was made for; 0 for an attached key, which is for whatever has the keys.
          */
-        private boolean key(KeyEvent event) {
+        private boolean key(KeyEvent event, int madeFor) {
             if (event.isSystem() || event.getAction() == KeyEvent.ACTION_MULTIPLE) {
                 return false;
             }
@@ -145,7 +180,7 @@ public abstract class ImeActivity extends GameActivity {
             int press = event.getAction() == KeyEvent.ACTION_UP ? 1
                     : event.getRepeatCount() > 0 ? 2 : 0;
             send(KEY, types ? new String(Character.toChars(unicode)) : null,
-                    event.getKeyCode(), press, event.getMetaState());
+                    event.getKeyCode(), press, event.getMetaState(), madeFor);
             return true;
         }
 
@@ -160,6 +195,9 @@ public abstract class ImeActivity extends GameActivity {
             secret = isPassword(outAttrs.inputType);
             int start = Selection.getSelectionStart(copy);
             int end = Selection.getSelectionEnd(copy);
+            // Another line of the note is another field, with an undo history of its own.
+            // https://developer.android.com/reference/android/view/inputmethod/EditorInfo#fieldId
+            outAttrs.fieldId = field;
             outAttrs.initialSelStart = start;
             outAttrs.initialSelEnd = end;
             outAttrs.initialCapsMode = TextUtils.getCapsMode(copy, Math.min(start, end), outAttrs.inputType);
@@ -218,8 +256,20 @@ public abstract class ImeActivity extends GameActivity {
         }
 
         private void send(int kind, CharSequence text, int a, int b, int c) {
+            send(kind, text, a, b, c, field);
+        }
+
+        private void send(int kind, CharSequence text, int a, int b, int c, int madeFor) {
             sent++;
-            NativeBridge.onImeCall(kind, text == null ? "" : text.toString(), a, b, c, field, sent);
+            NativeBridge.onImeCall(kind, text == null ? "" : text.toString(), a, b, c, madeFor, sent);
+        }
+
+        /** Ctrl+Z, or with Shift: the app's own undo and redo. */
+        private boolean undo(int shift) {
+            int meta = KeyEvent.META_CTRL_ON | KeyEvent.META_CTRL_LEFT_ON | shift;
+            send(KEY, null, KeyEvent.KEYCODE_Z, 0, meta);
+            send(KEY, null, KeyEvent.KEYCODE_Z, 1, meta);
+            return true;
         }
 
         /** Tell the keyboard where the selection and the composing text are, when that changed. */
@@ -368,7 +418,7 @@ public abstract class ImeActivity extends GameActivity {
 
             @Override
             public boolean sendKeyEvent(KeyEvent event) {
-                if (!key(event)) {
+                if (!key(event, field)) {
                     editing.sendKeyEvent(event);
                 }
                 return true;
@@ -378,6 +428,18 @@ public abstract class ImeActivity extends GameActivity {
             public boolean performEditorAction(int action) {
                 send(ACTION, null, action, 0, 0);
                 return true;
+            }
+
+            @Override
+            public boolean performContextMenuAction(int id) {
+                switch (id) {
+                    case android.R.id.undo:
+                        return undo(0);
+                    case android.R.id.redo:
+                        return undo(KeyEvent.META_SHIFT_ON | KeyEvent.META_SHIFT_LEFT_ON);
+                    default:
+                        return super.performContextMenuAction(id);
+                }
             }
 
             @Override

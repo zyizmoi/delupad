@@ -6135,6 +6135,12 @@ impl EntityInputHandler for Editor {
         Some(t[r].to_string())
     }
 
+    /// Each line is a field of its own to the keyboard: it sees one at a time.
+    fn text_at_caret(&mut self, _: &mut Window, _: &mut Context<Self>) -> Option<u64> {
+        self.head_str()?;
+        Some(self.core.sel.head.block.0)
+    }
+
     /// The caret block's length: iOS (gpui_ios) brings up the keyboard only
     /// for a handler that reports one.
     fn text_length_utf16(&mut self, _: &mut Window, _: &mut Context<Self>) -> Option<usize> {

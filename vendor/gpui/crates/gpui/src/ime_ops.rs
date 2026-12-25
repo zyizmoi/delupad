@@ -7,7 +7,7 @@
 
 use std::{fmt, ops::Range};
 
-use crate::{App, InputHandler, Window};
+use crate::{App, FocusId, InputHandler, Window};
 
 /// One call of an input method.
 ///
@@ -72,6 +72,17 @@ pub enum ImeOp {
     },
 }
 
+impl ImeOp {
+    /// Whether the call names places in the text: only right on the text it was made for. The
+    /// others act at the caret.
+    fn names_places(&self) -> bool {
+        matches!(
+            self,
+            Self::SetComposingRegion { .. } | Self::SetSelection { .. } | Self::ReplaceText { .. }
+        )
+    }
+}
+
 /// Lengths only: what is typed never reaches a log.
 impl fmt::Debug for ImeOp {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -115,14 +126,35 @@ pub enum ImeOutcome {
     /// A delete reached back past the start of the field: send a Backspace key, which joins
     /// blocks where the field has them.
     Backspace,
+    /// Nothing: the call was made for a text the caret has left, and changed nothing.
+    Dropped,
 }
 
-/// What an input method holds between calls that the field does not: the composing region.
+/// The text the caret is in: the focused element and, where that holds several (a note's
+/// lines), which of them.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+struct Place {
+    focus: Option<FocusId>,
+    text: Option<u64>,
+}
+
+/// What an input method holds between calls that the field does not: the composing region, and
+/// which text its calls are for.
+///
+/// The keyboard is on the other side of a queue. It knows one text, by a number, and learns only
+/// later that the caret has gone to another. A call names the number it was made for, so an edit
+/// meant for one line never lands in another.
 #[derive(Default)]
 pub struct ImeSession {
     composing: Option<Range<usize>>,
     /// The field's text after the last call: a composing region says nothing about other text.
     seen: Option<String>,
+    place: Place,
+    /// The number of `place`; it goes up when the caret comes to another text.
+    number: i32,
+    /// The first number whose calls still count. The keyboard's own Return takes the caret to a
+    /// new line, and what it types before it hears of that belongs there.
+    oldest: i32,
 }
 
 /// Lengths only, as for [`ImeOp`].
@@ -130,6 +162,7 @@ impl fmt::Debug for ImeSession {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ImeSession")
             .field("composing", &self.composing)
+            .field("number", &self.number)
             .finish_non_exhaustive()
     }
 }
@@ -142,7 +175,81 @@ impl ImeSession {
 
     /// Forgets the composing region: the keyboard was restarted or another field has the keys.
     pub fn reset(&mut self) {
-        *self = Self::default();
+        self.composing = None;
+        self.seen = None;
+    }
+
+    /// The number the keyboard is to know the text at the caret by, as of the last look.
+    pub fn number(&self) -> i32 {
+        self.number
+    }
+
+    /// The focused element, as of the last look.
+    pub fn focus(&self) -> Option<FocusId> {
+        self.place.focus
+    }
+
+    /// Looks where the caret is. `by_keyboard`: what happened since the last look was the
+    /// keyboard's own doing.
+    ///
+    /// A caret in no text (a chosen picture, whole lines chosen) leaves the number as it is.
+    pub fn look(
+        &mut self,
+        handler: &mut dyn InputHandler,
+        focus: Option<FocusId>,
+        by_keyboard: bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let text = handler.text_at_caret(window, cx);
+        let refocused = focus.is_some() && self.place.focus != focus;
+        if !refocused && (text.is_none() || text == self.place.text) {
+            return;
+        }
+        self.place = Place {
+            focus: focus.or(self.place.focus),
+            text,
+        };
+        self.number += 1;
+        if by_keyboard && !refocused {
+            return;
+        }
+        self.oldest = self.number;
+        let composing = self.composing.is_some();
+        self.reset();
+        if composing && handler.marked_text_range(window, cx).is_some() {
+            handler.unmark_text(window, cx);
+        }
+    }
+
+    /// Whether a call made for the text numbered `made_for` still counts; `names_places` for one
+    /// that names places in it. 0 is a call from before the keyboard was told of any text, or a
+    /// key of an attached keyboard, which is for whatever has the keys.
+    pub fn takes(&self, made_for: i32, names_places: bool) -> bool {
+        made_for == 0
+            || made_for == self.number
+            || (!names_places && (self.oldest..self.number).contains(&made_for))
+    }
+
+    /// Applies one call made for the text numbered `made_for`, or drops it if the caret has left
+    /// that text. As Chromium does, where another element is another input session
+    /// (<https://chromium.googlesource.com/chromium/src/+/refs/heads/main/content/public/android/java/src/org/chromium/content/browser/input/ImeAdapterImpl.java>).
+    pub fn apply_for(
+        &mut self,
+        handler: &mut dyn InputHandler,
+        focus: Option<FocusId>,
+        made_for: i32,
+        op: ImeOp,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> ImeOutcome {
+        self.look(handler, focus, false, window, cx);
+        if !self.takes(made_for, op.names_places()) {
+            return ImeOutcome::Dropped;
+        }
+        let outcome = self.apply(handler, op, window, cx);
+        self.look(handler, focus, true, window, cx);
+        outcome
     }
 
     /// Applies one call to the focused field.

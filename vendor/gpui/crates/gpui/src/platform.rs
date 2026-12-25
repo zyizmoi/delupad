@@ -2527,15 +2527,29 @@ impl PlatformInputHandler {
             .ok();
     }
 
-    /// Applies one input method call to this handler. See [`crate::ImeSession::apply`].
+    /// Applies one input method call to this handler. See [`crate::ImeSession::apply_for`].
     pub fn apply_ime_op(
         &mut self,
         session: &mut crate::ImeSession,
+        made_for: i32,
         op: crate::ImeOp,
     ) -> Option<crate::ImeOutcome> {
+        let focus = self.focus_id;
         self.cx
-            .update(|window, cx| session.apply(&mut *self.handler, op, window, cx))
+            .update(|window, cx| {
+                session.apply_for(&mut *self.handler, focus, made_for, op, window, cx)
+            })
             .ok()
+    }
+
+    /// Looks which text the caret is in. See [`crate::ImeSession::look`].
+    pub fn look_at_text(&mut self, session: &mut crate::ImeSession, by_keyboard: bool) {
+        let focus = self.focus_id;
+        self.cx
+            .update(|window, cx| {
+                session.look(&mut *self.handler, focus, by_keyboard, window, cx)
+            })
+            .ok();
     }
 
     /// See [`InputHandler::element_bounds`].
@@ -2761,6 +2775,15 @@ pub trait InputHandler: 'static {
     /// key instead of being applied to the text. See [`crate::ImeOutcome::Backspace`].
     fn backspace_is_a_command(&mut self, _window: &mut Window, _cx: &mut App) -> bool {
         false
+    }
+
+    /// delu: ime-field-per-text — which text the caret is in, for an element that holds several
+    /// and shows an input method one at a time (a note's lines): any number that is its own. An
+    /// input method is then told of another field when the caret goes to another text, and a call
+    /// it made for the first never lands in the second. `None` for an element with one text, or
+    /// a caret in none. See [`crate::ImeSession`].
+    fn text_at_caret(&mut self, _window: &mut Window, _cx: &mut App) -> Option<u64> {
+        None
     }
 
     /// Get the bounds of the focused text element in window coordinates, if known.
