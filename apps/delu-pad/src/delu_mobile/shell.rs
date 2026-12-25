@@ -2491,7 +2491,7 @@ impl Workspace {
 
     /// The phone's top bar (design/mockup-mobile.html, frame phone-writing): the library drawer button, the
     /// Back chevron when history holds a place to step back to (owner, 12 Dec 2026), the
-    /// folder title, the stable Links slot, the reader count and More.
+    /// folder title, the reader count while the dock is away, the stable Links slot and More.
     pub(crate) fn phone_top_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let folder = self.crumb_folder().0;
         let chip = self.gx_chip(cx);
@@ -2537,7 +2537,8 @@ impl Workspace {
                     folder
                 })
                 .flex_1()
-                .min_w_0(),
+                .min_w_0()
+                .when(cfg!(test), |d| d.debug_selector(|| "phone-title".into())),
             ))
             .child(
                 div()
@@ -2545,9 +2546,80 @@ impl Workspace {
                     .flex()
                     .items_center()
                     .flex_none()
+                    // The dock's pill, while the keyboard has the dock's room (owner, 25 Dec 2026).
+                    // It stands before Connections, so only the title gives way when it comes.
+                    .children(
+                        (!super::env(cx).dock_fits()
+                            && self.current.is_some()
+                            && self.reader.path.is_some()
+                            && self.reader.bridge.is_some())
+                        .then(|| {
+                            // The pill keeps its 36 px look; the wrapper carries the
+                            // 48 px hit area (owner, 12 Dec 2026, Material/HIG minimum).
+                            crate::design::focus::focusable(
+                                div()
+                                    .id("phone-count")
+                                    // a face and a number: neither says what it opens
+                                    .aria_label(match count {
+                                        0 => "Comments".to_owned(),
+                                        1 => "1 comment".to_owned(),
+                                        n => format!("{n} comments"),
+                                    })
+                                    .when(cfg!(test), |d| d.debug_selector(|| "phone-count".into()))
+                                    .no_drag()
+                                    .overflow_hidden()
+                                    .h(px(48.))
+                                    .min_w(px(48.))
+                                    .mr(px(6.))
+                                    .flex_none()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .cursor_pointer()
+                                    .child(
+                                        div()
+                                            .when(cfg!(test), |d| {
+                                                d.debug_selector(|| "phone-count-paint".into())
+                                            })
+                                            .h(px(36.))
+                                            .flex_none()
+                                            .px(px(12.))
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(6.))
+                                            .rounded_full()
+                                            .bg(c(Token::Paper3))
+                                            .font_weight(FontWeight(650.))
+                                            .text_size(px(14.))
+                                            .text_color(ink)
+                                            .child(icon(
+                                                crate::delu_face::mark(self.reader.troubled()),
+                                                18.,
+                                                ink,
+                                            ))
+                                            // No number at zero (PO follow-up 3): the face alone stands.
+                                            .when(count > 0, |d| {
+                                                d.child(
+                                                    div()
+                                                        .when(cfg!(test), |d| {
+                                                            d.debug_selector(|| {
+                                                                "phone-count-label".into()
+                                                            })
+                                                        })
+                                                        .child(count.to_string()),
+                                                )
+                                            }),
+                                    )
+                                    .on_click(cx.listener(|w, _, window, cx| {
+                                        w.reader_toggle_notes(window, cx)
+                                    })),
+                                24.,
+                            )
+                        }),
+                    )
                     .child({
-                        // Stable slot (owner, 12 Dec 2026): always drawn, so the count
-                        // and More never shift when links appear or vanish. Enabled
+                        // Stable slot (owner, 12 Dec 2026): always drawn, so
+                        // nothing in the bar shifts when links appear or vanish. Enabled
                         // whenever the panel can render (a note with a path), zero
                         // links included: the panel's empty state ("No connections
                         // yet. Link to a note — type @ or [[ — or keep writing.")
@@ -2569,7 +2641,6 @@ impl Workspace {
                                 .w(px(48.))
                                 .h(px(48.))
                                 .flex_none()
-                                .mr(px(6.))
                                 .relative()
                                 .flex()
                                 .items_center()
@@ -2641,73 +2712,6 @@ impl Workspace {
                         )
                         .disabled(!links_live)
                     })
-                    .children(
-                        (self.current.is_some()
-                            && self.reader.path.is_some()
-                            && self.reader.bridge.is_some())
-                        .then(|| {
-                            // The pill keeps its 36 px look; the wrapper carries the
-                            // 48 px hit area (owner, 12 Dec 2026, Material/HIG minimum).
-                            crate::design::focus::focusable(
-                                div()
-                                    .id("phone-count")
-                                    // a face and a number: neither says what it opens
-                                    .aria_label(match count {
-                                        0 => "Comments".to_owned(),
-                                        1 => "1 comment".to_owned(),
-                                        n => format!("{n} comments"),
-                                    })
-                                    .when(cfg!(test), |d| d.debug_selector(|| "phone-count".into()))
-                                    .no_drag()
-                                    .overflow_hidden()
-                                    .h(px(48.))
-                                    .min_w(px(48.))
-                                    .flex_none()
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .cursor_pointer()
-                                    .child(
-                                        div()
-                                            .when(cfg!(test), |d| {
-                                                d.debug_selector(|| "phone-count-paint".into())
-                                            })
-                                            .h(px(36.))
-                                            .flex_none()
-                                            .px(px(12.))
-                                            .flex()
-                                            .items_center()
-                                            .gap(px(6.))
-                                            .rounded_full()
-                                            .bg(c(Token::Paper3))
-                                            .font_weight(FontWeight(650.))
-                                            .text_size(px(14.))
-                                            .text_color(ink)
-                                            .child(icon(
-                                                crate::delu_face::mark(self.reader.troubled()),
-                                                18.,
-                                                ink,
-                                            ))
-                                            // No number at zero (PO follow-up 3): the face alone stands.
-                                            .when(count > 0, |d| {
-                                                d.child(
-                                                    div()
-                                                        .when(cfg!(test), |d| {
-                                                            d.debug_selector(|| {
-                                                                "phone-count-label".into()
-                                                            })
-                                                        })
-                                                        .child(count.to_string()),
-                                                )
-                                            }),
-                                    )
-                                    .on_click(cx.listener(|w, _, window, cx| {
-                                        w.reader_toggle_notes(window, cx)
-                                    })),
-                                24.,
-                            )
-                        }),
-                    )
                     .children(
                         self.current
                             .clone()

@@ -197,20 +197,13 @@ fn plain_chain(e: &anyhow::Error) -> String {
 
 /// The plain-words reason for a failed move's io error: what a person can
 /// fix, no error number (the detail goes to the log in `move_reason`).
-fn io_reason(io: &std::io::Error, dest: Option<&str>) -> String {
+fn io_reason(io: &std::io::Error) -> String {
     use std::io::ErrorKind::*;
     match io.kind() {
-        PermissionDenied | ReadOnlyFilesystem => match dest {
-            Some(d) => crate::localized_format!(
-                "文件夹 {} 无法更改。",
-                "The folder {} can't be changed.",
-                d
-            ),
-            None => crate::localized_format!(
-                "没有权限移到那里。",
-                "There's no permission to move it there."
-            ),
-        },
+        // The folder that is locked is named by the move itself (`FolderLocked`).
+        PermissionDenied | ReadOnlyFilesystem => {
+            crate::localized_format!("没有权限移动它。", "There's no permission to move it.")
+        }
         NotFound => crate::localized_format!(
             "那个文件夹或笔记已经不在了。",
             "That folder or note is no longer there."
@@ -246,13 +239,16 @@ fn io_reason(io: &std::io::Error, dest: Option<&str>) -> String {
     }
 }
 
-/// Why a move was refused. `dest` is the destination's display name (a folder, or the top folder).
-fn move_reason(e: &anyhow::Error, dest: Option<&str>) -> String {
+/// Why a move was refused.
+fn move_reason(e: &anyhow::Error) -> String {
     crate::logging::write(&format!("Moving a note failed: {e:#}"));
+    if let Some(locked) = e.downcast_ref::<crate::store::FolderLocked>() {
+        return locked.to_string();
+    }
     let reason = e
         .chain()
         .find_map(|c| c.downcast_ref::<std::io::Error>())
-        .map(|io| io_reason(io, dest));
+        .map(io_reason);
     reason.unwrap_or_else(|| crate::settings::diagnostic(&e.to_string()))
 }
 
@@ -271,10 +267,6 @@ fn moved_line(was: &NoteName, now: Option<&NoteName>, place: &str) -> String {
     }
 }
 
-/// The last path segment of a top-folder key, for `move_reason`.
-fn top_label(to: &str) -> String {
-    to.rsplit(['/', '\\']).next().unwrap_or(to).to_string()
-}
 fn rename_failed(e: &anyhow::Error) -> String {
     crate::logging::write(&format!("Renaming failed: {e:#}"));
     crate::localized_format!("重命名失败：{}", "Renaming failed: {}", plain_chain(e))
@@ -289,26 +281,6 @@ fn name_not_followed(e: &anyhow::Error) -> String {
 }
 
 impl Workspace {
-    /// The destination's display name for a move's failure line: the folder
-    /// it was headed for, else the top folder it belongs to.
-    fn move_dest_label(&self, parent: Option<&str>, id: &str) -> Option<String> {
-        if let Some(p) = parent
-            && let Some(folder) = self
-                .entries
-                .iter()
-                .find(|e| e.id == p)
-                .map(|e| e.title.trim().to_string())
-                .filter(|t| !t.is_empty())
-        {
-            return Some(folder);
-        }
-        self.entries
-            .iter()
-            .find(|e| e.id == id)
-            .map(|e| top_label(&e.top))
-            .filter(|t| !t.is_empty())
-    }
-
     pub(crate) fn tree_writes_pending(&self) -> bool {
         self.tree_writes.saving || !self.tree_writes.pending.is_empty()
     }
@@ -471,14 +443,8 @@ impl Workspace {
     }
 
     /// A move that was refused: said now, or with the rest of its batch (`say_batches`).
-    fn move_refused(
-        &mut self,
-        m: &PendingMove,
-        e: &anyhow::Error,
-        dest: Option<&str>,
-        cx: &mut Context<Self>,
-    ) {
-        let reason = move_reason(e, dest);
+    fn move_refused(&mut self, m: &PendingMove, e: &anyhow::Error, cx: &mut Context<Self>) {
+        let reason = move_reason(e);
         // The rows recorded this page as moved, and a 移动到 queued behind may have recorded
         // it from where it never got to.
         for batch in self.tree_writes.batches.values_mut() {
@@ -986,8 +952,7 @@ impl Workspace {
             Err(e) => {
                 if !self.partly_moved(m.history, from, to, &e, cx) {
                     self.reapply_pending_tree_writes();
-                    let dest = top_label(to);
-                    self.move_refused(m, &e, Some(&dest), cx);
+                    self.move_refused(m, &e, cx);
                 }
             }
         }
@@ -1134,8 +1099,7 @@ impl Workspace {
                 }
                 self.reapply_pending_tree_writes();
                 self.sync_sub_pages(cx);
-                let dest = self.move_dest_label(m.parent.as_deref(), &m.id);
-                self.move_refused(m, &e, dest.as_deref(), cx);
+                self.move_refused(m, &e, cx);
             }
             (TreeWrite::Rename(r), result) => {
                 if result.is_ok() {
@@ -1270,8 +1234,7 @@ impl Workspace {
                     }
                     Err(e) => {
                         if !self.partly_moved(m.history, &from, &to, &e, cx) {
-                            let dest = top_label(&to);
-                            self.move_refused(m, &e, Some(&dest), cx);
+                            self.move_refused(m, &e, cx);
                         }
                     }
                 }
@@ -1325,8 +1288,7 @@ impl Workspace {
                     );
                 }
                 (Err(e), TreeWrite::Move(m)) => {
-                    let dest = self.move_dest_label(m.parent.as_deref(), &m.id);
-                    self.move_refused(m, &e, dest.as_deref(), cx);
+                    self.move_refused(m, &e, cx);
                 }
             }
         }

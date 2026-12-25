@@ -237,8 +237,9 @@ pub trait Phone: SharedFolder {
     fn same(&mut self, a: &str, b: &str) -> bool;
     /// Removes a mirror file for good: only for a copy [`fetch`](Self::fetch) made.
     fn discard(&mut self, rel: &str);
-    /// Moves the mirror's `rel` to the app's Trash.
-    fn trash(&mut self, rel: &str) -> bool;
+    /// Moves these mirror files to the app's Trash, all in one go, so that its lists are written
+    /// once however many there are. Says for each of `rels` whether it went.
+    fn trash(&mut self, rels: &[&str]) -> Vec<bool>;
 }
 
 /// What a [`rescan`] did.
@@ -322,6 +323,16 @@ pub fn rescan(
     });
     let mut all_landed = true;
     let mut rep = Report::default();
+    // What another app removed goes to the Trash together, before anything else.
+    let mut deleted = Vec::new();
+    actions.retain(|a| {
+        if let Action::DeleteLocal(rel) = a {
+            deleted.push(rel.clone());
+            return false;
+        }
+        true
+    });
+    trash_deleted(phone, local, manifest, &mut rep, &deleted);
     let too_large = |rel: &str| remote.get(rel).is_some_and(|s| s.size > PULL_SIZE_LIMIT);
     let mut held = local.len();
     for action in actions {
@@ -364,16 +375,8 @@ pub fn rescan(
                 }
                 None => rep.failed += 1,
             },
-            Action::DeleteLocal(rel) => {
-                if phone.stamp(&rel) != local.get(&rel).copied() {
-                    rep.kept += 1;
-                } else if phone.trash(&rel) {
-                    rep.removed += 1;
-                    manifest.remove(&rel);
-                } else {
-                    rep.failed += 1;
-                }
-            }
+            // Taken out above.
+            Action::DeleteLocal(_) => {}
             Action::DeleteRemote(rel) => {
                 if !goes_first(&rel, sends.iter()) && waits(manifest, local, &rel, all_landed) {
                     rep.kept += 1;
@@ -435,6 +438,35 @@ pub fn rescan(
         Ok(rep)
     } else {
         Err(RescanError::Record)
+    }
+}
+
+/// Moves those of `deleted` that still look as scanned to the Trash, and records what went.
+fn trash_deleted(
+    phone: &mut impl Phone,
+    local: &BTreeMap<String, Stamp>,
+    manifest: &mut Manifest,
+    rep: &mut Report,
+    deleted: &[String],
+) {
+    let mut unchanged = Vec::with_capacity(deleted.len());
+    for rel in deleted {
+        if phone.stamp(rel) == local.get(rel).copied() {
+            unchanged.push(rel.as_str());
+        } else {
+            rep.kept += 1;
+        }
+    }
+    if unchanged.is_empty() {
+        return;
+    }
+    for (rel, went) in unchanged.iter().zip(phone.trash(&unchanged)) {
+        if went {
+            rep.removed += 1;
+            manifest.remove(rel);
+        } else {
+            rep.failed += 1;
+        }
     }
 }
 

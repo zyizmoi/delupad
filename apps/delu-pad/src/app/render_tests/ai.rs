@@ -6994,6 +6994,10 @@ fn phone_check_presses_on_touch_down_reads_and_keeps_the_count(cx: &mut TestAppC
     ws.read_with(cx, |w, _| {
         assert!(!w.reader.reading(), "the read is done");
     });
+    // the top bar has the count chip while the keyboard is up
+    crate::delu_mobile::set_keyboard(320.);
+    draw(cx, &ws, (390., 844.));
+    assert!(cx.debug_bounds("phone-count").is_some(), "the count chip");
     assert!(
         cx.debug_bounds("phone-count-label").is_none(),
         "the count chip is the face alone at zero, not a word and no number (follow-up B1)"
@@ -7002,6 +7006,7 @@ fn phone_check_presses_on_touch_down_reads_and_keeps_the_count(cx: &mut TestAppC
         cx.debug_bounds("phone-count-notice").is_none(),
         "no notice surface takes its place"
     );
+    crate::delu_mobile::set_keyboard(0.);
 }
 
 /// The end notice is for a check that landed nothing. A streamed reply's notes arrive before the
@@ -7033,10 +7038,13 @@ fn a_streamed_check_that_lands_notes_does_not_say_nothing_to_add(cx: &mut TestAp
             "notes are the end of the check, not a phrase"
         );
     });
+    crate::delu_mobile::set_keyboard(320.);
+    draw(cx, &ws, (390., 844.));
     assert!(
         cx.debug_bounds("phone-count-label").is_some(),
         "above zero the chip says the comment count again (follow-up B1)"
     );
+    crate::delu_mobile::set_keyboard(0.);
 }
 
 /// A finger that slides off Check me is not a tap: the pill comes back up and no read starts.

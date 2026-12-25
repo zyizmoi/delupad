@@ -2464,16 +2464,64 @@ fn phone_with_a_comment(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut Vis
 #[gpui::test]
 fn tab_reaches_the_phones_bar_buttons(cx: &mut TestAppContext) {
     let (ws, cx) = phone_with_a_comment(cx);
-    // the comments pill had its stop already, with a ring of its own
-    for button in [
-        "phone-back",
-        "phone-conn",
-        "phone-count",
-        "bb-search",
-        "bb-check",
-    ] {
+    // the dock's comments pill had its stop already, with a ring of its own
+    for button in ["phone-back", "phone-conn", "bb-search", "bb-check"] {
         reaches(cx, &ws, button, PHONE);
     }
+    crate::delu_mobile::set_keyboard(320.);
+    draw(cx, &ws, PHONE);
+    reaches(cx, &ws, "phone-count", PHONE);
+    crate::delu_mobile::set_keyboard(0.);
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// Owner, 25 Dec 2026: the phone's comments have one button at a time. It is in the bottom bar;
+/// the top bar has it only while that bar is away, and then the title alone gives it room.
+#[gpui::test]
+fn the_phones_comments_button_is_in_one_bar_at_a_time(cx: &mut TestAppContext) {
+    let (ws, cx) = phone_with_a_comment(cx);
+    let show = |cx: &mut VisualTestContext, keyboard: f32, size: (f32, f32)| {
+        crate::delu_mobile::set_keyboard(keyboard);
+        draw(cx, &ws, size);
+        draw(cx, &ws, size);
+    };
+    let places = |cx: &mut VisualTestContext| {
+        ["sidebar-toggle", "phone-back", "phone-conn", "doc-more"]
+            .map(|name| cx.debug_bounds(name).unwrap_or_else(|| panic!("no {name}")))
+    };
+    let title = |cx: &mut VisualTestContext| cx.debug_bounds("phone-title").expect("the title");
+    // `button` with its number is there, `other` is not, and a press opens the comments
+    let only = |cx: &mut VisualTestContext, button, number, other| {
+        assert!(cx.debug_bounds(number).is_some(), "{button} says how many");
+        assert!(cx.debug_bounds(other).is_none(), "{other} beside {button}");
+        let at = cx.debug_bounds(button).expect("drawn").center();
+        cx.simulate_click(at, gpui::Modifiers::none());
+        cx.run_until_parked();
+        ws.update_in(cx, |w, window, cx| {
+            assert!(w.reader.selected.is_some(), "{button} opens the comments");
+            w.reader_select(None, window, cx);
+        });
+    };
+
+    show(cx, 0., PHONE);
+    let (still, wide) = (places(cx), title(cx));
+    only(cx, "bb-notes", "bb-notes-label", "phone-count");
+
+    show(cx, 320., PHONE);
+    assert_eq!(places(cx), still, "typing moves no button of the top bar");
+    let narrow = title(cx);
+    assert_eq!(narrow.left(), wide.left(), "the title starts where it did");
+    assert!(narrow.right() < wide.right(), "the title gives the room");
+    only(cx, "phone-count", "phone-count-label", "bb-notes");
+
+    show(cx, 0., PHONE);
+    assert_eq!(places(cx), still, "nor does the end of typing");
+    assert_eq!(title(cx), wide, "the title has its room back");
+    assert!(cx.debug_bounds("phone-count").is_none());
+
+    // a window too short for the bottom bar has the button at the top without a keyboard
+    show(cx, 0., (390., 400.));
+    only(cx, "phone-count", "phone-count-label", "bb-notes");
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
 

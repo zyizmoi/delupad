@@ -347,13 +347,15 @@ impl Phone for Tree<'_> {
         }
     }
 
-    fn trash(&mut self, rel: &str) -> bool {
-        self.library().is_some_and(|library| {
-            library
-                .trash_file(rel)
-                .inspect_err(|e| log::warn!("android: cannot move a file to Trash: {e:#}"))
-                .is_ok()
-        })
+    fn trash(&mut self, rels: &[&str]) -> Vec<bool> {
+        let Some(library) = self.library() else {
+            return vec![false; rels.len()];
+        };
+        let (gone, result) = library.trash_files(rels);
+        if let Err(e) = result {
+            log::warn!("android: cannot move a file to Trash: {e:#}");
+        }
+        gone
     }
 }
 
