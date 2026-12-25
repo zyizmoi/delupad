@@ -16,7 +16,7 @@ pub(crate) struct Tip {
 }
 
 /// How round a corner is.
-const BEND: f32 = 8.;
+pub(crate) const BEND: f32 = 8.;
 
 fn lerp(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t

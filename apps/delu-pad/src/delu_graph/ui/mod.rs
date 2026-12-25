@@ -475,6 +475,9 @@ pub(crate) struct GraphUi {
     /// The (left, right) pair of each card as the list last drew them, in focus order (Enter opens the focused one).
     pub(crate) pairs: Vec<(compare::Side, compare::Side)>,
     pub(crate) fit_next: bool,
+    /// The note that was shown in the Graph from its Connections page: while it is the one picked,
+    /// Esc goes back there.
+    pub(crate) from_lines: Option<String>,
     /// The model changed; the scene is rebuilt as soon as the engine answers (the last one stays on screen meanwhile).
     pub(crate) dirty: bool,
     /// Each note's local edit day, built once per change of the library (not per scene rebuild).
@@ -575,6 +578,7 @@ impl Default for GraphUi {
             compare: None,
             pairs: Vec::new(),
             fit_next: false,
+            from_lines: None,
             dirty: false,
             touched: Rc::default(),
             shown: Rc::default(),
@@ -689,6 +693,7 @@ impl Workspace {
         self.gx.restored = None;
         self.gx.picked = false;
         self.gx.fit_next = false;
+        self.gx.from_lines = None;
         self.gx.card = 0;
         // with no note open the Graph is the library in front's; a window that landed here has
         // given it none yet
@@ -763,6 +768,10 @@ impl Workspace {
             return;
         }
         let mut cleared = self.gx.peek.take().is_some() || self.gx.path.take().is_some();
+        if !cleared && self.gx.from_lines.is_some() && self.gx.from_lines == self.gx.selected {
+            self.gx_close(window, cx);
+            return;
+        }
         if self.gx.focus_auto {
             // the open note that the Graph centred on, not a pick: leaving is one Esc
             self.gx.focus_auto = false;

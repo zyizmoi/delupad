@@ -106,8 +106,8 @@ pub(crate) struct Cells {
 pub(crate) struct Input {
     pub(crate) scene: Rc<Scene>,
     pub(crate) selected: Option<u32>,
-    /// Show in graph (gx_show_in_graph): centre `selected` at the fit zoom on
-    /// the first fit instead of fitting the whole graph (item 20).
+    /// Show in graph (gx_show_in_graph): the first camera is on `selected` and what is around it
+    /// ([`Scene::around`]), not on the whole graph (item 20).
     pub(crate) centre_selected: bool,
     pub(crate) depth: u8,
     pub(crate) mask: u16,
@@ -823,6 +823,21 @@ impl GraphCanvas {
         }
     }
 
+    /// The room for a note and what is around it: the pane with a margin, beside or under the
+    /// first-open card while that stands, whichever leaves more.
+    fn usable(&self, size: [f32; 2]) -> [f32; 4] {
+        let [w, h] = size;
+        let m = 46_f32.min(w / 8.).min(h / 8.);
+        if !self.input.as_ref().is_some_and(|i| i.onboarding) || w < 660. || h < 480. {
+            return [m, m, w - m, h - m];
+        }
+        if (w - 364.) * h > w * (h - 232.) {
+            [364. + m, m, w - m, h - m]
+        } else {
+            [m, 232. + m, w - m, h - m]
+        }
+    }
+
     fn local(&self, p: Point<Pixels>) -> [f32; 2] {
         let o = self.cells.origin.get();
         [f32::from(p.x) - o[0], f32::from(p.y) - o[1]]
@@ -1130,11 +1145,12 @@ impl GraphCanvas {
             // there, and the current note's area is the one that is open. Opening zoomed on the
             // note left the rest far off screen ("I don't see the graph").
             let fit = self.fit_for(&scene, size);
-            // Show in graph (item 20) asked for its note in the middle: centre it
-            // at the fit zoom (the whole graph still sets the zoom, so neighbours
-            // stay in view) instead of leaving it wherever the fit lands it.
+            // Show in graph (item 20) asked for its note: that note in the middle, with the
+            // notes it is connected with, instead of wherever the fit of them all leaves it.
             let cam = if inp.centre_selected {
-                inp.selected.map_or(fit, |ix| scene.centre_on(ix, fit.zoom))
+                inp.selected.map_or(fit, |ix| {
+                    scene.around(ix, inp.mask, size, self.usable(size))
+                })
             } else {
                 fit
             };
@@ -1149,7 +1165,7 @@ impl GraphCanvas {
         let cam = if inp.centre_selected && !self.cells.touched.get() && self.cam_move.is_none() {
             match inp.selected {
                 Some(ix) => {
-                    let cam = scene.centre_on(ix, cam.zoom);
+                    let cam = scene.centre_in(ix, cam.zoom, size, self.usable(size));
                     self.cells.cam.set(Some(cam));
                     self.fitted = Some((cam, size));
                     cam

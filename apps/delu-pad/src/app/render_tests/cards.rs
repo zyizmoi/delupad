@@ -7,13 +7,13 @@ use delu_graph::{CardWord, EdgeType};
 use gpui::{Entity, TestAppContext, VisualTestContext};
 
 const DESKTOP: (f32, f32) = (1440., 900.);
-const HERE: &str = "---\ndelu-id: 01CARDSELF\n---\n# Dull tools\n\nPick the dull tool and keep it for ten years.\n";
-const THERE: &str =
+pub(super) const HERE: &str = "---\ndelu-id: 01CARDSELF\n---\n# Dull tools\n\nPick the dull tool and keep it for ten years.\n";
+pub(super) const THERE: &str =
     "---\ndelu-id: 01CARDSRC\n---\n# New tools\n\nI replace every tool after six weeks.\n";
 const OTHER: &str = "New tools.md";
 
 /// The log as an older build left it: an answer waiting for a yes or a no.
-fn unanswered(relation: &str, ty: EdgeType) -> (String, String) {
+pub(super) fn unanswered(relation: &str, ty: EdgeType) -> (String, String) {
     let quote = |note: &str, text: &str, exact: &str| {
         let start = text.find(exact).expect("the quote stands in its note");
         serde_json::json!({

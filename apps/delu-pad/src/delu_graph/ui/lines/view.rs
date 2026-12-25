@@ -170,10 +170,20 @@ fn word(kind: Filter) -> &'static str {
 }
 
 /// The words of one part as drawn: how far they are moved by what stands before them.
+#[derive(Clone)]
 struct Words {
     text: SharedString,
     styles: Vec<(Range<usize>, HighlightStyle)>,
+    /// What is behind or under the words of lines, painted here and not by the text: that would go
+    /// on over the space at the end of a wrapped line.
+    behind: Vec<(Range<usize>, Behind)>,
     before: usize,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Behind {
+    Wash(Hsla),
+    Underline,
 }
 
 /// A part's words, each line's own washed in its colour.
@@ -214,45 +224,82 @@ fn words(content: &Content, sheet: &Sheet, part: &Part, mine: bool, hot: &Hot) -
     let mut cuts: Vec<usize> = marks.iter().flat_map(|(r, _)| [r.start, r.end]).collect();
     cuts.sort_unstable();
     cuts.dedup();
-    let styles = cuts
-        .windows(2)
-        .filter_map(|w| {
-            let on = || {
-                marks
-                    .iter()
-                    .filter(|(r, _)| r.start <= w[0] && r.end >= w[1])
-                    .map(|(_, l)| *l)
-            };
-            let best = |ls: &mut dyn Iterator<Item = usize>| {
-                ls.min_by_key(|l| (!content.lines[*l].main, rank(content.lines[*l].kind)))
-            };
-            on().next()?;
-            let mut style = HighlightStyle {
-                color: Some(c(Token::Ink)),
-                ..HighlightStyle::default()
-            };
-            if let Some(l) = best(&mut on().filter(|l| hot.lines.contains(l))) {
-                style.background_color = Some(wash(content.lines[l].kind).opacity(0.25));
-            } else if let Some(l) = best(&mut on().filter(|l| content.lines[*l].main)) {
-                if !hot.on() {
-                    style.background_color = Some(wash(content.lines[l].kind).opacity(0.16));
-                }
-            } else {
-                style.underline = Some(UnderlineStyle {
-                    thickness: px(1.),
-                    color: Some(c(Token::Rule3)),
-                    wavy: false,
-                });
-            }
-            let at = |i: usize| i - range.start + before;
-            Some((at(w[0])..at(w[1]), style))
-        })
-        .collect();
+    let mut styles = Vec::new();
+    let mut behind = Vec::new();
+    for (r, look) in cuts.windows(2).filter_map(|w| {
+        let on = || {
+            marks
+                .iter()
+                .filter(|(r, _)| r.start <= w[0] && r.end >= w[1])
+                .map(|(_, l)| *l)
+        };
+        let best = |ls: &mut dyn Iterator<Item = usize>| {
+            ls.min_by_key(|l| (!content.lines[*l].main, rank(content.lines[*l].kind)))
+        };
+        on().next()?;
+        let washed = |l: usize, by: f32| Behind::Wash(wash(content.lines[l].kind).opacity(by));
+        let look = if let Some(l) = best(&mut on().filter(|l| hot.lines.contains(l))) {
+            Some(washed(l, 0.25))
+        } else if let Some(l) = best(&mut on().filter(|l| content.lines[*l].main)) {
+            (!hot.on()).then(|| washed(l, 0.16))
+        } else {
+            Some(Behind::Underline)
+        };
+        let at = |i: usize| i - range.start + before;
+        Some((at(w[0])..at(w[1]), look))
+    }) {
+        let ink = HighlightStyle {
+            color: Some(c(Token::Ink)),
+            ..HighlightStyle::default()
+        };
+        behind.extend(look.map(|look| (r.clone(), look)));
+        styles.push((r, ink));
+    }
     Some(Words {
         text: text.into(),
         styles,
+        behind,
         before,
     })
+}
+
+/// The words' text, over what is behind it.
+fn words_view(words: &Words) -> (Div, TextLayout) {
+    let text = StyledText::new(words.text.clone()).with_highlights(words.styles.clone());
+    let layout = text.layout().clone();
+    let (at, w) = (layout.clone(), words.clone());
+    let behind = canvas(
+        |_, _, _| (),
+        move |b, (), window, _| {
+            let Some(line) = at.line_layout_for_index(0) else {
+                return;
+            };
+            let (up, down) = (line.unwrapped_layout.ascent, line.unwrapped_layout.descent);
+            for (r, look) in &w.behind {
+                for q in boxes(&at, &w.text, r.clone()) {
+                    let place = |y: Pixels, h: Pixels| {
+                        Bounds::new(b.origin + point(px(q.x), px(q.y) + y), size(px(q.w), h))
+                    };
+                    let (place, hue) = match look {
+                        Behind::Wash(hue) => (place(px(0.), px(q.h)), *hue),
+                        // where GPUI puts an underline
+                        Behind::Underline => {
+                            let y = (px(q.h) + up - down) / 2. + down * 0.618;
+                            (place(y, px(1.)), c(Token::Rule3))
+                        }
+                    };
+                    window.paint_quad(fill(place, hue));
+                }
+            }
+        },
+    );
+    let view = div()
+        .relative()
+        .when(!words.behind.is_empty(), |d| {
+            d.child(behind.absolute().inset_0())
+        })
+        .child(text);
+    (view, layout)
 }
 
 fn prose() -> Div {
@@ -265,7 +312,7 @@ fn prose() -> Div {
 }
 
 /// One part of a note, how far in its words begin, and the air under it.
-fn part_view(look: Option<Look>, fold: usize, words: Option<StyledText>) -> (Div, f32, f32) {
+fn part_view(look: Option<Look>, fold: usize, words: Option<Div>) -> (Div, f32, f32) {
     let Some(look) = look else {
         let rule = || div().flex_1().h(px(1.)).bg(c(Token::Rule));
         return (
@@ -390,10 +437,7 @@ fn part_of(
 ) -> (Div, f32, f32, Option<(TextLayout, Words)>) {
     let part = &sheet.parts[i];
     let words = words(content, sheet, part, mine, hot);
-    let text = words
-        .as_ref()
-        .map(|w| StyledText::new(w.text.clone()).with_highlights(w.styles.clone()));
-    let layout = text.as_ref().map(|t| t.layout().clone());
+    let (text, layout) = words.as_ref().map(words_view).unzip();
     let (look, fold) = match part {
         Part::Words { para, .. } => (Some(sheet.paras[*para].look), 0),
         Part::Fold(n) => (None, *n),
@@ -412,13 +456,13 @@ fn title_view(title: &str, row: bool) -> (Div, TextLayout) {
             .line_height(px(line))
             .font_weight(FontWeight::BOLD)
             .text_color(c(Token::Ink))
-            .when(row, |d| d.whitespace_nowrap().overflow_hidden())
+            .when(row, |d| d.truncate())
             .child(text),
         layout,
     )
 }
 
-/// Each line of text that `r` touches, from the text's top left.
+/// Each line of text that `r` touches, from the text's top left, to its last letter there.
 fn boxes(layout: &TextLayout, text: &str, r: Range<usize>) -> Vec<Rect> {
     let Some(line) = layout.line_layout_for_index(0) else {
         return Vec::new();
@@ -430,6 +474,9 @@ fn boxes(layout: &TextLayout, text: &str, r: Range<usize>) -> Vec<Rect> {
     };
     let mut out: Vec<Rect> = Vec::new();
     for (i, ch) in text.get(r.clone()).unwrap_or_default().char_indices() {
+        if ch.is_whitespace() {
+            continue;
+        }
         let i = r.start + i;
         let (Some(from), Some(to)) = (at(i), at(i + ch.len_utf8())) else {
             continue;
@@ -548,16 +595,22 @@ fn measure(
             h: 22.,
             ..Rect::default()
         });
-    let lines = title
-        .line_layout_for_index(0)
+    let line = title.line_layout_for_index(0);
+    let lines = line
+        .as_ref()
         .map_or(1., |l| 1. + l.wrap_boundaries().len() as f32);
+    // a title cut short ends after its dots
+    let wide = match &line {
+        Some(l) if kind == Kind::Row => f32::from(l.unwrapped_layout.width),
+        _ => first.w,
+    };
     let under = if kind == Kind::Row { 0. } else { 8. };
     let mut out = Meas {
         head,
         title: Rect {
             x: left,
             y: head - under - lines * first.h,
-            w: first.w.min(inner),
+            w: wide.min(inner),
             h: first.h,
         },
         marks: vec![Vec::new(); sheet.lines.len()],
@@ -936,8 +989,11 @@ impl Laid {
             .iter()
             .find(|(k, _)| from_title && *k == kind);
         match shared {
-            Some((_, x)) => curve::upright(a.at, b.at, a.edge + if a.right { *x } else { -*x }),
-            None => curve::across(a, b),
+            // almost level, a corner down and one back up would be a kink
+            Some((_, x)) if (a.at[1] - b.at[1]).abs() > 2. * curve::BEND => {
+                curve::upright(a.at, b.at, a.edge + if a.right { *x } else { -*x })
+            }
+            _ => curve::across(a, b),
         }
     }
 
@@ -1633,10 +1689,11 @@ impl Workspace {
             sheet_box(id, &r, false).bg(theme::Theme::bg_body())
         };
         let kinds: Vec<&str> = kinds_of(content, sheet).into_iter().map(word).collect();
+        let pale = hot.on() && !lit && !(row && hot.list);
         let mut inner = div()
             .size_full()
             .overflow_hidden()
-            .when(hot.on() && !lit && !(row && hot.list), |d| d.opacity(0.42))
+            .when(pale, |d| d.opacity(0.42))
             .child(head_view(content, sheet, kind, phone).0);
         for p in 0..sheet.parts.len() {
             let el = part_of(content, sheet, p, false, hot).0;
@@ -1669,6 +1726,7 @@ impl Workspace {
             .when(!row, |d| {
                 d.child(
                     foot_view(&sheet.foot)
+                        .when(pale, |d| d.opacity(0.42))
                         .absolute()
                         .left(px(left))
                         .right(px(right))

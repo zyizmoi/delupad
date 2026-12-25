@@ -177,8 +177,8 @@ impl Editor {
     }
 
     /// Selects `words` where they stand between `before` and `after`, and scrolls to them: the
-    /// place a line on the lines page ends at. Words the page cannot select (a link to a note is
-    /// one object here) are scrolled to by what stands beside them. False when none of it is here.
+    /// place a line on the lines page ends at. A link to a note is one object here, whatever it is
+    /// called: it is found by what stands beside it. False when none of it is here.
     pub(crate) fn select_words(
         &mut self,
         words: &str,
@@ -195,18 +195,35 @@ impl Editor {
         });
         let texts: Vec<&str> = blocks.iter().map(|b| b.1.as_str()).collect();
         let find = |s: &str| locate_multi(&texts, s, before, after).map(|(_, hits)| hits);
-        let id = if let Some((i, r)) = find(words.trim()).and_then(|h| h.into_iter().next()) {
-            self.select_hit(blocks[i].0, &r);
-            blocks[i].0
-        } else {
-            let beside = [before, after]
+        let first = |s: &str| find(s).and_then(|h| h.into_iter().next());
+        // a letter or two beside it would fit any link
+        let near = |(i, r): &(usize, Range<usize>)| {
+            let text = texts[*i];
+            let last: String = {
+                let n = before.chars().count();
+                before.chars().skip(n.saturating_sub(6)).collect()
+            };
+            let next: String = after.chars().take(6).collect();
+            last.is_empty() && next.is_empty()
+                || !last.is_empty() && text[..r.start].ends_with(&last)
+                || !next.is_empty() && text[r.end..].starts_with(&next)
+        };
+        let hit = first(words.trim()).or_else(|| first("\u{fffc}").filter(near));
+        let beside = || {
+            [before, after]
                 .into_iter()
                 .filter(|s| s.trim().chars().count() > 3)
-                .find_map(|s| find(s.trim())?.into_iter().next());
-            let Some((i, _)) = beside else { return false };
-            blocks[i].0
+                .find_map(|s| first(s.trim()))
         };
+        let Some(i) = hit.as_ref().map(|h| h.0).or_else(|| Some(beside()?.0)) else {
+            return false;
+        };
+        let id = blocks[i].0;
+        // the scroll puts the caret at the block's start, so the words are selected after it
         self.scroll_to_block(id, cx);
+        if let Some((_, r)) = hit {
+            self.select_hit(id, &r);
+        }
         cx.notify();
         true
     }

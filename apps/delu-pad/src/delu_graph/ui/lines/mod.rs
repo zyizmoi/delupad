@@ -162,9 +162,12 @@ impl Workspace {
         let when = crate::ui::when(e.meta.modified);
         let elsewhere = beside.is_some_and(|b| b.meta.parent != e.meta.parent);
         let foot = if elsewhere {
+            // the main folder is named only where there is more than one
+            let several = self.store.shown_tops().len() > 1;
             let mut path: Vec<String> = self
                 .ancestors_at(&e.key())
                 .into_iter()
+                .filter(|f| several || crate::shared_store::top_of_row(&f.id).is_none())
                 .map(|f| display_title(&f.title))
                 .collect();
             if path.is_empty() {
@@ -363,7 +366,8 @@ impl Workspace {
             })
             .fold(0, |m, k| m | card_bits(k));
         self.gx.mask = mask | shown;
-        self.gx_show_in_graph(Some(rel), None, cx);
+        self.gx_show_in_graph(Some(rel.clone()), None, cx);
+        self.gx.from_lines = Some(rel);
     }
 
     /// While the Graph is being made: how far it is, in the Graph's words.
@@ -538,14 +542,19 @@ impl Workspace {
         let Some(row) = row.map(Entry::key) else {
             return;
         };
-        if !self.try_open_entry(&row, window, cx) {
-            return;
-        }
         let words = line.and_then(|l| {
             let line = content.lines.get(l)?;
             let end = if i.is_some() { &line.other } else { &line.held };
             end.hits().first()
         });
+        if !self.try_open_entry(&row, window, cx) {
+            // a very long note is still being read: it opens at the words when it is there
+            if self.opening.is_some() {
+                self.reader.jump_to =
+                    words.map(|(para, r)| sheet.paras[*para].text[r.clone()].to_owned());
+            }
+            return;
+        }
         let (Some((para, r)), Some(ed)) = (words, self.editor.clone()) else {
             return;
         };
