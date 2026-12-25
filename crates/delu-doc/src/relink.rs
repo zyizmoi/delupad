@@ -274,6 +274,15 @@ pub struct Relinks {
     /// `[[…]]` links and `![[…]]` embeds: the page and path as written (before `#heading` or `|alias`),
     /// as it was, as it is now.
     pub wikis: HashMap<String, String>,
+    /// `[[…]]` links now written as paths, the file being in another top folder: the page and
+    /// heading as written (`wiki_key`), to the address.
+    pub unwiki: HashMap<String, String>,
+}
+
+/// The page and heading of a `[[…]]` link, without its alias or the `\` a table puts before it.
+fn wiki_key(raw: &str) -> &str {
+    let key = raw.split_once('|').map_or(raw, |(k, _)| k);
+    key.strip_suffix('\\').unwrap_or(key).trim()
 }
 
 /// The page and path of a `[[…]]` as written, and the rest (`#heading|alias`).
@@ -285,7 +294,10 @@ fn wiki_split(raw: &str) -> (&str, &str) {
 impl Relinks {
     /// Whether nothing is to follow.
     pub fn is_empty(&self) -> bool {
-        self.files.is_empty() && self.pictures.is_empty() && self.wikis.is_empty()
+        self.files.is_empty()
+            && self.pictures.is_empty()
+            && self.wikis.is_empty()
+            && self.unwiki.is_empty()
     }
 
     /// A link as the editor reads it (the URL of a link, `delu-wiki:page#heading|alias` for `[[…]]`), as it
@@ -293,6 +305,11 @@ impl Relinks {
     pub fn url(&self, url: &str) -> Option<String> {
         if let Some(raw) = url.strip_prefix("delu-wiki:") {
             let bang = if raw.starts_with('!') { "!" } else { "" };
+            if bang.is_empty()
+                && let Some(address) = self.unwiki.get(wiki_key(raw))
+            {
+                return Some(address.clone());
+            }
             let (target, rest) = wiki_split(raw);
             return self
                 .wikis
@@ -335,6 +352,14 @@ impl Relinks {
             changed |= doc.map_links(&mut |l| self.files.get(l).cloned());
             changed |= doc.map_definitions(&mut |l| self.files.get(l).cloned());
         }
+        if !self.unwiki.is_empty() {
+            changed |= doc.map_links(&mut |l| {
+                let raw = l.strip_prefix("delu-wiki:")?;
+                (!raw.starts_with('!'))
+                    .then(|| self.unwiki.get(wiki_key(raw)).cloned())
+                    .flatten()
+            });
+        }
         if !self.pictures.is_empty() {
             changed |= doc.map_inline_pictures(&mut |p| self.pictures.get(p).cloned());
         }
@@ -364,6 +389,15 @@ impl Relinks {
                 into.entry(old).or_insert(new);
             }
             into.retain(|old, new| !same(old.as_str(), new.as_str()));
+        }
+        // What became a path follows what that path does next.
+        for address in self.unwiki.values_mut() {
+            if let Some(next) = later.files.get(address) {
+                address.clone_from(next);
+            }
+        }
+        for (key, address) in later.unwiki {
+            self.unwiki.entry(key).or_insert(address);
         }
         chain(&mut self.files, later.files, |a, b| a == b);
         chain(&mut self.pictures, later.pictures, |a, b| a == b);
@@ -862,6 +896,147 @@ impl Shift {
     }
 }
 
+/// A move between two top folders, for the `[[…]]` links it carries across: a name is looked
+/// up in one folder only.
+#[derive(Debug)]
+pub(crate) struct Crossing {
+    /// The top folder the move took from.
+    pub(crate) top: PathBuf,
+    /// Its pages as they were, by name.
+    pub(crate) names: Names,
+}
+
+/// `path` as the address of a link.
+fn as_address(path: &str) -> String {
+    let mut out = String::with_capacity(path.len());
+    for c in path.chars() {
+        match c {
+            '%' => out.push_str("%25"),
+            ' ' => out.push_str("%20"),
+            '(' => out.push_str("%28"),
+            ')' => out.push_str("%29"),
+            '<' => out.push_str("%3C"),
+            '#' => out.push_str("%23"),
+            '?' => out.push_str("%3F"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// `words` as the text of a link that reads as them.
+fn as_words(words: &str) -> String {
+    let mut out = String::with_capacity(words.len());
+    let mut last = ' ';
+    let mut chars = words.chars().peekable();
+    while let Some(c) = chars.next() {
+        // (`_` inside a word stresses nothing)
+        let inside = last.is_alphanumeric() && chars.peek().is_some_and(|n| n.is_alphanumeric());
+        if matches!(c, '\\' | '[' | ']' | '*' | '`' | '<') || c == '_' && !inside {
+            out.push('\\');
+        }
+        out.push(c);
+        last = c;
+    }
+    out
+}
+
+/// `text`, the page at `was` that is at `now` in the top folder `top`, with each `[[…]]` link that
+/// led to a file now out of its reach written as a path to it: and what each became. Only a link
+/// that opened a file before the move. Embeds and front matter have no such form, and stay.
+fn written_as_paths(
+    cross: &Crossing,
+    job: &Rewrite,
+    top: &Path,
+    (was, now): (&Path, &Path),
+    text: &str,
+    back: Option<&LineEdits>,
+) -> Option<(String, HashMap<String, String>)> {
+    let from = crate::paths::portable_in(was, &cross.top)?;
+    let vault = vault_of(was, &cross.top, |d| d.join(".obsidian").fs_is_dir()).0;
+    let vault_now = crate::markdown::wiki_vault(now, None, &[top.to_path_buf()]);
+    let here = was != now;
+    let mut edits = vec![];
+    let mut unwiki = HashMap::new();
+    for link in delu_md::links(text) {
+        let inside = text
+            .get(link.range.clone())
+            .and_then(|raw| raw.strip_prefix("[[")?.strip_suffix("]]"));
+        let Some(inside) = inside else {
+            continue;
+        };
+        if back.is_some_and(|e| e.holds(text, link.range.start)) {
+            continue;
+        }
+        let target = inside.split_once('|').map_or(inside, |(t, _)| t);
+        let target = target.strip_suffix('\\').unwrap_or(target);
+        let (name, heading) = target
+            .split_once('#')
+            .map_or((target, None), |(n, h)| (n, h.rsplit('#').next()));
+        if name.trim().is_empty() {
+            continue;
+        }
+        let Some(led) = cross.names.resolve(None, name, &from, &vault) else {
+            continue;
+        };
+        let led = cross.top.join(led);
+        let moved = job.moved(&led);
+        if moved.is_none() && !here {
+            continue;
+        }
+        let leads = moved.unwrap_or(led);
+        if leads.starts_with(&vault_now)
+            && crate::markdown::resolve_wiki(name, now, &vault_now).as_ref() == Some(&leads)
+        {
+            continue;
+        }
+        let Some(path) = now.parent().and_then(|d| crate::paths::portable(&leads, d)) else {
+            continue;
+        };
+        let mut address = as_address(&path);
+        if let Some(heading) = heading {
+            address.push('#');
+            address.push_str(&as_address(heading));
+        }
+        let words = inside.split_once('|').map_or(target, |(_, alias)| alias);
+        edits.push((link.range, format!("[{}]({address})", as_words(words))));
+        unwiki.insert(wiki_key(inside).to_string(), address);
+    }
+    if edits.is_empty() {
+        return None;
+    }
+    let mut out = text.to_string();
+    for (range, written) in edits.into_iter().rev() {
+        out.replace_range(range, &written);
+    }
+    Some((out, unwiki))
+}
+
+/// The links of `text` that were `[[…]]` before the rewrite `restored` gives back: where each is in
+/// `text`, where it was in `restored`, and the link as it was.
+fn once_wiki<'a>(text: &str, restored: &'a str) -> Vec<(Range<usize>, Range<usize>, &'a str)> {
+    let links = |t: &str| {
+        let mut all = delu_md::links(t);
+        all.retain(|l| !l.embed);
+        all
+    };
+    let (now, was) = (links(text), links(restored));
+    if now.len() != was.len() {
+        return vec![];
+    }
+    now.into_iter()
+        .zip(was)
+        .filter(|(n, w)| n.kind != delu_md::LinkKind::Wiki && w.kind == delu_md::LinkKind::Wiki)
+        .filter_map(|(n, w)| {
+            let inside = restored
+                .get(w.range.clone())?
+                .strip_prefix("[[")?
+                .strip_suffix("]]")?;
+            Some((n.range, w.range, inside))
+        })
+        .collect()
+}
+
 /// What a move leaves to do once its files are in their new places: the links of the files that mention
 /// them follow (`Store::relink_files`), a file at a time. The moves of one gesture come to one of these
 /// (`then`), so each file is read once they are all made, as it was before the first.
@@ -891,6 +1066,8 @@ pub(crate) struct Rewrite {
     pub(crate) gesture: Vec<(String, String, String)>,
     /// The record of a move between two top folders, and where the page it brought is.
     pub(super) noted: Option<(PathBuf, PathBuf)>,
+    /// Set for a move between two top folders.
+    pub(crate) crossing: Option<Arc<Crossing>>,
     /// The record a stop before the links have followed is finished from.
     pub(super) log: Option<super::across::Log>,
     /// What an earlier rewrite changed in each file, when this move undoes it.
@@ -947,6 +1124,7 @@ impl Rewrite {
         self.renamed.extend(later.renamed);
         self.copy_from = self.copy_from.take().or(later.copy_from);
         self.noted = self.noted.take().or(later.noted);
+        self.crossing = self.crossing.take().or(later.crossing);
         // (made from this one's: it holds both)
         self.log = later.log.or_else(|| self.log.take());
         for (id, from, to) in later.gesture {
@@ -1033,6 +1211,11 @@ impl Store {
         // The rewrite this move undoes, when its lines are still as it left them: they come back
         // as they were, and nothing is worked out or copied for them.
         let back = job.ledgered.get(k).filter(|e| markdown && e.stands(text));
+        // Links it gives back as `[[…]]`: an open editor follows them too.
+        let restored_text = back.map(|e| e.restore(text));
+        let rewiki = restored_text
+            .as_deref()
+            .map_or_else(Vec::new, |r| once_wiki(text, r));
         if markdown && c.files {
             // Which pictures and attachments the page keeps, and which pictures stand in a line.
             let mut doc = self.parse_doc_before(k, text, Some(job)).ok()?;
@@ -1051,11 +1234,20 @@ impl Store {
                 |at: &Path| from.is_some_and(|f| crate::paths::portable_in(at, f).is_some());
             let top = from.unwrap_or(&self.top_dir).to_path_buf();
             let restored = back.map(|e| delu_md::addresses(&e.restore(&out)));
-            for (n, a) in delu_md::addresses(&out).into_iter().enumerate() {
+            // (a link given back as `[[…]]` has no address there)
+            let mut n = 0;
+            for a in delu_md::addresses(&out) {
+                if let Some((_, _, inside)) = rewiki.iter().find(|w| w.0.contains(&a.range.start)) {
+                    relinks.files.insert(a.url, format!("delu-wiki:{inside}"));
+                    links = true;
+                    continue;
+                }
+                let at_back = n;
+                n += 1;
                 let in_line = a.picture && in_lines.contains(&a.url);
                 if back.is_some_and(|e| e.holds(text, a.range.start)) {
                     // What an editor that holds the file has to follow.
-                    if let Some(was) = restored.as_ref().and_then(|r| r.get(n))
+                    if let Some(was) = restored.as_ref().and_then(|r| r.get(at_back))
                         && was.url != a.url
                     {
                         if in_line {
@@ -1234,9 +1426,25 @@ impl Store {
             relinks.wikis = renamed;
             links = true;
         }
-        if let Some(e) = back {
-            let restored = e.restore(text);
-            for (now, was) in wiki_targets(text).into_iter().zip(wiki_targets(&restored)) {
+        // A `[[…]]` that led to a file now in another top folder, or from one, is written as a path.
+        if markdown
+            && out.contains("[[")
+            && let Some(cross) = &job.crossing
+        {
+            let was_at = job.was_at.get(k).unwrap_or(&now);
+            if let Some((edited, unwiki)) =
+                written_as_paths(cross, job, &self.top_dir, (was_at, &now), &out, back)
+            {
+                out = edited;
+                relinks.unwiki = unwiki;
+                links = true;
+            }
+        }
+        if let Some((e, restored)) = back.zip(restored_text.as_deref()) {
+            let kept = wiki_targets(&restored)
+                .into_iter()
+                .filter(|r| !rewiki.iter().any(|w| w.1.contains(&r.start)));
+            for (now, was) in wiki_targets(text).into_iter().zip(kept) {
                 if let (Some(now), Some(was)) = (text.get(now), restored.get(was))
                     && now != was
                 {

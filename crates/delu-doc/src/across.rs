@@ -1487,6 +1487,16 @@ impl Store {
         };
         // The pages that stay and mention or link to what moves, and those of the other folder that
         // link into it: from the links as listed, their files read once everything is where it goes.
+        // (also by name: a `[[…]]` that may lead to a page that moves)
+        let named = relink::Rewrite {
+            stems: new_rel
+                .keys()
+                .filter_map(|k| self.index.get(k))
+                .filter(|c| c.folder.is_none())
+                .map(|c| stem_of(base_name(&c.rel)).to_lowercase())
+                .collect(),
+            ..Default::default()
+        };
         let staying: Vec<String> = self
             .index
             .iter()
@@ -1497,6 +1507,10 @@ impl Store {
                 let dir = parent_rel(&c.rel);
                 self.parsed_as_on_disk(k).is_none_or(|p| {
                     p.links.iter().any(|l| new_rel.contains_key(&l.target))
+                        || p.files
+                            .iter()
+                            .filter_map(|h| h.strip_prefix("delu-wiki:"))
+                            .any(|raw| named.hit(crate::markdown::wiki_parts(raw).0, false))
                         || p.files
                             .iter()
                             .any(|h| layout::link_path(dir, h).is_some_and(|t| moved(&t).is_some()))
@@ -2164,6 +2178,21 @@ impl Store {
                 mentionable.insert(self.abs(&c.rel), k.clone());
             }
         }
+        // This folder's pages as they were, by name, for the `[[…]]` links the move carries across.
+        let here_pages = self
+            .index
+            .values()
+            .filter(|c| c.folder.is_none() && !c.local() && !c.rel.is_empty())
+            .map(|c| c.rel.as_str());
+        let went_pages = j
+            .files
+            .iter()
+            .filter(|file| file.meta.as_ref().is_some_and(|m| m.folder.is_none()))
+            .map(|file| file.src_rel.as_str());
+        let crossing = std::sync::Arc::new(relink::Crossing {
+            top: src_top.clone(),
+            names: relink::Names::new(here_pages.chain(went_pages)),
+        });
         let parent = self.index.get(&moved).and_then(|m| m.parent.clone());
         let folder = self.index.get(&moved).is_none_or(|m| m.folder.is_some());
         // The source lets go: its entries go (written as a deletion is).
@@ -2242,6 +2271,7 @@ impl Store {
                 renamed: renamed.clone(),
                 copy_from: Some(src_top.clone()),
                 noted: Some((journal_path(&src_top, &j.token), dest.clone())),
+                crossing: Some(crossing.clone()),
                 ..Default::default()
             },
             true,
@@ -2261,6 +2291,7 @@ impl Store {
                 stays: stayed,
                 mentionable,
                 renamed,
+                crossing: Some(crossing),
                 ..Default::default()
             },
             true,
