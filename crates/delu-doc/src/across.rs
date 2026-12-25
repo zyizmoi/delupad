@@ -2889,6 +2889,54 @@ mod tests {
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).is_err()
     }
 
+    #[test]
+    fn a_move_beta_5_left_is_finished_after_the_update() {
+        for same_disk in [true, false] {
+            let (la, lb) = (Lib::new("update-a"), Lib::new("update-b"));
+            put_file(&la, "甲.md", "mine\n");
+            let (mut a, b) = (la.open(), lb.open());
+            let p = entry_at(&mut a, "甲.md");
+            a.keep_version(&p, "earlier words\n", true, true);
+            a.set_pinned(&p, true).unwrap();
+            let meta = entry(&mut a, &p).unwrap().meta;
+            let target = b.top_dir.clone();
+            drop((a, b));
+            // Beta 5 wrote this and died: the file is over, nothing else is.
+            crate::vfs::rename(la.0.join("甲.md"), lb.0.join("甲.md")).unwrap();
+            let record = serde_json::json!({
+                "token": "t", "target": target, "step": "arrived", "same_disk": same_disk,
+                "files": [{ "id": p, "src_rel": "甲.md", "dst_rel": "甲.md", "meta": meta }],
+            });
+            put_file(&la, ".delu/move-journal.json", &record.to_string());
+            let a = la.open();
+            assert!(
+                !a.warnings.iter().any(|w| w.contains("could not")),
+                "{:?}",
+                a.warnings
+            );
+            let mut b = lb.open();
+            assert!(entry(&mut b, &p).unwrap().meta.pinned, "{same_disk}");
+            assert_eq!(b.versions(&p).len(), 1, "{same_disk}");
+            assert!(!la.0.join(".delu/move-journal.json").fs_exists());
+        }
+    }
+
+    #[test]
+    fn beta_5_leaves_a_move_record_alone() {
+        let (la, lb) = (Lib::new("older-a"), Lib::new("older-b"));
+        put_file(&la, "甲.md", "mine\n");
+        let (mut a, mut b) = (la.open(), lb.open());
+        let p = entry_at(&mut a, "甲.md");
+        stopped_at("arrive", || {
+            let _ = a.move_across(&mut b, &p, None, Place::Before(None));
+        });
+        // Its record had `files`: without that it cannot read this one, and leaves it where it is.
+        // Its rules would finish a move and leave what is under `leaving` there for good.
+        let record: serde_json::Value =
+            serde_json::from_str(&la.read(".delu/move-journal.json")).unwrap();
+        assert!(record.get("files").is_none(), "{record}");
+    }
+
     /// Runs `run` with the process dying before the step `at`.
     fn stopped_at(at: &'static str, run: impl FnOnce()) {
         let _stop = Meanwhile::at(at, || panic!("stopped"));
