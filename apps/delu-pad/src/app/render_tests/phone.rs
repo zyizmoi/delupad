@@ -5088,15 +5088,17 @@ fn a_tap_on_a_folder_card_opens_the_folder_or_its_menu(cx: &mut TestAppContext) 
             w.folder_page.folders.slots.borrow().get(&drafts).copied()
         })
         .expect("the Drafts card is laid out");
-    // where a finger finds the "…": 48 round its middle
-    let more = ws.read_with(cx, |w, _| {
-        let slot = format!("page-fmore-{drafts}");
-        w.more_bounds.borrow().get(&slot).copied()
-    });
-    let more = gpui::Bounds::centered_at(
-        more.expect("the card's …").center(),
-        gpui::size(px(48.), px(48.)),
-    );
+    // where a finger finds the "…" now, for a card sinks a little under a tap: 48 round its middle
+    let more = |cx: &mut VisualTestContext| {
+        let more = ws.read_with(cx, |w, _| {
+            let slot = format!("page-fmore-{drafts}");
+            w.more_bounds.borrow().get(&slot).copied()
+        });
+        gpui::Bounds::centered_at(
+            more.expect("the card's …").center(),
+            gpui::size(px(48.), px(48.)),
+        )
+    };
     let mut menus = 0;
     // every 20 px over the card: finer than the smallest button on it
     let steps = |len: gpui::Pixels| {
@@ -5108,9 +5110,9 @@ fn a_tap_on_a_folder_card_opens_the_folder_or_its_menu(cx: &mut TestAppContext) 
         for dx in steps(card.size.width) {
             on_essays(cx);
             let at = card.origin + point(px(dx), px(dy));
+            let menu = more(cx).contains(&at);
             cx.simulate_click(at, gpui::Modifiers::none());
             cx.run_until_parked();
-            let menu = more.contains(&at);
             ws.update(cx, |w, _| {
                 assert_eq!(
                     w.entries.iter().count(),

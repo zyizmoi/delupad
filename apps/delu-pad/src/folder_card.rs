@@ -37,7 +37,7 @@ const MINI_H: f32 = MINI_W * 264. / 236.;
 #[derive(Default)]
 pub(crate) struct FolderCards {
     fx: HashMap<String, FolderFx>,
-    hovered: Option<String>,
+    pub(crate) hovered: Option<String>,
     pub(crate) drag: Option<CardDrag>,
     /// Files dragged in from outside.
     pub(crate) file_drop: Option<FileDrop>,
@@ -733,24 +733,24 @@ impl Workspace {
                     )
                     .when(count > 0, |d| d.child(foot(crate::ui::when(edited)))),
             );
-        // A finger never hovers: there an unseen button takes no tap either.
-        let unseen = reveal == 0. && crate::delu_mobile::touch_density();
+        // A finger never hovers, so its cards have no "+": unseen, its touch area would still take
+        // the taps of the "…" beside it (the nearest centre wins).
+        let add = !crate::delu_mobile::touch_density();
         let tools = self.batch.is_none().then(|| {
             crate::folder_page::card_tools(TAB * h + lift)
-                .child(
+                .children(add.then(|| {
                     crate::design::Button::ghost(SharedString::from(format!("page-fnew-{id}")))
                         .sized(crate::design::ButtonSize::Tool)
                         .icon("plus")
                         .opacity(reveal)
-                        .when(unseen, |b| b.invisible())
                         .aria_label(format!("New note in {}", display_title(&e.title)))
                         .tip(crate::settings::tr("新建文档", "New note"), None)
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_click(cx.listener(move |w, _, window, cx| {
                             cx.stop_propagation();
                             w.new_child_at(&new_id, window, cx);
-                        })),
-                )
+                        }))
+                }))
                 .child(self.card_more(e, format!("page-fmore-{id}"), cx))
         });
         // 批量管理: checked like a document card, its box in the same corner, under the tab.
