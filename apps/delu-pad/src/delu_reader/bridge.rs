@@ -4425,7 +4425,8 @@ mod tests {
                 .find(|l| l.id.as_str() == line);
             let home = delu_annot::Event::Home {
                 event_id: format!("H{words}").into(),
-                at: 1,
+                // after the home the comment itself recorded, as a move's is
+                at: i64::try_from(now_ms()).unwrap() + 1,
                 path: home.to_owned(),
             };
             log.unwrap().text + &delu_annot::to_jsonl(&[home]).unwrap()
