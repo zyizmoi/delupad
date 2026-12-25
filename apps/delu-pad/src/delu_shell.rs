@@ -4,7 +4,9 @@
 use crate::app::{RowMenu, View, Workspace};
 use crate::delu_theme::{self as delu, Token};
 use crate::design::focus::HoldsFocus as _;
+use crate::sidebar_drag::TreeLit;
 use crate::store::{Entry, EntryKey};
+use crate::theme::Theme;
 use crate::ui::{TipExt, TitleBarExt, icon};
 use crate::window_frame::RoundWindow as _;
 use gpui::{prelude::FluentBuilder, *};
@@ -794,9 +796,19 @@ impl Workspace {
         // Title travels: this row's label box, recorded at prepaint for the seed.
         let label_box = (!is_refused && !special)
             .then(|| (self.title_labels.clone(), id.to_string(), label.to_string()));
+        let drag_key = (is_doc && field.is_none()).then(|| open_key.clone());
         div()
             .relative()
             .group(group.clone())
+            // picked up and carried onto a folder
+            .when_some(drag_key, |d, row| {
+                d.on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |w, ev: &MouseDownEvent, _, cx| {
+                        w.arm_row_drag(&row, ev.position, cx)
+                    }),
+                )
+            })
             // tests/e2e finds a note's row by it; a caller's own selector wins
             .debug_selector(|| format!("dl-{key}-{id}"))
             .id(SharedString::from(format!("dl-{key}-{top}-{id}")))
@@ -1683,6 +1695,7 @@ impl Workspace {
             .clone()
             .tab_stop(!self.sidebar_model.rows.is_empty() || !self.refused.is_empty());
 
+        let all_lit = matches!(self.tree_lit(), Some(TreeLit::All));
         // Notes: one virtual list. The tree's rows are flattened in the model
         // (`sidebar_model.rs`), so a frame builds the rows in view and no more, whatever the library's size.
         let tree = self.sidebar_model.rows.clone();
@@ -1700,6 +1713,29 @@ impl Workspace {
                     None
                 };
                 let current_top = current.as_deref().and_then(|id| w.store.top_of(id));
+                let lit = match w.tree_lit() {
+                    Some(TreeLit::Rows(rows)) => rows,
+                    _ => 0..0,
+                };
+                // the wash under a row in the folder that takes the drop
+                let wash = |i: usize| {
+                    lit.contains(&i).then(|| {
+                        div()
+                            .debug_selector(move || format!("drop-lit-{i}"))
+                            .absolute()
+                            .top_0()
+                            .bottom_0()
+                            .left(px(8.))
+                            .right(px(8.))
+                            .bg(Theme::sidebar_drop())
+                            // the folder's own row, the one the drop names, the stronger
+                            .when(i == lit.start, |d| {
+                                d.rounded_t(px(6.))
+                                    .child(div().size_full().bg(Theme::sidebar_drop()))
+                            })
+                            .when(i + 1 == lit.end, |d| d.rounded_b(px(6.)))
+                    })
+                };
                 range
                     .map(|i| {
                         use crate::sidebar_model::Item;
@@ -1714,6 +1750,8 @@ impl Workspace {
                                         // (a test looks up a fixed selector)
                                         .debug_selector(|| "dl-show-all".into())
                                         .id(SharedString::from(r.id.clone()))
+                                        .relative()
+                                        .children(wash(i))
                                         .h(px(28.))
                                         .w_full()
                                         .flex()
@@ -1868,6 +1906,7 @@ impl Workspace {
                             .h(px(crate::sidebar_model::ROW_H))
                             .px(px(8.))
                             .pb(px(1.))
+                            .children(wash(i))
                             .child(row)
                             .into_any_element()
                     })
@@ -1956,6 +1995,18 @@ impl Workspace {
                     .relative()
                     .flex_1()
                     .min_h_0()
+                    .children(all_lit.then(|| {
+                        // the one library's top level: the whole list takes the drop
+                        div()
+                            .debug_selector(|| "drop-lit-all".into())
+                            .absolute()
+                            .top_0()
+                            .bottom_0()
+                            .left(px(8.))
+                            .right(px(8.))
+                            .rounded(px(6.))
+                            .bg(Theme::sidebar_drop())
+                    }))
                     .child(list)
                     .child(crate::design::scroll::bar(
                         "doc-list",

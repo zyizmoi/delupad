@@ -164,7 +164,9 @@ fn the_header_crumb_follows_a_note_moved_to_another_top_folder(cx: &mut TestAppC
                 .map(|e| e.id.clone())
         })
         .expect("the Two folder");
-    ws.update(cx, |w, cx| w.move_into_folder(&note_id, &two_id, cx));
+    ws.update(cx, |w, cx| {
+        w.move_docs(std::slice::from_ref(&note_id), Some(two_id.clone()), cx)
+    });
     cx.run_until_parked();
     draw(cx, &ws, (1360., 900.));
     cx.run_until_parked();
@@ -2021,7 +2023,9 @@ fn a_drawer_row_has_an_always_drawn_more_button(cx: &mut TestAppContext) {
     crate::design::motion::freeze(Some(std::time::Duration::from_millis(400)));
     draw(cx, &ws, (390., 844.));
     let id = ws.read_with(cx, |w, _| w.current.clone().expect("a note is open"));
-    let slot = format!("touch-more-{id}");
+    let slot = ws.read_with(cx, |w, _| {
+        format!("touch-more-{}/{id}", w.store.key(&id).folder())
+    });
     let more = ws
         .read_with(cx, |w, _| w.more_bounds.borrow().get(&slot).copied())
         .expect("the row's more button is drawn without hover");
@@ -2108,7 +2112,9 @@ fn a_drawer_rows_menu_opens_by_long_press_and_right_click(cx: &mut TestAppContex
     crate::design::motion::freeze(Some(std::time::Duration::from_millis(400)));
     draw(cx, &ws, (390., 844.));
     let id = ws.read_with(cx, |w, _| w.current.clone().expect("a note is open"));
-    let slot = format!("touch-more-{id}");
+    let slot = ws.read_with(cx, |w, _| {
+        format!("touch-more-{}/{id}", w.store.key(&id).folder())
+    });
     let more = ws
         .read_with(cx, |w, _| w.more_bounds.borrow().get(&slot).copied())
         .expect("the row is drawn");
@@ -2167,7 +2173,9 @@ fn the_long_press_probe_opens_the_menu_without_taking_the_keys(cx: &mut TestAppC
     crate::design::motion::freeze(Some(std::time::Duration::from_millis(400)));
     draw(cx, &ws, (390., 844.));
     let id = ws.read_with(cx, |w, _| w.current.clone().expect("a note is open"));
-    let slot = format!("touch-more-{id}");
+    let slot = ws.read_with(cx, |w, _| {
+        format!("touch-more-{}/{id}", w.store.key(&id).folder())
+    });
     let more = ws
         .read_with(cx, |w, _| w.more_bounds.borrow().get(&slot).copied())
         .expect("the row is drawn");

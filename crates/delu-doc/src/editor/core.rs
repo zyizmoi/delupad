@@ -12,7 +12,8 @@ use std::sync::Arc;
 use std::time::Duration;
 use unicode_segmentation::UnicodeSegmentation;
 
-use super::arrive::{Arrival, Side};
+use super::arrive::{Arrival, Side, keep_ids, map_in_text};
+use super::rebase::Rebase;
 // Where a word ends is `words`'s to say; this is the name the editor and the app call it by.
 use super::words::is_cj_writing;
 pub use super::words::{next_word, prev_word, word_at, word_holding, word_under};
@@ -576,13 +577,236 @@ impl Snapshot {
     }
 }
 
+impl Snapshot {
+    /// Puts a change that arrived in the note into this step, its carets going with their words.
+    fn arrive(&mut self, rebase: &Rebase) {
+        let order = block_ids(&self.doc);
+        let texts: Vec<Option<String>> = self
+            .positions()
+            .map(|p| text_in(&self.doc, p.block).map(str::to_owned))
+            .collect();
+        rebase.step(&mut self.doc);
+        ensure_non_empty(&mut self.doc);
+        let doc = &self.doc;
+        for (pos, was) in std::iter::once(&mut self.sel)
+            .chain(&mut self.extras)
+            .flat_map(|s| [&mut s.anchor, &mut s.head])
+            .zip(texts)
+        {
+            match (text_in(doc, pos.block), was) {
+                (Some(now), Some(was)) if now != was => {
+                    pos.offset = map_in_text(&was, now, pos.offset, Side::Left);
+                }
+                (Some(_), _) => {}
+                (None, _) => {
+                    // The block is gone: the end of the nearest one before it.
+                    let at = order.iter().position(|&id| id == pos.block).unwrap_or(0);
+                    let before = order[..at]
+                        .iter()
+                        .rev()
+                        .find_map(|&id| text_in(doc, id).map(|t| Pos::new(id, t.len())));
+                    *pos = before.unwrap_or(Pos::new(TITLE, doc.title.text.len()));
+                }
+            }
+        }
+        self.bytes = doc_bytes(&self.doc);
+    }
+
+    fn positions(&self) -> impl Iterator<Item = Pos> {
+        std::iter::once(&self.sel)
+            .chain(&self.extras)
+            .flat_map(|s| [s.anchor, s.head])
+    }
+
+    /// Gives the step's blocks and carets the ids `ids` says they go by now.
+    fn rename(&mut self, ids: &HashMap<BlockId, BlockId>) {
+        rename_blocks(&mut self.doc.blocks, ids);
+        for s in std::iter::once(&mut self.sel).chain(&mut self.extras) {
+            for p in [&mut s.anchor, &mut s.head] {
+                p.block = ids.get(&p.block).copied().unwrap_or(p.block);
+            }
+        }
+    }
+}
+
+fn rename_blocks(blocks: &mut [Block], ids: &HashMap<BlockId, BlockId>) {
+    for b in blocks {
+        b.id = ids.get(&b.id).copied().unwrap_or(b.id);
+        rename_blocks(&mut b.children, ids);
+        if let BlockKind::Table(t) = &mut b.kind {
+            for cell in t.rows.iter_mut().flatten() {
+                rename_blocks(&mut cell.blocks, ids);
+            }
+        }
+    }
+}
+
+/// A note always has a block to write in.
+fn ensure_non_empty(doc: &mut Document) {
+    if doc.blocks.iter().all(is_property_clash) {
+        doc.blocks.push(Block::text(""));
+    }
+}
+
+/// Every block's id, in reading order.
+fn block_ids(doc: &Document) -> Vec<BlockId> {
+    let mut out = Vec::new();
+    doc.for_each_block(|b| out.push(b.id));
+    out
+}
+
+/// The words of the block `id`, or of the title.
+fn text_in(doc: &Document, id: BlockId) -> Option<&str> {
+    fn find(blocks: &[Block], id: BlockId) -> Option<&Block> {
+        blocks.iter().find_map(|b| {
+            if b.id == id {
+                return Some(b);
+            }
+            let cells = match &b.kind {
+                BlockKind::Table(t) => t.rows.iter().flatten().find_map(|c| find(&c.blocks, id)),
+                _ => None,
+            };
+            find(&b.children, id).or(cells)
+        })
+    }
+    if id == TITLE {
+        return Some(&doc.title.text);
+    }
+    find(&doc.blocks, id).map(|b| b.text.text.as_str())
+}
+
+/// Whether going from one note to the other would change nothing: ids, folds and the icon are
+/// not the history's.
+fn reads_the_same(a: &Document, b: &Document) -> bool {
+    fn same(a: &[Block], b: &[Block]) -> bool {
+        a.len() == b.len()
+            && a.iter().zip(b).all(|(a, b)| {
+                a.text == b.text
+                    && a.align == b.align
+                    && a.bg == b.bg
+                    && a.md_id == b.md_id
+                    && a.kind == b.kind
+                    && same(&a.children, &b.children)
+            })
+    }
+    a.title == b.title && a.cover == b.cover && a.front == b.front && same(&a.blocks, &b.blocks)
+}
+
+/// A change that arrived, kept until Undo or Redo reaches the steps it has not been put into:
+/// the `at` steps below it. A step is brought up to date only when Undo or Redo is about to take
+/// it (the top one as the change arrives), so an arrival costs the same however long the history
+/// is.
+#[derive(Clone)]
+struct Later {
+    at: usize,
+    /// The note one edit forward from the next step down, before the change and after it.
+    was: Document,
+    now: Document,
+    bytes: usize,
+}
+
+impl Later {
+    fn new(at: usize, was: Document, now: Document) -> Later {
+        let bytes = doc_bytes(&was) + doc_bytes(&now);
+        Later {
+            at,
+            was,
+            now,
+            bytes,
+        }
+    }
+
+    /// Puts the change into `step`, the next one down. It is then the change to that step's
+    /// note, for the one below.
+    fn carry(&mut self, step: &mut Snapshot) {
+        let was = step.doc.clone();
+        step.arrive(&Rebase::new(&self.was, &self.now));
+        *self = Later::new(self.at, was, step.doc.clone());
+    }
+}
+
+/// Brings the top step of `steps` up to date with the changes above it. A step left with nothing
+/// to do is dropped, and then this says so: the one under it is still to be brought up.
+fn settle_top(
+    steps: &mut std::collections::VecDeque<std::sync::Arc<Snapshot>>,
+    later: &mut Vec<Later>,
+    live: &Document,
+) -> bool {
+    let len = steps.len();
+    let above = later.partition_point(|l| l.at < len);
+    let Some(top) = steps.back_mut() else {
+        later.clear();
+        return false;
+    };
+    if above == later.len() {
+        return false;
+    }
+    let top = std::sync::Arc::make_mut(top);
+    for l in &mut later[above..] {
+        l.carry(top);
+        l.at = len - 1;
+    }
+    let dead = reads_the_same(&top.doc, live);
+    join_changes(later);
+    if dead {
+        steps.pop_back();
+        if steps.is_empty() {
+            later.clear();
+        }
+    }
+    dead
+}
+
+/// Makes the step an Undo (or Redo) takes next one that is up to date and does something.
+fn settle(
+    steps: &mut std::collections::VecDeque<std::sync::Arc<Snapshot>>,
+    later: &mut Vec<Later>,
+    live: &Document,
+) {
+    while settle_top(steps, later, live) {}
+}
+
+/// Changes with no step between them are one.
+fn join_changes(later: &mut Vec<Later>) {
+    let mut i = later.len().saturating_sub(1);
+    while i > 0 {
+        let (older, newer) = later.split_at_mut(i);
+        let older = &mut older[i - 1];
+        if older.at == newer[0].at && reads_the_same(&older.now, &newer[0].was) {
+            std::mem::swap(&mut older.now, &mut newer[0].now);
+            older.bytes = doc_bytes(&older.was) + doc_bytes(&older.now);
+            later.remove(i);
+        }
+        i -= 1;
+    }
+}
+
+/// Drops the oldest step, and the changes that were only kept for it.
+fn drop_oldest(
+    steps: &mut std::collections::VecDeque<std::sync::Arc<Snapshot>>,
+    later: &mut Vec<Later>,
+) -> Option<usize> {
+    let mut bytes = steps.pop_front()?.bytes;
+    later.retain_mut(|l| {
+        l.at = l.at.saturating_sub(1);
+        let needed = l.at > 0;
+        bytes += if needed { 0 } else { l.bytes };
+        needed
+    });
+    Some(bytes)
+}
+
 /// A note's undo and redo steps, taken out of its editor ([`Core::take_history`]) to be given
 /// back when the note is opened again ([`ClosedHistories`](super::closed::ClosedHistories)).
 /// Steps are only ever moved, never copied.
 #[derive(Default)]
 pub struct History {
     undo: std::collections::VecDeque<std::sync::Arc<Snapshot>>,
-    redo: Vec<std::sync::Arc<Snapshot>>,
+    redo: std::collections::VecDeque<std::sync::Arc<Snapshot>>,
+    undo_later: Vec<Later>,
+    redo_later: Vec<Later>,
+    /// The note's block ids, in reading order, when the steps were taken out.
+    ids: Vec<BlockId>,
 }
 
 impl History {
@@ -593,7 +817,8 @@ impl History {
 
     /// Rough heap size of all the steps.
     pub fn bytes(&self) -> usize {
-        self.steps().map(|s| s.bytes).sum()
+        let later = self.undo_later.iter().chain(&self.redo_later);
+        self.steps().map(|s| s.bytes).sum::<usize>() + later.map(|l| l.bytes).sum::<usize>()
     }
 
     fn steps(&self) -> impl Iterator<Item = &std::sync::Arc<Snapshot>> {
@@ -606,6 +831,10 @@ impl History {
         for s in self.steps() {
             asset_refs_of(&s.doc, &mut out);
         }
+        for l in self.undo_later.iter().chain(&self.redo_later) {
+            asset_refs_of(&l.was, &mut out);
+            asset_refs_of(&l.now, &mut out);
+        }
         out
     }
 
@@ -613,12 +842,12 @@ impl History {
     pub(crate) fn trim(&mut self, max: usize) {
         let mut total = self.bytes();
         while total > max {
-            let old = match self.undo.pop_front() {
-                Some(s) => s,
-                None if !self.redo.is_empty() => self.redo.remove(0),
-                None => break,
+            let freed = drop_oldest(&mut self.undo, &mut self.undo_later)
+                .or_else(|| drop_oldest(&mut self.redo, &mut self.redo_later));
+            let Some(freed) = freed else {
+                break;
             };
-            total -= old.bytes;
+            total -= freed;
         }
     }
 
@@ -628,6 +857,10 @@ impl History {
             let snapshot = std::sync::Arc::make_mut(snapshot);
             retitle(&mut snapshot.doc, &mut snapshot.sel, title);
             snapshot.bytes = doc_bytes(&snapshot.doc);
+        }
+        for l in self.undo_later.iter_mut().chain(&mut self.redo_later) {
+            l.was.title = RichText::plain(title);
+            l.now.title = RichText::plain(title);
         }
     }
 }
@@ -771,7 +1004,10 @@ pub struct Core {
     /// Marks to apply to the next typed text (set by ⌘B etc. on a caret).
     pub pending_marks: Option<Marks>,
     undo: std::collections::VecDeque<std::sync::Arc<Snapshot>>,
-    redo: Vec<std::sync::Arc<Snapshot>>,
+    redo: std::collections::VecDeque<std::sync::Arc<Snapshot>>,
+    /// The changes that arrived and are not in the steps under them yet.
+    undo_later: Vec<Later>,
+    redo_later: Vec<Later>,
     last_edit: Option<(EditKind, Instant, BlockId)>,
     from_history: bool,
     pub dirty: bool,
@@ -1037,7 +1273,9 @@ impl Core {
             cell_sel: None,
             pending_marks: None,
             undo: Default::default(),
-            redo: vec![],
+            undo_later: Vec::new(),
+            redo_later: Vec::new(),
+            redo: Default::default(),
             last_edit: None,
             from_history: false,
             dirty: false,
@@ -2051,9 +2289,14 @@ impl Core {
         // document: a caller that checkpoints and then calls an edit that
         // checkpoints again (a link's text, Vim `~`) opens one step, not two
         // (A03-15, C07-03).
+        // A step a change has not been put into yet is not this state, however it reads.
+        let settled = self
+            .undo_later
+            .last()
+            .is_none_or(|l| l.at < self.undo.len());
         if !coalesce
             && self.group.0 != Some(true)
-            && !self.undo.back().is_some_and(|s| s.doc == self.doc)
+            && !(settled && self.undo.back().is_some_and(|s| s.doc == self.doc))
         {
             self.push_undo(Snapshot::new(
                 self.doc.clone(),
@@ -2069,6 +2312,7 @@ impl Core {
         self.clear_extras();
         self.last_edit = Some((kind, now, block));
         self.redo.clear();
+        self.redo_later.clear();
         self.dirty = true;
     }
 
@@ -2125,6 +2369,10 @@ impl Core {
                 walk(&mut std::sync::Arc::make_mut(s).doc.blocks, from, to);
             }
         }
+        for l in self.undo_later.iter_mut().chain(&mut self.redo_later) {
+            walk(&mut l.was.blocks, from, to);
+            walk(&mut l.now.blocks, from, to);
+        }
         let hit = walk(&mut self.doc.blocks, from, to);
         if hit {
             self.generation += 1;
@@ -2143,6 +2391,10 @@ impl Core {
                 std::sync::Arc::make_mut(s).doc.map_links(&mut |l| to(l));
             }
         }
+        for l in self.undo_later.iter_mut().chain(&mut self.redo_later) {
+            l.was.map_links(&mut |link| to(link));
+            l.now.map_links(&mut |link| to(link));
+        }
         let hit = self.doc.map_links(&mut |l| to(l));
         if hit {
             self.generation += 1;
@@ -2158,6 +2410,10 @@ impl Core {
             if relinks.touches(&s.doc) {
                 relinks.apply(&mut std::sync::Arc::make_mut(s).doc);
             }
+        }
+        for l in self.undo_later.iter_mut().chain(&mut self.redo_later) {
+            relinks.apply(&mut l.was);
+            relinks.apply(&mut l.now);
         }
         let hit = relinks.apply(&mut self.doc);
         if hit {
@@ -2177,6 +2433,10 @@ impl Core {
         for s in self.undo.iter().chain(self.redo.iter()) {
             asset_refs_of(&s.doc, &mut out);
         }
+        for l in self.undo_later.iter().chain(&self.redo_later) {
+            asset_refs_of(&l.was, &mut out);
+            asset_refs_of(&l.now, &mut out);
+        }
         out
     }
 
@@ -2186,15 +2446,38 @@ impl Core {
         History {
             undo: std::mem::take(&mut self.undo),
             redo: std::mem::take(&mut self.redo),
+            undo_later: std::mem::take(&mut self.undo_later),
+            redo_later: std::mem::take(&mut self.redo_later),
+            ids: block_ids(&self.doc),
         }
     }
 
     /// Gives back the steps [`Self::take_history`] moved out of the editor that last had this
     /// note; its document is the note as that one left it.
-    pub fn give_history(&mut self, history: History) {
+    pub fn give_history(&mut self, mut history: History) {
         self.last_edit = None;
+        // Read again from the same file, the note has the same blocks under new ids: the steps
+        // take them, so that a change that arrives later finds its blocks in them.
+        let ids: HashMap<BlockId, BlockId> = history
+            .ids
+            .iter()
+            .copied()
+            .zip(block_ids(&self.doc))
+            .filter(|(was, is)| was != is)
+            .collect();
+        if !ids.is_empty() {
+            for s in history.undo.iter_mut().chain(history.redo.iter_mut()) {
+                std::sync::Arc::make_mut(s).rename(&ids);
+            }
+            for l in history.undo_later.iter_mut().chain(&mut history.redo_later) {
+                rename_blocks(&mut l.was.blocks, &ids);
+                rename_blocks(&mut l.now.blocks, &ids);
+            }
+        }
         self.undo = history.undo;
         self.redo = history.redo;
+        self.undo_later = history.undo_later;
+        self.redo_later = history.redo_later;
     }
 
     pub fn break_coalescing(&mut self) {
@@ -2241,14 +2524,20 @@ impl Core {
 
     fn push_undo(&mut self, s: Snapshot) {
         self.undo.push_back(std::sync::Arc::new(s));
-        let mut total: usize = self.undo.iter().map(|s| s.bytes).sum();
+        self.within_budget();
+    }
+
+    /// Drops the oldest undo steps past the number and memory the history keeps.
+    fn within_budget(&mut self) {
+        let later = self.undo_later.iter().map(|l| l.bytes).sum::<usize>();
+        let mut total = self.undo.iter().map(|s| s.bytes).sum::<usize>() + later;
         while self.undo.len() > UNDO_STEPS
             || (total > UNDO_BYTES && self.undo.len() > UNDO_MIN_STEPS)
         {
-            let Some(old) = self.undo.pop_front() else {
+            let Some(freed) = drop_oldest(&mut self.undo, &mut self.undo_later) else {
                 break;
             };
-            total -= old.bytes;
+            total -= freed;
         }
     }
 
@@ -2266,8 +2555,8 @@ impl Core {
     /// A change from outside lands in the open note: the note becomes what arrived, and the
     /// caret, the selections and the composition's block stay with their words (§2.5).
     ///
-    /// The undo steps go: each would bring the note back as it was before the change and so
-    /// take the other writer's words out. Slice 4 of the spec carries them across instead.
+    /// The change goes into the undo and redo steps too, each as Undo or Redo reaches it, so
+    /// Undo takes back what was typed here and not what arrived (§2.6).
     pub fn arrive(&mut self, a: &Arrival) {
         let reach = self.selection_reach();
         // A selection's ends stay outside words that arrive at its edges.
@@ -2287,7 +2576,7 @@ impl Core {
         }
         self.typed_in_equation = self.typed_in_equation.map(|p| a.map(p, Side::Left));
 
-        self.doc.clone_from(a.document());
+        let was = std::mem::replace(&mut self.doc, a.document().clone());
         self.ensure_non_empty();
         let mut mapped = ends.into_iter().map(|(s, forward)| {
             if s.is_collapsed() {
@@ -2314,8 +2603,18 @@ impl Core {
         self.pending_marks = marks;
         self.selection_history.clear();
         self.expansions.clear();
-        self.undo.clear();
-        self.redo.clear();
+        for (steps, later) in [
+            (&mut self.undo, &mut self.undo_later),
+            (&mut self.redo, &mut self.redo_later),
+        ] {
+            if !steps.is_empty() {
+                later.push(Later::new(steps.len(), was.clone(), self.doc.clone()));
+                // The top step only, so an arrival costs the same however many steps it
+                // leaves with nothing to do: Undo goes through those.
+                settle_top(steps, later, &self.doc);
+            }
+        }
+        self.within_budget();
         self.last_edit = None;
         self.from_history = false;
         if self.group.0.is_some() {
@@ -2332,6 +2631,7 @@ impl Core {
 
     pub fn undo(&mut self) -> bool {
         self.typed_in_equation = None;
+        settle(&mut self.undo, &mut self.undo_later, &self.doc);
         let Some(s) = self.undo.pop_back() else {
             return false;
         };
@@ -2343,11 +2643,12 @@ impl Core {
         self.from_history = true;
         let mut doc = s.doc.clone();
         keep_outside_history(&self.doc, &mut doc);
-        self.redo.push(std::sync::Arc::new(Snapshot::new(
+        self.redo.push_back(std::sync::Arc::new(Snapshot::new(
             std::mem::replace(&mut self.doc, doc),
             self.sel,
             self.extras.clone(),
         )));
+        settle(&mut self.undo, &mut self.undo_later, &self.doc);
         self.sel = s.sel;
         self.extras = s.extras.clone();
         self.selection_history.clear();
@@ -2366,8 +2667,11 @@ impl Core {
     /// is checkpointed first, so one undo returns it. Used by History's
     /// pick save, where the incoming document is the user's own composed
     /// bytes parsed — the writing already happened in `replace_text`.
-    pub fn replace_document(&mut self, doc: Document) {
+    pub fn replace_document(&mut self, mut doc: Document) {
         self.checkpoint(EditKind::Other);
+        // The blocks that are the same ones keep their ids, so the steps and the note agree on
+        // which is which when a change arrives.
+        keep_ids(&self.doc, &mut doc);
         self.doc = doc;
         self.block_sel = None;
         self.cell_sel = None;
@@ -2401,7 +2705,8 @@ impl Core {
 
     pub fn redo(&mut self) -> bool {
         self.typed_in_equation = None;
-        let Some(s) = self.redo.pop() else {
+        settle(&mut self.redo, &mut self.redo_later, &self.doc);
+        let Some(s) = self.redo.pop_back() else {
             return false;
         };
         if self.group.0.is_some() {
@@ -2417,6 +2722,7 @@ impl Core {
             self.extras.clone(),
         );
         self.push_undo(back);
+        settle(&mut self.redo, &mut self.redo_later, &self.doc);
         self.sel = s.sel;
         self.extras = s.extras.clone();
         self.selection_history.clear();
@@ -2482,9 +2788,7 @@ impl Core {
 
     /// A property's clash is not in the body, so the body needs a block of its own.
     fn ensure_non_empty(&mut self) {
-        if self.doc.blocks.iter().all(is_property_clash) {
-            self.doc.blocks.push(Block::text(""));
-        }
+        ensure_non_empty(&mut self.doc);
     }
 
     /// How many property clashes stand at the head of the note: where its body starts.

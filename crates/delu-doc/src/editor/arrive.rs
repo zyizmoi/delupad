@@ -195,6 +195,50 @@ impl Arrival {
     }
 }
 
+/// Gives the blocks of `new`, another reading of `live`, the ids of those they are.
+pub(super) fn keep_ids(live: &Document, new: &mut Document) {
+    let old = leaves(live);
+    let pairing = Pairing::of(&old, &leaves(new));
+    let keep: Vec<Option<(BlockId, bool)>> = pairing
+        .new_old
+        .iter()
+        .map(|i| i.and_then(|i| old[i].block.map(|b| (b.id, b.folded))))
+        .collect();
+    // A block with no partner gets an id no other holds: `new` may be a copy of an older note.
+    for b in &mut new.blocks {
+        *b = b.fresh_ids();
+    }
+    let mut at = 1;
+    give_ids(&mut new.blocks, &keep, &mut at);
+}
+
+/// Which of the texts `old` is which of `new`: at least half the words of the shorter shared.
+pub(super) fn alike_words(old: &[&str], new: &[&str]) -> Vec<(usize, usize)> {
+    let mut best = Vec::new();
+    for (i, a) in old.iter().enumerate() {
+        let words: HashSet<&str> = a.unicode_words().collect();
+        for (j, b) in new.iter().enumerate() {
+            let shared = b.unicode_words().filter(|w| words.contains(w)).count();
+            let short = words.len().min(b.unicode_words().count());
+            if shared > 0 && shared * 2 >= short {
+                best.push((shared, i, j));
+            }
+        }
+    }
+    best.sort_unstable_by_key(|&(shared, i, j)| (std::cmp::Reverse(shared), i, j));
+    let mut taken = (HashSet::default(), HashSet::default());
+    best.into_iter()
+        .filter_map(|(_, i, j)| {
+            let free = !taken.0.contains(&i) && !taken.1.contains(&j);
+            free.then(|| {
+                taken.0.insert(i);
+                taken.1.insert(j);
+                (i, j)
+            })
+        })
+        .collect()
+}
+
 /// Where a place in `old`, a text on its own (a picture's caption being typed), is in `new`: the
 /// same way a place in a paragraph goes with its words.
 ///

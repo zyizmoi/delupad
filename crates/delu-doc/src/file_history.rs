@@ -44,7 +44,8 @@ impl FileChanges {
         if self.1 {
             return vec![];
         }
-        let mut merged: HashMap<(String, String), FileDelta> = HashMap::new();
+        // With whether it was written more than once, and so may be back where it started.
+        let mut merged: HashMap<(String, String), (FileDelta, bool)> = HashMap::new();
         for delta in std::mem::take(
             &mut *self
                 .0
@@ -52,15 +53,17 @@ impl FileChanges {
                 .unwrap_or_else(std::sync::PoisonError::into_inner),
         ) {
             let at = (delta.top.clone(), delta.id.clone());
-            if let Some(previous) = merged.get_mut(&at) {
+            if let Some((previous, again)) = merged.get_mut(&at) {
                 previous.after = delta.after;
+                *again = true;
             } else {
-                merged.insert(at, delta);
+                merged.insert(at, (delta, false));
             }
         }
         let mut changes: Vec<_> = merged
             .into_values()
-            .filter(|c| c.before != c.after)
+            .filter(|(c, again)| !again || c.before != c.after)
+            .map(|(c, _)| c)
             .collect();
         changes.sort_by(|a, b| (&a.id, &a.top).cmp(&(&b.id, &b.top)));
         changes
@@ -103,9 +106,18 @@ impl Store {
             return;
         }
         let after = self.file_state(id);
-        if before == after {
-            return;
+        if before != after {
+            self.record(id, before, after);
         }
+    }
+
+    /// `id` came from another top-level folder, where it was at `before`: a change also when its
+    /// place has the same number in both.
+    pub(super) fn record_arrival(&self, id: &str, before: Option<FileState>) {
+        self.record(id, before, self.file_state(id));
+    }
+
+    fn record(&self, id: &str, before: Option<FileState>, after: Option<FileState>) {
         let delta = FileDelta {
             top: self.key.clone(),
             id: id.to_string(),
@@ -145,6 +157,44 @@ impl Store {
 }
 
 impl Store {
+    /// `arrived` came into their folders at the places they have now. Places are counted anew once
+    /// something has left a folder, so a sibling may have moved up into one of them: it and those
+    /// after it go one down.
+    pub(super) fn make_room(&mut self, arrived: &[&str]) {
+        let place = |m: &Meta| match m.parent {
+            None => m.top_order.unwrap_or(0),
+            Some(_) => m.order,
+        };
+        let mut new: Vec<(u64, &str)> = arrived
+            .iter()
+            .filter_map(|id| Some((place(self.index.get(*id)?), *id)))
+            .filter(|(at, _)| *at > 0)
+            .collect();
+        new.sort_unstable();
+        for (i, (at, id)) in new.iter().enumerate() {
+            let parent = self.index.get(*id).and_then(|m| m.parent.clone());
+            let mut from_here: Vec<&mut Meta> = self
+                .index
+                .iter_mut()
+                .filter(|(k, m)| {
+                    m.parent == parent
+                        && place(m) >= *at
+                        && !new[i..].iter().any(|(_, id)| *id == k.as_str())
+                })
+                .map(|(_, m)| m)
+                .collect();
+            if !from_here.iter().any(|m| place(m) == *at) {
+                continue;
+            }
+            for m in &mut from_here {
+                match m.parent {
+                    None => m.top_order = m.top_order.map(|n| n + 1),
+                    Some(_) => m.order += 1,
+                }
+            }
+        }
+    }
+
     pub fn accept_file_title(&self, id: &str, title: &str) -> Result<()> {
         let mut loaded = self.loaded.borrow_mut();
         let Some(previous) = loaded.get(id) else {
@@ -204,9 +254,13 @@ impl Store {
             );
             if let Some(expected) = from {
                 let m = &self.index[&c.id];
+                // Out of a folder, only that it is still in it matters: its place there is counted
+                // anew whenever something else comes or goes.
+                let leaves = to.as_ref().is_some_and(|t| t.parent != expected.parent);
                 if to.as_ref().is_none_or(|t| t.place() != expected.place()) {
                     anyhow::ensure!(
-                        (&m.parent, m.order, m.top_order) == expected.place(),
+                        m.parent == expected.parent
+                            && (leaves || (&m.parent, m.order, m.top_order) == expected.place()),
                         crate::model::tr(
                             "文件位置已被其他操作改变，请先刷新",
                             "The file's position has changed; refresh first"
@@ -379,6 +433,15 @@ impl Store {
                     m.top_order = to.top_order;
                 }
             }
+            let arrived: Vec<&str> = pairs
+                .iter()
+                .filter(|(_, (from, to))| {
+                    to.as_ref()
+                        .is_some_and(|t| from.as_ref().is_none_or(|f| f.parent != t.parent))
+                })
+                .map(|(c, _)| c.id.as_str())
+                .collect();
+            self.make_room(&arrived);
             // What goes to the 回收站, deepest first; the root is the outermost
             // folder going with it.
             let mut gone: Vec<&str> = pairs
