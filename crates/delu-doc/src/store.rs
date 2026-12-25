@@ -1205,6 +1205,9 @@ pub const ASSETS: &str = ".assets";
 
 #[path = "across.rs"]
 mod across;
+#[path = "comment_copies.rs"]
+mod comment_copies;
+pub use comment_copies::carried_log;
 #[path = "folders.rs"]
 mod folders;
 #[path = "relink.rs"]

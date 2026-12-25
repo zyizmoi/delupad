@@ -1,6 +1,6 @@
 # Moving a note never loses a word, and Undo gives back what was there
 
-Status, 25 December 2026: slices 1 to 4 are built; 5 and 6 are not. It follows [note-identity.md](note-identity.md),
+Status, 25 December 2026: slices 1 to 4 and 6 are built; 5 is not. It follows [note-identity.md](note-identity.md),
 slice 7, which lets a note move beside a namesake. Line numbers are of commit `b639023af`, which holds
 12 failing tests for the faults below. "By reading" marks what no test has shown yet.
 
@@ -211,8 +211,7 @@ folder, two on one disk, two disks; a note, a folder; with and without a namesak
 | 5 | **Links that cross keep their meaning.** Mentions as paths; `[[ ]]` as decided. | The mention, `[[ ]]` both ways |
 | 6 | **Copies keep their own comments.** Rule B. | The 2 comment tests, the reader with two equal copies |
 
-Slice 2 needs slice 1. Slice 3 is small and needs neither, so it can go earlier. Until slice 6 a move beside a
-copy mixes comments, so `note-identity-rest` should not be released without it.
+Slice 2 needs slice 1. Slice 3 is small and needs neither, so it can go earlier.
 
 ## Left out
 

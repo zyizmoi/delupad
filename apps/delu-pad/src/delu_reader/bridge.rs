@@ -559,6 +559,14 @@ impl Bridge {
         Ok(applied)
     }
 
+    /// A copy's log, just written in this folder by a move: its comments, home and quotes.
+    pub(crate) fn take_log(&mut self, id: &str) {
+        self.vault.ingest_disk_log(id);
+        let id = NoteId::new(id);
+        self.refresh_home(&id);
+        self.refresh_quotes_for(&id);
+    }
+
     /// The mirror note id of the note at `path`, if it has one.
     pub(crate) fn note_id_at(&self, path: &str) -> Option<String> {
         let vp = Self::path(path).ok()?;
@@ -4319,6 +4327,69 @@ mod tests {
             0,
             "nothing was left in B"
         );
+    }
+
+    /// Two copies with one `delu-id` and equal texts, as a move between folders leaves them: the
+    /// one it moved has its comments under a new id, found by that log's home.
+    #[test]
+    fn a_copy_moved_beside_a_namesake_shows_its_own_comments() {
+        let line = "00000000000009515GDCKH559V";
+        let copy = "01M9XPQR080009Q59WX2PSCK77";
+        let md = delu_md::frontmatter_set(ESSAY, "delu-id", line);
+        let notes = [
+            ("Cars.md".to_owned(), md.clone()),
+            ("Cars (2).md".to_owned(), md.clone()),
+        ];
+        // A log made of `line`'s comments, saying its note is at `home`.
+        let log_of = |words: &str, home: &str| {
+            let mut b = Bridge::open(&notes[..1], None, ReaderSettings::default()).unwrap();
+            b.annotate_user(
+                "Cars.md",
+                Kind::Comment,
+                "Everyone hates parking",
+                "",
+                "",
+                words,
+            )
+            .unwrap();
+            let log = b
+                .log_snapshots()
+                .into_iter()
+                .find(|l| l.id.as_str() == line);
+            let home = delu_annot::Event::Home {
+                event_id: format!("H{words}").into(),
+                at: 1,
+                path: home.to_owned(),
+            };
+            log.unwrap().text + &delu_annot::to_jsonl(&[home]).unwrap()
+        };
+        let root = delu_doc::test_dir::test_dir("delu-copy");
+        std::fs::create_dir_all(root.join(".delu/annotations")).unwrap();
+        for (path, text) in &notes {
+            std::fs::write(root.join(path), text).unwrap();
+        }
+        for (id, log) in [
+            (line, log_of("mine", "Cars.md")),
+            (copy, log_of("theirs", "Cars (2).md")),
+        ] {
+            std::fs::write(root.join(format!(".delu/annotations/{id}.jsonl")), log).unwrap();
+        }
+        let mut b = Bridge::open(&notes, Some(root), ReaderSettings::default()).unwrap();
+        let shown = |b: &Bridge, path: &str| {
+            let bodies: Vec<String> = b.annotations(path).into_iter().map(|a| a.body).collect();
+            (b.note_id_at(path), bodies)
+        };
+        for _ in 0..2 {
+            assert_eq!(
+                shown(&b, "Cars.md"),
+                (Some(line.to_owned()), vec!["mine".to_owned()])
+            );
+            assert_eq!(
+                shown(&b, "Cars (2).md"),
+                (Some(copy.to_owned()), vec!["theirs".to_owned()])
+            );
+            b.sync_note("Cars (2).md", &md).unwrap();
+        }
     }
 
     /// Two notes swap names during a check on one of them: the check's

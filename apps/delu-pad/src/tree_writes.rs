@@ -828,9 +828,15 @@ impl Workspace {
             let new = moved.new_id(k.id());
             (k.folder() == from && new != k.id()).then(|| EntryKey::new(to, new))
         };
+        // A copy's comments are in a log under a new id, which a reader open on `to` has not read.
+        let copied = moved.copied_logs();
         for peer in Self::other_workspaces(cx) {
-            peer.update(cx, |w, cx| w.follow_new_ids(&renamed, cx));
+            peer.update(cx, |w, cx| {
+                w.reader.take_logs(to, copied);
+                w.follow_new_ids(&renamed, cx);
+            });
         }
+        self.reader.take_logs(to, copied);
         self.follow_new_ids(&renamed, cx);
         // Every window's note, not only this one's: without its text in `to`, another window's save
         // would be refused. Notes no window shows are found in `to` from here on too.

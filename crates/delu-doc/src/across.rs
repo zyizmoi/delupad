@@ -33,6 +33,7 @@
 //! `.delu/library/moving/` afterwards is a copy the move no longer needs, and the
 //! next move clears it.
 
+use super::comment_copies::{Carry, carried_log, with_home};
 use super::relink::LineEdits;
 use super::*;
 
@@ -56,9 +57,22 @@ pub struct Moved {
     from: String,
     /// What the move changed in each file it rewrote: its top folder, its id there now, the lines.
     rewrote: Vec<(PathBuf, String, LineEdits)>,
+    /// The comment logs the move wrote for copies (`comment_copies`).
+    copied: Vec<String>,
 }
 
 impl Moved {
+    /// The comment logs the move wrote in the folder for notes that share a `delu-id` with
+    /// another: a reader already open on that folder has not read them.
+    ///
+    /// ```
+    /// assert!(delu_doc::store::Moved::kept("a").copied_logs().is_empty());
+    /// ```
+    #[must_use]
+    pub fn copied_logs(&self) -> &[String] {
+        &self.copied
+    }
+
     /// A move of `id` that kept every id and name.
     ///
     /// ```
@@ -507,7 +521,7 @@ fn remove_tree(p: &Path) -> std::io::Result<()> {
 
 /// One note's `.delu` sidecars in a top-level folder: its annotation log, its pending
 /// reads and its check-done mark, all named by the note's `delu-id`.
-fn sidecar_path(top: &Path, dir: &str, did: &str, ext: &str) -> PathBuf {
+pub(super) fn sidecar_path(top: &Path, dir: &str, did: &str, ext: &str) -> PathBuf {
     top.join(".delu").join(dir).join(format!("{did}{ext}"))
 }
 
@@ -524,8 +538,12 @@ fn sidecar_path(top: &Path, dir: &str, did: &str, ext: &str) -> PathBuf {
 pub struct MoveRecord {
     /// The move that wrote this record (its journal's token).
     pub token: String,
-    /// The note's `delu-id` (from its file, or a reservation).
+    /// The id its comment log has in the top this record lives in (the file's `delu-id`, a
+    /// reservation, or a copy's own).
     pub did: String,
+    /// The id the log takes in the target, when not `did`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub as_did: Option<String>,
     /// Its path in the top this record lives in.
     pub path: String,
     /// Its path in the target top.
@@ -661,12 +679,12 @@ fn remove_records_for_tokens(top: &Path, did: &str, tokens: &[String]) {
     rewrite_records_without(top, |r| r.did == did && tokens.contains(&r.token));
 }
 
-/// Where a note's log lives now, following `did`'s move records from
+/// Where a note's log lives now and under which id, following `did`'s move records from
 /// `start`. Only a record newer than the hop that brought us here is
 /// followed (an undo's record is newer than the move it undoes, so
 /// A -> B -> A resolves to A from either end); loops and missing tops
 /// stop the walk where it is.
-pub fn resolve_move_chain(start: &Path, did: &str) -> PathBuf {
+pub fn resolve_move_chain(start: &Path, did: &str) -> (PathBuf, String) {
     let mut cache: HashMap<PathBuf, Vec<MoveRecord>> = HashMap::new();
     resolve_with_cache(start, did, &mut cache)
 }
@@ -677,29 +695,34 @@ fn resolve_with_cache(
     start: &Path,
     did: &str,
     cache: &mut HashMap<PathBuf, Vec<MoveRecord>>,
-) -> PathBuf {
-    let mut cur = start.to_path_buf();
-    let mut visited: HashSet<PathBuf> = HashSet::new();
+) -> (PathBuf, String) {
+    let (mut cur, mut id) = (start.to_path_buf(), did.to_string());
+    let mut visited: HashSet<(PathBuf, String)> = HashSet::new();
     let mut last_at: i64 = i64::MIN;
     let mut last_token: String = String::new();
     for _ in 0..32 {
-        if !visited.insert(cur.clone()) {
+        if !visited.insert((cur.clone(), id.clone())) {
             break;
         }
         let records = cache
             .entry(cur.clone())
             .or_insert_with(|| read_move_records(&cur));
         let rec = records.iter().rev().find(|r| {
-            r.did == did
+            r.did == id
                 && (r.at > last_at
-                    || (r.at == last_at && r.token != last_token && !visited.contains(&r.target)))
+                    || (r.at == last_at
+                        && r.token != last_token
+                        && !visited.iter().any(|(top, _)| *top == r.target)))
         });
         let Some(rec) = rec else { break };
         last_at = rec.at;
         last_token = rec.token.clone();
         cur = rec.target.clone();
+        if let Some(as_did) = &rec.as_did {
+            id.clone_from(as_did);
+        }
     }
-    cur
+    (cur, id)
 }
 
 /// Every `"event_id":"..."` in a log's raw text (lines a build cannot parse
@@ -1018,12 +1041,18 @@ fn settle_union(dst: &Path, src_text: &str) -> Result<bool> {
 }
 
 /// Copy one small sidecar file when the target has none; `true` when copied.
-fn copy_sidecar(src_top: &Path, dst_top: &Path, dir: &str, did: &str, ext: &str) -> Result<bool> {
+fn copy_sidecar(
+    src_top: &Path,
+    dst_top: &Path,
+    dir: &str,
+    (did, as_did): (&str, &str),
+    ext: &str,
+) -> Result<bool> {
     let from = sidecar_path(src_top, dir, did, ext);
     if !from.fs_exists() {
         return Ok(false);
     }
-    let to = sidecar_path(dst_top, dir, did, ext);
+    let to = sidecar_path(dst_top, dir, as_did, ext);
     if to.fs_exists() {
         return Ok(false);
     }
@@ -1038,12 +1067,12 @@ fn copy_sidecar(src_top: &Path, dst_top: &Path, dir: &str, did: &str, ext: &str)
 /// Half-typed replies go where their note goes. Unlike a log they are not a
 /// union: the source has the latest word, so a copy left behind by an earlier
 /// move never brings a sent reply back.
-fn move_drafts(src_top: &Path, dst_top: &Path, did: &str) -> Result<()> {
-    let to = sidecar_path(dst_top, "drafts", did, ".json");
+fn move_drafts(src_top: &Path, dst_top: &Path, ids: (&str, &str)) -> Result<()> {
+    let to = sidecar_path(dst_top, "drafts", ids.1, ".json");
     if to.fs_exists() {
         crate::vfs::remove_file(&to)?;
     }
-    copy_sidecar(src_top, dst_top, "drafts", did, ".json")?;
+    copy_sidecar(src_top, dst_top, "drafts", ids, ".json")?;
     Ok(())
 }
 
@@ -1265,34 +1294,35 @@ impl Store {
         // The annotation sidecars travel with their notes: each moving page's log (merged
         // into any log the target top already holds for that id), its pending reads and
         // its check-done mark are in the target, flushed and verified, before any file
-        // moves. A target note that already carries the id keeps its own log untouched
-        // (the source log stays for the home rule); a carry that cannot be written stops
-        // the move with both libraries as they were.
+        // moves. A target note that already carries the id keeps its own log untouched:
+        // the moving one's goes under a new id (`comment_copies`). A carry that cannot be
+        // written stops the move with both libraries as they were.
         // The move journal goes down before the first step that changes anything
         // (the carry merges into the target's logs): a crash from here on is
         // finished or rolled back from it at the next open of this top.
         let token = uuid::Uuid::new_v4().to_string();
-        struct CarryPlan {
-            did: String,
-            old: String,
+        let pages: Vec<(&str, &str)> = ids
+            .iter()
+            .filter(|k| self.index[*k].folder.is_none())
+            .map(|k| (k.as_str(), new_rel[k].as_str()))
+            .collect();
+        let carries = self.comment_carries(to, &pages);
+        // One per log: two copies with no home of their own share one, and one copy of it.
+        let mut logs: Vec<&Carry> = vec![];
+        for c in ids.iter().filter_map(|k| carries.get(k)) {
+            if !logs.iter().any(|l| l.from == c.from) {
+                logs.push(c);
+            }
         }
-        let mut plans: Vec<CarryPlan> = vec![];
-        for k in &ids {
-            if self.index[k].folder.is_some() {
-                continue;
+        let mut plans: Vec<(&Carry, String)> = vec![];
+        for c in logs {
+            let src_log = sidecar_path(&src_top, "annotations", &c.from, ".jsonl");
+            if src_log.fs_exists() {
+                plans.push((c, crate::vfs::read_to_string(&src_log)?));
+            } else if c.to != c.from {
+                // Nothing to copy yet: what a late check writes must still find the note.
+                plans.push((c, String::new()));
             }
-            let Some(did) = self.delu_id_of(k) else {
-                continue;
-            };
-            if to.has_carrier(&did) {
-                continue;
-            }
-            let src_log = sidecar_path(&src_top, "annotations", &did, ".jsonl");
-            if !src_log.fs_exists() {
-                continue;
-            }
-            let old = crate::vfs::read_to_string(&src_log)?;
-            plans.push(CarryPlan { did, old });
         }
         let early_same_disk = match (
             crate::vfs::metadata(self.abs(&m.rel)),
@@ -1435,12 +1465,19 @@ impl Store {
         // The carry is a union: idempotent, harmless if a later step fails
         // (the source log stays put either way; nothing is rolled back).
         let carry = || -> Result<()> {
-            for p in &plans {
-                let log = sidecar_path(&dst_top, "annotations", &p.did, ".jsonl");
-                settle_union(&log, &p.old)?;
-                copy_sidecar(&src_top, &dst_top, "pending", &p.did, ".txt")?;
-                copy_sidecar(&src_top, &dst_top, "repairs/front-quotes", &p.did, "")?;
-                move_drafts(&src_top, &dst_top, &p.did)?;
+            for (c, old) in &plans {
+                let mut text = carried_log(old, c.to != c.from).into_owned();
+                if c.name_home {
+                    text = with_home(text, &c.home);
+                }
+                let log = sidecar_path(&dst_top, "annotations", &c.to, ".jsonl");
+                settle_union(&log, &text)?;
+                if sidecar_path(&src_top, "annotations", &c.from, ".jsonl").fs_exists() {
+                    let ids = (c.from.as_str(), c.to.as_str());
+                    copy_sidecar(&src_top, &dst_top, "pending", ids, ".txt")?;
+                    copy_sidecar(&src_top, &dst_top, "repairs/front-quotes", ids, "")?;
+                    move_drafts(&src_top, &dst_top, ids)?;
+                }
             }
             Ok(())
         };
@@ -1471,13 +1508,19 @@ impl Store {
             if self.index[&f.id].folder.is_some() {
                 continue;
             }
-            let Some(did) = self.delu_id_of(&f.id) else {
+            let Some(line) = self.delu_id_of(&f.id) else {
                 continue;
             };
-            transfers.push((f.id.clone(), did.clone()));
+            // A copy whose line names another note's log takes none, so nothing follows it.
+            let Some(c) = carries.get(&f.id) else {
+                transfers.push((f.id.clone(), line));
+                continue;
+            };
+            transfers.push((f.id.clone(), c.to.clone()));
             records.push(MoveRecord {
                 token: token.clone(),
-                did,
+                did: c.from.clone(),
+                as_did: (c.to != c.from).then(|| c.to.clone()),
                 path: f.src_rel.clone(),
                 dst_path: f.dst_rel.clone(),
                 target: dst_top.clone(),
@@ -1700,12 +1743,15 @@ impl Store {
             to.reserved_ids.insert(to_id(entry_id), did.clone());
             self.reserved_ids.remove(entry_id);
         }
-        for p in &plans {
-            let src_log = sidecar_path(&src_top, "annotations", &p.did, ".jsonl");
-            let dst_log = sidecar_path(&dst_top, "annotations", &p.did, ".jsonl");
+        for (c, _) in &plans {
+            if c.name_home {
+                to.log_homes.insert(c.to.clone(), c.home.clone());
+            }
+            let src_log = sidecar_path(&src_top, "annotations", &c.from, ".jsonl");
+            let dst_log = sidecar_path(&dst_top, "annotations", &c.to, ".jsonl");
             let old = crate::vfs::read_to_string(&src_log).ok();
             if let Some(old) = old
-                && settle_union(&dst_log, &old).is_err()
+                && settle_union(&dst_log, &carried_log(&old, c.to != c.from)).is_err()
             {
                 self.warnings.push(
                     "Some comments could not be carried yet; they settle at the next open".into(),
@@ -1751,6 +1797,11 @@ impl Store {
             names: (names.0 != names.1).then(|| (names.0.to_string(), names.1.to_string())),
             id: root,
             renamed: renamed.into_iter().collect(),
+            copied: plans
+                .iter()
+                .filter(|(c, _)| c.name_home)
+                .map(|(c, _)| c.to.clone())
+                .collect(),
         };
         done.renamed.sort();
         if let Some(first) = back.first() {
@@ -2077,7 +2128,7 @@ impl Store {
 
     /// The note's `delu-id:` frontmatter value: from the parsed cache, else one read
     /// of its file (a move touches few notes, and identity must not be guessed).
-    fn delu_id_of(&self, id: &str) -> Option<String> {
+    pub(super) fn delu_id_of(&self, id: &str) -> Option<String> {
         let reserved = self.reserved_ids.get(id).cloned();
         match self.cached_note_id(id) {
             Some(v) => v.or(reserved),
@@ -2086,20 +2137,6 @@ impl Store {
                 .and_then(|t| delu_md::identity_note_id(&t))
                 .or(reserved),
         }
-    }
-
-    /// A page of this library already carries `did`.
-    /// A page whose identity is not known without a read counts as a carrier:
-    /// never merge over a note that might be the log's home.
-    fn has_carrier(&self, did: &str) -> bool {
-        self.index
-            .iter()
-            .filter(|(_, c)| c.folder.is_none())
-            .any(|(k, _)| match self.cached_note_id(k) {
-                Some(Some(v)) => v == did,
-                Some(None) => false,
-                None => true,
-            })
     }
 
     /// The open editor's baseline of `id` (`load_for_edit`), handed to the library it moved to.
@@ -2841,7 +2878,7 @@ impl Store {
                 if did.is_empty() || did.contains('/') || exclude.contains(did) {
                     continue;
                 }
-                let end = resolve_with_cache(&self.top_dir, did, &mut rec_cache);
+                let (end, as_did) = resolve_with_cache(&self.top_dir, did, &mut rec_cache);
                 if end == self.top_dir || !end.fs_is_dir() {
                     continue;
                 }
@@ -2849,7 +2886,7 @@ impl Store {
                 jobs.push(SettleJob {
                     did: did.to_string(),
                     src: ann_dir.join(&name),
-                    dst: sidecar_path(&end, "annotations", did, ".jsonl"),
+                    dst: sidecar_path(&end, "annotations", &as_did, ".jsonl"),
                     aside: None,
                     main: (!clear)
                         .then(|| sidecar_path(&self.top_dir, "annotations", did, ".jsonl")),
@@ -2879,7 +2916,7 @@ impl Store {
             if exclude.contains(&did) {
                 continue;
             }
-            let end = resolve_with_cache(&self.top_dir, &did, &mut rec_cache);
+            let (end, as_did) = resolve_with_cache(&self.top_dir, &did, &mut rec_cache);
             if end == self.top_dir || !end.fs_is_dir() {
                 continue;
             }
@@ -2908,7 +2945,7 @@ impl Store {
             jobs.push(SettleJob {
                 did: did.clone(),
                 src: src_log,
-                dst: sidecar_path(&end, "annotations", &did, ".jsonl"),
+                dst: sidecar_path(&end, "annotations", &as_did, ".jsonl"),
                 aside,
                 main: None,
                 aside_source: false,
@@ -3067,17 +3104,19 @@ mod settle_work {
 /// shortened: clearing renames it aside, unions, verifies every event
 /// id in the target, and only then removes the aside.
 pub fn settle_job_file(job: &SettleJob) -> Result<()> {
+    let other_id = job.dst.file_stem().is_none_or(|s| s != job.did.as_str());
+    let sent = |text: &str| carried_log(text, other_id).into_owned();
     if job.aside_source {
         // The source is itself a set-aside file from an interrupted clearing.
         #[cfg(test)]
         settle_work::source_read();
         let text = crate::vfs::read_to_string(&job.src)?;
-        if settle_union(&job.dst, &text)? {
+        if settle_union(&job.dst, &sent(&text))? {
             counted_write();
         }
         let landed = crate::vfs::read_to_string(&job.dst)?;
         anyhow::ensure!(
-            raw_event_ids(&text).is_subset(&raw_event_ids(&landed)),
+            raw_event_ids(&sent(&text)).is_subset(&raw_event_ids(&landed)),
             "not every comment is in the target yet"
         );
         if !job.clear
@@ -3097,7 +3136,7 @@ pub fn settle_job_file(job: &SettleJob) -> Result<()> {
         #[cfg(test)]
         settle_work::source_read();
         let text = crate::vfs::read_to_string(&job.src)?;
-        if settle_union(&job.dst, &text)? {
+        if settle_union(&job.dst, &sent(&text))? {
             counted_write();
         }
     }
@@ -3107,7 +3146,7 @@ pub fn settle_job_file(job: &SettleJob) -> Result<()> {
         crate::vfs::rename(&job.src, aside)?;
         #[cfg(test)]
         settle_work::source_read();
-        let aside_text = crate::vfs::read_to_string(aside)?;
+        let aside_text = sent(&crate::vfs::read_to_string(aside)?);
         if settle_union(&job.dst, &aside_text)? {
             counted_write();
         }
@@ -3225,9 +3264,10 @@ pub fn carry_orphaned_logs(tops: &[&Store]) -> Result<Vec<(usize, String)>> {
                 let _ = crate::vfs::create_dir_all(dir);
             }
             let _ = write_atomic(&backup, old.as_bytes());
-            let _ = copy_sidecar(&src.top_dir, &dst.top_dir, "pending", did, ".txt");
-            let _ = copy_sidecar(&src.top_dir, &dst.top_dir, "repairs/front-quotes", did, "");
-            let _ = copy_sidecar(&src.top_dir, &dst.top_dir, "drafts", did, ".json");
+            let ids = (did, did);
+            let _ = copy_sidecar(&src.top_dir, &dst.top_dir, "pending", ids, ".txt");
+            let _ = copy_sidecar(&src.top_dir, &dst.top_dir, "repairs/front-quotes", ids, "");
+            let _ = copy_sidecar(&src.top_dir, &dst.top_dir, "drafts", ids, ".json");
             carried.push((ti, did.to_string()));
         }
     }
@@ -5526,6 +5566,7 @@ mod tests {
                 &serde_json::to_string(&MoveRecord {
                     token: format!("t{i}"),
                     did: did(i),
+                    as_did: None,
                     path: format!("N{i}.md"),
                     dst_path: format!("N{i}.md"),
                     target: lb.0.clone(),
@@ -5640,6 +5681,7 @@ mod tests {
             &[MoveRecord {
                 token: "t2".into(),
                 did: CARRY_ID.into(),
+                as_did: None,
                 path: "甲.md".into(),
                 dst_path: "甲.md".into(),
                 target: lb.0.clone(),
@@ -5904,7 +5946,7 @@ mod tests {
                 }
                 7 => {
                     // Edit the copy where the records say the note lives.
-                    let end = resolve_move_chain(&libs[0].0, &did);
+                    let end = resolve_move_chain(&libs[0].0, &did).0;
                     let Some(ei) = libs.iter().position(|l| l.0 == end) else {
                         continue;
                     };
@@ -6156,6 +6198,7 @@ mod tests {
                     &serde_json::to_string(&MoveRecord {
                         token: format!("t{i}"),
                         did: did(i),
+                        as_did: None,
                         path: format!("N{i}.md"),
                         dst_path: format!("N{i}.md"),
                         target: lb.0.clone(),
