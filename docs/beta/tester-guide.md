@@ -1,6 +1,6 @@
 # Delupad beta: tester guide
 
-Thank you for testing Delupad. The beta runs on **macOS and Linux**. Android is experimental: you [build it from source](../development/android.md). The Mac and Linux files are tester builds from outside the app stores (ad-hoc signed on Mac, not notarized), so your computer may ask you to confirm the first launch. That is expected.
+Thank you for testing Delupad. The beta runs on **macOS and Linux**. Android is experimental: it has an [`.apk` to install](#android-experimental). The Mac and Linux files are tester builds from outside the app stores (ad-hoc signed on Mac, not notarized), so your computer may ask you to confirm the first launch. That is expected.
 
 Your build stamp looks like `0.2.0-beta.3+20261217T0600Z`: the version, then the build time. It is in **Settings → About**. Include it in every bug report.
 
@@ -40,7 +40,7 @@ Without a keyring Delupad works as usual, but keeps keys and sign-ins only until
 There is no in-app updater, so updating means installing the new build over the old one. Quit Delupad first.
 
 - **Mac and Linux:** run the one-line installer again.
-- **Android:** build the new version and install it over the old one. If Android refuses, [open an issue](https://github.com/zyizmoi/delupad/issues) and wait for an answer **before** you uninstall anything, because uninstalling deletes the notes kept inside the app.
+- **Android:** download the new `.apk` and install it over the old one (see [Android](#android-experimental)). If Android refuses, [open an issue](https://github.com/zyizmoi/delupad/issues) and wait for an answer **before** you uninstall anything, because uninstalling deletes the notes kept inside the app.
 
 Then check the stamp in **Settings → About**.
 
@@ -74,9 +74,14 @@ If it cannot mount (no FUSE), extract it and run the extracted app:
 
 ## Android (experimental)
 
-There is no Android download for now. [Build it from source](../development/android.md) for a device with Android 8 or newer and a 64-bit ARM processor. Read the known problems at the top of that page first.
+The [GitHub releases page](https://github.com/zyizmoi/delupad/releases) has an `.apk` for a device with Android 8 or newer and a 64-bit ARM processor. Its name ends in `-arm64-release.apk`. Read the known problems at the top of [the Android page](../development/android.md) first.
 
-If you installed the Android app from 0.2.0-beta.5, your own build cannot install over it, because it is signed with a different key. Export your notes before you uninstall the old app.
+1. To check the download, compare its SHA-256 with the line for it in the release's `SHA256SUMS`: `shasum -a 256 <file>` on a Mac, `sha256sum <file>` on Linux.
+2. Open the file on the device. Android asks you to allow installs from the app you opened it with, such as your browser or file manager. Allow it, then choose **Install**. You can turn the permission off again afterwards.
+
+**Over an app you already have.** The beta 5 download and this one are signed with the same key, so this one installs over it and keeps your notes. An app you built from source is signed with your own key: the download cannot install over it. Export your notes before you uninstall it.
+
+**If you used the beta 5 app,** replace any AI key you typed in it, with your provider. That app wrote what you typed to the phone's system log.
 
 Your notes are kept inside the app, so **uninstalling Delupad on Android deletes them**. To work with a folder that stays on the device, use **Add folder**.
 
