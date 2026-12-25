@@ -2492,9 +2492,10 @@ mod tests {
 
     /// Agrees is told from a link without colour: it carries "=", as Disagrees carries "≠".
     #[test]
-    fn agrees_has_a_sign_of_its_own_and_a_link_has_none() {
+    fn every_coloured_relation_has_a_sign_of_its_own_and_a_link_has_none() {
         assert_eq!(tile_of(EdgeType::Supports), Some(Tile::Equal));
         assert_eq!(tile_of(EdgeType::PullsAgainst), Some(Tile::NotEqual));
+        assert_eq!(tile_of(EdgeType::SameQuestion), Some(Tile::Question));
         assert_eq!(tile_of(EdgeType::LinksTo), None);
     }
     use delu_graph::{Edge, EdgeId, Origin};

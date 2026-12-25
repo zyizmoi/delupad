@@ -2,7 +2,7 @@
 
 use gpui::*;
 
-use super::paint::{plum, shape};
+use super::paint::{plum, shape, tile_look, tile_quad};
 use super::scene::{DrawEdge, EdgeStyle, Filter, Tile};
 use crate::delu_theme::{self as delu, Token};
 use crate::design::icon;
@@ -179,24 +179,15 @@ pub(crate) fn sample(f: Filter, w: f32, bg: Hsla) -> impl IntoElement {
             };
             super::paint::paint_frame(&fr, o, window, cx);
             if let Some(t) = tile {
-                let (s, g) = match t {
-                    Tile::Question => (14., "?"),
-                    Tile::Quote => (14., "\u{201d}"),
-                    _ => (14., "#"),
-                };
+                let s = 14.;
+                let (g, hue) = tile_look(t);
                 let tb = Bounds::new(
                     point(o.x + px(w / 2. - s / 2.), o.y + px(mid - s / 2.)),
                     size(px(s), px(s)),
                 );
-                window.paint_quad(quad(
-                    tb,
-                    px(4.),
-                    bg,
-                    px(1.),
-                    c(Token::Rule2),
-                    BorderStyle::Solid,
-                ));
-                let line = shape(g, 10., 700., false, c(Token::Ink2), window);
+                window.paint_quad(tile_quad(tb, hue, bg));
+                let ink = hue.map_or(c(Token::Ink2), |h| h.ink);
+                let line = shape(g, 10., 700., false, ink, window);
                 let _ = line.paint(
                     point(o.x + px(w / 2.) - line.width / 2., o.y + px(mid - 6.)),
                     px(12.),
@@ -206,12 +197,13 @@ pub(crate) fn sample(f: Filter, w: f32, bg: Hsla) -> impl IntoElement {
                     cx,
                 );
             }
-            if let Some((sign, ink)) = match f {
-                Filter::Backs => Some(("=", c(Token::Ink2))),
-                Filter::Pulls => Some(("\u{2260}", plum().ink)),
+            let sign = match f {
+                Filter::Backs => Some(Tile::Equal),
+                Filter::Pulls => Some(Tile::NotEqual),
                 _ => None,
-            } {
-                let line = shape(sign, 11., 700., false, ink, window);
+            };
+            if let Some((sign, Some(hue))) = sign.map(tile_look) {
+                let line = shape(sign, 11., 700., false, hue.ink, window);
                 let _ = line.paint(
                     point(o.x + px(w / 2.) - line.width / 2., o.y + px(mid - 7.)),
                     px(14.),

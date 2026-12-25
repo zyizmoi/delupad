@@ -257,7 +257,7 @@ pub fn lift(c: Hsla, min: f32) -> Hsla {
 }
 
 /// WCAG contrast of two opaque colours.
-fn contrast(a: Hsla, b: Hsla) -> f32 {
+pub(crate) fn contrast(a: Hsla, b: Hsla) -> f32 {
     let (x, y) = (luminance(a), luminance(b));
     (x.max(y) + 0.05) / (x.min(y) + 0.05)
 }

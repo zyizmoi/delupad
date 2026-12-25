@@ -30,9 +30,36 @@ fn pt(p: [f32; 2], o: Point<Pixels>) -> Point<Pixels> {
     point(o.x + px(p[0]), o.y + px(p[1]))
 }
 
-/// The plum of tensions (line, tint, ink): the one coloured line.
+/// The plum of tensions (line, tint, ink).
 pub(crate) fn plum() -> kinds::Hue {
     kinds::style(delu_annot::Kind::Contradiction).hue()
+}
+
+/// A tile's sign, and its hue when its relation has one (DESIGN.md §3.2); the others stay ink on
+/// the ground they stand on.
+pub(crate) fn tile_look(t: Tile) -> (&'static str, Option<kinds::Hue>) {
+    match t {
+        Tile::Question => ("?", Some(kinds::asks())),
+        Tile::Quote => ("\u{201d}", None),
+        Tile::Hash => ("#", None),
+        Tile::Equal => ("=", Some(kinds::agrees())),
+        Tile::NotEqual => ("\u{2260}", Some(plum())),
+    }
+}
+
+/// A tile's box: its relation's tint, or `ground` in a hairline so the line seems to pass behind.
+pub(crate) fn tile_quad(b: Bounds<Pixels>, hue: Option<kinds::Hue>, ground: Hsla) -> PaintQuad {
+    match hue {
+        Some(hue) => fill(b, hue.tint).corner_radii(px(5.)),
+        None => quad(
+            b,
+            px(4.),
+            ground,
+            px(1.),
+            tok(Token::Rule2),
+            BorderStyle::Solid,
+        ),
+    }
 }
 
 thread_local! {
@@ -230,10 +257,10 @@ pub(crate) fn stroke_of(s: EdgeStyle, count: u16) -> Stroke {
         EdgeStyle::Link => (tok(Token::Rule2), 1., None),
         EdgeStyle::LinkFocus => (tok(Token::Ink3), 1.5, None),
         EdgeStyle::Similar => (tok(Token::Rule3), 1., Some([2., 3.])),
-        EdgeStyle::Question => (tok(Token::Ink3), 1., None),
+        EdgeStyle::Question => (kinds::asks().line, 1.5, None),
         EdgeStyle::Cites => (tok(Token::Ink4), 1., None),
         EdgeStyle::Tag => (tok(Token::Rule3), 1., Some([1., 4.])),
-        EdgeStyle::Supports => (tok(Token::Ink2), 1.5, None),
+        EdgeStyle::Supports => (kinds::agrees().line, 1.5, None),
         EdgeStyle::Expands => (tok(Token::Ink3), 1.5, Some([4., 3.])),
         EdgeStyle::Tension => (plum().line, 1.5, None),
         EdgeStyle::Path => (tok(Token::Ink), 2., None),
@@ -696,31 +723,16 @@ pub(crate) fn paint_frame_cached(
         stats.tiles += 1;
         let m = e.mark;
         if let Some(t) = e.tile {
-            let (s, glyph, col) = match t {
-                Tile::Question => (16., "?", tok(Token::Ink2)),
-                Tile::Quote => (16., "\u{201d}", tok(Token::Ink2)),
-                Tile::Hash => (16., "#", tok(Token::Ink2)),
-                Tile::Equal => (16., "=", tok(Token::Ink2)),
-                Tile::NotEqual => (20., "\u{2260}", plum().ink),
-            };
+            let (glyph, hue) = tile_look(t);
+            let s = if t == Tile::NotEqual { 20. } else { 16. };
+            let col = hue.map_or(tok(Token::Ink2), |h| h.ink);
             let b = Bounds::new(pt([m[0] - s / 2., m[1] - s / 2.], o), size(px(s), px(s)));
             let tile_r = [m[0] - s / 2., m[1] - s / 2., m[0] + s / 2., m[1] + s / 2.];
             if clash(&placed, tile_r) {
                 continue;
             }
             placed.push(tile_r);
-            let q = match t {
-                Tile::NotEqual => fill(b, plum().tint).corner_radii(px(5.)),
-                _ => quad(
-                    b,
-                    px(4.),
-                    tok(Token::Paper),
-                    px(1.),
-                    tok(Token::Rule2),
-                    BorderStyle::Solid,
-                ),
-            };
-            window.paint_quad(q);
+            window.paint_quad(tile_quad(b, hue, tok(Token::Paper)));
             if e.src.is_none() && e.count > 1 {
                 text(
                     window,
