@@ -1247,6 +1247,46 @@ pub use across::{
     read_evidence_index, read_move_records, resolve_move_chain, scan_log_homes, settle_job_file,
 };
 
+/// A move refused because a folder it would have to change is locked (read-only).
+#[derive(Debug)]
+pub struct FolderLocked {
+    name: String,
+}
+
+impl std::fmt::Display for FolderLocked {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&crate::localized_format!(
+            "文件夹 {} 无法更改。",
+            "The folder {} can't be changed.",
+            self.name
+        ))
+    }
+}
+
+/// `e`, the refusal of a rename of `from` to `to`, saying which folder is locked where a
+/// permission was what failed: the one left, a moved folder itself, or the one gone to. One that
+/// cannot be told stays unnamed. (On Windows a folder's read-only mark locks nothing.)
+fn name_locked(e: anyhow::Error, from: &Path, to: &Path) -> anyhow::Error {
+    let refused = e.chain().any(|c| {
+        c.downcast_ref::<std::io::Error>()
+            .is_some_and(|io| io.kind() == std::io::ErrorKind::PermissionDenied)
+    });
+    if !refused || cfg!(windows) {
+        return e;
+    }
+    let locked = [from.parent(), Some(from), to.parent()]
+        .into_iter()
+        .flatten()
+        .find(|d| crate::vfs::metadata(d).is_ok_and(|m| m.is_dir() && m.permissions().readonly()));
+    match locked.and_then(Path::file_name) {
+        Some(name) => {
+            let name = name.to_string_lossy().into_owned();
+            e.context(FolderLocked { name })
+        }
+        None => e,
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 struct FormatMarker {
     format: u32,
@@ -5420,7 +5460,7 @@ impl Store {
                         None => self.drop_rename_journal(log),
                     }
                 }
-                return Err(e);
+                return Err(name_locked(e, &from, &dest));
             }
             done.push((from, dest));
         }
