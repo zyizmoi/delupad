@@ -815,6 +815,9 @@ impl Workspace {
                     ),
             )
             .when(self.batch.is_none(), |d| {
+                // A finger never hovers: there an unseen button takes no tap either, so the
+                // tap opens the folder.
+                let unseen = reveal == 0. && crate::delu_mobile::touch_density();
                 d
                     // Outline buttons floating on the tile, round.
                     .child(
@@ -824,6 +827,7 @@ impl Workspace {
                         .sized(crate::design::ButtonSize::Tool)
                         .rounded_full()
                         .opacity(reveal)
+                        .when(unseen, |b| b.invisible())
                         .aria_label(format!("New note in {}", display_title(&e.title)))
                         .tip(crate::settings::tr("新建文档", "New note"), None)
                         .child(
@@ -849,7 +853,8 @@ impl Workspace {
                             .variant(crate::design::ButtonVariant::Outline)
                             .sized(crate::design::ButtonSize::Tool)
                             .rounded_full()
-                            .opacity(reveal),
+                            .opacity(reveal)
+                            .when(unseen, |b| b.invisible()),
                     )
             });
         // 批量管理: checked like a document card, its box where a card's is (12 into the folder's body).

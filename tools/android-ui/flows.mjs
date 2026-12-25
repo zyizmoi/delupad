@@ -64,31 +64,11 @@ const inView = (words) => async () => {
 
 // ---- Steps ----
 
-/** Delupad from a cold start, with the flows' library chosen. */
+/** Delupad from a cold start, on the flows' library's own screen. */
 async function open() {
   phone.forceStop();
   phone.start();
-  await chooseLibrary(library);
-}
-
-/** The note screen says which library in its New note button; the list and the drawer in their top button. */
-async function chooseLibrary(name) {
-  const end = Date.now() + 15000;
-  let nodes;
-  for (;;) {
-    nodes = await phone.tree();
-    if (phone.named(nodes, 'Show sidebar') || phone.named(nodes, 'Search or do anything')) break;
-    if (Date.now() > end) throw new Error('the app did not show a note or the list of notes');
-    await sleep(150);
-  }
-  if (phone.named(nodes, 'New note in ' + name)) return;
-  if (!phone.named(nodes, 'Search or do anything')) await phone.press('Show sidebar');
-  // The library button at the top of the list or the drawer.
-  const current = await phone.still('a library button', (n) => phone.named(n, library) ?? phone.named(n, other));
-  if (current.name === name) return;
-  phone.tap(current.x, current.y);
-  await phone.press(name, 'MenuItem');
-  await phone.wait(name);
+  await phone.toLibrary();
 }
 
 /** A new note in the flows' library, typed on the phone's keyboard: the title, then each line. */
@@ -275,7 +255,7 @@ const FLOWS = {
     if (broken === 'switched') phone.back();
     else await phone.press(other, 'MenuItem');
     await check('switched', shows(other), 6000);
-    if (broken !== 'returned') await chooseLibrary(library);
+    if (broken !== 'returned') await phone.chooseLibrary(library);
     await check('returned', shows(library), 6000);
   },
 

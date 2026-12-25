@@ -499,8 +499,7 @@ fn caret_line(cx: &mut VisualTestContext, ws: &Entity<Workspace>) -> (f32, f32) 
     })
 }
 
-/// Seen on a phone on its side: the title bar and the keyboard toolbar left no room, and the
-/// line being typed was hidden.
+/// Seen on a phone on its side: the title bar and the keyboard toolbar left room for one line.
 #[gpui::test]
 fn typing_on_its_side_keeps_the_whole_line_in_view(cx: &mut TestAppContext) {
     const KEYBOARD: f32 = 274.;
@@ -514,12 +513,20 @@ fn typing_on_its_side_keeps_the_whole_line_in_view(cx: &mut TestAppContext) {
         "the title bar gives way"
     );
     assert!(cx.debug_bounds("region-status-bar").is_none());
-    let bar = cx.debug_bounds("kb-toolbar").expect("the toolbar stays");
+    assert!(
+        cx.debug_bounds("kb-toolbar").is_none(),
+        "the toolbar gives way"
+    );
     let (top, bottom) = caret_line(cx, &ws);
     assert!(
-        top >= LANDSCAPE.safe.top - 0.5 && bottom <= f32::from(bar.top()) + 0.5,
-        "the caret's line {top}..{bottom} is not between the top and the toolbar at {}",
-        f32::from(bar.top())
+        bottom <= LANDSCAPE.size.1 - KEYBOARD + 0.5,
+        "the caret's line {top}..{bottom} is under the keyboard"
+    );
+    // room above it for the line before, a paragraph's gap between them
+    let line = crate::editor_theme::body_line() + crate::editor_theme::block_gap();
+    assert!(
+        top - LANDSCAPE.safe.top >= line - 0.5,
+        "no second line above the caret's at {top}"
     );
     // the keyboard closed: the title bar and status strip are back
     set_keyboard(0.);
@@ -529,7 +536,7 @@ fn typing_on_its_side_keeps_the_whole_line_in_view(cx: &mut TestAppContext) {
     clear_safe();
 }
 
-/// Only a short window gives its title bar away.
+/// Only a short window gives its title bar and toolbar away.
 #[gpui::test]
 fn typing_in_a_tall_window_keeps_the_title_bar(cx: &mut TestAppContext) {
     let (ws, cx) = note(cx);
@@ -539,6 +546,7 @@ fn typing_in_a_tall_window_keeps_the_title_bar(cx: &mut TestAppContext) {
     show(cx, &ws, TABLET);
     assert!(cx.debug_bounds("region-top-bar").is_some());
     assert!(cx.debug_bounds("region-status-bar").is_some());
+    assert!(cx.debug_bounds("kb-toolbar").is_some());
     set_keyboard(0.);
     clear_safe();
 }

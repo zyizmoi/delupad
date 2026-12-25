@@ -625,6 +625,7 @@ Two independent things decide the layout ([design-notes §11](design/design-note
 
 A window shorter than 500 px keeps its width class but hides the dock and status strip.
 While an on-screen keyboard is up in such a window, the title bar hides too and returns when the keyboard closes, so the whole line being typed stays in view.
+The keyboard toolbar (48) gives way as well where it would leave less than two lines of text, the caret's among them (a phone on its side); the page then keeps the line above the caret in view.
 
 **Maintainer's change (6 Dec 2026).** The code now uses two thresholds, 600 and 1000, and three
 classes: the phone, a window where the sidebar overlays the page, and a window where it docks.

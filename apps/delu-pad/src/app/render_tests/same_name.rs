@@ -3,7 +3,7 @@
 
 use super::draw;
 use super::editor::recovery_files_with;
-use crate::app::Workspace;
+use crate::app::{View, Workspace};
 use crate::nav_history::Dir;
 use crate::shared_store::{SharedStore, top_row};
 use crate::store::EntryKey;
@@ -1298,4 +1298,35 @@ fn undoing_a_merge_never_reaches_the_namesake(cx: &mut TestAppContext) {
     assert_eq!(file(&dirs[0]), "from a typed\n");
     assert_eq!(file(&dirs[1]), "from b\n");
     assert!(shown(&ws, cx).contains("from b"), "{}", shown(&ws, cx));
+}
+
+/// Trash is one list, the last deleted first whichever folder it was in, and each row says when.
+#[gpui::test]
+fn the_trash_of_two_folders_is_newest_first_and_says_when(cx: &mut TestAppContext) {
+    let (ws, cx, _dirs) = two_folders(cx, |_| {});
+    let a = row(&ws, cx, 0, "Note 00.md");
+    let b = row(&ws, cx, 1, "Note 00.md");
+    ws.update_in(cx, |w, window, cx| {
+        w.delete_rows(std::slice::from_ref(&a), window, cx)
+    });
+    cx.run_until_parked();
+    ws.update(cx, |w, _| {
+        let one = w.store.list_trash().first().expect("in the Trash").clone();
+        let at = |deleted| {
+            let mut t = one.clone();
+            t.deleted = deleted;
+            t
+        };
+        w.store.merge_trash(a.folder(), vec![at(20), at(10)]);
+        let all = w.store.merge_trash(b.folder(), vec![at(30), at(5)]);
+        let order: Vec<u64> = all.iter().map(|t| t.deleted).collect();
+        assert_eq!(order, [30, 20, 10, 5]);
+    });
+    ws.update(cx, |w, cx| w.show_view(View::Trash, cx));
+    cx.run_until_parked();
+    draw(cx, &ws, DESK);
+    assert!(
+        cx.debug_bounds("trash-deleted").is_some(),
+        "no time on the row"
+    );
 }

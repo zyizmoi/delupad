@@ -187,6 +187,12 @@ pub fn no_folder() -> anyhow::Error {
 }
 
 impl gpui::Global for SharedStore {}
+/// Each folder's Trash is listed newest first; together they are too. Rows deleted in one
+/// second keep their folder's order (the sort is stable).
+fn newest_first(rows: &mut [TrashEntry]) {
+    rows.sort_by_key(|t| std::cmp::Reverse(t.deleted));
+}
+
 impl SharedStore {
     pub fn open() -> Self {
         Self::with_top_folders(TopFolders::load())
@@ -995,6 +1001,7 @@ impl SharedStore {
                 out.extend(v.iter().cloned());
             }
         }
+        newest_first(&mut out);
         out
     }
     pub fn load(&self, key: &EntryKey) -> Result<Document> {
@@ -1141,7 +1148,8 @@ impl SharedStore {
                 lists.push((r.key.clone(), s.list_trash()));
             }
         }
-        let out = lists.iter().flat_map(|(_, v)| v.iter().cloned()).collect();
+        let mut out: Vec<TrashEntry> = lists.iter().flat_map(|(_, v)| v.iter().cloned()).collect();
+        newest_first(&mut out);
         sh.trash = lists;
         out
     }
