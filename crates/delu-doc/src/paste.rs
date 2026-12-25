@@ -1639,10 +1639,11 @@ fn md_blocks(
         // where it has one.
         let id = body
             .strip_prefix(crate::markdown::BLANK)
-            .and_then(|r| empty_id(r, off));
+            .and_then(|r| raw_id(r, off))
+            .filter(|(before, _)| before.is_empty());
         if body == crate::markdown::BLANK || id.is_some() {
             let mut b = Block::text("");
-            b.md_id = id;
+            b.md_id = id.map(|(_, id)| id);
             out.push(b);
             last_list = false;
             i += 1;
@@ -1781,11 +1782,11 @@ fn md_blocks(
                 ..off
             };
             // (spaces at its ends are none of it; a break there is)
-            let id = empty_id(&words, off);
-            let words = match id {
-                Some(_) => "",
-                None => words.trim_matches(|c: char| c.is_whitespace() && c != '\n'),
+            let (words, id) = match raw_id(&words, off) {
+                Some((before, id)) => (before, Some(id)),
+                None => (words.as_str(), None),
             };
+            let words = words.trim_matches(|c: char| c.is_whitespace() && c != '\n');
             let mut item = Block::new(kind, md_inline(words)).with_children(md_blocks(
                 &sub[taken - 1..],
                 inside,
@@ -1819,15 +1820,19 @@ fn md_blocks(
             } else {
                 t
             };
-            let id = body[hashes..]
+            let (t, id) = match body[hashes..]
                 .strip_prefix([' ', '\t'])
-                .and_then(|r| empty_id(r, off));
+                .and_then(|r| raw_id(r, off))
+            {
+                Some((before, id)) => (before.trim(), Some(id)),
+                None => (t, None),
+            };
             let mut heading = Block::new(
                 BlockKind::Heading {
                     level: hashes as u8,
                     seq_auto: false,
                 },
-                md_inline(if id.is_some() { "" } else { t }),
+                md_inline(t),
             );
             heading.md_id = id;
             out.push(heading);
@@ -1934,10 +1939,14 @@ fn md_blocks(
             i += taken + 1;
             continue;
         }
-        out.push(Block::new(
-            BlockKind::Text,
-            md_inline(&if off.file { words } else { tabs(&words) }),
-        ));
+        let words = if off.file { words } else { tabs(&words) };
+        let (words, id) = match raw_id(&words, off) {
+            Some((before, id)) => (before, Some(id)),
+            None => (words.as_str(), None),
+        };
+        let mut b = Block::new(BlockKind::Text, md_inline(words));
+        b.md_id = id;
+        out.push(b);
         i += taken;
     }
     if let Some(spans) = spans.filter(|_| clashes) {
@@ -2001,12 +2010,20 @@ pub(crate) fn continues_paragraph(line: &str) -> bool {
         || html_image_line(body).is_some())
 }
 
-/// The id of a block with no words, as a file is written: `words` is what follows its marker
-/// and the one space after it (or `&nbsp;`). Typed `^abc` has no second space before it.
-fn empty_id(words: &str, off: Off) -> Option<String> {
-    let id = words.strip_prefix(" ^").filter(|_| off.file)?;
-    (!id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
-        .then(|| id.to_string())
+/// A block id that only the line as written tells from words: `words` is what follows the
+/// marker and its one space (or `&nbsp;`). Gives what stands before ` ^id` and the id, where that
+/// is nothing (an empty block; typed `^abc` has no second space) or words whose last space the
+/// file holds (`e&#32; ^abc`). Any other id is taken once the words are read.
+fn raw_id(words: &str, off: Off) -> Option<(&str, String)> {
+    let (before, id) = words.rsplit_once(" ^").filter(|_| off.file)?;
+    let held = before.is_empty()
+        || before
+            .strip_suffix(';')
+            .and_then(|b| b.rsplit_once("&#"))
+            .and_then(|(_, n)| char::from_u32(n.parse().ok()?))
+            .is_some_and(char::is_whitespace);
+    (held && !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
+        .then(|| (before, id.to_string()))
 }
 
 /// The picture a file's line is, where it is one and no more: `![alt](src)` or `<img>`.

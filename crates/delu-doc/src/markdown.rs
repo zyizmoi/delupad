@@ -5677,6 +5677,24 @@ mod tests {
         }
     }
 
+    /// A space typed at the end of a block with a block id is held as `&#32;`, and the id after it
+    /// is still the id.
+    #[test]
+    fn a_space_before_a_block_id_keeps_both() {
+        let src = "e&#32; ^a1\n\n## f&#32; ^b2\n\n- g&#32; ^c3\n";
+        let doc = parse_file(src, "", None);
+        let read: Vec<_> = doc
+            .blocks
+            .iter()
+            .map(|b| (b.text.text.as_str(), b.md_id.as_deref()))
+            .collect();
+        assert_eq!(
+            read,
+            [("e ", Some("a1")), ("f ", Some("b2")), ("g ", Some("c3"))]
+        );
+        assert_eq!(write_file(&doc, "", None), src);
+    }
+
     /// A picture in a cell reads back as the picture it was, with its width, and turns no other
     /// cell of its column.
     #[test]
