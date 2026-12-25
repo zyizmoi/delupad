@@ -402,3 +402,47 @@ fn new_notes_of_two_windows_are_two_files(cx: &mut TestAppContext) {
     made.sort_unstable();
     assert_eq!(made, [b"First\n".as_slice(), b"Second\n".as_slice()]);
 }
+
+/// The file is written and the library's own files cannot be: each letter used to leave another
+/// file, "Untitled", "Untitled (2)" … It is one note, and all its words are there.
+#[cfg(unix)]
+#[gpui::test]
+fn a_new_note_that_cannot_be_recorded_is_one_file_with_every_word(cx: &mut TestAppContext) {
+    use std::os::unix::fs::PermissionsExt as _;
+    let (ws, cx, dir) = library(cx);
+    let before = on_disk(&dir);
+    let rows = ws.read_with(cx, |w, _| w.entries.len());
+    let records = dir.join(".delu/library");
+    std::fs::create_dir_all(&records).expect("the library's own files");
+    let lock = |mode: u32| {
+        let inside = std::fs::read_dir(&records)
+            .expect("a folder")
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.is_dir());
+        for d in inside.chain([records.clone()]) {
+            std::fs::set_permissions(d, std::fs::Permissions::from_mode(mode)).expect("the mode");
+        }
+    };
+    cx.simulate_keystrokes("cmd-n enter");
+    cx.run_until_parked();
+    draw(cx, &ws, DESK);
+    lock(0o555);
+    for letter in ["W", "o", "r", "d", "s"] {
+        cx.simulate_input(letter);
+        settle(cx);
+    }
+    let locked = on_disk(&dir);
+    let failed = ws.read_with(cx, |w, _| matches!(w.status, SaveStatus::Failed(_)));
+    lock(0o755);
+    assert_eq!(locked.len(), before.len() + 1, "{:?}", locked.keys());
+    assert!(failed, "said as any save that failed");
+    act(&ws, cx, |w, _, cx| {
+        assert!(w.flush(cx), "saved once it can be");
+    });
+    settle(cx);
+    let mut want = before;
+    want.insert("Untitled.md".into(), b"Words\n".to_vec());
+    assert_eq!(on_disk(&dir), want);
+    assert_eq!(ws.read_with(cx, |w, _| w.entries.len()), rows + 1);
+}

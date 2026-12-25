@@ -179,12 +179,16 @@ impl Workspace {
             self.unsaved = false;
             return false;
         }
+        // After a failure a save or leaving the note tries again, not each letter.
+        if self.fresh.as_ref().is_some_and(|f| f.failed) {
+            return true;
+        }
         self.store.file_task_busy() || self.tree_writes_pending() || self.write_fresh(cx)
     }
 
     /// Makes the file of the new note this window shows, once it says something, and binds the
     /// page to it: the same page, so not a letter or the caret moves. True when nothing is left
-    /// to make. When it fails the words stay on the page, unsaved, and the next letter, a save
+    /// to make. When it fails there is no file: the words stay on the page, unsaved, and a save
     /// or leaving the note tries again.
     ///
     /// The file is a new one, under a name nothing has (`create_markdown_in`): it is never
