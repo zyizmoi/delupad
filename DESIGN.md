@@ -157,7 +157,14 @@ Every hint is `--ink-3`: a field's placeholder, "Enter a title", "Type / to inse
 
 Never use pear for selection, hover, success, links in chrome, or anything the AI says.
 
-**Plum** (hue 330) is the contradiction hue. It is the only annotation hue that leaves the margin: it also marks tensions on the Graph and in the Tensions view. It appears as a double line, the "≠" glyph on a plum tint tile, and a label. Never as a fill behind prose and never as a button colour.
+**Plum** (hue 330) is the contradiction hue. It also marks tensions wherever relations between notes are drawn: the lines between open notes, the Graph and the Tensions view. It appears as a double line, the "≠" glyph on a plum tint tile, the highlight of the passage a line starts from, and a label. Never as a button colour.
+
+**Relation hues.** Three relations between notes have a colour of their own: Disagrees (plum), Agrees (teal, hue 210) and Same question (indigo, hue 285). Line, underline, highlight (16 % of the line colour; 25 % when pointed at) and glyph tile use the same hue. Links, Cites, Expands on, Similar and Tags stay ink and grey. Teal and indigo mark relations only: never a comment, a status or a button. Colour is never the only sign: each kind also has its line style, its glyph and its word.
+
+| Relation | Token | Hue | Light line / tint / ink | Dark line / tint / ink |
+|---|---|---|---|---|
+| Agrees | `--r-agrees` | 210 teal | `#015a66` / `#ddf1f5` / `#004046` | `#71d9eb` / `#0e2b2f` / `#9adfe7` |
+| Same question | `--r-asks` | 285 indigo | `#6148d1` / `#e9e9fe` / `#3a2786` | `#8d82f8` / `#242142` / `#c4c4fd` |
 
 ### 3.3 Annotation hues
 
@@ -178,7 +185,7 @@ Colour is never the only signal. Every kind also differs by underline style, gly
 There is no separate success, warning or info palette. Use ink, rules and words.
 
 - **Neutral state**: a 6 px dot in `--ink-4` plus text ("reader idle").
-- **Connected / OK**: ink text with the check icon ("Connected", "Key works"). Neutral, not green (maintainer decision, 4 Dec 2026). A local or idle state that is not a confirmation ("3 models") uses the neutral dot above. No kind hue is used outside annotations.
+- **Connected / OK**: ink text with the check icon ("Connected", "Key works"). Neutral, not green (maintainer decision, 4 Dec 2026). A local or idle state that is not a confirmation ("3 models") uses the neutral dot above. No kind hue is used outside annotations, except plum for tensions (§3.2).
 - **Destructive**: `design::color::destructive()`, `#e7000b` light and `#ff6467` dark. It is listed in the design notes token table. Use it only on delete actions.
 - **Links in prose**: `delu_theme::link()`, an olive on the pear hue (`oklch(42% 0.11 108)`) in light, pear in dark. Wikilinks are a `--paper-3` chip in ink, not coloured text.
 
@@ -869,7 +876,7 @@ All frames are in [design/navigation/](design/navigation/): desktop 1440 × 1100
 
 Source: [design-notes §12](design/design-notes.md), frames in [design/mockup-ideas.html](design/mockup-ideas.html) (`?shot=<frame id>`). This is designed and mocked up; it is not built yet. The whole-library view is the **Graph**. The small one around a note is the local graph, or compass.
 
-**No new colour.** The `--g-*` names are aliases of existing tokens. Notes are `--ink-3` dots on `--paper`. Pear marks the note you are in. Plum marks tensions. Everything else is ink on paper. The Graph must read in greyscale.
+**Colour.** The `--g-*` names are aliases of existing tokens. Notes are `--ink-3` dots on `--paper`. Pear marks the note you are in. Disagrees, Agrees and Same question use their relation hue (§3.2). Everything else is ink on paper. The Graph must still read in greyscale: line style and glyph carry every kind.
 
 **Relation line styles.** A relation is told apart by shape first.
 
@@ -877,16 +884,16 @@ Source: [design-notes §12](design/design-notes.md), frames in [design/mockup-id
 |---|---|---|---|
 | Linked | 1 px solid; 1.5 in focus | arrowhead at the target, in focus only | `--rule-2` / `--ink-3` |
 | Similar topic | 1 px, dash 2 3 | none | `--rule-3` |
-| Same question | 1 px solid | "?" tile at the midpoint | `--ink-3` |
+| Same question | 1.5 px solid | "?" on an indigo tint tile at the midpoint | `--r-asks` |
 | Cites | 1 px solid | quote tile near the cited note | `--ink-4` |
 | Tags | 1 px, round dots 1 4 | "#" tile | `--rule-3` |
-| Agrees | 1.5 px solid | "=" tile at the midpoint, filled arrowhead on the Graph | `--ink-2` |
+| Agrees | 1.5 px solid | "=" on a teal tint tile at the midpoint, filled arrowhead on the Graph | `--r-agrees` |
 | Expands on | 1.5 px, dash 4 3 | filled arrowhead | `--ink-3` |
 | Disagrees | two parallel 1.5 px lines, 3.5 apart | "≠" on a plum tint tile | `--k-contra` |
 | Path | 2 px solid | arrowhead per step | `--ink` |
 | Between collapsed areas | 1 to 3 px by count | none | `--rule-2` |
 
-Tiles are 16 px squares, radius 5, filled with the canvas colour so the line seems to pass behind. A sample (chip, card, menu, table) draws "=" and "≠" in a gap of the line, without an arrowhead, so Agrees never reads as the Links arrow, with or without colour. Two notes with several relations share one line in the strongest style, tension first, with a count pill. The relation chips above the Graph carry a sample of each line, so the filter row is also the legend.
+Tiles are 16 px squares, radius 5, filled with the canvas colour so the line seems to pass behind. The three coloured kinds fill the tile with their tint instead. A sample (chip, card, menu, table) draws "=" and "≠" in a gap of the line, without an arrowhead, so Agrees never reads as the Links arrow, with or without colour. Two notes with several relations share one line in the strongest style, tension first, with a count pill. The relation chips above the Graph carry a sample of each line, so the filter row is also the legend.
 
 **Notes and labels.** Note radius 3 to 9 px by connection count. The current note is 12 px, pear with a 1.5 px ring. Loose notes are rings with no fill, and they are listed, never drawn on the canvas (see "Loose notes" below). Labels are sans 12/500 `--ink-2` with a 4 px canvas-coloured stroke, so a line never runs through a letter.
 
@@ -1083,6 +1090,8 @@ All frames are in [design/voice/](design/voice/): desktop 1440 × 1100, phone 39
 | `--ink-3` on `--paper-3` | 4.8:1 | 5.3:1 | 4.5:1 |
 | `--hl-ink` on `--hl` | 11.7:1 | | 4.5:1 |
 | `--rule-3` on `--paper` | 3.3:1 | 3.4:1 | 3:1 control edge |
+| Relation line on `--paper`: plum, teal, indigo | 5.2, 7.3, 5.8:1 | 7.3, 11.4, 5.9:1 | 3:1 mark |
+| `--ink` on a passage pointed at (25 %): plum, teal, indigo | 11.5, 11.0, 11.4:1 | 9.8, 8.4, 10.5:1 | 7:1 body |
 | Weakest underline (amber) on `--paper` | 3.0:1 | 9.1:1 | 3:1 graphic |
 | Kind label text | at least 8.5:1 | | 4.5:1 |
 
@@ -1136,7 +1145,7 @@ Type and colour
 
 - [ ] Serif only for the writer's words. Sans for chrome and the reader. Mono for paths, keys, counts, dates and syntax.
 - [ ] Only tokens from §3. No hex in components, no new greys, no pure black or white.
-- [ ] Pear only where §3.2 allows. Kind hues only as underline, glyph tile and label.
+- [ ] Pear only where §3.2 allows. Kind and relation hues only as line, underline, passage highlight, glyph tile and label.
 - [ ] Checked in dark. Elevation is a lighter surface.
 - [ ] Text contrast at least 4.5:1; nothing readable in `--ink-4`.
 

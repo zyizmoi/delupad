@@ -62,33 +62,54 @@ const PLUM: Hex3 = (
     [0xdc82d4, 0x351c33, 0xf0bfea],
 );
 
+// Two relations between notes have a hue of their own (DESIGN.md §3.2, "Relation hues").
+const TEAL: Hex3 = (
+    [0x015a66, 0xddf1f5, 0x004046],
+    [0x71d9eb, 0x0e2b2f, 0x9adfe7],
+);
+const INDIGO: Hex3 = (
+    [0x6148d1, 0xe9e9fe, 0x3a2786],
+    [0x8d82f8, 0x242142, 0xc4c4fd],
+);
+
 fn hsla(hex: u32) -> Hsla {
     gpui::rgb(hex).into()
 }
 
-impl KindStyle {
-    /// The hue for the window's current look. Under Paper mode's ink every kind is black on
-    /// white (line and ink black, tint white): the label, glyph and underline style already
-    /// tell the kinds apart, so colour carries nothing there.
-    pub(crate) fn hue(&self) -> Hue {
-        if crate::design::paper::ink() && !crate::theme::dark() {
-            let black: Hsla = gpui::rgb(0x000000).into();
-            return Hue {
-                line: black,
-                tint: gpui::rgb(0xffffff).into(),
-                ink: black,
-            };
-        }
-        let h = if crate::theme::dark() {
-            self.hue.1
-        } else {
-            self.hue.0
+/// Agrees between two notes (`--r-agrees`): never a comment, a status or a button.
+pub(crate) fn agrees() -> Hue {
+    hue_of(&TEAL)
+}
+
+/// Same question in two notes (`--r-asks`): never a comment, a status or a button.
+pub(crate) fn asks() -> Hue {
+    hue_of(&INDIGO)
+}
+
+/// The colours for the window's current look. Under Paper mode's ink every hue is black on
+/// white (line and ink black, tint white): the label, glyph and line style already tell the
+/// kinds apart, so colour carries nothing there.
+fn hue_of(hex: &Hex3) -> Hue {
+    if crate::design::paper::ink() && !crate::theme::dark() {
+        let black: Hsla = gpui::rgb(0x000000).into();
+        return Hue {
+            line: black,
+            tint: gpui::rgb(0xffffff).into(),
+            ink: black,
         };
-        Hue {
-            line: hsla(h[0]),
-            tint: hsla(h[1]),
-            ink: hsla(h[2]),
-        }
+    }
+    let h = if crate::theme::dark() { hex.1 } else { hex.0 };
+    Hue {
+        line: hsla(h[0]),
+        tint: hsla(h[1]),
+        ink: hsla(h[2]),
+    }
+}
+
+impl KindStyle {
+    /// The hue for the window's current look.
+    pub(crate) fn hue(&self) -> Hue {
+        hue_of(&self.hue)
     }
 }
 
@@ -179,6 +200,25 @@ mod tests {
         let mut seen: Vec<_> = k.iter().map(|k| style(*k).underline).collect();
         seen.dedup();
         assert_eq!(seen.len(), 5);
+    }
+
+    /// DESIGN.md §12: a relation's line reads on the page as a mark (3:1), and its sign on its
+    /// tile as text (4.5:1), in both looks.
+    #[test]
+    fn relation_hues_read_on_the_page_and_on_their_tile() {
+        use crate::theme::contrast;
+        for (name, hex) in [("disagrees", PLUM), ("agrees", TEAL), ("asks", INDIGO)] {
+            let paper = crate::delu_theme::Token::Paper;
+            let (light, dark) = (
+                crate::delu_theme::light(paper),
+                crate::delu_theme::dark(paper),
+            );
+            for (h, page) in [(hex.0, light), (hex.1, dark)] {
+                let [line, tint, ink] = h.map(hsla);
+                assert!(contrast(line, page) >= 3., "{name} line on the page");
+                assert!(contrast(ink, tint) >= 4.5, "{name} sign on its tile");
+            }
+        }
     }
 
     #[test]
