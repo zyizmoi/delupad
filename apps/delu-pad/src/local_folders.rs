@@ -263,6 +263,7 @@ impl Workspace {
             self.entries.set(entries);
             self.sort();
         }
+        self.graph_soon(cx);
         self.show_store_warnings_from(&self.store.take_warnings(), cx);
         cx.notify();
     }

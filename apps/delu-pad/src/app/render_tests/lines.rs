@@ -1,7 +1,8 @@
 //! The lines page: a note with its connected notes beside it, opened, pointed at and left.
 
-use super::{draw, draw_frames, draw_until_graph_built, open_files};
+use super::{draw, draw_frames, draw_until_graph_built, open_files, open_files_prepared};
 use crate::app::{View, Workspace};
+use crate::delu_graph::still;
 use crate::design::motion;
 use crate::folder_card::HOLD;
 use crate::nav_history::Dir;
@@ -533,6 +534,121 @@ fn a_page_opened_early_has_what_the_graph_was_about_to_know(cx: &mut TestAppCont
         draw_until_graph_built(cx, &ws, DESK);
     }
     assert!(!on(cx, "Fern"));
+}
+
+/// Two notes in a folder, and nothing opened: as a start on the folder page.
+fn start(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext) {
+    let files = [
+        (
+            "Box/Trees".to_owned(),
+            "They give [[Shade]] in July.\n".to_owned(),
+        ),
+        (
+            "Box/Shade".to_owned(),
+            "Shade is cooler than sun.\n".to_owned(),
+        ),
+    ];
+    open_files_prepared(cx, &files, false, |_| {
+        let mut prefs = crate::settings::prefs();
+        prefs.start_folder = true;
+        // in the file: the window reads it again as it opens
+        std::fs::write(
+            crate::store::Store::settings_dir().join("preferences.json"),
+            serde_json::to_vec(&prefs).expect("written out"),
+        )
+        .expect("preferences");
+    })
+}
+
+fn rest(cx: &mut VisualTestContext, times: u32) {
+    crate::clock::advance(still::REST * times);
+    cx.run_until_parked();
+}
+
+fn indexed(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> bool {
+    ws.read_with(cx, |w, cx| w.graph.read(cx).library().is_some())
+}
+
+/// After a start the links between the notes are read once the app is at rest, with nothing opened;
+/// once, however often the library comes to the front.
+#[gpui::test]
+fn the_index_is_made_at_rest_with_nothing_opened(cx: &mut TestAppContext) {
+    let (ws, cx) = start(cx);
+    assert!(ws.read_with(cx, |w, _| w.current.is_none()));
+    assert!(!indexed(&ws, cx), "the window draws first");
+    crate::clock::advance(still::REST / 2);
+    cx.update(|_, cx| still::touched(cx));
+    crate::clock::advance(still::REST * 3 / 4);
+    cx.run_until_parked();
+    assert!(!indexed(&ws, cx), "not at rest");
+    rest(cx, 1);
+    draw_until_graph_built(cx, &ws, DESK);
+    assert!(indexed(&ws, cx));
+
+    ws.update(cx, |w, cx| {
+        w.graph.update(cx, |g, cx| g.close_library(cx));
+        w.graph_soon(cx);
+    });
+    rest(cx, 1);
+    rest(cx, 1);
+    assert!(!indexed(&ws, cx), "once for each start");
+}
+
+/// In low power mode nothing is read until it is asked for.
+#[gpui::test]
+fn no_index_is_made_ahead_in_low_power_mode(cx: &mut TestAppContext) {
+    let (ws, cx) = start(cx);
+    crate::delu_reader::env::set_power_for_test(Some((Some(true), Some(true))));
+    rest(cx, 1);
+    rest(cx, 1);
+    assert!(!indexed(&ws, cx));
+    crate::delu_reader::env::set_power_for_test(Some((Some(true), Some(false))));
+    ws.update(cx, |w, cx| w.graph_soon(cx));
+    rest(cx, 1);
+    rest(cx, 1);
+    assert!(indexed(&ws, cx));
+    crate::delu_reader::env::set_power_for_test(None);
+}
+
+/// A card held before the index is there opens at once, with its note alone; its notes come out from
+/// behind it when they are known.
+#[gpui::test]
+fn a_card_held_before_the_index_is_ready_opens_at_once(cx: &mut TestAppContext) {
+    let (ws, cx) = start(cx);
+    // no build goes on while the app is not in front
+    cx.update(|_, cx| still::set_away(true, cx));
+    motion::set_test_level(Some(motion::Level::Playful));
+    ws.update(cx, |w, _| w.folder_page.grid = true);
+    let folder = key(&ws, cx, "Box").id().to_owned();
+    cx.update(|window, cx| ws.update(cx, |w, cx| w.open(&folder, window, cx)));
+    draw(cx, &ws, DESK);
+    hold(&ws, cx, "Trees");
+    frames(&ws, cx, 4);
+    assert!(cx.debug_bounds("lines-held").is_some(), "at once");
+    settle(&ws, cx);
+    frames(&ws, cx, 1);
+    let alone = cx.debug_bounds("lines-held").expect("its sheet");
+    assert!(cx.debug_bounds("lines-none").is_none(), "nobody knows yet");
+    assert!(ws.read_with(cx, |w, _| w.lines_index("Shade")).is_none());
+
+    cx.update(|_, cx| still::set_away(false, cx));
+    for _ in 0..1000 {
+        if ws.read_with(cx, |w, _| w.lines_index("Shade").is_some()) {
+            break;
+        }
+        frames(&ws, cx, 1);
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    let first = cx.debug_bounds("lines-note-0").expect("the other note");
+    assert!(
+        first.left() < alone.right(),
+        "{first:?} from behind {alone:?}"
+    );
+    settle(&ws, cx);
+    draw(cx, &ws, DESK);
+    let held = cx.debug_bounds("lines-held").expect("its sheet");
+    let there = cx.debug_bounds("lines-note-0").expect("the other note");
+    assert!(there.left() > held.right());
 }
 
 /// Frames until the page and the Graph have turned into each other.

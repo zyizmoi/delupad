@@ -65,7 +65,7 @@ Budgets are checked on the reference setup of each measurement script (an M-seri
 **Rules.**
 
 - Do: bound every cache. Give it a maximum size or count and an eviction rule, and write the bound next to the code.
-- Do: load lazily. Embeddings, the graph, the AI client, fonts and covers load on first use, not at start.
+- Do: load lazily. Embeddings, the AI client, fonts and covers load on first use, not at start. The graph is read once after a start, because a press on a card shows its links at once and must not wait for them: only at rest, in small steps that stop for keys and scrolling, and not in low power mode.
 - Do: store vectors flat and quantised. Reuse buffers. Borrow instead of cloning.
 - Do: drop derived data (vectors, graph, layout) when its feature is turned off.
 - Do: decode images at the size shown, and cache the decode by display size.

@@ -2229,6 +2229,8 @@ impl Workspace {
     /// mirror (which writes the whole note out and matches its blocks) follows after a pause in typing, or
     /// at once when something needs it (`reader_sync_due`). Never starts a run itself.
     pub(crate) fn reader_changed(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        // also what comes from a soft keyboard, which presses no key
+        crate::delu_graph::still::touched(cx);
         // Live similarity (owner, CPU first): typing resumed drops any pending
         // pause-armed query and its wake; the settle after this edit re-arms.
         self.gx_live_typing_resumed();

@@ -58,7 +58,8 @@ pub(crate) struct Page {
     fresh: bool,
     /// The held note's library was asked for its graph.
     asked: bool,
-    /// The Graph was being brought up to date when the page was read: it is read once more after.
+    /// The Graph was being made or brought up to date when the page was read: it is read once more
+    /// after.
     early: bool,
     /// The Graph has been asked to give its notes their places.
     placed: bool,
@@ -439,7 +440,8 @@ impl Workspace {
     /// "Show in graph" then has places to travel to.
     fn lines_place(&mut self, window: &Window, cx: &mut Context<Self>) {
         let Some(page) = &mut self.lines else { return };
-        let busy = page.content.is_none() || page.grow.as_ref().is_some_and(Grow::moving);
+        let busy =
+            page.content.is_none() || page.early || page.grow.as_ref().is_some_and(Grow::moving);
         if busy || std::mem::replace(&mut page.placed, true) {
             return;
         }
@@ -490,7 +492,7 @@ impl Workspace {
     }
 
     /// Reads the page: the notes and lines of the kinds that are on. It stays so then, whatever
-    /// changes in the library. Nothing changes while the Graph has not been built yet.
+    /// changes in the library. While the Graph has not been built yet the note is alone.
     fn lines_read(&mut self, cx: &mut Context<Self>) {
         let Some(page) = &self.lines else { return };
         let (off, fresh, top) = (page.off, page.fresh, page.held.folder().to_owned());
@@ -517,9 +519,16 @@ impl Workspace {
                 .map_or(Filter::Links, |k| word_filter(k.word()))
         };
         let graph = self.graph.read(cx);
-        let Some(all) = graph.note_lines(&me, &others, &texts, &|_| true) else {
-            return;
+        let known = graph.note_lines(&me, &others, &texts, &|_| true);
+        let early = known.is_none() || self.lines_early(cx);
+        // what starts switched off is chosen from the kinds it has
+        let unread = known.is_none();
+        let alone = || delu_graph::NoteLines {
+            held: me.clone(),
+            cards: Vec::new(),
+            rows: Vec::new(),
         };
+        let all = known.unwrap_or_else(alone);
         let kinds = content::count(&all, &fallback);
         let off = if fresh {
             content::off_at_first(&kinds)
@@ -539,17 +548,16 @@ impl Workspace {
             })
             .map(|n| n.note.clone())
             .collect();
-        let Some(lines) = graph.note_lines(&me, &on, &texts, &|e| content::shown(e.ty, off)) else {
-            return;
-        };
+        let lines = graph
+            .note_lines(&me, &on, &texts, &|e| content::shown(e.ty, off))
+            .unwrap_or_else(alone);
         let content = content::assemble(&lines, &fallback, &|key| {
             self.lines_face(&top, key.as_str(), (*key != me).then_some(&held))
         });
         let count = content.notes.len() + 1;
-        let early = self.lines_early(cx);
         if let Some(page) = &mut self.lines {
             page.off = off;
-            page.fresh = false;
+            page.fresh &= unread;
             page.early = early;
             page.kinds = kinds;
             if page.content.as_deref() == Some(&content) {
@@ -572,8 +580,12 @@ impl Workspace {
         let held = page.held.clone();
         if !std::mem::replace(&mut page.asked, true) {
             cx.defer_in(window, |w, window, cx| w.lines_library(window, cx));
-        } else if page.content.is_none() || page.early && !self.lines_early(cx) {
-            self.lines_read(cx);
+        } else {
+            let back = page.grow.as_ref().is_some_and(Grow::goes_back);
+            let again = page.early && !back;
+            if page.content.is_none() || again && !self.lines_early(cx) {
+                self.lines_read(cx);
+            }
         }
         self.lines_grow(window, cx);
         self.lines_place(window, cx);
@@ -623,21 +635,23 @@ impl Workspace {
             None => under,
         };
         let waits = under.is_some() && content.is_none();
+        // nothing is said of its connections before they are known
+        let known = self.lines.as_ref().is_some_and(|p| !p.early);
+        let alone =
+            known && turned.is_none() && content.as_ref().is_some_and(|c| c.notes.is_empty());
         let body = if self.entry_at(&held).is_none() {
             say("This note is no longer here.".to_owned())
-        } else if let Some(content) = &content {
+        } else if content.is_some() {
             let stage = Self::lines_canvas(None, cx).size_full();
             div()
                 .flex_1()
                 .min_h_0()
                 .relative()
                 .child(stage)
-                .when(content.notes.is_empty() && turned.is_none(), |d| {
-                    d.child(self.lines_none(cx))
-                })
+                .when(alone, |d| d.child(self.lines_none(cx)))
                 .into_any_element()
         } else {
-            say(self.lines_wait(cx))
+            div().into_any_element()
         };
         let kinds = content.as_ref().and_then(|_| self.lines_kinds(cx));
         let page = div()
@@ -710,15 +724,6 @@ impl Workspace {
         self.gx_show_in_graph(Some(rel.clone()), None, cx);
         self.gx.from_lines = Some(rel);
         self.lines_turn = turn;
-    }
-
-    /// While the Graph is being made: how far it is, in the Graph's words.
-    fn lines_wait(&self, cx: &App) -> String {
-        use crate::delu_graph::model::Phase;
-        match self.graph.read(cx).status().phase {
-            Phase::Building { done, total } => super::panel::indexing_words(done, total),
-            _ => super::panel::indexing_words(0, 0),
-        }
     }
 
     /// The note alone: it has no connections, or their kinds are switched off.

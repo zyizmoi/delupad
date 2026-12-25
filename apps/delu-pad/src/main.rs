@@ -511,6 +511,7 @@ pub(crate) fn init_app(cx: &mut App) {
     font_downloads::init(cx);
     editor::image::init_pictures(cx);
     delu_mobile::init(cx);
+    delu_graph::still::init(cx);
     input::bind_keys(cx);
     editor::keymap::bind_keys(cx);
     editor::image::bind_keys(cx);

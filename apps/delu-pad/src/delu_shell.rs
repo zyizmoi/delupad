@@ -2504,6 +2504,7 @@ impl Workspace {
         // Also when it was in front already: the choice is remembered for the next start.
         cx.defer(crate::settings::top_switched);
         self.reveal_library();
+        self.graph_soon(cx);
         cx.notify();
     }
 

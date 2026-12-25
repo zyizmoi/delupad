@@ -909,15 +909,15 @@ impl Laid {
         }
     }
 
-    /// The sheets between their cards and their places.
-    fn on_the_way(&self, shown: &mut Shown, flight: &Flight) {
+    /// The sheets between their cards and their places. `now`: where the held note belongs just now.
+    fn on_the_way(&self, shown: &mut Shown, flight: &Flight, now: Rect) {
         let held = shown.held;
-        shown.held = flight.at(0, held);
+        shown.held = flight.at(0, now);
         for (i, r) in shown.notes.iter_mut().enumerate() {
             *r = if self.stage.phone {
                 flight.unfold(i + 1, *r, shown.held, held)
             } else {
-                flight.at(i + 1, *r)
+                flight.beside(i + 1, *r, shown.held)
             };
         }
         let i = shown.notes.len() + 1;
@@ -925,7 +925,7 @@ impl Laid {
             if self.stage.phone {
                 flight.unfold(i, r, shown.held, held)
             } else {
-                flight.at(i, r)
+                flight.beside(i, r, shown.held)
             }
         });
     }
@@ -1483,8 +1483,10 @@ impl Workspace {
             .as_ref()
             .map(|_| Flight::bare(content.notes.len() + 2));
         let grow = page.grow.as_mut().filter(|_| bare.is_none());
+        let mut now = shown.held;
         let flight = bare.or_else(|| {
             let g = grow?;
+            now = g.held(shown.held, b.origin);
             g.flight()?;
             let titles: Vec<&str> = std::iter::once(&content.held)
                 .chain(&content.notes)
@@ -1494,7 +1496,7 @@ impl Workspace {
             g.flight()
         });
         if let Some(f) = flight.as_ref().filter(|f| !f.bare) {
-            laid.on_the_way(&mut shown, f);
+            laid.on_the_way(&mut shown, f, now);
         }
         // on the way the sheets go over the whole pane and do not scroll
         let flies = flight.as_ref().is_some_and(|f| !f.ready);

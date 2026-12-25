@@ -19,7 +19,7 @@ use crate::delu_theme::Token;
 use crate::sidebar_drag::Fade;
 use crate::store::EntryKey;
 
-/// The folder page waits this long for the Graph to be ready, in seconds; then the page says so.
+/// What is on screen waits this long for what never comes, in seconds.
 pub(super) const WAIT: f32 = 0.6;
 /// One sheet starts this much after the one before it.
 const STEP: f32 = 0.014;
@@ -31,7 +31,7 @@ pub(super) const PLAIN: f32 = 0.16;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Phase {
-    /// The Graph is not ready: the folder page is still what shows.
+    /// The page has not been read: the folder page is still what shows.
     Waiting,
     Opening,
     Open,
@@ -53,6 +53,8 @@ pub(super) struct Card {
     pub(super) rect: Rect,
     /// The note's own card: the title and the first words are on it.
     pub(super) own: bool,
+    /// It came when the page was there already: it comes from behind the held note, where that is.
+    pub(super) late: bool,
     /// The room at the left of its words.
     pub(super) pad: f32,
     /// Where its text begins, under the title.
@@ -79,6 +81,10 @@ pub(super) struct Grow {
     pub(super) rows: Vec<Option<EntryKey>>,
     /// The page has been read since the last [`Grow::fit`].
     pub(super) read: bool,
+    /// Where the held note was last, in the window, but for its way to and from its card.
+    place: Rect,
+    /// Read again, the page has the held note elsewhere: where it was, and how far it is from there.
+    moved: Option<(Rect, Fade)>,
 }
 
 /// One frame of the way.
@@ -113,6 +119,25 @@ pub(super) fn lerp(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
 }
 
+fn between(a: Rect, b: Rect, t: f32) -> Rect {
+    Rect {
+        x: lerp(a.x, b.x, t),
+        y: lerp(a.y, b.y, t),
+        w: lerp(a.w, b.w, t),
+        h: lerp(a.h, b.h, t),
+    }
+}
+
+/// Where a note waits that has no card of its own: behind the held one.
+fn behind(held: Rect) -> Rect {
+    Rect {
+        x: held.x + 4.,
+        y: held.y + 4.,
+        w: (held.w - 8.).max(1.),
+        h: (held.h - 8.).max(1.),
+    }
+}
+
 pub(super) fn smooth(t: f32) -> f32 {
     let t = t.clamp(0., 1.);
     t * t * (3. - 2. * t)
@@ -131,6 +156,8 @@ impl Grow {
             cards: Vec::new(),
             rows: Vec::new(),
             read: false,
+            place: Rect::default(),
+            moved: None,
         }
     }
 
@@ -149,17 +176,20 @@ impl Grow {
         }
     }
 
-    /// The Graph is not there yet: whether to go on showing the folder page.
+    /// The page has not been read yet: whether to go on showing the folder page.
     pub(super) fn waits(&mut self, now: Instant) -> bool {
         self.tick(now);
         self.phase == Phase::Waiting && self.age < WAIT
     }
 
     /// The page has been read, for the first time or again. A note that was on it already goes on
-    /// from where it is; a new one is as far as the held note.
+    /// from where it is; a new one is as far as the held note. Where the page is there already, or
+    /// the held note was alone on it, the new ones come from behind the held note.
     pub(super) fn fit(&mut self, rows: Vec<Option<EntryKey>>) {
         self.read = false;
         let first = self.phase == Phase::Waiting;
+        let alone = self.phase == Phase::Opening && self.rows.len() == 1;
+        let late = !self.plain && (alone || self.phase == Phase::Open);
         let start = Fade::new(if self.plain { 1. } else { 0. }, 132., 23.);
         let held = self.ways.first().copied().unwrap_or(start);
         let was = |row: Option<&EntryKey>| {
@@ -169,13 +199,44 @@ impl Grow {
                 .position(|r| row.is_some() && r.as_ref() == row)?;
             Some((*self.ways.get(i)?, self.cards.get(i)?.clone()))
         };
-        let list = self.ways.last().copied().unwrap_or(start);
+        let behind = || {
+            let card = Card {
+                late: true,
+                ..Card::default()
+            };
+            (start, card)
+        };
+        let list = if late && self.rows.len() == 1 {
+            behind()
+        } else {
+            let way = self.ways.last().copied().unwrap_or(start);
+            (way, Card::default())
+        };
+        let mut new = false;
         let (mut ways, mut cards): (Vec<_>, Vec<_>) = rows
             .iter()
-            .map(|r| was(r.as_ref()).unwrap_or((held, Card::default())))
+            .enumerate()
+            .map(|(i, r)| {
+                was(r.as_ref()).unwrap_or_else(|| {
+                    if late && i > 0 {
+                        new = true;
+                        behind()
+                    } else {
+                        (held, Card::default())
+                    }
+                })
+            })
             .unzip();
-        ways.push(list);
-        cards.push(Card::default());
+        ways.push(list.0);
+        cards.push(list.1);
+        if new {
+            if self.rows.len() == 1 {
+                self.lines = 0.;
+            }
+            self.moved = Some((self.place, toward(&Fade::new(0., 132., 23.), 1., 132., 23.)));
+            self.phase = Phase::Opening;
+            self.age = 0.;
+        }
         (self.ways, self.cards, self.rows) = (ways, cards, rows);
         if first {
             self.phase = Phase::Opening;
@@ -210,7 +271,10 @@ impl Grow {
             }
             return self.moving();
         }
-        let mut busy = false;
+        let mut busy = self.moved.as_mut().is_some_and(|(_, way)| way.step(dt));
+        if !busy {
+            self.moved = None;
+        }
         if open {
             for (i, way) in self.ways.iter_mut().enumerate() {
                 if way.to < 1. && self.age >= STEP * i.min(STEPS) as f32 {
@@ -268,10 +332,38 @@ impl Grow {
     pub(super) fn shut(&mut self) -> bool {
         let goes = matches!(self.phase, Phase::Opening | Phase::Open);
         if goes {
+            // what has come out goes to its own card; what is still behind the held note goes with it
+            for (card, way) in self.cards.iter_mut().zip(&self.ways) {
+                card.late &= way.p < 0.98;
+            }
             self.phase = Phase::Closing;
             self.last = None;
         }
         goes
+    }
+
+    /// On its way back: what is read now is not shown any more.
+    pub(super) fn goes_back(&self) -> bool {
+        matches!(self.phase, Phase::Closing | Phase::Left)
+    }
+
+    /// Where the held note is just now when it belongs at `to`. `at` is the stage's top left.
+    pub(super) fn held(&mut self, to: Rect, at: Point<Pixels>) -> Rect {
+        let [x, y] = [at.x, at.y].map(f32::from);
+        let now = self.moved.as_ref().map_or(to, |(from, way)| {
+            let from = Rect {
+                x: from.x - x,
+                y: from.y - y,
+                ..*from
+            };
+            between(from, to, way.unit())
+        });
+        self.place = Rect {
+            x: now.x + x,
+            y: now.y + y,
+            ..now
+        };
+        now
     }
 
     /// How much of the folder page is seen; none once the page alone is there.
@@ -292,7 +384,7 @@ impl Grow {
     pub(super) fn took(&self, row: &EntryKey) -> bool {
         !self.plain
             && matches!(self.phase, Phase::Opening | Phase::Closing | Phase::Left)
-            && self.rows.iter().flatten().any(|r| r == row)
+            && (self.rows.iter().zip(&self.cards)).any(|(r, c)| !c.late && r.as_ref() == Some(row))
     }
 
     /// Where each sheet comes from, as the folder page is drawn now. `at` is the stage's top left.
@@ -305,6 +397,9 @@ impl Grow {
         cx: &mut App,
     ) {
         for i in 0..self.cards.len() {
+            if self.cards[i].late {
+                continue;
+            }
             let Some(f) = found.get(i).and_then(Option::as_ref) else {
                 if i == 0 && self.cards[0].rect.w == 0. {
                     // its card is not in sight there: there is nothing to go back into
@@ -313,14 +408,8 @@ impl Grow {
                 }
                 // the held note keeps the place it had; another comes from behind it
                 if i > 0 {
-                    let held = self.cards[0].rect;
                     self.cards[i] = Card {
-                        rect: Rect {
-                            x: held.x + 4.,
-                            y: held.y + 4.,
-                            w: (held.w - 8.).max(1.),
-                            h: (held.h - 8.).max(1.),
-                        },
+                        rect: behind(self.cards[0].rect),
                         ..Card::default()
                     };
                 }
@@ -386,15 +475,15 @@ impl Flight {
 
     /// Where sheet `i` is on its way to `to`.
     pub(super) fn at(&self, i: usize, to: Rect) -> Rect {
-        self.leg(i).map_or(to, |l| {
-            let from = l.card.rect;
-            Rect {
-                x: lerp(from.x, to.x, l.u),
-                y: lerp(from.y, to.y, l.u),
-                w: lerp(from.w, to.w, l.u),
-                h: lerp(from.h, to.h, l.u),
-            }
-        })
+        self.leg(i).map_or(to, |l| between(l.card.rect, to, l.u))
+    }
+
+    /// The same for a note beside the held one, which is at `held` now.
+    pub(super) fn beside(&self, i: usize, to: Rect, held: Rect) -> Rect {
+        match self.leg(i).filter(|l| l.card.late) {
+            Some(l) => between(behind(held), to, l.u),
+            None => self.at(i, to),
+        }
     }
 
     /// On a phone a note without a card unfolds in the held note's text, where it belongs.
@@ -553,7 +642,7 @@ fn title_words(leg: Leg<'_>, title: &str, to: &[Option<Rect>], row: bool) -> Vec
 
 #[cfg(test)]
 mod tests {
-    use super::{Grow, Phase, words_of};
+    use super::{Grow, Phase, Point, Rect, behind, words_of};
     use crate::store::EntryKey;
     use web_time::{Duration, Instant};
 
@@ -667,7 +756,46 @@ mod tests {
         assert_eq!(ways.len(), 4);
     }
 
-    /// The Graph takes too long: the folder page does not stay for ever.
+    /// A page opened before its notes are known has the held note alone. They come from behind it, and
+    /// it goes to where it belongs beside them.
+    #[test]
+    fn notes_that_come_later_come_from_behind_the_held_one() {
+        let row = |id: &str| Some(EntryKey::new("Notes", id));
+        let at = |x: f32| Rect {
+            x,
+            y: 20.,
+            w: 300.,
+            h: 400.,
+        };
+        for frames in [8, 200] {
+            let mut g = Grow::new(false);
+            let mut now = crate::clock::now();
+            g.fit(vec![row("held")]);
+            run(&mut g, &mut now, frames);
+            assert_eq!(g.held(at(100.), Point::default()), at(100.));
+            let held = g.ways[0].p;
+            g.fit(vec![row("held"), row("a"), row("b")]);
+            assert!(g.moving());
+            let ways: Vec<f32> = g.ways.iter().map(|w| w.p).collect();
+            assert_eq!(ways, [held, 0., 0., 0.]);
+            assert_eq!(g.held(at(400.), Point::default()), at(100.));
+            let from = g
+                .flight()
+                .expect("on its way")
+                .beside(1, at(800.), at(100.));
+            assert_eq!(from, behind(at(100.)));
+            assert!(g.took(&EntryKey::new("Notes", "held")));
+            assert!(!g.took(&EntryKey::new("Notes", "a")));
+
+            run(&mut g, &mut now, 200);
+            assert_eq!((g.phase, g.lines), (Phase::Open, 1.));
+            assert_eq!(g.held(at(400.), Point::default()), at(400.));
+            // from here each goes back into its own card
+            assert!(g.shut() && g.cards.iter().all(|c| !c.late));
+        }
+    }
+
+    /// The page never comes: the folder page does not stay for ever.
     #[test]
     fn it_does_not_wait_for_ever() {
         let mut g = Grow::new(false);

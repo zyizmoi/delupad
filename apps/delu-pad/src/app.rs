@@ -1561,6 +1561,8 @@ pub struct Workspace {
     /// The idea graph of the open library (delu_graph/).
     pub(crate) graph: Entity<crate::delu_graph::GraphModel>,
     pub(crate) graph_sub: Option<gpui::Subscription>,
+    /// Waits for the app to be at rest, to make the index of the library in front.
+    pub(crate) graph_soon: Option<gpui::Task<()>>,
     pub(crate) gx: crate::delu_graph::ui::GraphUi,
     /// The lines page, only while it is on screen.
     pub(crate) lines: Option<crate::delu_graph::ui::lines::Page>,
@@ -2251,6 +2253,7 @@ impl Workspace {
             lines: None,
             lines_turn: None,
             graph_sub: None,
+            graph_soon: None,
             shell: Default::default(),
             sidebar_model: Default::default(),
             refused: vec![],
@@ -2293,6 +2296,7 @@ impl Workspace {
             None => ws.open_start(window, cx),
         }
         ws.show_warnings(cx);
+        ws.graph_soon(cx);
         ws
     }
 
@@ -2494,6 +2498,7 @@ impl Workspace {
             self.graph_open(cx);
             self.graph.update(cx, |g, cx| g.request_layout(false, cx));
         }
+        self.graph_soon(cx);
         cx.notify();
     }
 
@@ -8289,6 +8294,7 @@ impl Workspace {
             .children(crate::design::motion::veil(window))
             .children(perf_hud)
             .children(crate::devtools::frame_probe())
+            .child(crate::delu_graph::still::ear())
     }
 }
 

@@ -4,7 +4,7 @@
 //! thread, a frame to draw) and does not want to hold every note's text at once anywhere. So the same
 //! pipeline is run here as a job that reads and parses a chunk of notes per step, embeds only the notes
 //! whose text changed, finds neighbours a few rows per step, and then joins the pieces. Native runs the
-//! whole job on the background executor; the web build runs a step per idle slice.
+//! steps on the background executor; the web build runs a few per slice.
 //!
 //! No clock and no randomness: the time to stamp new edges with comes in as an input.
 
@@ -24,9 +24,13 @@ use delu_graph::{
 
 use super::library::read_note;
 
-/// Notes read and parsed per step when a job runs to the end in one go (bounds the text held at once).
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) const CHUNK: usize = 256;
+/// Notes read and parsed per step when a test runs a job to the end in one go.
+#[cfg(test)]
+const CHUNK: usize = 256;
+/// Every note is needed twice: for its title and hash, and once all titles are known for its links. Up to
+/// this many bytes of text stay between the two, so a library of that size is read once; the notes past it
+/// are read again. All of it goes as the second pass takes it.
+const TEXT_KEPT: usize = 8 << 20;
 
 /// Everything a build reads. Owned, so a job can move to another thread.
 pub(crate) struct BuildSpec {
@@ -85,22 +89,8 @@ pub(crate) enum Step {
     /// More to do.
     More {
         /// Units done in this stage.
-        #[cfg_attr(
-            not(target_family = "wasm"),
-            expect(
-                dead_code,
-                reason = "web-only: the browser reports build stage progress"
-            )
-        )]
         done: usize,
         /// Units in this stage.
-        #[cfg_attr(
-            not(target_family = "wasm"),
-            expect(
-                dead_code,
-                reason = "web-only: the browser reports build stage progress"
-            )
-        )]
         total: usize,
     },
     /// Finished.
@@ -140,6 +130,9 @@ pub(crate) struct BuildJob {
     /// file): they keep their previous hash and vectors instead of being built
     /// as empty notes whose edges and dismissals lapse for a read failure.
     unreadable: std::collections::HashSet<NoteKey>,
+    /// The texts of the first notes, from the first pass to the second ([`TEXT_KEPT`]).
+    texts: Vec<String>,
+    texts_bytes: usize,
 }
 
 /// The basis a proposal or dismissal was made from, for two content hashes, in either order.
@@ -349,6 +342,8 @@ impl BuildJob {
             seen: Vec::new(),
             places: Places::default(),
             unreadable: std::collections::HashSet::new(),
+            texts: Vec::new(),
+            texts_bytes: 0,
         }
     }
 
@@ -361,7 +356,7 @@ impl BuildJob {
     }
 
     /// Runs to the end.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(test)]
     pub(crate) fn run(mut self) -> Built {
         loop {
             if let Step::Done(b) = self.step(CHUNK) {
@@ -376,7 +371,14 @@ impl BuildJob {
         match self.stage {
             Stage::Nodes => {
                 let end = (self.cursor + budget).min(self.keys.len());
-                for key in self.keys.get(self.cursor..end).unwrap_or_default() {
+                let from = self.cursor;
+                for (i, key) in self
+                    .keys
+                    .get(from..end)
+                    .unwrap_or_default()
+                    .iter()
+                    .enumerate()
+                {
                     let text = match read_note(&self.spec.root, key.as_str()) {
                         Some(t) => t,
                         None => {
@@ -413,6 +415,10 @@ impl BuildJob {
                         hash,
                         is_source,
                     );
+                    if self.texts.len() == from + i && self.texts_bytes + text.len() <= TEXT_KEPT {
+                        self.texts_bytes += text.len();
+                        self.texts.push(text);
+                    }
                 }
                 self.cursor = end;
                 if end >= self.keys.len() {
@@ -425,16 +431,19 @@ impl BuildJob {
             }
             Stage::Edges => {
                 let end = (self.cursor + budget).min(self.keys.len());
+                let (root, texts) = (&self.spec.root, &mut self.texts);
                 let sources: Vec<NoteSource> = self
                     .keys
                     .get(self.cursor..end)
                     .unwrap_or_default()
                     .iter()
-                    .map(|k| {
-                        NoteSource::new(
-                            k.clone(),
-                            read_note(&self.spec.root, k.as_str()).unwrap_or_default(),
-                        )
+                    .zip(self.cursor..)
+                    .map(|(k, i)| {
+                        let text = match texts.get_mut(i) {
+                            Some(kept) => std::mem::take(kept),
+                            None => read_note(root, k.as_str()).unwrap_or_default(),
+                        };
+                        NoteSource::new(k.clone(), text)
                     })
                     .collect();
                 let mut parsed = ingest_with_previous(
@@ -1608,6 +1617,21 @@ pub(crate) mod tests {
                 .unwrap_or(0)
                 >= 1
         );
+    }
+
+    /// A library whose text fits is read once: its links are found in what was read for the titles.
+    #[test]
+    fn a_small_library_is_read_once() {
+        let dir = temp("read-once");
+        std::fs::write(dir.join("a.md"), "# A\n\nSee [[b]].\n").unwrap();
+        std::fs::write(dir.join("b.md"), "# B\n\nWords.\n").unwrap();
+        let mut job = BuildJob::new(spec_for(&dir, None));
+        while job.stage == Stage::Nodes {
+            job.step(1);
+        }
+        std::fs::remove_file(dir.join("a.md")).unwrap();
+        let built = job.run();
+        assert_eq!(built.engine.stats().edges.get(&EdgeType::LinksTo), Some(&1));
     }
 
     /// QA 31: a note renamed (or moved) and renamed back kept its text, but its confirmed and dismissed
