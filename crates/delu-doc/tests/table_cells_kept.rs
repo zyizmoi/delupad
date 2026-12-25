@@ -131,13 +131,13 @@ fn a_typed_cell_leaves_every_other_cell_as_written() {
     assert_eq!(note.saved(), body.replace("Note", "Note more"));
 }
 
-/// One cell the writer would not read back as it says it costs no other cell its bytes.
+/// The writer's backslash in a cell is no edit, though the saved line may do without it.
 #[test]
-fn a_cell_the_writer_cannot_say_again_keeps_the_others() {
-    let body = table_of(&[&["a", "b"], &[r"$\$", TITLED]]);
-    let mut note = Open::new(&body);
-    note.type_in(0, 1, " more");
-    assert_eq!(note.saved(), body.replace("| b |", "| b more |"));
+fn a_cell_with_a_needed_backslash_keeps_it_when_another_is_typed() {
+    let body = "| h|$\\$  |\n|---|---|\n| row0|x |\n";
+    let mut note = Open::new(body);
+    note.type_in(0, 0, " more");
+    assert_eq!(note.saved(), body.replace("| h|", "| h more|"));
 }
 
 #[test]

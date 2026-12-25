@@ -2965,8 +2965,6 @@ fn preserve(
             written: written.to_string(),
         })
     };
-    // (a table kept so must read back as the writer's: as the piece says it, or, where a piece
-    // reads another way alone, an item numbered by its place, as the text it takes the place of)
     let keep_cells = |written: String, j: usize| -> String {
         if !written.contains('|') {
             return written;
@@ -2989,12 +2987,7 @@ fn preserve(
         // (a picture read from where it no longer should be is written again, as ever)
         let usable = |cell: &str| !stale_cell(cell, opts);
         match crate::table_lines::keep(&pieces[j].text, &written, &sources, &usable) {
-            Some(next)
-                if reads_as(&next, &format!("{}\n", pieces[j].text.trim_end()), opts)
-                    || read_alike(&next, &written, opts) =>
-            {
-                next
-            }
+            Some(next) if read_alike(&next, &written, opts) => next,
             _ => written,
         }
     };
