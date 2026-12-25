@@ -126,7 +126,6 @@ pub struct TextField {
     id: BlockId,
     pub size: f32,
     pub line_height: f32,
-    pub placeholder_color: Hsla,
     /// The words' colour, asked for at each draw, so a field built before a theme change
     /// follows it.
     pub color: fn() -> Hsla,
@@ -354,7 +353,6 @@ impl TextField {
             // macOS's control text: 13pt.
             size: 13.,
             line_height: 20.,
-            placeholder_color: Theme::text_placeholder(),
             color: Theme::text,
             align: Align::Left,
             wrap: false,
@@ -1287,7 +1285,7 @@ impl Render for TextField {
             spec,
             align: self.align,
             placeholder: Some(crate::settings::label(self.placeholder.clone()).into()),
-            placeholder_color: Some(self.placeholder_color),
+            placeholder_color: Some(Theme::text_placeholder()),
             placeholder_dx: 0.,
             selection: (focused && !self.sel.is_empty()).then_some(sel_disp),
             extra_selections: vec![],

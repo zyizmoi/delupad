@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 98f4feece884486559e65167b460a265c3cd213efb100c05054e721de0de6fad # shrinks to (body, row, cols) = ("> h|![a](b.png \"Figure 1\")\n> ---|---\n> row0|![a](b.png \"Figure 1\")\n", 1, 1)
+cc 72996d9cf90256ad3506d434cda899a7932efcf1880f149e073c4156ed14f1c0 # shrinks to (body, row, cols) = ("| h|$\\$  |\n|---|---|\n| row0|$\\$  |\n", 1, 1)

@@ -30,7 +30,9 @@ fn library<'a>(
 
 /// A window over main folders "a" and "b", each with a "Note.md" saying which it is, "a" with a
 /// subfolder "Sub" and "b" with a "Three.md".
-fn two_mains(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext, [PathBuf; 2]) {
+pub(super) fn two_mains(
+    cx: &mut TestAppContext,
+) -> (Entity<Workspace>, &mut VisualTestContext, [PathBuf; 2]) {
     crate::test_state::fresh(cx);
     let root = delu_doc::test_dir::test_dir("delu-tree-drag");
     let dirs = [root.join("a"), root.join("b")];
@@ -329,27 +331,14 @@ fn a_note_row_stands_for_its_folder_and_the_room_below_for_the_top_level(cx: &mu
 }
 
 #[gpui::test]
-fn between_two_main_folders_a_namesake_is_refused_and_each_keeps_its_note(cx: &mut TestAppContext) {
+fn between_two_main_folders_a_namesake_is_kept_beside_the_note(cx: &mut TestAppContext) {
     let (ws, cx, [a, b]) = two_mains(cx);
     let (note_a, main_b, main_a) = (
         key_in(&ws, cx, "a", "Note.md"),
         key_in(&ws, cx, "b", ""),
         key_in(&ws, cx, "a", ""),
     );
-    let (from, to) = (at_row(&ws, cx, &note_a), at_row(&ws, cx, &main_b));
-    drag(&ws, cx, from, to);
-    assert_one_toast(
-        cx,
-        "Couldn't move this note. A file with this name is already there",
-    );
-    assert_eq!(
-        std::fs::read_to_string(a.join("Note.md")).unwrap(),
-        "from a\n"
-    );
-    assert_eq!(
-        std::fs::read_to_string(b.join("Note.md")).unwrap(),
-        "from b\n"
-    );
+    let read = |at: PathBuf| std::fs::read_to_string(at).unwrap();
 
     // a main folder's own row stays put
     let (from, to) = (at_row(&ws, cx, &main_a), at_row(&ws, cx, &main_b));
@@ -358,24 +347,26 @@ fn between_two_main_folders_a_namesake_is_refused_and_each_keeps_its_note(cx: &m
     up(&ws, cx, to);
 
     // a's note into a's subfolder: b's namesake is left alone
-    let (note_a, sub) = (key_in(&ws, cx, "a", "Note.md"), key_in(&ws, cx, "a", "Sub"));
+    let sub = key_in(&ws, cx, "a", "Sub");
     let (from, to) = (at_row(&ws, cx, &note_a), at_row(&ws, cx, &sub));
     drag(&ws, cx, from, to);
     assert!(a.join("Sub/Note.md").exists());
     assert!(!a.join("Note.md").exists());
-    assert_eq!(
-        std::fs::read_to_string(b.join("Note.md")).unwrap(),
-        "from b\n"
-    );
+    assert_eq!(read(b.join("Note.md")), "from b\n");
+
+    // and on to b, beside its namesake: both are kept
+    let note_a = key_in(&ws, cx, "a", "Sub/Note.md");
+    let (from, to) = (at_row(&ws, cx, &note_a), at_row(&ws, cx, &main_b));
+    drag(&ws, cx, from, to);
+    assert!(!a.join("Sub/Note.md").exists());
+    assert_eq!(read(b.join("Note.md")), "from b\n");
+    assert!(read(b.join("Note (2).md")).ends_with("from a\n"));
 
     // and one only b has, dragged out of b, lands at a's top level
     let three = key_in(&ws, cx, "b", "Three.md");
     let (from, to) = (at_row(&ws, cx, &three), at_row(&ws, cx, &main_a));
     drag(&ws, cx, from, to);
-    assert_eq!(
-        std::fs::read_to_string(a.join("Three.md")).unwrap(),
-        "only b\n"
-    );
+    assert_eq!(read(a.join("Three.md")), "only b\n");
     assert!(!b.join("Three.md").exists());
 }
 
@@ -593,6 +584,7 @@ fn ticked_cards_move_together_with_one_message_and_both_namesakes_kept(cx: &mut 
     let (from, to) = (at_card(&ws, cx, &alpha), at_card(&ws, cx, &sub));
     hold(&ws, cx, from, to);
     assert!(cx.debug_bounds("drag-count").is_some(), "how many");
+    assert!(cx.debug_bounds("drag-name").is_some(), "which one");
     up(&ws, cx, to);
     let says = |rel: &str, words: &str| {
         std::fs::read_to_string(root.join(rel)).is_ok_and(|t| t.ends_with(words))
@@ -669,7 +661,7 @@ fn one_undo_takes_back_every_ticked_card(cx: &mut TestAppContext) {
     drag(&ws, cx, from, to);
     assert!(root.join("Project/Sub/Alpha.md").exists());
     assert!(root.join("Project/Sub/Beta.md").exists());
-    assert!(toasts(cx).is_empty(), "nothing to say");
+    assert_one_toast(cx, "Moved 2 notes to Sub");
 
     cx.simulate_keystrokes("cmd-z");
     cx.run_until_parked();
@@ -820,21 +812,24 @@ fn between_two_main_folders_undo_takes_back_what_went_with_a_folders_contents(
     cx.run_until_parked();
 
     let all = ["Note.md", "One.md", "Sub/Keep.md", "Two.md"];
-    let gone = ["One.md", "Sub/Keep.md", "Two.md"];
-    let read = |root: &PathBuf| std::fs::read_to_string(root.join("Note.md")).unwrap();
-    assert_eq!(there(&a, &all), ["Note.md"]);
-    assert_eq!(there(&b, &all), all);
-    assert_one_toast(cx, "Moved 3 of 4. A file with this name is already there");
+    let read = |at: PathBuf| std::fs::read_to_string(at).unwrap();
+    // all four went: a's Note.md is beside b's
+    let moved = |a: &PathBuf, b: &PathBuf| {
+        assert!(there(a, &all).is_empty());
+        assert_eq!(there(b, &all), all);
+        assert!(read(b.join("Note.md")).ends_with("from b\n"));
+        assert!(read(b.join("Note (2).md")).ends_with("from a\n"));
+    };
+    moved(&a, &b);
 
     history(&ws, cx, "cmd-z");
     assert_eq!(there(&a, &all), all);
     assert_eq!(there(&b, &all), ["Note.md"]);
+    assert!(!b.join("Note (2).md").exists());
+    assert!(read(a.join("Note.md")).ends_with("from a\n"));
     assert_eq!(at_top(&ws, cx, note.folder()), first);
     history(&ws, cx, "cmd-shift-z");
-    assert_eq!(there(&a, &all), ["Note.md"]);
-    assert_eq!(there(&b, &all[1..]), gone);
-    assert!(read(&a).ends_with("from a\n"));
-    assert!(read(&b).ends_with("from b\n"));
+    moved(&a, &b);
 }
 
 /// Beta's folder cannot be changed while the first move is made, and can by the second.

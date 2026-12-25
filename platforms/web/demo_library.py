@@ -405,7 +405,9 @@ def pins():
 
 
 def ages(notes):
-    """How long ago each note in a folder last changed, in ms: its "created" evening, a month ago without one."""
+    """How long ago each note in a folder last changed, in ms: its "created" evening, a month ago without one.
+    And each folder, a second apart in the order of their names: folders nobody has placed stand newest first,
+    and without a time of their own they took the second in which the page unpacked them."""
     now = datetime.datetime.now()
     out = {}
     for path, text in notes.items():
@@ -415,6 +417,8 @@ def ages(notes):
         ago = int((now - made).total_seconds() * 1000) if made else 30 * DAY
         out[path] = max(ago, 6 * HOUR)
     out.update(dict(RECENT))
+    folders = sorted({p[:i] for p in notes for i, c in enumerate(p) if c == "/"}, key=str.lower)
+    out.update({folder: i * 1000 for i, folder in enumerate(folders)})
     return out
 
 

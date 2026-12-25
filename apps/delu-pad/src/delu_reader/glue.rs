@@ -618,6 +618,14 @@ impl Workspace {
             crate::delu_mobile::metrics::set_inflow(None);
         }
         // cached: the blink and the keys that change nothing the margin shows do not render it
+        // A new note has no comments yet, but its text stands where the made note's will: the first
+        // letter moves nothing.
+        if self.fresh_note().is_some()
+            && shape == crate::delu_mobile::metrics::MarginShape::Column
+            && !self.reader.calm
+        {
+            self.reader.reserve.set(super::state::RESERVE);
+        }
         let m = gpui::AnyView::from(self.reader.margin.clone()?)
             .cached(gpui::StyleRefinement::default().size_full());
         self.reader.path.as_ref()?;
@@ -2748,8 +2756,10 @@ impl Workspace {
             .action(
                 if wants_key {
                     "Add key"
+                } else if why == crate::delu_egress::CONNECT_AI {
+                    "Set up"
                 } else {
-                    "Open Settings"
+                    "Open settings"
                 },
                 move |window, cx| {
                     let _ = ws.update(cx, |w, cx| w.open_reader_settings(wants_key, window, cx));
@@ -5318,7 +5328,7 @@ impl Workspace {
         let Some(from_dir) = self.store.top_path(from) else {
             return;
         };
-        let end = delu_doc::store::resolve_move_chain(&from_dir, did);
+        let (end, as_did) = delu_doc::store::resolve_move_chain(&from_dir, did);
         if end == from_dir {
             return;
         }
@@ -5328,8 +5338,8 @@ impl Workspace {
         let Some(db) = self.reader.bridge_for(Some(&dest_key)) else {
             return;
         };
-        db.refresh_log(did);
-        if let Some(path) = db.path_of_id(did)
+        db.refresh_log(&as_did);
+        if let Some(path) = db.path_of_id(&as_did)
             && let Ok(text) = delu_doc::vfs::read_to_string(end.join(&path))
         {
             let _ = db.sync_note(&path, &text);

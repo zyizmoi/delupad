@@ -942,6 +942,52 @@ fn an_id_in_two_folders_opens_none(cx: &mut TestAppContext) {
     });
 }
 
+/// A note moved into a folder that has one of its name keeps both: it takes a free name, stays
+/// open there, what is typed goes into it, and Undo puts it back under its own name.
+#[gpui::test]
+fn a_move_beside_a_namesake_keeps_both_and_undoes(cx: &mut TestAppContext) {
+    let (ws, cx, dirs) = two_folders(cx, |_| {});
+    let a = row(&ws, cx, 0, "Note 00.md");
+    let b = row(&ws, cx, 1, "Note 00.md");
+    let moved = dirs[1].join("Note 00 (2).md");
+    let text = |p: &std::path::Path| std::fs::read_to_string(p).expect("a note");
+    click(&ws, cx, &a);
+    // Not saved yet when it is moved.
+    type_at_end(&ws, cx, " typed");
+    ws.update(cx, |w, cx| {
+        let into = EntryKey::new(b.folder(), &top_row(b.folder()));
+        w.move_keys(std::slice::from_ref(&a), Some(into), cx);
+    });
+    cx.run_until_parked();
+    draw(cx, &ws, DESK);
+    // The message names the note that moved, not its namesake.
+    let said = cx.update(|_, cx| crate::design::toast::titles(cx));
+    assert!(
+        said.iter().any(|t| t.ends_with("as “Note 00 (2)”")),
+        "{said:?}"
+    );
+    assert_eq!(file(&dirs[1]), "from b\n");
+    assert!(text(&moved).contains("from a typed"), "{}", text(&moved));
+    assert!(!dirs[0].join("Note 00.md").exists());
+    type_at_end(&ws, cx, " on");
+    save(&ws, cx);
+    assert!(text(&moved).contains("typed on"), "{}", text(&moved));
+    assert_eq!(file(&dirs[1]), "from b\n");
+
+    // The keys are the folders' once no note holds them.
+    ws.update_in(cx, |w, window, cx| {
+        window.focus(&w.focus, cx);
+        w.capture_file_history(false, window, cx);
+    });
+    cx.run_until_parked();
+    draw(cx, &ws, DESK);
+    assert!(file(&dirs[0]).contains("typed on"), "{}", file(&dirs[0]));
+    assert!(!moved.exists());
+    assert_eq!(file(&dirs[1]), "from b\n");
+    assert!(shown(&ws, cx).contains("from a"), "{}", shown(&ws, cx));
+    ws.read_with(cx, |w, _| assert_eq!(w.current.as_deref(), Some(a.id())));
+}
+
 /// A crumb and a new note stay in the folder of the note on screen, whichever "Daily" was last
 /// looked at.
 #[gpui::test]
@@ -970,6 +1016,8 @@ fn a_crumb_and_a_new_note_stay_in_the_folder_on_screen(cx: &mut TestAppContext) 
 
     look(cx);
     ws.update_in(cx, |w, window, cx| w.new_doc(window, cx));
+    cx.run_until_parked();
+    cx.simulate_input("a");
     cx.run_until_parked();
     save(&ws, cx);
     assert_eq!((count(&dirs[0]), count(&dirs[1])), (1, 2), "the new note");
@@ -1333,9 +1381,9 @@ fn undoing_a_merge_never_reaches_the_namesake(cx: &mut TestAppContext) {
     assert!(shown(&ws, cx).contains("from b"), "{}", shown(&ws, cx));
 }
 
-/// Trash is one list, the last deleted first whichever folder it was in, and each row says when.
+/// Trash is one list, the last deleted first whichever folder it was in, and each row says how long it has.
 #[gpui::test]
-fn the_trash_of_two_folders_is_newest_first_and_says_when(cx: &mut TestAppContext) {
+fn the_trash_of_two_folders_is_newest_first_and_says_how_long(cx: &mut TestAppContext) {
     let (ws, cx, _dirs) = two_folders(cx, |_| {});
     let a = row(&ws, cx, 0, "Note 00.md");
     let b = row(&ws, cx, 1, "Note 00.md");
@@ -1359,7 +1407,7 @@ fn the_trash_of_two_folders_is_newest_first_and_says_when(cx: &mut TestAppContex
     cx.run_until_parked();
     draw(cx, &ws, DESK);
     assert!(
-        cx.debug_bounds("trash-deleted").is_some(),
+        cx.debug_bounds("trash-goes-in").is_some(),
         "no time on the row"
     );
 }

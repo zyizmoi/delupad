@@ -686,7 +686,7 @@ pub(crate) fn paint_frame_cached(
         ));
         stats.quads += 1;
     }
-    // glyph tiles and count pills — decluttered in edge order (F03 at 800: midpoints of a
+    // glyph tiles and count pills — decluttered in edge order (F03 at 800: the marks of a
     // dense cluster converge on the hub, and every tile drew over its neighbours)
     let mut placed: Vec<[f32; 4]> = Vec::new();
     let clash = |placed: &Vec<[f32; 4]>, r: [f32; 4]| {
@@ -694,7 +694,7 @@ pub(crate) fn paint_frame_cached(
     };
     for e in f.edges.iter().filter(|e| e.vis && !detail.moving()) {
         stats.tiles += 1;
-        let m = [(e.a[0] + e.b[0]) / 2., (e.a[1] + e.b[1]) / 2.];
+        let m = e.mark;
         if let Some(t) = e.tile {
             let (s, glyph, col) = match t {
                 Tile::Question => (16., "?", tok(Token::Ink2)),

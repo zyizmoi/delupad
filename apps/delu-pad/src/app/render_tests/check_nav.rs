@@ -490,7 +490,7 @@ fn a_new_note_does_not_inherit_the_last_notes_check(cx: &mut TestAppContext) {
     assert_eq!(log.notes(), ["NOTE-A"], "no request for the new note");
 }
 
-/// Makes one note the way New note does (a blank `Untitled.md`, then a title
+/// Makes one note the way New note does (an empty page, then a title
 /// typed and saved, a body written), reads it with Delu, and adds the person's
 /// own margin note on a selection. Returns (path, list entry id, annotation
 /// log id); asserts every card it shows belongs to that one log and is not
@@ -1057,6 +1057,8 @@ fn new_note_goes_into_the_library_picked_in_the_sidebar(cx: &mut TestAppContext)
     let new_note_top = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
         let before = ws.read_with(cx, |w, _| w.current.clone());
         ws.update_in(cx, |w, window, cx| w.new_doc(window, cx));
+        cx.run_until_parked();
+        cx.simulate_input("a");
         cx.run_until_parked();
         ws.read_with(cx, |w, _| {
             assert_ne!(w.current, before, "a note was made and opened");

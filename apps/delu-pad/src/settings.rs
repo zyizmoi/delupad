@@ -514,6 +514,9 @@ pub struct Preferences {
     /// folders as they are now).
     #[serde(default)]
     pub open_folders: Vec<(String, Vec<String>)>,
+    /// The main folders folded shut in the sidebar, by key: one is open until its arrow folds it.
+    #[serde(default)]
+    pub folded_tops: Vec<String>,
     /// The library last in front on this device, by key: the start shows it again
     /// ([`restore_front`]). Empty until one has been chosen or opened.
     #[serde(default)]
@@ -605,6 +608,7 @@ impl Default for Preferences {
         Preferences {
             prefs_schema: PREFS_SCHEMA,
             open_folders: Vec::new(),
+            folded_tops: Vec::new(),
             front_library: String::new(),
             theme: String::new(),
             feishu: true,
@@ -1531,11 +1535,8 @@ pub(crate) fn save(p: &Preferences) -> anyhow::Result<()> {
 pub(crate) fn refresh_all(this: &mut Workspace, cx: &mut Context<Workspace>) {
     fn refresh(ws: &mut Workspace, cx: &mut Context<Workspace>) {
         ws.settings_filter.update(cx, |f, cx| {
-            f.placeholder_color = Theme::text_disabled();
             f.set_placeholder(tr("搜索快捷键", "Search shortcuts"), cx)
         });
-        ws.search
-            .update(cx, |f, _| f.placeholder_color = Theme::text_disabled());
         if let Some(editor) = &ws.editor {
             editor.update(cx, |e, cx| {
                 e.cache.borrow_mut().clear();
@@ -1660,6 +1661,8 @@ pub(crate) const NAV: &[Option<Page>] = &[
     Some(Page::General),
     Some(Page::Appearance),
     Some(Page::Reader),
+    // never offered on the web
+    #[cfg(not(target_family = "wasm"))]
     Some(Page::Sync),
     #[cfg(not(target_family = "wasm"))]
     Some(Page::Sharing),
@@ -1677,7 +1680,7 @@ pub(crate) const NAV: &[Option<Page>] = &[
 const COLUMN_W: f32 = 620.;
 /// The settings section column's width: the sidebar's room in Settings, for the page's glide
 /// (motion-v2 step 3).
-pub(crate) const NAV_W: f32 = 216.;
+pub(crate) const NAV_W: f32 = crate::theme::SIDEBAR_WIDTH;
 
 /// The section list's painted width: [`NAV_W`] and the cutout or side bar it reaches under.
 pub(crate) fn nav_w() -> f32 {
@@ -2530,6 +2533,7 @@ fn sample_page(t: &themes::Theme, s: f32) -> Div {
     let heading = |l: u8, s: &'static str| {
         let h = format!("h{l}");
         div()
+            .font_family(themes::doc_font_in(st, &format!("{h}.font")))
             .text_size(sc(dl(st.num(&format!("{h}.size")))))
             .line_height(sc(dl(st.num(&format!("{h}.line")))))
             .font_weight(FontWeight(st.num(&format!("{h}.weight"))))
@@ -2720,22 +2724,27 @@ fn sample_page(t: &themes::Theme, s: f32) -> Div {
         .px(sc(st.num("callout.pad-x")))
         .py(sc(st.num("callout.pad-y")))
         .rounded(sc(st.num("callout.radius")))
-        .bg(st
-            .named("callout", "light-yellow")
-            .unwrap_or_else(|| st.token("code_chip")))
-        .when(st.num("callout.border") > 0., |d| {
-            d.border(sc(st.num("callout.border")).max(px(1.)))
-                .border_color(
-                    st.named("border", "yellow")
-                        .unwrap_or_else(|| st.token("code_chip_border")),
-                )
-        })
+        .bg(crate::theme::Theme::callout_fill())
         // The text is a column that takes the callout's width, so it wraps inside it: as two
         // text runs on one flex row its longest line was laid out at full width and clipped at
         // the window's edge (QA 58). The editor's own callout keeps the same shape.
         .child(
             p(div().flex().gap(px(6.)))
-                .child(div().flex_none().child("💡"))
+                // the editor's own: a plain callout's well and its "!" tile (editor/render.rs)
+                .child(
+                    div()
+                        .debug_selector(|| "settings-callout-tile".into())
+                        .flex_none()
+                        .size(sc(24.))
+                        .rounded(sc(4.))
+                        .bg(crate::theme::Theme::callout_glyph())
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_size(sc(20.))
+                        .line_height(sc(24.))
+                        .child("!"),
+                )
                 .child(
                     div()
                         .debug_selector(|| "settings-callout-text".into())
@@ -2787,7 +2796,7 @@ fn sample_page(t: &themes::Theme, s: f32) -> Div {
             false,
         ))
         .child(row(
-            crate::shortcuts::keys("⌘ J"),
+            crate::shortcuts::keys("⌘ K"),
             tr("搜索所有文档", "Search notes"),
             false,
             true,
@@ -3321,11 +3330,7 @@ impl Workspace {
                 }
             }
         }
-        let field = cx.new(|cx| {
-            let mut f = TextField::new(tr("搜索字体", "Search fonts"), cx);
-            f.placeholder_color = Theme::text_disabled();
-            f
-        });
+        let field = cx.new(|cx| TextField::new(tr("搜索字体", "Search fonts"), cx));
         // Typing re-filters the list; the keys walk it (the field stops the
         // window's own key handling, so the events come from here).
         let sub = cx.subscribe_in(&field, window, |w, _, ev: &TextFieldEvent, window, cx| {
@@ -4363,6 +4368,9 @@ impl Workspace {
                 .reset_recheck();
         }
         self.cancel_shortcut_recording(cx);
+        if self.settings_page != page {
+            crate::design::toast::page_changed(self.window, cx);
+        }
         #[cfg(not(target_family = "wasm"))]
         if page == Page::Sharing {
             self.share_page_opened(cx);
@@ -4556,7 +4564,7 @@ impl Workspace {
         let p = prefs();
         let key = crate::shortcuts::hint("workspace::TogglePerfHud", "⌘⇧P");
         // A browser may keep the first stroke for itself, so dev builds also take ⌥⇧⌘P.
-        let alt = crate::shortcuts::keys("cmd-alt-shift-p");
+        let alt = crate::shortcuts::keys("⌥⇧⌘P");
         div().w_full().flex().flex_col().gap(px(SECTION_GAP))
             .child(group("group-developer", Some(tr("开发", "Developer")), vec![
                 row(tr("开发者模式", "Developer mode"),
@@ -4611,7 +4619,7 @@ impl Workspace {
                     switch("pref-backspace-title", p.backspace_to_title).on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.backspace_to_title = !p.backspace_to_title, cx)))).into_any_element(),
                 row(tr("Vim 编辑模式", "Vim mode"), Some(tr("普通、插入和可视模式。", "Normal, Insert and Visual modes.").into()),
                     switch("pref-vim", p.vim).on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.vim = !p.vim, cx)))).into_any_element(),
-                row(tr("快捷键", "Shortcuts"), Some(tr("VS Code 和 Zed 的按键。关闭时沿用 Delu 的标准按键。", "VS Code and Zed keys. Off: Delu's standard keys.").into()),
+                row(tr("快捷键", "Shortcuts"), Some(tr("VS Code 和 Zed 的按键。关闭时沿用 Delu 的标准按键。", "Standard: Delupad's own keys. Or the keys of VS Code or Zed.").into()),
                     self.select("code-keys", vec![tr("标准", "Standard"), tr("代码编辑器（VS Code、Zed）", "Code editor (VS Code, Zed)")], if p.code_keys { 1 } else { 0 },
                         |w, i, cx| w.set_pref(|p| p.code_keys = i == 1, cx), cx)).into_any_element(),
             ].into_iter().chain((p.vim && !cfg!(target_os = "linux")).then(|| {
@@ -4692,7 +4700,7 @@ impl Workspace {
                     )
                     .into_any_element(),
                     row(
-                        tr("每一条网络路径", "Every network path"),
+                        tr("每一条网络路径", "What Delupad sends over the internet"),
                         None,
                         button("privacy-guide", tr("阅读指南", "Read the guide")).on_click(
                             cx.listener(|w, _, window, cx| w.open_network_guide(window, cx)),
@@ -4726,7 +4734,7 @@ impl Workspace {
                             tr("浏览器存储", "Browser storage"),
                             desc(tr(
                                 "保存在这个浏览器里，未加密。清除网站数据会删掉它们。",
-                                "Stored in this browser, unencrypted. Clearing site data deletes them.",
+                                "Your keys are kept in this browser without a lock. If you clear the site's data, they are gone.",
                             )),
                             div().into_any_element(),
                         )
@@ -5118,8 +5126,8 @@ impl Workspace {
                         |w, i, cx| w.set_pref(|p| p.ui_font = ["small", "", "large"][i].into(), cx), cx)
                 }).into_any_element(),
             ]))
-            .child(group("group-document", Some(tr("文档", "Document")), vec![
-                self.font_row(FontTarget::Doc, tr("文档字体", "Document font"),
+            .child(group("group-document", Some(tr("文档", "Note")), vec![
+                self.font_row(FontTarget::Doc, tr("文档字体", "Note font"),
                     tr("正文和标题用这个字体，代码块仍用主题的等宽字体。", "Body text and headings use it; code keeps the theme's monospace face."), cx).into_any_element(),
                 row(tr("其他段落变淡", "Dim other paragraphs"), None,
                     div().flex().items_center().gap(px(12.)).child(dim_preview).child(
@@ -5127,7 +5135,7 @@ impl Workspace {
                         let on = !crate::settings::paragraph_focus();
                         w.set_paragraph_focus(on, false, cx);
                     })))) .into_any_element(),
-                row(tr("文档主题", "Document theme"), None, picker).into_any_element(),
+                row(tr("文档主题", "Note theme"), None, picker).into_any_element(),
                 row_wrapped(tr("正文字号", "Text size"), None, {
                     let body = themes::active().num("page.size");
                     let pref = pr.doc_size.clone();
@@ -5444,8 +5452,8 @@ impl Workspace {
         let mut body = div().flex().flex_col().child(row(
             tr("Acknowledgements", "Acknowledgements"),
             desc(tr(
-                "Third-party licence notices, including the upstream fork's MIT licence.",
-                "Third-party licence notices, including the upstream fork's MIT licence.",
+                "Licences of the software Delupad is built on.",
+                "Licences of the software Delupad is built on.",
             )),
             button(
                 "about-acknowledgements",
@@ -5758,9 +5766,9 @@ pub(crate) fn localize(text: &str) -> &str {
         "取消" => "Cancel",
         "确定" => "OK",
         "删除" => "Delete",
-        "移到回收站" => "Move to trash",
+        "移到回收站" => "Move to Trash",
         "恢复" => "Restore",
-        "清空回收站" => "Empty trash",
+        "清空回收站" => "Empty Trash",
         "永久删除" => "Delete permanently",
         "彻底删除" => "Delete permanently",
         "重命名" => "Rename",
@@ -5772,7 +5780,6 @@ pub(crate) fn localize(text: &str) -> &str {
         "导入" => "Import",
         "导出" => "Export",
         "下载" => "Download",
-        "移动到" => "Move to",
         "取消置顶" => "Unpin",
         "文档信息" => "Note information",
         "快捷键" => "Keyboard shortcuts",
@@ -5903,7 +5910,6 @@ pub(crate) fn localize(text: &str) -> &str {
         "查找和替换" => "Find and replace",
         "从“置顶”移除" => "Unpin",
         "添加到“置顶”" => "Pin",
-        "下载为" => "Download as",
         "打印" => "Print",
         "复制为 Markdown" => "Copy as Markdown",
         "粘贴为纯文本" => "Paste as plain text",
@@ -5936,13 +5942,12 @@ pub(crate) fn localize(text: &str) -> &str {
         "当前列表暂无内容" => "Nothing here yet",
         "标题" => "Title",
         "类型" => "Kind",
-        "空白文档" => "Untitled",
         "退出" => "Exit",
         "退出批量操作" => "Exit selection mode",
         "点击展开" => "Click to expand",
         "点击折叠" => "Click to collapse",
         "批量操作" => "Select notes",
-        "批量管理" => "Manage",
+        "批量管理" => "Select several",
         "无法选中，选择的页面数已到达上限" => "Selection limit reached",
         "在新窗口中打开" => "Open in new window",
         "搜索目标位置" => "Search destinations",
@@ -6612,7 +6617,7 @@ pub(crate) fn plain_purge_error_brief(message: &str) -> String {
     if plain != strip_os_error(&diagnostic(message)) {
         return plain;
     }
-    "Something went wrong while deleting. Open the trash to see what is left.".to_owned()
+    "Something went wrong while deleting. Open the Trash to see what is left.".to_owned()
 }
 
 /// A purge failure for the log: the trash entries by id and the reason's kind. Never
@@ -6817,7 +6822,10 @@ mod localization_tests {
         let unknown = plain_purge_error_brief(&format!("replacing {path} failed"));
         assert!(!unknown.contains(path), "no path: {unknown}");
         assert!(!unknown.contains("nothing was changed"), "{unknown}");
-        assert!(unknown.contains("trash"), "where to look: {unknown}");
+        assert!(
+            unknown.contains("Open the Trash"),
+            "where to look: {unknown}"
+        );
     }
 
     #[test]

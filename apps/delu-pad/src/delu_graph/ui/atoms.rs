@@ -170,6 +170,7 @@ pub(crate) fn sample(f: Filter, w: f32, bg: Hsla) -> impl IntoElement {
                     count: 1,
                     src: None,
                     vis: true,
+                    mark: [w / 2., mid],
                 })
                 .collect();
             let fr = super::scene::Frame {

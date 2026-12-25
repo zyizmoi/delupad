@@ -61,6 +61,8 @@ fn the_empty_block_primary_creates_a_note_here(cx: &mut TestAppContext) {
     cx.simulate_click(primary.center(), gpui::Modifiers::none());
     cx.run_until_parked();
     draw_until_view(cx, &ws, (1280., 800.), View::Doc, "the new note opens");
+    cx.simulate_input("a");
+    cx.run_until_parked();
     let after = ws.read_with(cx, |w, _| w.entries.iter().count());
     assert_eq!(after, before + 1, "one note created in the folder");
 }

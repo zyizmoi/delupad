@@ -637,6 +637,20 @@ impl Merged {
             .collect()
     }
 
+    /// Every id a record holds, with the path its page is at or was last at: also one deleted
+    /// outside the app. Not one purged, which has nothing left.
+    pub fn held_paths(&self) -> HashMap<&str, &str> {
+        self.items
+            .iter()
+            .filter(|(id, f)| *id != FOLDER_ITEM && purged(f).is_none())
+            .filter_map(|(id, f)| {
+                let path = f.get("path").and_then(|w| w.v.as_str());
+                let path = path.or_else(|| f.get("gone")?.v.get("from")?.as_str())?;
+                Some((id.as_str(), path))
+            })
+            .collect()
+    }
+
     /// The pages deleted outside the app (`gone` their tombstone) since
     /// `since` (a stamp), by the path each was at (its `from`); the latest
     /// for a path. Not one in the 回收站.

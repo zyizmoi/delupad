@@ -7691,11 +7691,6 @@ fn nothing_leaves_the_hold_without_turn_on_delu(cx: &mut TestAppContext) {
     // else touches the hold.
     for cmd in crate::delu_palette::COMMANDS {
         let at = format!("palette {}", cmd.title);
-        if cmd.ctx() == crate::delu_palette::CmdCtx::Note
-            && ws.read_with(cx, |w, _| w.current.is_none())
-        {
-            continue;
-        }
         // Print note (slice 8) opens the system print panel over WebKit, which the test
         // platform cannot host (the process aborts); printing the user's own note never
         // touches the hold, so this loop skips it.
@@ -7708,9 +7703,20 @@ fn nothing_leaves_the_hold_without_turn_on_delu(cx: &mut TestAppContext) {
             continue;
         }
         ws.update(cx, |w, cx| w.show_view(crate::app::View::Doc, cx));
-        // New child note is offered on a note in the old format only
-        if cmd.act == crate::delu_palette::Act::Child {
-            ws.update_in(cx, |w, window, cx| w.open(&plan, window, cx));
+        // What acts on a note is run on one: New note has none until its first letter, and Delete
+        // takes one away. New child note is offered on a note in the old format only.
+        let on = ws.read_with(cx, |w, _| {
+            if cmd.act == crate::delu_palette::Act::Child {
+                return Some(plan.clone());
+            }
+            let kept = [&parking, &plan]
+                .into_iter()
+                .find(|id| w.entries.iter().any(|e| e.id == **id));
+            let needs = cmd.ctx() != crate::delu_palette::CmdCtx::Always && w.current.is_none();
+            needs.then(|| kept.expect("a note is left").clone())
+        });
+        if let Some(id) = on {
+            ws.update_in(cx, |w, window, cx| w.open(&id, window, cx));
         }
         draw(cx, &ws, (1360., 1700.));
         let ran = cx.update(|window, cx| {
@@ -7921,10 +7927,7 @@ fn a_fresh_workspace_with_no_provider_makes_no_read(cx: &mut TestAppContext) {
     });
     draw(cx, &ws, (1280., 900.));
     let refusal = ws.read_with(cx, |w, _| w.reader.refusal.clone());
-    assert_eq!(
-        refusal.as_deref(),
-        Some("Set up an AI in Settings › Delu AI")
-    );
+    assert_eq!(refusal.as_deref(), Some("Delu needs an AI."));
     assert!(!ws.read_with(cx, |w, _| w.reader.test_double));
     ws.update(cx, |w, cx| w.reader_check_me(cx));
     for _ in 0..6 {
@@ -7938,9 +7941,7 @@ fn a_fresh_workspace_with_no_provider_makes_no_read(cx: &mut TestAppContext) {
     );
     let titles = cx.update(|_, cx| crate::design::toast::titles(cx));
     assert!(
-        titles
-            .iter()
-            .any(|t| t == "Set up an AI in Settings › Delu AI"),
+        titles.iter().any(|t| t == "Delu needs an AI."),
         "Check me shows the connect state: {titles:?}"
     );
 }
@@ -7964,9 +7965,7 @@ fn argue_back_with_no_provider_toasts_the_refusal(cx: &mut TestAppContext) {
     assert!(!sent, "the reply cannot start without a provider");
     let titles = cx.update(|_, cx| crate::design::toast::titles(cx));
     assert!(
-        titles
-            .iter()
-            .any(|t| t == "Set up an AI in Settings › Delu AI"),
+        titles.iter().any(|t| t == "Delu needs an AI."),
         "Argue back shows the refusal: {titles:?}"
     );
     assert!(
@@ -10698,7 +10697,7 @@ fn every_sentence_row_draws_its_sentence_and_action(cx: &mut TestAppContext) {
             "reading" => (say::READING, Some("Stop")),
             "nothing-to-ask" => (say::NOTHING, None),
             "answer-unreadable" => (say::UNREADABLE, Some("Try again")),
-            "everything-off" => (delu_reader::NO_KINDS_LINE, Some("Open Settings")),
+            "everything-off" => (delu_reader::NO_KINDS_LINE, Some("Open settings")),
             "permission-missing" => (say::PERMISSION, Some("Review")),
             "waiting" => ("Delu will read this note", None),
             other => panic!("unknown state {other}"),
@@ -10707,7 +10706,7 @@ fn every_sentence_row_draws_its_sentence_and_action(cx: &mut TestAppContext) {
     let label = |a: crate::delu_reader::state::SentenceAction| {
         use crate::delu_reader::state::SentenceAction as A;
         match a {
-            A::OpenSettings => "Open Settings",
+            A::OpenSettings => "Open settings",
             A::SetUp => "Set up",
             A::ChangeModel => "Change model",
             A::TryAgain => "Try again",
@@ -11443,9 +11442,7 @@ fn a_refused_press_with_no_ai_never_says_reading(cx: &mut TestAppContext) {
     pump_clock(cx, 20);
     let titles = cx.update(|_, cx| crate::design::toast::titles(cx));
     assert!(
-        titles
-            .iter()
-            .any(|t| t == "Set up an AI in Settings › Delu AI"),
+        titles.iter().any(|t| t == "Delu needs an AI."),
         "the toast says it: {titles:?}"
     );
     let shown = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {

@@ -1346,7 +1346,7 @@ fn cmd_backslash_toggles_the_phone_drawer(cx: &mut TestAppContext) {
     assert!(ws.read_with(cx, |w, _| w.mobile.drawer));
 }
 
-/// QA 60 F1: the phone's library shows the notes a `Folder/*` line hides, under a "Show all n" row
+/// QA 60 F1: the phone's library shows the notes a `Folder/*` line hides, under a "Show n more" row
 /// as the desktop sidebar does, and the row brings them in. The drawer over a note has it too.
 #[gpui::test]
 fn the_phone_library_reveals_the_notes_its_folders_hide(cx: &mut TestAppContext) {
@@ -1399,8 +1399,8 @@ fn the_phone_library_reveals_the_notes_its_folders_hide(cx: &mut TestAppContext)
         rows + head,
         "the tree plus the fixed quick rows (Today, Inbox, Pinned, Graph) and the label"
     );
-    let name: &'static str = Box::leak(format!("tr-show-all-{essays}").into_boxed_str());
-    let row = cx.debug_bounds(name).expect("the Show all row is drawn");
+    let name: &'static str = Box::leak(format!("tr-show-more-{essays}").into_boxed_str());
+    let row = cx.debug_bounds(name).expect("the Show more row is drawn");
     for hidden_note in ["C", "D"] {
         let id = ws.read_with(cx, |w, _| {
             w.entries
@@ -1453,7 +1453,7 @@ fn the_phone_library_reveals_the_notes_its_folders_hide(cx: &mut TestAppContext)
     });
     crate::clock::advance(std::time::Duration::from_millis(400));
     draw(cx, &ws, (390., 844.));
-    let row = cx.debug_bounds(name).expect("the drawer's Show all row");
+    let row = cx.debug_bounds(name).expect("the drawer's Show more row");
     cx.simulate_click(row.center(), gpui::Modifiers::none());
     cx.run_until_parked();
     draw(cx, &ws, (390., 844.));
@@ -1982,6 +1982,8 @@ fn the_drawer_owns_every_touch_and_its_pencil_opens_the_note(cx: &mut TestAppCon
     phone_touch(cx, 91, gpui::TouchPhase::Ended, pencil.center());
     crate::clock::advance(std::time::Duration::from_millis(300));
     draw(cx, &ws, (390., 844.));
+    cx.simulate_input("a");
+    cx.run_until_parked();
     let (after, opened, drawer) = ws.update(cx, |w, _| {
         (w.store.list().len(), w.current.clone(), w.mobile.drawer)
     });
@@ -3961,7 +3963,7 @@ fn move_dialog_makes_a_folder_and_selects_it(cx: &mut TestAppContext) {
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
 
-/// Sanity P10: the editor ⋯ menu's "Move to folder…" row opens the Move dialog
+/// Sanity P10: the editor ⋯ menu's "Move to…" row opens the Move dialog
 /// for the open note; at phone widths (390 and 360) the dialog fits the window
 /// with 48 px targets, and choosing a folder moves the note there.
 #[gpui::test]
@@ -3993,14 +3995,12 @@ fn phone_move_to_folder_from_the_more_menu_moves_the_note(cx: &mut TestAppContex
     });
     ws.update_in(cx, |w, window, cx| w.open(&parking, window, cx));
     draw(cx, &ws, (390., 844.));
-    // ⋯ menu -> Move to folder…
+    // ⋯ menu -> Move to…
     let more = cx.debug_bounds("doc-more").expect("the More button");
     cx.simulate_click(more.center(), gpui::Modifiers::none());
     draw(cx, &ws, (390., 844.));
     draw(cx, &ws, (390., 844.));
-    let mv = cx
-        .debug_bounds("dm-move")
-        .expect("Move to folder… in the ⋯ menu");
+    let mv = cx.debug_bounds("dm-move").expect("Move to… in the ⋯ menu");
     cx.simulate_click(mv.center(), gpui::Modifiers::none());
     cx.run_until_parked();
     draw(cx, &ws, (390., 844.));
@@ -4626,7 +4626,7 @@ fn a_phone_rename_from_the_drawer_has_a_field_in_the_row(cx: &mut TestAppContext
     click_named(cx, &ws, "sidebar-toggle");
     click_named(cx, &ws, &format!("tr-more-{folder}"));
     crate::editor::view::take_keyboard_requests();
-    click_named(cx, &ws, "fr-rename");
+    click_named(cx, &ws, "rm-rename");
     assert_rename_field(cx, &ws);
     type_name(cx, &ws, "Letters");
     assert!(ws.read_with(cx, |w, _| w.rename.is_none()));
@@ -4654,7 +4654,7 @@ fn a_phone_rename_from_the_folder_page_opens_the_drawer_on_the_row(cx: &mut Test
     cx.simulate_click(more.center(), gpui::Modifiers::none());
     draw(cx, &ws, (390., 844.));
     crate::editor::view::take_keyboard_requests();
-    click_named(cx, &ws, "fr-rename");
+    click_named(cx, &ws, "rm-rename");
     assert!(ws.read_with(cx, |w, _| w.mobile.drawer));
     assert_rename_field(cx, &ws);
     let field = ws.read_with(cx, |w, _| {
@@ -5054,10 +5054,10 @@ fn phone_search_field_has_no_writing_bar(cx: &mut TestAppContext) {
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
 
-/// A finger never hovers, so a folder card's "+" and "…" are unseen on a phone. A tap anywhere
-/// on the card opens the folder, and makes no note.
+/// A finger never hovers, so a folder card's "+" is unseen on a phone, and takes no tap. The "…" is
+/// drawn there, and opens the card's menu. A tap anywhere else on the card opens the folder.
 #[gpui::test]
-fn a_tap_anywhere_on_a_folder_card_opens_the_folder(cx: &mut TestAppContext) {
+fn a_tap_on_a_folder_card_opens_the_folder_or_its_menu(cx: &mut TestAppContext) {
     const PHONE: (f32, f32) = (412., 915.);
     let _held = super::Held::new().touch_app(cx);
     let files = [
@@ -5088,6 +5088,18 @@ fn a_tap_anywhere_on_a_folder_card_opens_the_folder(cx: &mut TestAppContext) {
             w.folder_page.folders.slots.borrow().get(&drafts).copied()
         })
         .expect("the Drafts card is laid out");
+    // where a finger finds the "…" now, for a card sinks a little under a tap: 48 round its middle
+    let more = |cx: &mut VisualTestContext| {
+        let more = ws.read_with(cx, |w, _| {
+            let slot = format!("page-fmore-{drafts}");
+            w.more_bounds.borrow().get(&slot).copied()
+        });
+        gpui::Bounds::centered_at(
+            more.expect("the card's …").center(),
+            gpui::size(px(48.), px(48.)),
+        )
+    };
+    let mut menus = 0;
     // every 20 px over the card: finer than the smallest button on it
     let steps = |len: gpui::Pixels| {
         (0..)
@@ -5097,21 +5109,25 @@ fn a_tap_anywhere_on_a_folder_card_opens_the_folder(cx: &mut TestAppContext) {
     for dy in steps(card.size.height) {
         for dx in steps(card.size.width) {
             on_essays(cx);
-            cx.simulate_click(card.origin + point(px(dx), px(dy)), gpui::Modifiers::none());
+            let at = card.origin + point(px(dx), px(dy));
+            let menu = more(cx).contains(&at);
+            cx.simulate_click(at, gpui::Modifiers::none());
             cx.run_until_parked();
-            ws.read_with(cx, |w, _| {
+            ws.update(cx, |w, _| {
                 assert_eq!(
                     w.entries.iter().count(),
                     notes,
                     "a note was made at {dx},{dy}"
                 );
-                assert!(w.row_menu.is_none(), "a menu opened at {dx},{dy}");
+                assert_eq!(w.row_menu.take().is_some(), menu, "a menu at {dx},{dy}");
                 assert_eq!(
                     w.folder_current.as_ref(),
-                    Some(&drafts),
-                    "the folder did not open at {dx},{dy}"
+                    Some(if menu { &essays } else { &drafts }),
+                    "the folder at {dx},{dy}"
                 );
             });
+            menus += usize::from(menu);
         }
     }
+    assert!(menus > 0, "the … was pressed");
 }

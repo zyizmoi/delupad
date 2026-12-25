@@ -1386,7 +1386,7 @@ impl Editor {
             .border_1()
             .border_color(crate::delu_palette::ink(crate::delu_theme::Token::Rule))
             .bg(crate::delu_palette::ink(crate::delu_theme::Token::Raised))
-            .shadow(crate::delu_palette::pop_shadow())
+            .shadow(crate::design::shadow::pop())
             .child(col);
         // Delupad: the lifted card is the block alone, no handle on it (design/mockup.html).
         Some(div().absolute().w(b.width).h(h).child(card))

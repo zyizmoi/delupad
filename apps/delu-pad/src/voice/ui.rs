@@ -249,7 +249,7 @@ impl Workspace {
             .border_1()
             .border_color(c(Token::Rule2))
             .rounded(px(if touch { 16. } else { 12. }))
-            .shadow(crate::delu_palette::pop_shadow())
+            .shadow(crate::design::shadow::pop())
             .occlude()
             .font_family(crate::theme::ui_family())
             .text_color(c(Token::Ink))

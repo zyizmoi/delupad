@@ -162,6 +162,18 @@ impl Workspace {
         true
     }
 
+    /// The pointer opened the menu of item `id`: the keys come from it, so when the menu shuts they
+    /// are on that item and not on the row of the sidebar that had them before.
+    pub(crate) fn page_keys_to(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.page_nav.handle.is_rendered(window)
+            || !self.page_nav.ids.borrow().iter().any(|i| i == id)
+        {
+            return;
+        }
+        self.page_nav.cursor = Some(id.to_string());
+        window.focus(&self.page_nav.handle, cx);
+    }
+
     /// Scrolls the page so row `row` (of cards, or the list's) shows.
     fn page_reveal(&self, row: usize) {
         let s = if self.folder_page.grid {

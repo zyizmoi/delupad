@@ -129,6 +129,13 @@ pub(crate) fn name_fits(stem: &str, base: &str) -> bool {
             })
 }
 
+/// Whether `title` is no title: empty, or only the name a note without one is filed under
+/// (`Untitled`, numbered or not; see `name_fits`).
+pub fn is_untitled(title: &str) -> bool {
+    let title = title.trim();
+    title.is_empty() || name_fits(title, crate::model::untitled())
+}
+
 /// `base` numbered for the `n`th clash (`n` ≥ 2).
 pub(super) fn numbered(base: &str, n: u32) -> String {
     format!("{base} ({n})")

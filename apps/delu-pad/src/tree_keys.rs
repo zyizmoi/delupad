@@ -154,12 +154,7 @@ impl Workspace {
         // the open note's folders unfold, as the Explorer does for the current file: its row is
         // there to land on even when the folder was collapsed a moment ago
         if let Some(id) = self.current.clone().or_else(|| self.folder_current.clone()) {
-            let up: Vec<EntryKey> = self
-                .ancestors(&id)
-                .into_iter()
-                .map(crate::store::Entry::key)
-                .collect();
-            self.expanded.extend(up);
+            self.unfold_above(&id);
             // the rows are built in the render: build them now, so the open note's row is found
             let single = self.store.shown_tops().len() <= 1;
             self.sync_sidebar_model(single);
@@ -229,7 +224,7 @@ impl Workspace {
             "enter" | "space" | "f2" if at.is_some() => {
                 let id = id_at(at.unwrap());
                 let row = self.tree_row_key(&rows, at.unwrap());
-                // "Show all n" is a row of its own: it brings its folder's hidden notes in
+                // "Show n more" is a row of its own: it brings its folder's hidden notes in
                 if let Some(folder) = id.strip_prefix("more:") {
                     if k.key != "f2" {
                         self.show_all_folders
@@ -307,7 +302,7 @@ impl Workspace {
             at,
             &k.key,
             |i| self.tree_opens(&rows[i].0),
-            |i| self.expanded.contains(&self.tree_row_key(&rows, i)),
+            |i| self.unfolded(&self.tree_row_key(&rows, i)),
         ) else {
             return false;
         };
@@ -321,10 +316,8 @@ impl Workspace {
                 let row = self.tree_row_key(&rows, at.unwrap());
                 if open {
                     crate::folder_page::release_visits(Some(&id));
-                    self.expanded.insert(row);
-                } else {
-                    self.expanded.remove(&row);
                 }
+                self.set_unfolded(&row, open);
                 self.move_tree_cursor(&rows, at.unwrap());
             }
         }

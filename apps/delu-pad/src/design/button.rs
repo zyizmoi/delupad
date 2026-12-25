@@ -164,11 +164,6 @@ impl Button {
         self.size = s;
         self
     }
-    /// Another look for a button built elsewhere (a shared ⋯ button floating on a tile).
-    pub fn variant(mut self, v: ButtonVariant) -> Self {
-        self.variant = v;
-        self
-    }
     pub fn label(mut self, s: impl Into<SharedString>) -> Self {
         self.label = Some(s.into());
         self

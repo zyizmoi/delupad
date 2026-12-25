@@ -457,6 +457,7 @@ impl Bridge {
         // action in the note writes the line.
         bridge.load_evidence();
         bridge.load_homes();
+        bridge.adopt_copies();
         bridge.adopt_homes();
         bridge.strip_duplicate_carriers();
         bridge.flush_evidence();
@@ -557,6 +558,70 @@ impl Bridge {
             }
         }
         Ok(applied)
+    }
+
+    /// A copy's log, just written in this folder by a move: its comments, home and quotes.
+    pub(crate) fn take_log(&mut self, id: &str) {
+        self.vault.ingest_disk_log(id);
+        let id = NoteId::new(id);
+        self.refresh_home(&id);
+        self.refresh_quotes_for(&id);
+    }
+
+    /// The log of the note at `path` when its line's id, `line`, is also a namesake's: a move
+    /// copied it under an id of its own, kept in `.delu` until the note's next comment or answer
+    /// writes that line. It is the one made of `line`'s comments whose recorded home is this
+    /// note.
+    fn copy_log(&self, line: &str, path: &str, text: &str) -> Option<NoteId> {
+        self.home_by_id
+            .iter()
+            .filter(|(id, home)| {
+                id.as_str() != line && path_eq(path, home) && !self.gone_ids.contains(*id)
+            })
+            .filter_map(|(id, _)| {
+                let file = VaultPath::new(format!(".delu/annotations/{id}.jsonl")).ok()?;
+                let bytes = drive(delu_ports::Vault::read(&self.vault, &file))?.ok()?;
+                let events = delu_annot::parse_jsonl(&String::from_utf8(bytes).ok()?).events;
+                let made_of_line = events.iter().any(|e| {
+                    matches!(e, delu_annot::Event::Created { annotation, .. }
+                        if annotation.note_id.as_str() == line)
+                });
+                // With a record of what its file was, it must still be that file or hold its words.
+                let still_here = !self.evidence.contains_key(id.as_str())
+                    || self.strong_evidence_ok(id, path, text)
+                    || self
+                        .open_quotes
+                        .get(id)
+                        .is_some_and(|qs| qs.iter().any(|q| text.contains(q.as_str())));
+                let at = events
+                    .iter()
+                    .filter(|e| matches!(e, delu_annot::Event::Home { .. }))
+                    .map(delu_annot::Event::at)
+                    .max();
+                (made_of_line && still_here).then(|| (at, id.clone()))
+            })
+            .max_by(|a, b| (a.0, a.1.as_str()).cmp(&(b.0, b.1.as_str())))
+            .map(|(_, id)| id)
+    }
+
+    /// Gives each note whose line's id has a copy of its own log that log's id, in the mirror only.
+    fn adopt_copies(&mut self) {
+        let notes: Vec<(VaultPath, NoteId)> = self
+            .ws
+            .notes()
+            .filter_map(|n| Some((n.path.clone(), n.id.clone()?)))
+            .collect();
+        for (p, line) in notes {
+            let Some(text) = self.ws.text(&p).map(str::to_owned) else {
+                continue;
+            };
+            if Self::spliceable(&text)
+                && let Some(id) = self.copy_log(line.as_str(), p.as_str(), &text)
+            {
+                let _ = drive(self.ws.set_own_id_line(&p, Some(&id)));
+                self.record_evidence_for(&id, p.as_str(), &text);
+            }
+        }
     }
 
     /// The mirror note id of the note at `path`, if it has one.
@@ -743,6 +808,10 @@ impl Bridge {
             }
         }
         self.quote_evidence(id, path, text)
+            || self
+                .file_ids
+                .get(path)
+                .is_some_and(|line| self.copy_log(line, path, text).as_ref() == Some(id))
     }
 
     /// Remembers that `id`'s note was seen gone, keeping the set bounded
@@ -1376,8 +1445,14 @@ impl Bridge {
             }
         }
         let mut evicting = false;
-        let wanted = if file_id.is_some() {
-            md.to_owned()
+        let wanted = if let Some(line) = &file_id {
+            match self.copy_log(line, path, md) {
+                Some(copy) => {
+                    self.record_evidence_for(&copy, path, md);
+                    Self::with_effective_id(md, copy.as_str())
+                }
+                None => md.to_owned(),
+            }
         } else {
             // The file carries no line. The mirror id may ride only
             // while evidence ties this file to that log (same file,
@@ -4319,6 +4394,70 @@ mod tests {
             0,
             "nothing was left in B"
         );
+    }
+
+    /// Two copies with one `delu-id` and equal texts, as a move between folders leaves them: the
+    /// one it moved has its comments under a new id, found by that log's home.
+    #[test]
+    fn a_copy_moved_beside_a_namesake_shows_its_own_comments() {
+        let line = "00000000000009515GDCKH559V";
+        let copy = "01M9XPQR080009Q59WX2PSCK77";
+        let md = delu_md::frontmatter_set(ESSAY, "delu-id", line);
+        let notes = [
+            ("Cars.md".to_owned(), md.clone()),
+            ("Cars (2).md".to_owned(), md.clone()),
+        ];
+        // A log made of `line`'s comments, saying its note is at `home`.
+        let log_of = |words: &str, home: &str| {
+            let mut b = Bridge::open(&notes[..1], None, ReaderSettings::default()).unwrap();
+            b.annotate_user(
+                "Cars.md",
+                Kind::Comment,
+                "Everyone hates parking",
+                "",
+                "",
+                words,
+            )
+            .unwrap();
+            let log = b
+                .log_snapshots()
+                .into_iter()
+                .find(|l| l.id.as_str() == line);
+            let home = delu_annot::Event::Home {
+                event_id: format!("H{words}").into(),
+                // after the home the comment itself recorded, as a move's is
+                at: i64::try_from(now_ms()).unwrap() + 1,
+                path: home.to_owned(),
+            };
+            log.unwrap().text + &delu_annot::to_jsonl(&[home]).unwrap()
+        };
+        let root = delu_doc::test_dir::test_dir("delu-copy");
+        std::fs::create_dir_all(root.join(".delu/annotations")).unwrap();
+        for (path, text) in &notes {
+            std::fs::write(root.join(path), text).unwrap();
+        }
+        for (id, log) in [
+            (line, log_of("mine", "Cars.md")),
+            (copy, log_of("theirs", "Cars (2).md")),
+        ] {
+            std::fs::write(root.join(format!(".delu/annotations/{id}.jsonl")), log).unwrap();
+        }
+        let mut b = Bridge::open(&notes, Some(root), ReaderSettings::default()).unwrap();
+        let shown = |b: &Bridge, path: &str| {
+            let bodies: Vec<String> = b.annotations(path).into_iter().map(|a| a.body).collect();
+            (b.note_id_at(path), bodies)
+        };
+        for _ in 0..2 {
+            assert_eq!(
+                shown(&b, "Cars.md"),
+                (Some(line.to_owned()), vec!["mine".to_owned()])
+            );
+            assert_eq!(
+                shown(&b, "Cars (2).md"),
+                (Some(copy.to_owned()), vec!["theirs".to_owned()])
+            );
+            b.sync_note("Cars (2).md", &md).unwrap();
+        }
     }
 
     /// Two notes swap names during a check on one of them: the check's

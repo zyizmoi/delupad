@@ -342,10 +342,19 @@ fn relined(old: &str, new: &str, was: &str, eol: &str, own: bool) -> Option<(Str
         if edited(at) {
             // (two spaces at a line's end are a line break to other apps)
             let end = &row.words[row.words.trim_end_matches(' ').len()..];
-            let (mut said, typed) = own
-                .then(|| source(line))
-                .and_then(|(old, was)| spliced(&old, &was, new.words, line.is_none()))
-                .unwrap_or_else(|| (new.words.to_string(), 0..new.words.len()));
+            // (a table's row keeps its cells, not its letters)
+            let table = new.mark.is_empty()
+                && new.words.starts_with('|')
+                && new.words.trim_end().ends_with('|');
+            let (mut said, typed) = if table {
+                let i = line?;
+                let row = crate::table_lines::row(o[i].1.words, w[i].1.words, new.words)?;
+                (row, 0..0)
+            } else {
+                own.then(|| source(line))
+                    .and_then(|(old, was)| spliced(&old, &was, new.words, line.is_none()))
+                    .unwrap_or_else(|| (new.words.to_string(), 0..new.words.len()))
+            };
             if line.is_some() && end.len() >= 2 && !said.is_empty() && !said.ends_with([' ', '\\'])
             {
                 said.push_str(end);

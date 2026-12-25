@@ -2027,6 +2027,10 @@ impl Session {
         let i = self.doc_arg(a)?;
         let key = self.saved_key(i).ok();
         let top = self.docs[i].top.clone();
+        let from = match &key {
+            Some(key) => self.lib(&top)?.file_path(key.id()),
+            None => None,
+        };
         let doc = &self.docs[i].doc;
         let mut out: Vec<Value> = doc
             .doc_links()
@@ -2044,6 +2048,19 @@ impl Session {
                 .and_then(|k| self.all.iter().find(|e| e.key() == k))
                 .map(|e| self.label(e));
             out.push(json!({ "to": to, "broken": to.is_none(), "text": text }));
+        }
+        // Links to a page by its address: how a `[[…]]` is written once the two are in different
+        // top-level folders.
+        if let Some(from) = &from {
+            for (url, text) in blocks::address_links(doc) {
+                let leads = |e: &&Entry| {
+                    let page = self.top_dir(&e.top).join(&e.meta.rel);
+                    delu_doc::store::link_leads_to(&url, from, "", &page)
+                };
+                if let Some(e) = self.docs_list().find(leads) {
+                    out.push(json!({ "to": self.label(e), "broken": false, "text": text }));
+                }
+            }
         }
         let back: Vec<Value> = match &key {
             // A mention of this id from another folder that holds the id too is that folder's.
@@ -2306,7 +2323,7 @@ impl Session {
                     placed,
                 } => {
                     let from = self.path_of(&key);
-                    let (src, id) = (key.folder().to_string(), key.id().to_string());
+                    let (src, mut id) = (key.folder().to_string(), key.id().to_string());
                     if src == top {
                         self.lib(&top)?
                             .move_in_tree(&id, folder.as_deref(), before.as_deref())?;
@@ -2317,12 +2334,14 @@ impl Session {
                                 "one of the two top-level folders cannot be opened",
                             )
                         })?;
-                        a.move_across(
+                        // Beside a namesake it is named anew.
+                        let moved = a.move_across(
                             b,
                             &id,
                             folder.as_deref(),
                             delu_doc::store::Place::Before(before),
                         )?;
+                        id = moved.id().to_string();
                         self.tops.forget_owners();
                     }
                     self.refresh();

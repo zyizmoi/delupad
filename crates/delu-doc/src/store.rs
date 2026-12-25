@@ -21,10 +21,11 @@ mod file_history;
 pub use file_history::{FileChanges, FileDelta, FileState};
 #[path = "layout.rs"]
 mod layout;
-pub(crate) use layout::name_fits as layout_name_fits;
 pub(crate) use layout::name_is_title as layout_name_is_title;
 pub(crate) use layout::says_less_than_title;
-pub use layout::{file_link, file_name_for, local_name_for, name_holds, relative, resolve};
+pub use layout::{
+    file_link, file_name_for, is_untitled, local_name_for, name_holds, relative, resolve,
+};
 #[path = "shape.rs"]
 mod shape;
 use layout::{base_name, join_rel, parent_rel, stem_of};
@@ -591,6 +592,21 @@ impl EntryKey {
     }
 }
 
+/// A move inside one folder, worked out (`Store::plan_relocate`) and not yet made.
+struct Moving {
+    /// The links to follow once it is made.
+    job: relink::Rewrite,
+    /// Where every entry that goes ends up, by id.
+    new_rel: HashMap<String, String>,
+    /// Each moved folder (its path and a `/`), and where it goes.
+    dirs: Vec<(String, String)>,
+    /// What the folder order names: the files (path, title, new path) and the folders.
+    named: Vec<(String, String, String)>,
+    named_dirs: Vec<(String, String)>,
+    /// The folders something leaves.
+    left: Vec<String>,
+}
+
 pub struct Store {
     file_changes: Vec<std::sync::Weak<std::sync::Mutex<Vec<FileDelta>>>>,
     loaded: std::cell::RefCell<HashMap<String, String>>,
@@ -1022,6 +1038,26 @@ fn file_links(doc: &Document) -> Vec<String> {
     out
 }
 
+/// Whether `link`, written in the file `from` (an address, or `delu-wiki:…` as `[[…]]` is read),
+/// leads to the page named `stem` whose file is `page`.
+///
+/// ```
+/// use std::path::Path;
+/// let (from, page) = (Path::new("/a/Work/Source.md"), Path::new("/a/Home/Plan.md"));
+/// let leads = |link| delu_doc::store::link_leads_to(link, from, "Plan", page);
+/// assert!(leads("delu-wiki:Plan|my words") && leads("../Home/Plan.md#Next"));
+/// assert!(!leads("Plan.md") && !leads("delu-wiki:Other"));
+/// ```
+pub fn link_leads_to(link: &str, from: &Path, stem: &str, page: &Path) -> bool {
+    match link.strip_prefix("delu-wiki:") {
+        Some(raw) => crate::markdown::wiki_names_page(raw, stem),
+        None => from
+            .parent()
+            .and_then(|dir| layout::link_target(dir, link))
+            .is_some_and(|at| at == page),
+    }
+}
+
 /// A path from a file's folder as a link is written (`layout::link_path` reads it back).
 fn as_href(path: &str) -> String {
     path.replace('%', "%25")
@@ -1190,6 +1226,9 @@ pub const ASSETS: &str = ".assets";
 
 #[path = "across.rs"]
 mod across;
+#[path = "comment_copies.rs"]
+mod comment_copies;
+pub use comment_copies::carried_log;
 #[path = "folders.rs"]
 mod folders;
 #[path = "relink.rs"]
@@ -1204,8 +1243,8 @@ mod subdocs;
 #[path = "welcome_import.rs"]
 mod welcome_import;
 pub use across::{
-    MoveRecord, MovedExcept, Place, SettleJob, carry_orphaned_logs, read_evidence_index,
-    read_move_records, resolve_move_chain, scan_log_homes, settle_job_file,
+    MoveRecord, Moved, MovedExcept, Place, SettleJob, Wanted, carry_orphaned_logs,
+    read_evidence_index, read_move_records, resolve_move_chain, scan_log_homes, settle_job_file,
 };
 
 #[derive(Serialize, Deserialize)]
@@ -1626,7 +1665,12 @@ pub(crate) fn write_atomic_checked_then(
     sync_dir: bool,
 ) -> Result<()> {
     let verify = |p: &std::path::Path| -> Result<()> {
-        let now = crate::vfs::read(p).ok();
+        let now = match crate::vfs::read(p) {
+            Ok(bytes) => Some(bytes),
+            // Only a file that is not there is absent: one that cannot be read is not free.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => return Err(e.into()),
+        };
         let unchanged = match (expected, now.as_deref()) {
             (None, None) => true,
             (Some(want), Some(got)) => want == got,
@@ -3433,6 +3477,10 @@ impl Store {
     /// path, in the same order in each folder (reading numbers places 1, 2 …).
     #[cfg(test)]
     fn check_held(&self) {
+        // (second review: the random test goes on past a held index that differs, to check words.)
+        if NO_HELD_CHECK.get() {
+            return;
+        }
         let merged = self.merged.borrow();
         let mut disk = merged.disk_index();
         let absent = self
@@ -3769,8 +3817,11 @@ impl Store {
         *self.merged.get_mut() = meta::retire(&self.top_dir, &self.me, id, &mut vec![])?;
         let before = std::mem::take(&mut self.index);
         self.load_meta(&mut vec![]);
-        self.reclaim_open(before);
-        self.mark_synced(true, HashSet::new());
+        if self.reclaim_open(before) {
+            *self.synced.get_mut() = None;
+        } else {
+            self.mark_synced(true, HashSet::new());
+        }
         Ok(())
     }
 
@@ -4367,32 +4418,35 @@ impl Store {
         Ok(doc)
     }
 
-    /// The pages whose `[[…]]` links name `stem`: `[[stem]]`, `[[stem|alias]]` and the embed
-    /// `![[stem]]`, as Obsidian names a page by its file stem. Read from what the last listing
-    /// parsed (`Parsed::files`), so no file is read: the sidebar's "Linked here" at 5,000 notes
-    /// used to read every page on each open (75-100 ms).
+    /// The pages that link to `page`, the file of the page named `stem`: by name (`[[stem]]`,
+    /// `[[stem|alias]]` and the embed `![[stem]]`, as Obsidian names a page by its file stem) or
+    /// by an address that leads to it (`link_leads_to`), which is how a `[[…]]` is written once
+    /// the two are in different top-level folders. Read from what the last listing parsed
+    /// (`Parsed::files`), so no file is read: the sidebar's "Linked here" at 5,000 notes used to
+    /// read every page on each open (75-100 ms).
     ///
     /// A heading link (`[[stem#Heading]]`) never matched this rule, and a link inside a code span
     /// (` `[[stem]]` `) is not a link, so neither is here. Pages not listed yet (still loading) and
     /// edits no listing has seen are not counted, as for [`Entry::links`](crate::store::Entry).
-    pub fn wiki_backlinks(&self, stem: &str) -> Vec<&str> {
-        let names = |files: &[String], front: &[String]| {
-            files.iter().any(|link| {
-                link.strip_prefix("delu-wiki:")
-                    .is_some_and(|raw| crate::markdown::wiki_names_page(raw, stem))
-            }) || front
+    pub fn linking_pages(&self, stem: &str, page: &Path) -> Vec<&str> {
+        let names = |id: &str, files: &[String], front: &[String]| {
+            let from = self.path(id);
+            files
                 .iter()
-                .any(|name| crate::markdown::wiki_names_page(name, stem))
+                .any(|link| link_leads_to(link, &from, stem, page))
+                || front
+                    .iter()
+                    .any(|name| crate::markdown::wiki_names_page(name, stem))
         };
         self.parsed
             .ids()
             .filter(|id| match self.parsed_as_on_disk(id) {
-                Some(p) => names(&p.files, &p.front),
+                Some(p) => names(id, &p.files, &p.front),
                 // The file is not the one the listing parsed (written by a copy of the library, a sync
                 // or another program since): it says what it says now.
                 None => self
                     .read_wiki_links(id)
-                    .is_some_and(|(files, front)| names(&files, &front)),
+                    .is_some_and(|(files, front)| names(id, &files, &front)),
             })
             .map(String::as_str)
             .collect()
@@ -4789,11 +4843,12 @@ impl Store {
         // version in memory is written back unchanged.
         // Memory as the disk is already (`Synced`): nothing to take in.
         let read = self.v5 && !self.meta_held();
+        let mut unsaved = false;
         if self.v5 {
             if read {
                 let before = std::mem::take(&mut self.index);
                 self.load_meta(&mut vec![]);
-                self.reclaim_open(before);
+                unsaved = self.reclaim_open(before);
             }
         } else if self.flat {
             if let Some(index) = reread::<HashMap<String, Meta>>(&self.index_file()) {
@@ -4814,7 +4869,9 @@ impl Store {
             self.trash = checked_trash(trash);
         }
         self.apply_pending_opened();
-        if read {
+        if unsaved {
+            *self.synced.get_mut() = None;
+        } else if read {
             self.mark_synced(true, HashSet::new());
         }
         Ok(lock)
@@ -4870,7 +4927,9 @@ impl Store {
     /// An editor still open on a document whose entry another copy of the app
     /// dropped (an older build that does not know its kind) keeps its id while
     /// its file is where it was: the index re-read gave the file a new id, or none.
-    fn reclaim_open(&mut self, before: HashMap<String, Meta>) {
+    ///
+    /// True when it put one back: memory then has more than the disk, until a save writes it.
+    fn reclaim_open(&mut self, before: HashMap<String, Meta>) -> bool {
         let open: Vec<String> = self
             .loaded
             .borrow()
@@ -4904,6 +4963,7 @@ impl Store {
         if changed {
             derive_tree(&mut self.index);
         }
+        changed
     }
 
     fn save_index(&self) -> Result<()> {
@@ -5306,13 +5366,73 @@ impl Store {
     /// first, then the paths of what is inside moved folders, then the links
     /// that pointed at them or out of them, so no mention breaks.
     fn relocate(&mut self, moves: &[(String, String)]) -> Result<()> {
+        let mut plan = self.plan_relocate(moves)?;
+        // Written down before a file moves, when links will have to follow: a stop is finished
+        // from it (`recover_move_journal`).
+        let cands: Vec<String> = self
+            .rewrites
+            .iter()
+            .flat_map(|j| j.cands_ids())
+            .chain(plan.job.cands_ids())
+            .map(str::to_string)
+            .collect();
+        let earlier = self.rewrites.as_mut().and_then(|j| j.log.take());
+        plan.job.log = Some(self.journal_rename(earlier, moves, &plan.new_rel, &cands)?);
+        let mut done: Vec<(PathBuf, PathBuf)> = vec![];
+        for (id, to) in moves {
+            let from = self.abs(&self.index[id].rel);
+            let dest = self.abs(to);
+            step("arrive");
+            let r = (|| -> Result<()> {
+                if let Some(p) = dest.parent() {
+                    crate::vfs::create_dir_all(p)?;
+                }
+                // A change of case only is the same file on macOS and Windows; on a case-sensitive
+                // disk (Linux, Android, the web) the other name may be another file (C04-10).
+                if same_file_at(&from, &dest) {
+                    // Its own name in another case: the same file, renamed in place.
+                    crate::vfs::rename(&from, &dest)?;
+                } else {
+                    crate::vfs::rename_new(&from, &dest).map_err(|e| {
+                        if e.kind() == std::io::ErrorKind::AlreadyExists {
+                            anyhow::anyhow!("A file with this name is already there: {to}")
+                        } else {
+                            e.into()
+                        }
+                    })?;
+                }
+                Ok(())
+            })();
+            if let Err(e) = r {
+                for (a, b) in done.iter().rev() {
+                    let _ = crate::vfs::rename(b, a);
+                }
+                // The gesture's earlier moves still have their links to follow.
+                if let Some(log) = plan.job.log.take() {
+                    match &mut self.rewrites {
+                        Some(j) => j.log = Some(log),
+                        None => self.drop_rename_journal(log),
+                    }
+                }
+                return Err(e);
+            }
+            done.push((from, dest));
+        }
+        if let Some(log) = &mut plan.job.log {
+            self.journal_renamed(log);
+        }
+        self.land_relocate(plan)
+    }
+
+    /// What moving `moves` comes to, from the index and the links as listed: nothing is written.
+    fn plan_relocate(&self, moves: &[(String, String)]) -> Result<Moving> {
         anyhow::ensure!(!self.flat, "An old-format library has no real folders");
         let left: Vec<String> = moves
             .iter()
             .filter_map(|(id, _)| self.index.get(id)?.parent.clone())
             .collect();
         let mut new_rel: HashMap<String, String> = HashMap::new();
-        let mut dirs: Vec<(String, &str)> = vec![];
+        let mut dirs: Vec<(String, String)> = vec![];
         for (id, to) in moves {
             let m = self
                 .index
@@ -5335,7 +5455,7 @@ impl Store {
                         new_rel.insert(k.clone(), format!("{to}/{rest}"));
                     }
                 }
-                dirs.push((prefix, to));
+                dirs.push((prefix, to.clone()));
             }
             new_rel.insert(id.clone(), to.clone());
         }
@@ -5525,39 +5645,26 @@ impl Store {
                 (m.folder.is_some() && m.rel != *to).then(|| (m.rel.clone(), to.clone()))
             })
             .collect();
-        let mut done: Vec<(PathBuf, PathBuf)> = vec![];
-        for (id, to) in moves {
-            let from = self.abs(&self.index[id].rel);
-            let dest = self.abs(to);
-            step("arrive");
-            let r = (|| -> Result<()> {
-                if let Some(p) = dest.parent() {
-                    crate::vfs::create_dir_all(p)?;
-                }
-                // A change of case only is the same file on macOS and Windows; on a case-sensitive
-                // disk (Linux, Android, the web) the other name may be another file (C04-10).
-                if same_file_at(&from, &dest) {
-                    // Its own name in another case: the same file, renamed in place.
-                    crate::vfs::rename(&from, &dest)?;
-                } else {
-                    crate::vfs::rename_new(&from, &dest).map_err(|e| {
-                        if e.kind() == std::io::ErrorKind::AlreadyExists {
-                            anyhow::anyhow!("A file with this name is already there: {to}")
-                        } else {
-                            e.into()
-                        }
-                    })?;
-                }
-                Ok(())
-            })();
-            if let Err(e) = r {
-                for (a, b) in done.iter().rev() {
-                    let _ = crate::vfs::rename(b, a);
-                }
-                return Err(e);
-            }
-            done.push((from, dest));
-        }
+        Ok(Moving {
+            job,
+            new_rel,
+            dirs,
+            named,
+            named_dirs,
+            left,
+        })
+    }
+
+    /// The files of `plan` are where they are going: the index, the folder order and the links follow.
+    fn land_relocate(&mut self, plan: Moving) -> Result<()> {
+        let Moving {
+            job,
+            new_rel,
+            dirs,
+            named,
+            named_dirs,
+            left,
+        } = plan;
         for (k, rel) in &new_rel {
             if let Some(m) = self.index.get_mut(k) {
                 m.rel = rel.clone();
@@ -6140,6 +6247,8 @@ impl Store {
         let mut added_ids: Vec<String> = vec![];
         let mut added = false;
         let dirty = disk_left_out || !gone.is_empty() || !renamed.is_empty();
+        // Ids already in use or held, and where each record says its page is.
+        let mut taken: Option<(HashSet<String>, HashMap<String, String>)> = None;
         for key in &keys {
             if disk.contains_key(key) {
                 continue;
@@ -6158,7 +6267,28 @@ impl Store {
             };
             // Found by every device alike: the same id on each (sync.md 3.3).
             let id = if self.v5 {
-                meta::path_id(key)
+                // A note renamed since it was found keeps the id its old name gave, whether its
+                // file is here or not: a new file there takes the next one, again the same on
+                // every device. The same name gets it back. What is in the 回收站 is not asked, so
+                // that devices yet to get each other's records of it still give one id.
+                let (taken, held) = taken.get_or_insert_with(|| {
+                    let here = disk.values().map(|a| a.id.clone()).collect::<HashSet<_>>();
+                    let held = self
+                        .merged
+                        .borrow()
+                        .held_paths()
+                        .into_iter()
+                        .map(|(id, p)| (id.into(), p.into()))
+                        .collect();
+                    (here, held)
+                });
+                let mut id = meta::path_id(key);
+                let mut n = 1;
+                while held.get(&id).is_some_and(|p| p != key) || !taken.insert(id.clone()) {
+                    n += 1;
+                    id = meta::path_id(&format!("{key}\n{n}"));
+                }
+                id
             } else {
                 String::new()
             };
@@ -6472,7 +6602,10 @@ impl Store {
     /// off the main thread) read: the index as merged, the 回收站 and what each
     /// document's file holds. Safe whatever was written meanwhile: whether
     /// the next write reads the device files again is decided from the disk.
-    pub fn adopt(&mut self, mut from: Store) {
+    ///
+    /// True when an open page's entry was put back: what `from` listed names it wrongly, so a
+    /// `list` is due.
+    pub fn adopt(&mut self, mut from: Store) -> bool {
         use std::mem::{replace, take};
         // What is replaced is freed off this thread (`drop_later`); the writer, emptied, here
         // (its `Drop` writes what it kept of the views).
@@ -6503,10 +6636,25 @@ impl Store {
         }
         self.clock.set(self.clock.get().max(from.clock.get()));
         self.prune_relinks();
+        // `from` knows no open pages. One whose making could not be recorded (a full disk, a held
+        // sync folder) it took for a file found anew, under another id, and no save of the open
+        // page would find its file again: it keeps its own. One with a record went where it says.
+        let unrecorded: HashMap<String, Meta> = self
+            .loaded
+            .borrow()
+            .keys()
+            .filter(|id| !self.kept(id))
+            .filter_map(|id| Some((id.clone(), old.0.get(id)?.clone())))
+            .collect();
+        let put_back = self.reclaim_open(unrecorded);
+        if put_back {
+            *self.synced.get_mut() = None;
+        }
         // A writer that began before this one (a listing, another window's move) read an older
         // library: taking it over afterwards would put the old paths back.
         self.writes.set(self.writes.get() + 1);
         crate::drop_later::drop_later((old, old_meta, spare));
+        put_back
     }
 
     /// FORMAT 6: the files `list` found here noted in `meta::Here` (a
@@ -7790,16 +7938,28 @@ impl Store {
             // address changed what a neighbour means): the note is written fresh, as a new one is.
             text = self.serialize_as(&id, doc, None, true).0;
         }
-        if let Err(e) = self
-            .write_file(&self.path(&id), text.as_bytes())
-            .and_then(|_| self.save_index())
-        {
-            self.index.remove(&id);
-            return Err(e);
+        // A free name was looked for above; a file that came to it since stays as it is.
+        let path = self.path(&id);
+        if let Err(e) = self.write_file_expected(&path, text.as_bytes(), None) {
+            // It can fail with the file in place: written, but its folder not flushed.
+            let made = !e.is::<ChangedOnDisk>()
+                && crate::vfs::read(&path).is_ok_and(|now| now == text.as_bytes());
+            if !made {
+                self.index.remove(&id);
+                return Err(e);
+            }
         }
+        // The file is there, so the note is made, whatever fails from here: a caller told that
+        // it is not would make another. What it says is its baseline, by which its row is kept
+        // (`reclaim_open`) until a save writes the index, or says that it cannot.
+        let recorded = self.save_index();
         self.record_file_change(&id, None);
         drop(lock);
-        self.place_new(&id, parent)?;
+        if let Err(e) = recorded.and_then(|()| self.place_new(&id, parent)) {
+            self.loaded.borrow_mut().insert(id.clone(), text);
+            self.warnings
+                .push(format!("Could not record a new note: {e:#}"));
+        }
         Ok(id)
     }
 
@@ -8832,13 +8992,13 @@ impl Store {
                     self.trash.remove(&id);
                     self.purging.borrow_mut().insert(id.clone());
                     dirty = true;
-                    crate::versions::purge(&self.history_base(), &id);
+                    self.purge_history(&id);
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                     self.trash.remove(&id);
                     self.purging.borrow_mut().insert(id.clone());
                     dirty = true;
-                    crate::versions::purge(&self.history_base(), &id);
+                    self.purge_history(&id);
                 }
                 Err(e) => self
                     .warnings
@@ -9142,6 +9302,14 @@ impl Store {
         self.purge_many(&[id.to_string()])
     }
 
+    /// Deletes for good the History emptied with a page from the 回收站, unless a page that is
+    /// not in it has the id.
+    fn purge_history(&self, id: &str) {
+        if !self.index.contains_key(id) {
+            crate::versions::purge(&self.history_base(), id);
+        }
+    }
+
     /// `purge` several pages (清空回收站), in order, stopping at the first
     /// that fails. The 回收站's index is written once at the end: a crash
     /// midway leaves entries whose files are gone, which `list_trash` drops.
@@ -9169,7 +9337,7 @@ impl Store {
                         break 'pages;
                     }
                 }
-                crate::versions::purge(&self.history_base(), id);
+                self.purge_history(id);
                 continue;
             }
             for k in self.trash_group(id) {
@@ -9190,7 +9358,7 @@ impl Store {
                 }
                 self.trash.remove(&k);
                 self.purging.borrow_mut().insert(k.clone());
-                crate::versions::purge(&self.history_base(), &k);
+                self.purge_history(&k);
             }
         }
         let saved = self.save_trash();
@@ -9887,6 +10055,8 @@ thread_local! {
     /// however fast or slow the machine is.
     pub(crate) static STEP: std::cell::RefCell<Option<Box<dyn FnMut(&str)>>> =
         const { std::cell::RefCell::new(None) };
+    /// The random test of the second review leaves the check of the held index out.
+    pub(crate) static NO_HELD_CHECK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// Each write of a move names itself here first (`docs/spec/note-move.md`). Tests act at a step
@@ -13640,6 +13810,35 @@ mod tests {
         assert_eq!(crate::vfs::read_dir(&lib.0).unwrap().count(), 1);
     }
 
+    /// A file for a new note is made only where there is none: not over an empty one, one with
+    /// words, or one that cannot be read.
+    #[test]
+    fn a_file_expected_to_be_new_is_never_written_over_another() {
+        let lib = Lib::new("expected-new");
+        let path = lib.0.join("Untitled.md");
+        crate::vfs::create_dir_all(&lib.0).unwrap();
+        for there in [b"".as_slice(), b"Written elsewhere.\n"] {
+            crate::vfs::write(&path, there).unwrap();
+            assert!(write_atomic_checked(&path, b"Mine\n", None).is_err());
+            assert_eq!(crate::vfs::read(&path).unwrap(), there);
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = |m| {
+                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(m)).unwrap();
+            };
+            mode(0o000);
+            let written = write_atomic_checked(&path, b"Mine\n", None);
+            mode(0o644);
+            assert!(written.is_err(), "not read is not absent");
+            assert_eq!(crate::vfs::read(&path).unwrap(), b"Written elsewhere.\n");
+        }
+        crate::vfs::remove_file(&path).unwrap();
+        write_atomic_checked(&path, b"Mine\n", None).unwrap();
+        assert_eq!(crate::vfs::read(&path).unwrap(), b"Mine\n");
+    }
+
     #[test]
     fn exports_stay_in_library_and_reads_are_bounded() {
         let lib = Lib::new("export");
@@ -16825,7 +17024,7 @@ mod tests {
     }
 
     /// A dangling `[[…]]` and a dangling relative file link resolve the moment their notes
-    /// are added outside the app: `wiki_backlinks` matches the raw link text by stem
+    /// are added outside the app: `linking_pages` matches the raw link text by stem
     /// against the listing as it stands, and the note holding the relative file link is
     /// re-read (its reference points at an added path), so no "unresolved" state strands.
     #[test]
@@ -16844,7 +17043,7 @@ mod tests {
             .unwrap()
             .id
             .clone();
-        assert_eq!(s.wiki_backlinks("丙"), vec![b.as_str()]);
+        assert_eq!(s.linking_pages("丙", Path::new("")), vec![b.as_str()]);
         DOC_READS.with(|n| n.set(0));
         crate::vfs::write(lib.0.join("丙.md"), "# C\n").unwrap();
         crate::vfs::create_dir_all(lib.0.join("future")).unwrap();
@@ -16852,7 +17051,7 @@ mod tests {
         let entries = s.list();
         assert!(entries.iter().any(|e| e.meta.rel == "丙.md"));
         assert!(entries.iter().any(|e| e.meta.rel == "future/丁.md"));
-        assert_eq!(s.wiki_backlinks("丙"), vec![b.as_str()]);
+        assert_eq!(s.linking_pages("丙", Path::new("")), vec![b.as_str()]);
         let resolved = layout::link_path("", "future/丁.md").unwrap();
         assert!(entries.iter().any(|e| e.meta.rel == resolved));
         assert_eq!(
@@ -16885,7 +17084,7 @@ mod tests {
         crate::vfs::rename(lib.0.join("甲.md"), lib.0.join("丁.md")).unwrap();
         let entries = s.list();
         assert!(entries.iter().any(|e| e.meta.rel == "丁.md"));
-        assert_eq!(s.wiki_backlinks("丁"), vec![b.as_str()]);
+        assert_eq!(s.linking_pages("丁", Path::new("")), vec![b.as_str()]);
         assert_eq!(
             DOC_READS.with(|n| n.get()),
             1,
@@ -16913,13 +17112,13 @@ mod tests {
             .unwrap()
             .id
             .clone();
-        assert_eq!(s.wiki_backlinks("甲"), vec![b.as_str()]);
+        assert_eq!(s.linking_pages("甲", Path::new("")), vec![b.as_str()]);
         DOC_READS.with(|n| n.set(0));
         crate::vfs::rename(lib.0.join("甲.md"), lib.0.join("丁.md")).unwrap();
         let entries = s.list();
         assert!(entries.iter().any(|e| e.meta.rel == "丁.md"));
         assert!(!entries.iter().any(|e| e.meta.rel == "甲.md"));
-        assert!(s.wiki_backlinks("丁").is_empty());
+        assert!(s.linking_pages("丁", Path::new("")).is_empty());
         assert_eq!(
             DOC_READS.with(|n| n.get()),
             2,
@@ -18409,6 +18608,57 @@ mod tests {
         assert_eq!(s.load(&a).unwrap().title.text, "");
     }
 
+    /// The note's file is written and the library's own files cannot be (a full disk, a held sync
+    /// folder): the note is made all the same, once, and a later save records it.
+    #[cfg(unix)]
+    #[test]
+    fn a_new_note_that_cannot_be_recorded_is_still_made_once() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let lib = Lib::new("new-note-unrecorded");
+        let mut s = lib.open();
+        let folder = s.create_folder("Essays", None).unwrap();
+        let records = |mode: u32| {
+            let dir = meta::dir(&lib.0);
+            let inside = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.path());
+            for d in inside.filter(|p| p.is_dir()).chain([dir.clone()]) {
+                std::fs::set_permissions(d, std::fs::Permissions::from_mode(mode)).unwrap();
+            }
+        };
+        let files = |dir: &str| {
+            let mut names: Vec<String> = std::fs::read_dir(lib.0.join(dir))
+                .unwrap()
+                .flatten()
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .filter(|n| n.ends_with(".md"))
+                .collect();
+            names.sort();
+            names
+        };
+        for (parent, dir) in [(None, ""), (Some(folder.as_str()), "Essays")] {
+            records(0o555);
+            let made = s.create_markdown_in(&doc_with("", "a"), "", parent);
+            let listed = s.list();
+            let mut saved = vec![];
+            for words in ["ab", "abc"] {
+                let id = made.as_ref().map(String::as_str).unwrap_or_default();
+                saved.push(s.save(id, &doc_with("", words)).is_ok());
+                // The app lists in the background, in a copy that knows no open notes.
+                let mut listing = s.tree_writer();
+                listing.list();
+                assert!(s.adopt(listing), "the open note keeps its entry");
+            }
+            records(0o755);
+            let id = made.expect("the file is there, so the note is made");
+            assert_eq!(files(dir), ["Untitled.md"], "one file in {dir:?}");
+            assert!(listed.iter().any(|e| e.id == id), "listed as itself");
+            assert_eq!(saved, [false, false], "a save says that it is not recorded");
+            s.save(&id, &doc_with("", "abcd")).unwrap();
+            assert_eq!(files(dir), ["Untitled.md"], "still one in {dir:?}");
+            assert_eq!(s.load(&id).unwrap().plain_text(), "abcd");
+            assert!(lib.open().list().iter().any(|e| e.id == id), "recorded now");
+        }
+    }
+
     /// An empty name renames no note and no folder.
     #[test]
     fn an_empty_name_renames_nothing() {
@@ -19023,7 +19273,7 @@ mod tests {
         );
         s.list();
         let ids: Vec<String> = s
-            .wiki_backlinks("Target")
+            .linking_pages("Target", Path::new(""))
             .into_iter()
             .map(str::to_owned)
             .collect();

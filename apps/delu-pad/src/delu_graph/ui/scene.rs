@@ -157,7 +157,7 @@ pub(crate) fn hidden_words(mask: u16) -> Option<String> {
         Some(format!("Only {} shown", named(&shown)))
     }
 }
-/// "Only tensions": the Tensions home alone.
+/// The Tensions home alone.
 pub(crate) const ONLY_TENSIONS: u16 = KINDS | 1 << (Filter::Pulls as u16);
 
 /// Strongest line first (spec 6.1): tension, backs up, expands on, same question, cites, links, similar, tags.
@@ -796,6 +796,26 @@ pub(crate) struct DrawEdge {
     /// On the canvas (within 40 px of it). A line kept only in the margin (`Params::line_margin`) is not:
     /// it rides in the cached line paths so a pan does not rebuild them, and gets no tile, arrow or hit.
     pub(crate) vis: bool,
+    /// Where its tile stands.
+    pub(crate) mark: [f32; 2],
+}
+
+/// The middle of the stretch of line seen between two circles, for the line's tile: halfway between
+/// their centres it would lie on the larger one and cover its number.
+pub(crate) fn between(a: [f32; 2], ra: f32, b: [f32; 2], rb: f32) -> [f32; 2] {
+    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    let len = dx.hypot(dy);
+    let t = if len > ra + rb {
+        0.5 + (ra - rb) / (2. * len)
+    } else {
+        0.5
+    };
+    [a[0] + dx * t, a[1] + dy * t]
+}
+
+/// The radius of a closed area's disc.
+fn disc_r(size: usize) -> f32 {
+    (size as f32).sqrt() * 3.2 + 6.
 }
 
 /// A note to draw.
@@ -1279,7 +1299,7 @@ impl Scene {
         // Collapsed areas as discs.
         for a in self.areas.iter().filter(|a| collapsed.contains(&a.id)) {
             let s = sc(a.c);
-            let r = (a.size as f32).sqrt() * 3.2 + 6.;
+            let r = disc_r(a.size);
             if !on(s[0], s[1]) {
                 continue;
             }
@@ -1354,7 +1374,8 @@ impl Scene {
 
         // Lines.
         let mask = p.mask;
-        let mut agg: HashMap<(u32, u32), (u16, bool, [f32; 2], [f32; 2])> = HashMap::new();
+        type Agg = (u16, bool, [f32; 2], [f32; 2], [f32; 2]);
+        let mut agg: HashMap<(u32, u32), Agg> = HashMap::new();
         let mut cands: Vec<(u32, [f32; 2], [f32; 2], EdgeType, bool)> = Vec::new();
         for (ei, e) in self.edges.iter().enumerate() {
             if !line_shown(e.mask, mask) {
@@ -1395,9 +1416,17 @@ impl Scene {
                 }
                 let ka = ca.unwrap_or(e.a | 0x8000_0000);
                 let kb = cb.unwrap_or(e.b | 0x8000_0000);
-                let en = agg
-                    .entry((ka.min(kb), ka.max(kb)))
-                    .or_insert((0, false, pa, pb));
+                let r = |area: Option<u32>, n: &SNode| {
+                    area.and_then(|a| area_c.get(&a))
+                        .map_or_else(|| radius(n.deg), |a| disc_r(a.size))
+                };
+                let en = agg.entry((ka.min(kb), ka.max(kb))).or_insert((
+                    0,
+                    false,
+                    pa,
+                    pb,
+                    between(pa, r(ca, na), pb, r(cb, nb)),
+                ));
                 en.0 += 1;
                 en.1 |= ty == EdgeType::PullsAgainst;
                 continue;
@@ -1483,9 +1512,10 @@ impl Scene {
                 count: 1,
                 src: Some(ei),
                 vis,
+                mark: between(pa, 0., pb, 0.),
             });
         }
-        for (n, tension, pa, pb) in agg.into_values() {
+        for (n, tension, pa, pb, mark) in agg.into_values() {
             f.edges.push(DrawEdge {
                 a: pa,
                 b: pb,
@@ -1502,14 +1532,14 @@ impl Scene {
                 count: n,
                 src: None,
                 vis: true,
+                mark,
             });
         }
         f.lines = f.edges.iter().filter(|e| e.vis).count();
         let mut occupied: Vec<[f32; 4]> = Vec::new();
         for e in &f.edges {
             if e.vis && e.tile.is_some() {
-                let x = (e.a[0] + e.b[0]) / 2.;
-                let y = (e.a[1] + e.b[1]) / 2.;
+                let [x, y] = e.mark;
                 occupied.push([x - 12., y - 12., x + 12., y + 12.]);
             }
         }
@@ -1976,6 +2006,7 @@ impl Scene {
                 count: 1,
                 src: None,
                 vis: true,
+                mark: between(pa, 0., pb, 0.),
             });
             drawn_edges += 1;
         }
@@ -2439,6 +2470,24 @@ mod tests {
                 .sum();
             assert_eq!(homes, s.edges.len(), "{set:07b}");
         }
+    }
+
+    /// The tile lies on the line between two circles, clear of the larger one's number.
+    #[test]
+    fn a_tile_stands_between_the_circles_not_their_centres() {
+        // to a thousandth of a point: the place is a fraction of the way, which rounds
+        let stands = |a, ra, b, rb, at: [f32; 2]| {
+            let [x, y] = between(a, ra, b, rb);
+            let near = (x - at[0]).abs() < 1e-3 && (y - at[1]).abs() < 1e-3;
+            assert!(near, "{:?}, not {at:?}", [x, y]);
+        };
+        // a disc of 40 and a dot of 4, 60 apart: the line is seen from 40 to 56
+        stands([0., 0.], 40., [60., 0.], 4., [48., 0.]);
+        stands([0., 0.], 4., [60., 0.], 40., [12., 0.]);
+        stands([0., 0.], 5., [0., 60.], 5., [0., 30.]);
+        // circles that touch show no line: the middle, as before
+        stands([0., 0.], 40., [30., 0.], 4., [15., 0.]);
+        stands([7., 7.], 1., [7., 7.], 1., [7., 7.]);
     }
 
     /// Agrees is told from a link without colour: it carries "=", as Disagrees carries "≠".

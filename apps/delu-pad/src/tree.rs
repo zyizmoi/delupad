@@ -3,6 +3,7 @@
 //! the ancestor chain used by the header breadcrumbs.
 
 use crate::app::Workspace;
+use crate::delu_theme::{self as delu, Token};
 use crate::design::{Button, Dialog, Field, FieldSize, Separator, scrim};
 use crate::editor::view::SubPage;
 use crate::input::{TextField, TextFieldEvent};
@@ -370,8 +371,7 @@ impl Workspace {
     /// Expand the sidebar down to `id`. Only where the row was just made or changed (renamed,
     /// imported, created) and for 在侧栏中显示: opening a page leaves the folders as they are (#556).
     pub(crate) fn reveal_in_tree(&mut self, id: &str) {
-        let keys: Vec<EntryKey> = self.ancestors(id).iter().map(|e| e.key()).collect();
-        self.expanded.extend(keys);
+        self.unfold_above(id);
     }
 
     /// 在侧栏中显示: the open page's row, its folders unfolded, the sidebar shown and
@@ -457,37 +457,11 @@ impl Workspace {
             self.store.choose(parent);
             return self.create_doc(Some(parent.id().to_string()), window, cx);
         }
-        let p = parent.clone();
-        if !self.save_before(cx, move |w, window, cx| w.new_child_at(&p, window, cx)) {
-            return;
-        }
-        let file_before = self.store.track_file_changes();
-        let made = self
-            .store
-            .create_child(parent, &crate::model::Document::default());
-        match made {
-            Ok(id) => {
-                let made = EntryKey::new(parent.folder(), &id);
-                self.entries.set(self.store.list());
-                self.sort();
-                if let Some(folder) = self.entry_at(&made).and_then(|e| e.meta.parent.clone()) {
-                    self.expanded
-                        .insert(EntryKey::new(parent.folder(), &folder));
-                    self.reveal_in_tree(&folder);
-                }
-                self.open_entry(&made, window, cx);
-                if let Some(ed) = &self.editor {
-                    let f = ed.read(cx).focus.clone();
-                    window.focus(&f, cx);
-                }
-            }
-            Err(e) => self.create_failed(&e, cx),
-        }
-        self.remember_files(
-            file_before,
-            crate::settings::tr("新建子文档", "New child note"),
+        self.open_fresh(
+            crate::fresh_note::FreshPlace::Under(parent.clone()),
+            window,
+            cx,
         );
-        cx.notify();
     }
 
     pub(crate) fn open_move(
@@ -509,12 +483,10 @@ impl Workspace {
         self.row_menu = None;
         let rows: Vec<EntryKey> = rows.iter().map(|k| self.row_of_key(k)).collect();
         let search = cx.new(|cx| {
-            let mut f = TextField::new(
+            TextField::new(
                 crate::settings::tr("搜索目标位置", "Search destinations"),
                 cx,
-            );
-            f.placeholder_color = Theme::text_placeholder();
-            f
+            )
         });
         let subs =
             vec![
@@ -526,12 +498,15 @@ impl Workspace {
                 }),
             ];
         window.focus(&search.focus_handle(cx), cx);
-        // the top-level folder the pages are from starts open, as its tree was under 我的文档
-        let expanded = self
+        // the main folder the pages are from starts open, and the way down to the one they are in
+        let mut expanded: HashSet<EntryKey> = self
             .move_source(&rows)
             .map(|k| EntryKey::new(&k, &crate::shared_store::top_row(&k)))
             .into_iter()
             .collect();
+        if let Some(home) = self.move_home(&rows) {
+            expanded.extend(self.ancestors_at(&home).into_iter().map(Entry::key));
+        }
         self.move_dlg = Some(MoveDialog {
             rows,
             target: None,
@@ -575,7 +550,7 @@ impl Workspace {
                 self.entries.set(self.store.list());
                 self.sort();
                 if let Some(p) = &parent {
-                    self.expanded.insert(p.clone());
+                    self.set_unfolded(p, true);
                 }
                 if let Some(d) = self.move_dlg.as_mut() {
                     if let Some(p) = &parent {
@@ -658,6 +633,14 @@ impl Workspace {
             }
             return;
         }
+        let going: Vec<&Entry> = moved.iter().filter_map(|k| self.entry_at(k)).collect();
+        let said = match &target {
+            Some(t) if moved.len() > 1 => {
+                let (what, place) = (crate::note_name::all_of(&going), self.folder_place(t));
+                format!("Moved {what} to {place}")
+            }
+            _ => String::new(),
+        };
         let file_before = self.entries.to_vec();
         let mut moves: Vec<PendingMove> = moved
             .iter()
@@ -669,26 +652,29 @@ impl Workspace {
                 before: None,
                 history: 0,
                 joined: moved.len() > 1,
+                named: self.entry_at(row).map(crate::note_name::of),
             })
             .collect();
+        let beside = moves.iter().any(|m| self.takes_new_id(m));
         for m in &moves {
             self.apply_tree_move(m);
         }
         // One step of the file history for all of them.
-        let history = self.remember_tree_move(file_before, crate::settings::tr("移动", "Move"));
+        let history =
+            self.remember_tree_move(file_before, crate::settings::tr("移动", "Move"), beside);
         for mut m in moves.drain(..) {
             m.history = history;
             self.queue_tree_write(TreeWrite::Move(m), cx);
         }
+        self.batch_says(history, said);
         if let Some(t) = &target {
-            self.expanded.insert(t.clone());
+            self.set_unfolded(t, true);
             self.reveal_in_tree(t.id());
         }
         self.sync_sub_pages(cx);
         self.sort();
-        // No success toast here: the writes land off this thread, and a
-        // failure gets the one message (`move_refused`). An optimistic Moved
-        // underneath it said the opposite of what then happened.
+        // Nothing is said here: the writes land off this thread, and only then is it known whether
+        // they moved (`say_moved`, `say_batches`) or not (`move_refused`).
         cx.notify();
     }
 
@@ -701,9 +687,13 @@ impl Workspace {
     ) -> Vec<(&'a Entry, usize)> {
         let rows = tree.rows(|e| expanded.contains(&e.key()));
         match self.shell.order() {
-            Some(order) if !order.is_empty() => {
-                crate::delu_shell::reorder(rows, order, self.shell.listed(), &self.show_all_folders)
-            }
+            Some(order) if !order.is_empty() => crate::delu_shell::reorder(
+                rows,
+                order,
+                self.shell.listed(),
+                &self.show_all_folders,
+                None,
+            ),
             _ => rows,
         }
     }
@@ -713,9 +703,16 @@ impl Workspace {
         one_top(rows.iter().map(|k| Some(k.folder().to_string())))
     }
 
-    /// The 移动到 dialog: where the pages are from on the left, the top-level folders' trees
-    /// on the right (no 我的文档 above them: each top-level folder is a place of its own).
-    /// Delupad selection fills, a 30pt search field, the modal buttons.
+    /// The folder all of `rows` are in; `None` when they are in several.
+    fn move_home(&self, rows: &[EntryKey]) -> Option<EntryKey> {
+        let mut homes = rows.iter().map(|k| {
+            let parent = self.entry_at(k)?.meta.parent.as_deref()?;
+            Some(EntryKey::new(k.folder(), parent))
+        });
+        let first = homes.next()??;
+        homes.all(|h| h.as_ref() == Some(&first)).then_some(first)
+    }
+
     /// Builds the dialog's cache for the current entries generation and
     /// expanded set (A13-05): one tree build per change, not per frame.
     fn build_move_cache(&self, dlg: &MoveDialog, generation: u64) -> MoveCache {
@@ -745,7 +742,7 @@ impl Workspace {
             .filter(|e| {
                 tree.children_of(e)
                     .iter()
-                    .any(|c| !hidden.contains(&c.key()))
+                    .any(|c| c.meta.folder.is_some() && !hidden.contains(&c.key()))
             })
             .map(Entry::key)
             .collect();
@@ -766,6 +763,8 @@ impl Workspace {
         }
     }
 
+    /// The 移动到 dialog: what is going in the title, then a search field over the main folders'
+    /// trees, drawn as the sidebar draws them.
     pub(crate) fn render_move_dialog(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let generation = self.entries.generation();
         {
@@ -781,99 +780,100 @@ impl Workspace {
         let dlg = self.move_dlg.as_ref()?;
         let cache = dlg.cache.borrow();
         let cache = cache.as_ref()?;
-        let from = self.move_source(&dlg.rows).map(|k| self.folder_name(&k));
         let hidden = &cache.hidden;
+        let home = self.move_home(&dlg.rows);
         let q = dlg.search.read(cx).text.trim().to_lowercase();
-        let border = crate::design::color::border();
-        // On a phone the dialog is one column (search and source on top, the tree
-        // below) with 48 px targets; the two-column desktop anatomy cannot fit
-        // 360 px (sanity P10). The card itself is clamped by `Dialog` (F16).
+        // On a phone the targets are 48 px, and the card itself is clamped by `Dialog` (F16,
+        // sanity P10).
         let compact = crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact;
         let touch = crate::delu_mobile::touch_targets();
         let row_h = match (touch, compact) {
             (_, true) => 48.,
             (true, false) => 44.,
-            (false, false) => 30.,
+            (false, false) => 28.,
         };
         let (vw, vh) = crate::delu_mobile::env(cx).size;
-        let body_h = (vh - 280.).clamp(260., 512.);
+        let ink3 = delu::color(Token::Ink3);
 
         let search = Field::new("move-search")
             .sized(FieldSize::Sm)
             .when(compact, |d| d.h(px(48.)))
-            .mt(px(12.))
-            .mx(px(8.))
-            .mb(px(10.))
+            .m(px(8.))
             .child(crate::design::icon(
                 "search",
                 16.,
                 crate::design::color::muted_foreground(),
             ))
             .child(div().flex_1().min_w_0().flex().child(dlg.search.clone()));
-        // The location column reads like a sidebar: a grey surface and
-        // a calm pill for the selected location.
-        let left = div()
-            .w(px(240.))
-            .when(compact, |d| d.w_full())
-            .flex_none()
-            .flex()
-            .flex_col()
-            .bg(Theme::bg_overlay())
-            .rounded_l(px(9.))
-            // Item 37: no source pill here: the dialog title already says
-            // "Move from X to", and the pill listed the source folder a second
-            // time beside its own row in the tree.
-            .child(search);
 
-        let row = |key: String, selected: bool| {
+        // One place, drawn as the sidebar draws a folder. The one the pages are in says so and
+        // cannot be picked.
+        let place = |key: String, e: &Entry, depth: usize| {
+            let at = e.key();
+            let here = home.as_ref() == Some(&at);
+            let selected = !here && dlg.target.as_ref().and_then(Option::as_ref) == Some(&at);
             div()
                 .id(SharedString::from(key.clone()))
                 .debug_selector(move || key.clone())
                 .h(px(row_h))
-                .mb(px(2.))
-                .pr(px(5.))
+                .mb(px(1.))
+                .pl(px(8. + crate::sidebar_model::INDENT * depth as f32))
+                .pr(px(8.))
                 .flex()
                 .items_center()
+                .gap(px(8.))
                 .rounded(px(ROW_RADIUS))
                 .cursor_default()
-                .when(selected, |d| d.bg(Theme::fill_hover_strong()))
-                .when(!selected, |d| d.hover(|s| s.bg(Theme::fill_hover())))
+                .text_size(px(theme::ui_font()))
+                .line_height(px(18.))
+                .text_color(if here { ink3 } else { delu::color(Token::Ink) })
+                .font_weight(crate::delu_shell::folder_weight(depth))
+                .when(selected, |d| d.bg(delu::color(Token::Paper3)))
+                .when(!selected && !here, |d| {
+                    d.hover(|s| s.bg(delu::color(Token::Paper3).opacity(0.6)))
+                })
+                .relative()
+                .children(crate::devtools::anchor_probe(format!(
+                    "move:{}",
+                    display_title(&e.title)
+                )))
+                .when(!here, |d| {
+                    d.on_click(cx.listener(move |w, _, _, cx| {
+                        if let Some(d) = w.move_dlg.as_mut() {
+                            d.target = Some(Some(at.clone()));
+                        }
+                        cx.notify();
+                    }))
+                })
         };
-        let title = |t: String| {
+        let name = |e: &Entry| {
             div()
-                .ml(px(9.))
                 .flex_1()
                 .min_w_0()
-                .text_size(px(theme::ui_font()))
-                .line_height(px(theme::ui_font() + 7.))
                 .overflow_hidden()
                 .whitespace_nowrap()
                 .text_ellipsis()
-                .child(ui_text(t))
+                .child(ui_text(display_title(&e.title)))
         };
-        let page_icon = |e: &Entry| match &e.icon {
-            _ if e.meta.folder.is_some() && e.note.is_none() => {
-                icon("folder", 16., Theme::icon()).into_any_element()
-            }
-            Some(em) => div()
-                .size(px(16.))
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_size(px(14.))
-                .child(em.clone())
-                .into_any_element(),
-            None => icon(crate::search::file_glyph(&e.meta), 16., Theme::icon()).into_any_element(),
+        let now_here = |e: &Entry| {
+            (home.as_ref() == Some(&e.key())).then(|| {
+                div()
+                    .debug_selector(|| "move-here".into())
+                    .flex_none()
+                    .font_family(theme::MONO_FONT)
+                    .text_size(px(11.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(ink3)
+                    .child("now here")
+            })
         };
         // rows 8 from the side: while the tree scrolls it makes room for the shared scrollbar's lane
         let mut list = crate::design::scroll::make_room(
             div()
                 .id("move-tree")
                 .flex_1()
-                .min_w_0()
-                .px(px(8.))
-                .py(px(12.))
+                .min_h_0()
+                .p(px(8.))
                 .overflow_y_scroll()
                 .track_scroll(&dlg.scroll),
             "move-tree",
@@ -890,67 +890,47 @@ impl Workspace {
                 }
                 let kids = cache.has_kids.contains(&e.key());
                 let open = dlg.expanded.contains(&e.key());
-                let (pick, toggle) = (e.key(), e.key());
+                let toggle = e.key();
                 let tag = self.row_tag(&e.top, &e.id);
-                list = list.child(
-                    row(format!("move-{tag}"), dlg.target == Some(Some(e.key())))
-                        .pl(px(16. + 20. * depth as f32))
-                        .child(
-                            div()
-                                .id(SharedString::from(format!("move-arrow-{tag}")))
-                                .size(px(match (touch, compact) {
-                                    (_, true) => 48.,
-                                    (true, false) => 44.,
-                                    (false, false) => 20.,
-                                }))
-                                .when(touch || compact, |d| {
-                                    d.flex().items_center().justify_center()
-                                })
-                                .when(!touch && !compact, |d| d.p(px(5.)))
-                                .mr(px(8.))
-                                .flex_none()
-                                .rounded(px(5.))
-                                .when(kids, |d| {
-                                    d.aria_label(format!(
-                                        "{} {}",
-                                        if open { "Fold" } else { "Unfold" },
-                                        display_title(&e.title)
-                                    ))
-                                    .hover(|s| s.bg(Theme::fill_hover_strong()))
-                                    .child(icon("tree-triangle", 10., Theme::icon_muted()).when(
-                                        open,
-                                        |s| {
-                                            s.with_transformation(Transformation::rotate(radians(
-                                                std::f32::consts::FRAC_PI_2,
-                                            )))
-                                        },
-                                    ))
-                                    .on_click(cx.listener(
-                                        move |w, _, _, cx| {
-                                            cx.stop_propagation();
-                                            if let Some(d) = w.move_dlg.as_mut()
-                                                && !d.expanded.remove(&toggle)
-                                            {
-                                                d.expanded.insert(toggle.clone());
-                                            }
-                                            cx.notify();
-                                        },
-                                    ))
-                                }),
-                        )
-                        .child(page_icon(e))
-                        .child(title(display_title(&e.title)))
-                        .relative()
-                        .children(crate::devtools::anchor_probe(format!(
-                            "move:{}",
+                let mut arrow = div()
+                    .id(SharedString::from(format!("move-arrow-{tag}")))
+                    .size(px(match (touch, compact) {
+                        (_, true) => 48.,
+                        (true, false) => 44.,
+                        (false, false) => 16.,
+                    }))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center();
+                if kids {
+                    arrow = arrow
+                        .aria_label(format!(
+                            "{} {}",
+                            if open { "Fold" } else { "Unfold" },
                             display_title(&e.title)
-                        )))
+                        ))
+                        .cursor_pointer()
+                        .child(icon(
+                            if open { "dl-chev-d" } else { "dl-chev-r" },
+                            16.,
+                            ink3,
+                        ))
                         .on_click(cx.listener(move |w, _, _, cx| {
-                            if let Some(d) = w.move_dlg.as_mut() {
-                                d.target = Some(Some(pick.clone()));
+                            cx.stop_propagation();
+                            if let Some(d) = w.move_dlg.as_mut()
+                                && !d.expanded.remove(&toggle)
+                            {
+                                d.expanded.insert(toggle.clone());
                             }
                             cx.notify();
-                        })),
+                        }));
+                }
+                list = list.child(
+                    place(format!("move-{tag}"), e, depth)
+                        .child(arrow)
+                        .child(name(e))
+                        .children(now_here(e)),
                 );
             }
         } else {
@@ -973,79 +953,44 @@ impl Workspace {
                 );
             }
             for e in hits {
-                let pick = e.key();
+                let tag = self.row_tag(&e.top, &e.id);
                 list = list.child(
-                    row(
-                        format!("move-hit-{}", self.row_tag(&e.top, &e.id)),
-                        dlg.target == Some(Some(e.key())),
-                    )
-                    .pl(px(16.))
-                    .child(page_icon(e))
-                    .child(title(display_title(&e.title)))
-                    .relative()
-                    .children(crate::devtools::anchor_probe(format!(
-                        "move:{}",
-                        display_title(&e.title)
-                    )))
-                    .on_click(cx.listener(move |w, _, _, cx| {
-                        if let Some(d) = w.move_dlg.as_mut() {
-                            d.target = Some(Some(pick.clone()));
-                        }
-                        cx.notify();
-                    })),
+                    place(format!("move-hit-{tag}"), e, 0)
+                        .child(name(e))
+                        .children(now_here(e)),
                 );
             }
         }
 
-        let ready = dlg.target.is_some();
-        // 确定 waits for a target.
+        // Move waits for a target.
         let ok = Button::primary("move-ok")
-            .label(crate::settings::text("确定"))
+            .label("Move")
             .when(compact, |d| d.h(px(48.)))
-            .disabled(!ready)
+            .disabled(dlg.target.is_none())
             .debug_name("move-ok")
             .relative()
             .children(crate::devtools::anchor_probe("move-ok"));
-        let body = if compact {
-            div()
-                .h(px(body_h))
-                .flex()
-                .flex_col()
-                .border_1()
-                .border_color(border)
-                .rounded(px(crate::design::geo().button_r))
-                .overflow_hidden()
-                .child(left)
-                .child(Separator::new())
-                .child(list.child(crate::design::scroll::bar(
-                    "move-tree",
-                    &dlg.scroll,
-                    crate::design::geo().button_r,
-                )))
-        } else {
-            div()
-                .h(px(512.))
-                .flex()
-                .border_1()
-                .border_color(border)
-                .rounded(px(crate::design::geo().button_r))
-                .overflow_hidden()
-                .child(left)
-                .child(Separator::new().vertical())
-                .child(list.child(crate::design::scroll::bar(
-                    "move-tree",
-                    &dlg.scroll,
-                    crate::design::geo().button_r,
-                )))
-        };
+        let body = div()
+            .h(px((vh - 280.).clamp(260., 420.)))
+            .flex()
+            .flex_col()
+            .border_1()
+            .border_color(crate::design::color::border())
+            .rounded(px(crate::design::geo().button_r))
+            .overflow_hidden()
+            .child(search)
+            .child(Separator::new())
+            .child(list.child(crate::design::scroll::bar(
+                "move-tree",
+                &dlg.scroll,
+                crate::design::geo().button_r,
+            )));
+        let going: Vec<&Entry> = dlg.rows.iter().filter_map(|k| self.entry_at(k)).collect();
         let dialog = Dialog::new("move-dialog")
             .relative()
-            .w(px(if compact { (vw - 24.).max(240.) } else { 828. }))
+            .w(px(if compact { (vw - 24.).max(240.) } else { 480. }))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .title(match &from {
-                Some(name) => crate::localized_format!("从「{}」移动到", "Move from {} to", name),
-                None => crate::settings::text("移动到…").to_string(),
-            })
+            .title(format!("Move {} to", crate::note_name::all_of(&going)))
             .closable(cx.listener(|w, _, window, cx| w.close_move(window, cx)))
             .child(body)
             .footer(
@@ -1111,12 +1056,6 @@ mod tests {
         assert_eq!(k(&[]), None);
     }
 
-    #[test]
-    fn move_title_names_the_folder() {
-        let t = crate::localized_format!("从「{}」移动到", "Move from {} to", "Obsidian Vault");
-        assert_eq!(t, "Move from Obsidian Vault to");
-        assert_eq!(crate::settings::text("移动到…"), "Move to…");
-    }
     use crate::folder_page::{Order, PageSort, SortDir};
     use crate::store::Entry;
     use crate::store::Meta;

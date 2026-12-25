@@ -101,6 +101,10 @@ fn unpack(bytes: &[u8], root: &std::path::Path) -> Result<usize, String> {
         }
         n += 1;
     }
+    // The folders it lists are no entries of the bundle: they are here once their notes are.
+    for (path, ago) in &times {
+        delu_doc::vfs::set_modified_ms(&root.join(path), now as f64 - ago);
+    }
     Ok(n)
 }
 

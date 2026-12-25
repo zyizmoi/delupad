@@ -692,14 +692,14 @@ mod mem {
                 .collect()
         })
     }
-    /// Sets when the file at `p` was last changed, in unix milliseconds (a loaded file keeps its saved time).
+    /// Sets when the file or folder at `p` was last changed, in unix milliseconds (a loaded file keeps its saved time).
     pub fn set_modified_ms(p: &Path, ms: f64) {
         if !ms.is_finite() || ms < 0. {
             return;
         }
         let t = SystemTime::UNIX_EPOCH + std::time::Duration::from_millis(ms as u64);
         with(|m| {
-            if let Some(Node::File(_, at)) = m.get_mut(&norm(p)) {
+            if let Some(Node::File(_, at) | Node::Dir(at)) = m.get_mut(&norm(p)) {
                 *at = t
             }
         });
@@ -1210,6 +1210,7 @@ mod mem {
         }
     }
 
+    #[derive(Debug)]
     pub struct File {
         data: Arc<Mutex<Vec<u8>>>,
         pos: u64,

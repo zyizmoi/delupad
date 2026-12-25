@@ -666,7 +666,7 @@ fn dot() -> Div {
         .absolute()
         .size(px(3.))
         .rounded_full()
-        .bg(Theme::block_placeholder())
+        .bg(Theme::text_disabled())
 }
 
 /// Shared by the pinned parts of one table during a frame.

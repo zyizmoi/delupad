@@ -376,8 +376,8 @@ fn emoji_rtl_and_untitled_titles_fade_instead(cx: &mut TestAppContext) {
         draw(cx, &ws, SIZE);
         crate::design::motion::freeze(Some(std::time::Duration::ZERO));
     }
-    // Untitled: the title is empty (the row label is the file stem here).
-    let (_, box_) = row_box(&ws, cx, "Untitled");
+    // Untitled: the title is empty, and the row shows the note's first words instead.
+    let (_, box_) = row_box(&ws, cx, "First words of the body.");
     click_row(cx, box_);
     draw(cx, &ws, SIZE);
     assert_eq!(travelling(&ws, cx), None, "an untitled note never travels");

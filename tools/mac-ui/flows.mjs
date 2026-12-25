@@ -323,7 +323,7 @@ const FLOWS = {
     if (broken !== 'deleted') await row('Delete');
     await check('deleted', () => (read(name) === null && bin().includes(BOTH)) || { note: read(name), trash: bin() });
     // The file moves before the window redraws; a key sent in between is lost.
-    await s.pred("elementType == 3 AND title == 'Moved to Trash'");
+    await s.pred("elementType == 3 AND title BEGINSWITH 'Moved ' AND title ENDSWITH ' to Trash'");
     await s.chord('k', 'command');
     // 49 is a text field.
     const search = "elementType == 49 AND title BEGINSWITH 'Search or do anything'";

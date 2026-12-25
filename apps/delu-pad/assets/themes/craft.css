@@ -85,7 +85,7 @@
   /* Other document UI details (selection, hover, table tools, etc.) */
   --token-text-caption: #66615a;
   --token-text-placeholder: #66615a;
-  --token-block-placeholder: #1c171247;
+  --token-block-placeholder: #66615a;
   --token-text-disabled: #9c9890;
   --token-text-code: #443f39;
   --token-primary-500: #1c1712;

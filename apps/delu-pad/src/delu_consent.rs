@@ -721,10 +721,10 @@ impl Workspace {
                 d.rounded_t(px(22.))
                     .round_window_bottom()
                     .border_b_0()
-                    .shadow(crate::delu_palette::pop_shadow())
+                    .shadow(crate::design::shadow::pop())
             })
             .when(!phone, |d| {
-                d.rounded(px(14.)).shadow(crate::delu_palette::pop_shadow())
+                d.rounded(px(14.)).shadow(crate::design::shadow::pop())
             })
             .occlude()
             .font_family(crate::theme::ui_family())

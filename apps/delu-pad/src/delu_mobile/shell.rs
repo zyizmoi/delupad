@@ -18,6 +18,7 @@ use crate::delu_shell::LibraryList;
 use crate::delu_theme::{self as delu, Token};
 use crate::design::focus::HoldsFocus as _;
 use crate::design::motion;
+use crate::note_name::{Named, NoteName};
 use crate::store::EntryKey;
 use crate::theme::Theme;
 use crate::ui::{TipExt as _, TitleBarExt as _, icon};
@@ -62,7 +63,6 @@ struct Rows {
     gap: f32,
     count: f32,
     pad: f32,
-    lv2: f32,
     label: f32,
     radius: f32,
 }
@@ -73,7 +73,6 @@ const PHONE: Rows = Rows {
     gap: 12.,
     count: 12.,
     pad: 10.,
-    lv2: 40.,
     label: 12.5,
     radius: 10.,
 };
@@ -83,7 +82,6 @@ const TABLET: Rows = Rows {
     gap: 10.,
     count: 12.,
     pad: 10.,
-    lv2: 36.,
     label: 12.5,
     radius: 6.,
 };
@@ -431,14 +429,6 @@ impl DrawerFlow {
 }
 
 impl Workspace {
-    /// The height of the row menu for `id` (what `design::hang` needs to pick a side).
-    fn row_menu_height_for(&self, row: &EntryKey) -> f32 {
-        crate::sidebar::row_menu_height(
-            crate::sidebar::ROW_ITEMS + usize::from(self.takes_children_at(row)),
-            crate::sidebar::ROW_DIVIDERS,
-        )
-    }
-
     /// Whether `row` is a library row (a note or a folder) with a menu.
     fn row_has_menu(&self, row: &EntryKey) -> bool {
         self.entry_at(row).is_some()
@@ -496,11 +486,12 @@ impl Workspace {
         // The top-level folder of the entry the row shows; empty for a row that shows none.
         top: &str,
         id: &str,
-        label: String,
+        name: NoteName,
         sub: Option<String>,
         lead: Option<AnyElement>,
-        count: Option<usize>,
-        level2: bool,
+        // What stands at the row's right end, as on the desktop (`TreeRow::tail`).
+        tail: Option<String>,
+        depth: usize,
         active: bool,
         folder: bool,
         refused: Option<&delu_doc::not_utf8::NotUtf8File>,
@@ -510,6 +501,7 @@ impl Workspace {
         let open_id = id.to_string();
         let open_key = EntryKey::new(top, id);
         let refused_path = refused.map(|f| f.path.clone());
+        let label = name.text.to_string();
 
         let is_refused = refused.is_some();
         let key = key.to_string();
@@ -572,7 +564,7 @@ impl Workspace {
                     let (pos, corner) = crate::design::hang(
                         b,
                         crate::design::Align::End,
-                        Some(w.row_menu_height_for(&mid)),
+                        Some(crate::item_menu::height(&w.row_acts(&mid, None))),
                     );
                     w.open_touch_row_menu(&mid, pos, corner, window, cx);
                 }));
@@ -640,7 +632,7 @@ impl Workspace {
             .flex()
             .items_center()
             .gap(px(m.gap))
-            .pl(px(if level2 { m.lv2 } else { m.pad }))
+            .pl(px(m.pad + crate::sidebar_model::INDENT * depth as f32))
             .pr(px(m.pad))
             .rounded(px(m.radius))
             .cursor_pointer()
@@ -651,6 +643,11 @@ impl Workspace {
                 c(Token::Ink)
             } else {
                 c(Token::Ink2)
+            })
+            // a folder reads heavier than a note, a main folder heaviest, as on the desktop
+            .when(folder && !active, |d| {
+                d.text_color(c(Token::Ink))
+                    .font_weight(crate::delu_shell::folder_weight(depth))
             })
             // The New note row is an action, not a page: ink at 600 at rest,
             // never the selected fill (its gallery form, §11.3).
@@ -699,6 +696,10 @@ impl Workspace {
                             .overflow_hidden()
                             .relative()
                             .text_ellipsis()
+                            // not a title: the note's first words, or none
+                            .when(!active && name.by != Named::Title, |d| {
+                                d.text_color(c(Token::Ink3))
+                            })
                             // the path is a file, so it is mono where the row has no sentence under it
                             .when(is_refused && !two, |d| {
                                 d.font_family(crate::theme::MONO_FONT)
@@ -768,14 +769,14 @@ impl Workspace {
                         .when(cfg!(test), |d| d.debug_selector(|| "refused-badge".into()))
                         .child(delu_doc::not_utf8::NOT_UTF8_BADGE),
                 ),
-                None => count.map(|n| {
+                None => tail.map(|s| {
                     div()
                         .flex_none()
                         .font_family(crate::theme::MONO_FONT)
                         .text_size(px(m.count))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(c(Token::Ink3))
-                        .child(n.to_string())
+                        .child(s)
                 }),
             })
             .children(
@@ -1037,11 +1038,11 @@ impl Workspace {
             "quick",
             "",
             kind.title(),
-            kind.title().to_string(),
+            NoteName::title(kind.title()),
             None,
             Some(icon(kind.icon(), 18., c(Token::Ink3)).into_any_element()),
-            (kind == Quick::Inbox && n > 0).then_some(n),
-            false,
+            (kind == Quick::Inbox && n > 0).then(|| n.to_string()),
+            0,
             self.view == View::Quick(kind),
             false,
             None,
@@ -1086,11 +1087,11 @@ impl Workspace {
                     "graph",
                     "",
                     "graph",
-                    "Graph".to_string(),
+                    NoteName::title("Graph"),
                     None,
                     Some(icon("dl-graph", 18., c(Token::Ink3)).into_any_element()),
                     None,
-                    false,
+                    0,
                     self.view == View::Graph,
                     false,
                     None,
@@ -1103,13 +1104,15 @@ impl Workspace {
                 let Some(r) = rows.get(k) else {
                     return div().into_any_element();
                 };
-                if let Some(n) = r.hidden {
-                    // "Show all n": the notes a `Folder/*` line hides, revealed for the
+                // the chevron's column, empty: a name starts in line with its siblings'
+                let blank = || div().flex_none().w(px(18.)).into_any_element();
+                if r.hidden.is_some() {
+                    // "Show n more": the notes a `Folder/*` line hides, revealed for the
                     // session, as the desktop sidebar's row does (B2-23). Not a library
                     // row: no menu, no note count.
                     let id = r.id.trim_start_matches("more:");
                     let folder = EntryKey::new(&r.top, id);
-                    let name = format!("tr-show-all-{id}");
+                    let name = format!("tr-show-more-{id}");
                     div()
                         .px(px(8.))
                         .child(
@@ -1120,14 +1123,16 @@ impl Workspace {
                                 .h(px(m.height))
                                 .flex()
                                 .items_center()
-                                .pl(px(m.lv2))
+                                .gap(px(m.gap))
+                                .pl(px(m.pad + crate::sidebar_model::INDENT * r.depth as f32))
                                 .pr(px(m.pad))
                                 .rounded(px(m.radius))
                                 .cursor_pointer()
                                 .text_size(px(m.font))
                                 .text_color(c(Token::Ink3))
                                 .hover(|d| d.bg(c(Token::Paper3)))
-                                .child(format!("Show all {n}"))
+                                .child(blank())
+                                .child(r.title.clone())
                                 .on_click(cx.listener(move |w, _, _, cx| {
                                     cx.stop_propagation();
                                     w.show_all_folders.insert(folder.clone());
@@ -1143,6 +1148,7 @@ impl Workspace {
                     let row = if r.folder {
                         // The chevron folds and unfolds; the name opens the folder's page.
                         let fold_id = EntryKey::new(&r.top, &r.id);
+                        let open_folder = self.shown_folder().as_ref() == Some(&fold_id);
                         let lead = div()
                             .id(gpui::SharedString::from(format!("fold-{}", r.id)))
                             .aria_label(format!(
@@ -1160,9 +1166,7 @@ impl Workspace {
                             ))
                             .on_click(cx.listener(move |w, _, window, cx| {
                                 cx.stop_propagation();
-                                if !w.expanded.remove(&fold_id) {
-                                    w.expanded.insert(fold_id.clone());
-                                }
+                                w.set_unfolded(&fold_id, !w.unfolded(&fold_id));
                                 w.focus_tree(window, cx);
                                 cx.notify();
                             }));
@@ -1173,12 +1177,12 @@ impl Workspace {
                             "doc",
                             &r.top,
                             &r.id,
-                            r.title.to_string(),
+                            NoteName::title(r.title.clone()),
                             None,
-                            Some(lead),
-                            r.count,
-                            false,
-                            false,
+                            Some(if r.empty { blank() } else { lead }),
+                            r.tail(),
+                            r.depth,
+                            open_folder,
                             true,
                             None,
                             m,
@@ -1188,15 +1192,20 @@ impl Workspace {
                         let active = current == Some(r.id.as_str()) && self.is_open_row(r);
                         let sub =
                             phone.then(|| note_meta(r, active, if active { now_notes } else { 0 }));
+                        // the phone's second line says when already
+                        let tail = if phone { None } else { r.tail() };
                         self.touch_row(
                             "doc",
                             &r.top,
                             &r.id,
-                            r.title.to_string(),
+                            NoteName {
+                                text: r.title.clone(),
+                                by: r.named,
+                            },
                             sub,
-                            None,
-                            None,
-                            true,
+                            Some(blank()),
+                            tail,
+                            r.depth,
                             active,
                             false,
                             None,
@@ -1216,11 +1225,11 @@ impl Workspace {
                     "refused",
                     &f.top,
                     &crate::tree_keys::refused_key(f),
-                    f.rel.clone(),
+                    NoteName::title(f.rel.clone()),
                     refused_sub.then(|| delu_doc::not_utf8::NOT_UTF8_LABEL.to_string()),
                     None,
                     None,
-                    false,
+                    0,
                     false,
                     false,
                     Some(f),
@@ -1413,7 +1422,7 @@ impl Workspace {
 
     /// The phone library's footer, shared by the home screen and the drawer over a note.
     /// Item 4 (follow-up): the library name shows only when it fits whole beside
-    /// the count; when it would ellipsise, the count stands alone ("408 files")
+    /// the count; when it would ellipsise, the count stands alone ("408 notes")
     /// — the name is already at the top of the drawer.
     fn phone_library_footer(
         &self,
@@ -1425,7 +1434,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let ink3 = c(Token::Ink3);
-        let count_text = crate::plural::counted(files, "file");
+        let count_text = crate::plural::counted(files, "note");
         let name_label = if lib_name.is_empty() {
             "notes".to_string()
         } else {
@@ -1474,7 +1483,6 @@ impl Workspace {
                     .when(name_shown, |d| {
                         d.child(
                             div()
-                                .flex_1()
                                 .min_w(px(40.))
                                 .overflow_hidden()
                                 .debug_selector(|| "lib-foot-name".into())
@@ -1920,7 +1928,7 @@ impl Workspace {
                         .debug_selector(|| "sb-foot-text".into())
                         .child(format!(
                             "{lib_name} \u{b7} {}",
-                            crate::plural::counted(files, "file")
+                            crate::plural::counted(files, "note")
                         )),
                 )
                 .children((!self.refused.is_empty()).then(|| {
@@ -1975,11 +1983,11 @@ impl Workspace {
                         "new-note",
                         "",
                         "new-note",
-                        crate::settings::tr("新建笔记", "New note").to_string(),
+                        NoteName::title(crate::settings::tr("新建笔记", "New note")),
                         None,
                         Some(icon("pen-line", 18., c(Token::Ink)).into_any_element()),
                         None,
-                        false,
+                        0,
                         false,
                         false,
                         None,
@@ -2063,12 +2071,7 @@ impl Workspace {
             if self.view == View::Doc
                 && let Some(id) = self.current.clone()
             {
-                let up: Vec<EntryKey> = self
-                    .ancestors(&id)
-                    .into_iter()
-                    .map(crate::store::Entry::key)
-                    .collect();
-                self.expanded.extend(up);
+                self.unfold_above(&id);
             }
             self.mobile.kept = self.editor.as_ref().map(|ed| {
                 let e = ed.read(cx);
@@ -2859,9 +2862,11 @@ mod touch_layout_tests {
             id: "n".into(),
             top: String::new(),
             title: "N".into(),
+            named: crate::note_name::Named::Title,
             depth: 0,
             folder: false,
             open: false,
+            empty: false,
             count: None,
             hidden: None,
             modified: 0,

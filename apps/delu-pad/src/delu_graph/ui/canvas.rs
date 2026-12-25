@@ -221,6 +221,8 @@ pub(crate) struct GraphCanvas {
     hover_edge: Option<u32>,
     /// The camera this canvas fitted, and the size it fitted it to.
     fitted: Option<(Camera, [f32; 2])>,
+    /// That fit left room for the first-open card.
+    fitted_by_card: bool,
     paths: PathCache,
     /// The view moved within [SETTLE]: frames draw less ([Detail]).
     moving: bool,
@@ -293,6 +295,7 @@ impl GraphCanvas {
             hover: HoverFade::default(),
             hover_edge: None,
             fitted: None,
+            fitted_by_card: false,
             paths: PathCache::default(),
             moving: false,
             settle: None,
@@ -802,6 +805,7 @@ impl GraphCanvas {
         let size = self.cells.size.get();
         let to = self.fit_for(&scene, size);
         self.fitted = Some((to, size));
+        self.fitted_by_card = self.input.as_ref().is_some_and(|i| i.onboarding);
         self.ease_to(to, cx);
     }
 
@@ -811,7 +815,7 @@ impl GraphCanvas {
     fn fit_for(&self, scene: &Scene, size: [f32; 2]) -> Camera {
         let card = self.input.as_ref().is_some_and(|i| i.onboarding);
         if card && size[0] >= 660. && size[1] >= 480. {
-            // the card: left 20 + 320 wide, top at most ~52 with the notice, ~170 tall
+            // the card: left 20 + 320 wide, top 16, up to ~200 tall
             let usable = [364., 232., size[0] - 16., size[1] - 16.];
             scene.fit_in(size, usable)
         } else {
@@ -1082,12 +1086,18 @@ impl GraphCanvas {
         self.cells.origin.set(origin);
         let scene = inp.scene.clone();
         // a camera this canvas fitted, and never moved since, follows the canvas's size (a window made a phone's)
+        // and takes the first-open card's room when the card goes, as the Fit button would
         if let (Some(cur), Some((fitted, at))) = (self.cells.cam.get(), self.fitted)
             && cur == fitted
-            && at != size
             && !inp.hold
         {
-            self.cells.cam.set(None);
+            if at != size {
+                self.cells.cam.set(None);
+            } else if self.fitted_by_card && !inp.onboarding {
+                self.fitted_by_card = false;
+                // a move that starts while painting gets no frames
+                cx.on_next_frame(window, |c, _, cx| c.fit_camera(cx));
+            }
         }
         // a camera asked to move eases there; it lands on the frame its time is up and asks for no more
         if let Some(m) = self.cam_move {
@@ -1130,6 +1140,7 @@ impl GraphCanvas {
             };
             self.cells.cam.set(Some(cam));
             self.fitted = Some((cam, size));
+            self.fitted_by_card = inp.onboarding && !inp.centre_selected;
             cam
         });
         // Show in graph (item 20): keep the asked-for note centred while the

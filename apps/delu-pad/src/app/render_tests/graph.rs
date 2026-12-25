@@ -3879,9 +3879,10 @@ fn tensions_off_in_the_graph_takes_them_off_the_side_card(cx: &mut TestAppContex
     let (ws, cx) = open_with_a_tension(cx);
     ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
     draw_graph_until_ready(cx, &ws, (1440., 900.));
+    pick_the_marked_note(cx, &ws);
     assert!(
         cx.debug_bounds("gx-group-tensions").is_some(),
-        "the side card of the note in focus lists its tension"
+        "the side card of the picked note lists its tension"
     );
     ws.update(cx, |w, cx| {
         w.gx.mask = ALL_ON & !Filter::Pulls.bit();
@@ -3966,6 +3967,7 @@ fn clamped_quotes_end_with_an_ellipsis(cx: &mut TestAppContext) {
         });
         if graph {
             draw_graph_until_ready(cx, &ws, (1440., 900.));
+            pick_the_marked_note(cx, &ws);
         }
         draw(cx, &ws, (1440., 900.));
         draw(cx, &ws, (1440., 900.));
@@ -6007,6 +6009,37 @@ fn pick_hub(cx: &mut VisualTestContext, ws: &Entity<Workspace>) {
     draw(cx, ws, (1440., 900.));
 }
 
+/// A click on the open note, which the Graph marks by itself: its side card opens.
+fn pick_the_marked_note(cx: &mut VisualTestContext, ws: &Entity<Workspace>) {
+    ws.update(cx, |w, cx| {
+        let marked = w.gx.selected.clone().expect("the open note is marked");
+        w.gx_select(Some(marked), cx);
+    });
+    draw(cx, ws, (1440., 900.));
+    draw(cx, ws, (1440., 900.));
+}
+
+/// The open note is marked on the picture and opens no side panel: the picture has the room until
+/// the person picks a note, and has it back when they let go of it.
+#[gpui::test]
+fn the_side_panel_waits_for_a_picked_note(cx: &mut TestAppContext) {
+    let (ws, cx) = open_hub(cx, 3);
+    draw(cx, &ws, (1440., 900.));
+    ws.read_with(cx, |w, _| {
+        assert!(w.gx.selected.is_some(), "the open note is marked");
+        let scene = w.gx.scene.as_ref().expect("a scene");
+        assert!(!w.gx_has_side(scene), "and opens no panel");
+    });
+    assert!(cx.debug_bounds("gx-side").is_none());
+    pick_hub(cx, &ws);
+    assert!(cx.debug_bounds("gx-side").is_some(), "a pick opens it");
+    ws.update(cx, |w, cx| w.gx_select(None, cx));
+    draw(cx, &ws, (1440., 900.));
+    ws.read_with(cx, |w, _| {
+        assert!(!w.gx_has_side(w.gx.scene.as_ref().expect("a scene")))
+    });
+}
+
 /// Tab and ⇧Tab take every control of the Graph's bar in the order they are seen, with a ring on
 /// each (the field has its caret). Links and Table are one stop, as the app's other switches are.
 #[gpui::test]
@@ -6077,9 +6110,6 @@ fn tab_takes_the_graph_page_in_the_order_it_is_seen(cx: &mut TestAppContext) {
         "gx-chip-7",
         "gx-chip-8",
         "gx-chip-more",
-        "gx-chip-only",
-        "gx-notice-btn",
-        "gx-notice-x",
         "ob-tens",
         "ob-ok",
         "gx-loose-title",
@@ -6097,14 +6127,7 @@ fn tab_takes_the_graph_page_in_the_order_it_is_seen(cx: &mut TestAppContext) {
     .into_iter()
     .filter(|id| cx.debug_bounds(id).is_some())
     .collect();
-    for id in [
-        "gx-chip-1",
-        "gx-chip-only",
-        "z-in",
-        "sp-open",
-        "dp-1",
-        "st-all",
-    ] {
+    for id in ["gx-chip-1", "z-in", "sp-open", "dp-1", "st-all"] {
         assert!(page.contains(&id), "{id} is drawn: {page:?}");
     }
     assert_eq!(tab_round(cx, &ws, (1440., 900.), "tab", &page), page);
@@ -6338,4 +6361,71 @@ fn the_graph_strip_keeps_its_last_words_only_where_they_fit(cx: &mut TestAppCont
         words.right() <= strip.right() && words.left() >= link.right(),
         "whole, or wrapped out of the line: {words:?} {link:?}"
     );
+}
+
+/// The picture is fitted beside the first-open card. When the card goes it takes the whole page,
+/// once; a picture the person moved stays where they put it.
+#[gpui::test]
+fn closing_the_first_open_card_fits_a_picture_nobody_moved(cx: &mut TestAppContext) {
+    let wide = (1352., 900.);
+    let files: Vec<(String, String)> = (0..14)
+        .map(|i| {
+            (
+                format!("Note {i}"),
+                format!(
+                    "# Note {i}\n\nSee [[Note {}]] and [[Note {}]].\n",
+                    (i + 1) % 14,
+                    (i + 3) % 14
+                ),
+            )
+        })
+        .collect();
+    let (ws, cx) = open_files(cx, &files);
+    crate::delu_graph::ui::canvas::force_camera_off(true);
+    ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
+    draw_graph_until_ready(cx, &ws, wide);
+    let settle = |cx: &mut VisualTestContext| {
+        for _ in 0..4 {
+            draw(cx, &ws, wide);
+            cx.run_until_parked();
+        }
+    };
+    let cam =
+        |cx: &mut VisualTestContext| ws.read_with(cx, |w, _| w.gx.cam.get().expect("a camera"));
+    let got_it = |cx: &mut VisualTestContext| {
+        let ok = cx.debug_bounds("ob-ok").expect("the card is up");
+        cx.simulate_click(ok.center(), gpui::Modifiers::none());
+    };
+    settle(cx);
+    let whole = ws.update(cx, |w, cx| {
+        let scene = w.gx_scene(cx).expect("a scene");
+        scene.fit(w.gx.size.get(), 72.)
+    });
+    let beside = cam(cx);
+    assert!(beside.x < whole.x, "it stands right of the card");
+    got_it(cx);
+    settle(cx);
+    let after = cam(cx);
+    assert!(
+        (after.zoom - whole.zoom).abs() < 1e-3 && (after.x - whole.x).abs() < 1e-2,
+        "the whole page: {after:?} against {whole:?}"
+    );
+
+    // the card again, and this time the person zooms before they close it
+    ws.update(cx, |w, cx| {
+        w.gx.onboarding_dismissed = false;
+        w.set_pref(|p| p.graph.onboarded = false, cx);
+        cx.notify();
+    });
+    settle(cx);
+    ws.update(cx, |w, cx| w.gx_fit(cx));
+    settle(cx);
+    assert!((cam(cx).x - beside.x).abs() < 1e-2, "beside the card again");
+    ws.update(cx, |w, cx| w.gx_zoom(1.3, None, cx));
+    settle(cx);
+    let moved = cam(cx);
+    got_it(cx);
+    settle(cx);
+    assert_eq!(cam(cx), moved, "their picture is left alone");
+    crate::delu_graph::ui::canvas::force_camera_off(false);
 }

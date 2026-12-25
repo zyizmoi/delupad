@@ -57,7 +57,7 @@ pub(crate) fn import_list() -> Vec<(
         (
             "import-md",
             "doc-md",
-            tr("导入 Markdown 文件…", "Import Markdown Files…"),
+            tr("导入 Markdown 文件…", "Markdown files…"),
             None,
             ImportPick::Kind(ImportKind::Markdown),
         ),
@@ -65,7 +65,7 @@ pub(crate) fn import_list() -> Vec<(
         (
             "import-folder",
             "folder",
-            tr("导入文件夹…", "Import Folder…"),
+            tr("导入文件夹…", "Folder…"),
             Some(tr(
                 "复制一份进来，原文件夹保持原样",
                 "Copies it in; the original stays put",
@@ -74,15 +74,15 @@ pub(crate) fn import_list() -> Vec<(
         ),
         (
             "import-apps",
-            "import",
-            tr("从其他应用导入…", "Import from Another App…"),
+            "app-window",
+            tr("从其他应用导入…", "Another app…"),
             None,
             ImportPick::Apps,
         ),
         (
             "import-xml",
             "doc",
-            tr("导入 DocxXML…", "Import DocxXML…"),
+            tr("导入 DocxXML…", "DocxXML…"),
             None,
             ImportPick::Kind(ImportKind::DocxXml),
         ),
@@ -1655,7 +1655,7 @@ impl Workspace {
             .keys(&self.dialog_focus, move |_, cx| { let _ = ws.update(cx, |w, cx| w.close_import_apps(cx)); }, None::<fn(&mut Window, &mut App)>)
             .relative()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .title(crate::settings::tr("从其他应用导入", "Import from Another App"))
+            .title(crate::settings::tr("从其他应用导入", "Import from another app"))
             .description(crate::localized_format!("笔记来自哪个应用？导入的是副本，放进「{}」，原来的文件不会被改动。", "Which app are your notes in? Imports are copies, put in “{}”; your files stay as they are.", place))
             .closable(cx.listener(|w, _, _, cx| w.close_import_apps(cx)))
             .children(asked)

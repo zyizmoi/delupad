@@ -44,6 +44,7 @@ pub mod spacing;
 pub mod spoken;
 pub mod store;
 pub mod sync_removed;
+mod table_lines;
 #[cfg(feature = "test-dir")]
 pub mod test_dir;
 pub mod time;

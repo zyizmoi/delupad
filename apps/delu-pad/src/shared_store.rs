@@ -112,12 +112,14 @@ impl Shared {
         }
         Some(to.clone())
     }
-    /// The choices of notes that went from folder `from` to `to` follow them.
-    fn retarget(&mut self, from: &str, to: &str) {
+    /// The choices of notes that went from folder `from` to `to` follow them. Not one named anew
+    /// (`renamed`: old to new): its old id is another note's there.
+    fn retarget(&mut self, from: &str, to: &str, renamed: &[(String, String)]) {
         let chosen = self.chosen.iter_mut().map(|((_, id), f)| (id.as_str(), f));
         let last = self.chosen_last.iter_mut().map(|(id, f)| (id.as_str(), f));
         for (id, folder) in chosen.chain(last) {
             if folder == from
+                && !renamed.iter().any(|(old, _)| old == id)
                 && !self.tops.store(from).is_some_and(|s| s.has(id))
                 && self.tops.store(to).is_some_and(|s| s.has(id))
             {
@@ -176,6 +178,12 @@ pub fn top_of_row(id: &str) -> Option<&str> {
 /// The folder `key` names; none for one of an id that no folder has.
 fn folder_of(key: &EntryKey) -> Option<String> {
     (!key.folder().is_empty()).then(|| key.folder().to_string())
+}
+
+/// `s` takes over `writer`, which listed `entries`: those, or its own listing when an open note
+/// kept an entry the writer did not know.
+fn take_over(s: &mut Store, writer: Store, entries: Vec<Entry>) -> Vec<Entry> {
+    if s.adopt(writer) { s.list() } else { entries }
 }
 
 /// Said when something needs a top-level folder and none is open (or can be).
@@ -271,8 +279,13 @@ impl SharedStore {
         }
     }
     /// Notes went from folder `from` to `to`: what windows chose of them is there now.
-    pub fn follow_across(&self, from: &str, to: &str) {
-        self.0.borrow_mut().retarget(from, to);
+    pub fn follow_across(&self, from: &str, to: &str, renamed: &[(String, String)]) {
+        let mut sh = self.0.borrow_mut();
+        // A choice of what was named anew is of nothing now.
+        let gone = |id: &str, folder: &str| folder == from && renamed.iter().any(|r| r.0 == id);
+        sh.chosen.retain(|(_, id), folder| !gone(id, folder));
+        sh.chosen_last.retain(|id, folder| !gone(id, folder));
+        sh.retarget(from, to, renamed);
     }
     /// After top-level folders came or went: whether there is a top-level folder's look to use.
     fn folders_changed(&self) {
@@ -794,14 +807,14 @@ impl SharedStore {
         }
     }
 
-    /// The ids of the pages whose `[[…]]` links name `stem`, in every open top-level folder, from
-    /// the libraries' last listings (`Store::wiki_backlinks`): no file is read.
-    pub fn wiki_backlinks(&self, stem: &str) -> HashSet<String> {
+    /// The ids of the pages that link to the page named `stem` at `page`, in every open top-level
+    /// folder, from the libraries' last listings (`Store::linking_pages`): no file is read.
+    pub fn linking_pages(&self, stem: &str, page: &std::path::Path) -> HashSet<String> {
         let sh = self.0.borrow();
         let mut out = HashSet::new();
         for r in &sh.tops.folders {
             if let Some(s) = &r.store {
-                out.extend(s.wiki_backlinks(stem).into_iter().map(str::to_owned));
+                out.extend(s.linking_pages(stem, page).into_iter().map(str::to_owned));
             }
         }
         out
@@ -842,9 +855,8 @@ impl SharedStore {
     pub fn end_loading(&self, done: Vec<(String, Store)>) -> bool {
         let mut sh = self.0.borrow_mut();
         for (key, w) in done {
-            if let Some(s) = sh.tops.store(&key) {
-                s.adopt(w);
-            }
+            let due = sh.tops.store(&key).is_some_and(|s| s.adopt(w));
+            sh.listed_meanwhile |= due;
         }
         sh.loading = false;
         std::mem::take(&mut sh.listed_meanwhile)
@@ -879,10 +891,7 @@ impl SharedStore {
             let fresh = {
                 let mut sh = self.0.borrow_mut();
                 match sh.tops.store(&key) {
-                    Some(s) if s.writes() == n => {
-                        s.adopt(w);
-                        Some(entries)
-                    }
+                    Some(s) if s.writes() == n => Some(take_over(s, w, entries)),
                     Some(s) => Some(s.list()),
                     None => None,
                 }
@@ -901,9 +910,10 @@ impl SharedStore {
     /// A writer of top-level folder `key` done writing and listing (an import): its library
     /// takes over what it read and wrote, and every top-level folder's entries with `entries` for `key`.
     pub fn adopt_listed(&self, key: &str, writer: Store, entries: Vec<Entry>) -> Vec<Entry> {
-        if let Some(s) = self.0.borrow_mut().tops.store(key) {
-            s.adopt(writer);
-        }
+        let entries = match self.0.borrow_mut().tops.store(key) {
+            Some(s) => take_over(s, writer, entries),
+            None => entries,
+        };
         self.merge_entries(key, entries)
     }
     /// Whether top-level folders show as rows of the tree: always, one or many (
@@ -1462,10 +1472,7 @@ impl SharedStore {
         entries: Vec<Entry>,
     ) -> Vec<Entry> {
         let fresh = match self.0.borrow_mut().tops.store(key) {
-            Some(s) if s.writes() == n => {
-                s.adopt(writer);
-                entries
-            }
+            Some(s) if s.writes() == n => take_over(s, writer, entries),
             Some(s) => s.list(),
             None => entries,
         };
@@ -1482,12 +1489,12 @@ impl SharedStore {
         id: &str,
         parent: Option<&str>,
         place: Place,
-    ) -> Result<()> {
+    ) -> Result<Moved> {
         let mut sh = self.0.borrow_mut();
         let (a, b) = sh.tops.pair(from, to).ok_or_else(no_folder)?;
         let r = a.move_across(b, id, parent, place);
         sh.tops.forget_owners();
-        sh.retarget(from, to);
+        sh.retarget(from, to, r.as_ref().map_or(&[], Moved::renamed));
         r
     }
     /// Interrupted moves in every open top-level folder, finished or rolled
@@ -1603,7 +1610,7 @@ impl SharedStore {
     /// in what the move rewrote (pictures, links).
     pub fn hand_loaded(&self, from: &str, to: &str, id: &str, fresh: bool) {
         let mut sh = self.0.borrow_mut();
-        sh.retarget(from, to);
+        sh.retarget(from, to, &[]);
         let mine = sh.chosen.iter().any(|((_, i), f)| i == id && f == to);
         // A move made on the window's thread has already dropped the text in `from`: the open
         // note then takes what its file holds now, or its next save would be refused.
