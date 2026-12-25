@@ -55,7 +55,8 @@ struct Case {
     summarised: BTreeSet<usize>,
     /// Whether one of those was removed after it did.
     removed_summary: bool,
-    /// Notes and pictures a person deleted, and the words in the notes.
+    /// Notes and pictures a person deleted or moved away, and the words in
+    /// the notes deleted.
     deleted: BTreeSet<String>,
 }
 
@@ -183,6 +184,7 @@ impl Case {
             // person writing over it.
             7 if self.there(d, &format!("moved/{n}.md")) => false,
             7 => text.is_some_and(|text| {
+                self.deleted.insert(path.clone());
                 remove(&self.w.devices[d].vault, &path);
                 self.w.write(d, &format!("moved/{n}.md"), &text);
                 reached.moves += 1;
@@ -354,7 +356,10 @@ fn nothing_less(
 ) -> Result<(), String> {
     let held: BTreeSet<String> = ours.values().flat_map(|bytes| typed(bytes)).collect();
     for (path, bytes) in theirs {
-        if !ours.contains_key(path) && !deleted.contains(path) {
+        // One run may merge what the other keeps in a copy. What the copy says
+        // is looked for below, wherever it stands.
+        let copy = path.contains(" (conflict ");
+        if !ours.contains_key(path) && !copy && !deleted.contains(path) {
             return Err(format!("{path} is gone"));
         }
         if path.starts_with("assets/") && !ours.values().any(|b| b == bytes) {
@@ -378,8 +383,10 @@ fn a_new_history_ends_as_stopping_the_device_would() {
     let cases = read("TWIN_CASES").unwrap_or(24);
     let mut reached = Reached::default();
     // In 4493 a removed note came back, to be moved a second time. In 5590 a
-    // picture is deleted on one device and its newer version kept as a copy.
-    for seed in (first..first + cases).chain([4_493, 5_590]) {
+    // picture is deleted on one device and its newer version kept as a copy. In
+    // 7717 a note is moved away beside a copy, and in 8453 only the twin needs
+    // a copy.
+    for seed in (first..first + cases).chain([4_493, 5_590, 7_717, 8_453]) {
         let removed = run(seed, false, &mut reached);
         let stopped = run(seed, true, &mut Reached::default());
         let log = removed.log.join("\n");
