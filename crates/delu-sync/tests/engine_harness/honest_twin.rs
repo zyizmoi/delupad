@@ -55,7 +55,7 @@ struct Case {
     summarised: BTreeSet<usize>,
     /// Whether one of those was removed after it did.
     removed_summary: bool,
-    /// Notes a person deleted, and the words in them.
+    /// Notes and pictures a person deleted, and the words in the notes.
     deleted: BTreeSet<String>,
 }
 
@@ -213,6 +213,7 @@ impl Case {
             11 => {
                 let gone = self.there(d, &picture(n));
                 if gone {
+                    self.deleted.insert(picture(n));
                     remove(&self.w.devices[d].vault, &picture(n));
                 }
                 gone
@@ -376,8 +377,9 @@ fn a_new_history_ends_as_stopping_the_device_would() {
     let first = read("TWIN_FIRST").unwrap_or(0);
     let cases = read("TWIN_CASES").unwrap_or(24);
     let mut reached = Reached::default();
-    // In the last one a removed note came back, to be moved a second time.
-    for seed in (first..first + cases).chain([4_493]) {
+    // In 4493 a removed note came back, to be moved a second time. In 5590 a
+    // picture is deleted on one device and its newer version kept as a copy.
+    for seed in (first..first + cases).chain([4_493, 5_590]) {
         let removed = run(seed, false, &mut reached);
         let stopped = run(seed, true, &mut Reached::default());
         let log = removed.log.join("\n");
