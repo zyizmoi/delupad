@@ -5,6 +5,7 @@
 
 use crate::app::Workspace;
 use crate::settings::tr;
+use crate::store::{Entry, EntryKey};
 use crate::ui::ToastKind;
 use delu_doc::vfs::PathExt as _;
 use futures::StreamExt as _;
@@ -114,14 +115,14 @@ impl Workspace {
         if let Some(id) = last {
             if outside {
                 // This window is being updated: the others are looked through once it is done.
-                let opener = self.opener(window);
+                let (opener, note) = (self.opener(window), self.store.key(&id));
                 cx.defer(move |cx| {
                     // The unseen window may show this page itself (the last one read, reopened):
                     // it is going, so the page gets a window of its own regardless.
                     if close.is_some() {
-                        crate::quick_note::open_document(Some(id), opener, cx)
+                        crate::quick_note::open_document(Some(note), opener, cx)
                     } else {
-                        crate::quick_note::show_document(id, opener, cx)
+                        crate::quick_note::show_document(note, opener, cx)
                     }
                     if let Some(h) = close {
                         let _ = h.update(cx, |_, window, _| window.remove_window());
@@ -147,8 +148,8 @@ impl Workspace {
                 self.entries.set(self.store.list());
                 self.sort();
                 // This window is being updated: the others are looked through once it is done.
-                let opener = self.opener(window);
-                cx.defer(move |cx| crate::quick_note::show_document(id, opener, cx));
+                let (opener, note) = (self.opener(window), self.store.key(&id));
+                cx.defer(move |cx| crate::quick_note::show_document(note, opener, cx));
             }
             Err(e) => self.show_toast_with(
                 crate::design::Toast::new(
@@ -177,23 +178,31 @@ impl Workspace {
                 &crate::localized_format!("无法打开链接：{}", "Could not open the link: {}", e),
                 cx,
             ),
-            Ok(Target::Doc { doc, block, .. }) => {
-                // By id, which is unique across the top-level folders (W14).
-                if !self
-                    .entries
-                    .iter()
-                    .any(|e| e.id == doc && e.meta.folder.is_none())
-                {
-                    return missing(
-                        self,
-                        tr(
-                            "找不到这篇文档：它可能已被移走或删除，或者所在的文件夹不在侧栏里",
-                            "Note not found: it may have been moved or deleted, or its folder isn't in the sidebar",
-                        ),
-                        cx,
-                    );
-                }
-                if !self.try_open(&doc, window, cx) {
+            Ok(Target::Doc { top, doc, block }) => {
+                // The folder the link names while it has the note, else the only one with the id.
+                let named = top
+                    .map(|top| EntryKey::new(&top, &doc))
+                    .filter(|key| self.entry_at(key).is_some());
+                let rows = match named {
+                    Some(key) => vec![key],
+                    None => self.rows_named(&doc),
+                };
+                let note = |k: &EntryKey| self.entry_at(k).is_some_and(|e| e.meta.folder.is_none());
+                let row = match rows.as_slice() {
+                    [one] if note(one) => one.clone(),
+                    many if many.len() > 1 => return self.say_which_folder(many, cx),
+                    _ => {
+                        return missing(
+                            self,
+                            tr(
+                                "找不到这篇文档：它可能已被移走或删除，或者所在的文件夹不在侧栏里",
+                                "Note not found: it may have been moved or deleted, or its folder isn't in the sidebar",
+                            ),
+                            cx,
+                        );
+                    }
+                };
+                if !self.try_open_entry(&row, window, cx) {
                     return;
                 }
                 let Some(block) = block else { return };
@@ -227,14 +236,13 @@ impl Workspace {
                         cx,
                     );
                 }
-                let id = match folder {
+                let key = match folder {
                     Some(id)
                         if self
-                            .entries
-                            .iter()
-                            .any(|e| e.id == id && e.meta.folder.is_some() && e.top == top) =>
+                            .entry_at(&EntryKey::new(&top, &id))
+                            .is_some_and(|e| e.meta.folder.is_some()) =>
                     {
-                        id
+                        EntryKey::new(&top, &id)
                     }
                     Some(_) => {
                         return missing(
@@ -246,9 +254,9 @@ impl Workspace {
                             cx,
                         );
                     }
-                    None => crate::shared_store::top_row(&top),
+                    None => EntryKey::new(&top, &crate::shared_store::top_row(&top)),
                 };
-                self.open_folder(&id, window, cx);
+                self.open_folder(&key, window, cx);
             }
             Ok(Target::Trash) => self.show_view(crate::app::View::Trash, cx),
         }
@@ -262,7 +270,7 @@ impl Workspace {
         let Some(source) = self
             .current
             .as_deref()
-            .and_then(|id| self.store.file_path(id))
+            .and_then(|id| self.store.file_path(&self.store.key(id)))
         else {
             return;
         };
@@ -318,27 +326,27 @@ impl Workspace {
                         e.meta.folder.is_some()
                             && self
                                 .store
-                                .folder_dir(Some(&e.id))
+                                .folder_dir(Some(&e.key()))
                                 .and_then(|d| d.fs_canonicalize().ok())
                                 .is_some_and(|d| d == path)
                     })
-                    .map(|e| e.id.clone())
+                    .map(Entry::key)
             })
             .flatten();
-        if let Some(id) = folder {
-            self.open_folder(&id, window, cx);
+        if let Some(key) = folder {
+            self.open_folder(&key, window, cx);
             return;
         }
         let existing = self
             .entries
             .iter()
             .find(|e| {
-                self.store.file_path(&e.id).is_some_and(|p| {
+                self.store.file_path(&e.key()).is_some_and(|p| {
                     p.file_name() == path.file_name()
                         && p.fs_canonicalize().is_ok_and(|p| p == path)
                 })
             })
-            .map(|e| e.id.clone());
+            .map(Entry::key);
         if existing.is_none() && !(is_markdown_path(&path) && path.fs_is_file()) {
             if path.fs_is_file() && !runs_program(&path) {
                 cx.open_with_system(&path);
@@ -347,7 +355,13 @@ impl Workspace {
             }
             return;
         }
-        let id = existing.or_else(|| self.store.open_local(&path).ok());
+        let id = match existing {
+            Some(key) => {
+                self.store.choose(&key);
+                Some(key.id().to_string())
+            }
+            None => self.store.open_local(&path).ok(),
+        };
         let Some(id) = id else { return };
         self.entries.set(self.store.list());
         self.sort();

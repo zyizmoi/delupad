@@ -864,7 +864,7 @@ impl Workspace {
             .iter()
             .filter(|e| e.meta.folder.is_none())
             .filter_map(|e| {
-                let p = self.store.file_path(&e.id)?;
+                let p = self.store.file_path(&e.key())?;
                 let rel = p.strip_prefix(&root).ok()?;
                 let key =
                     delu_graph::NoteKey::new(rel.to_string_lossy().replace('\\', "/")).ok()?;
@@ -1408,13 +1408,17 @@ impl Workspace {
                         return true;
                     }
                     let beside = window.modifiers().secondary(cx);
-                    let id = self
+                    let top = self.working_top();
+                    let row = self
                         .entries
                         .iter()
-                        .find(|e| e.meta.rel.eq_ignore_ascii_case(&path))
-                        .map(|e| e.id.clone());
-                    if beside && let Some(id) = id {
-                        self.open_beside(&id, false, window, cx);
+                        .find(|e| {
+                            top.as_ref().is_none_or(|t| *t == e.top)
+                                && e.meta.rel.eq_ignore_ascii_case(&path)
+                        })
+                        .map(crate::store::Entry::key);
+                    if beside && let Some(row) = row {
+                        self.open_key(&row, window, cx);
                     } else {
                         self.gx_open_note(&path, window, cx);
                     }

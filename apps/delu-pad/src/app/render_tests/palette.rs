@@ -1165,7 +1165,7 @@ fn a_second_press_on_the_breadcrumb_and_trash_row_triggers_closes_them(cx: &mut 
     );
     cx.update(|window, cx| {
         ws.update(cx, |w, cx| {
-            w.delete_docs(std::slice::from_ref(&other), window, cx)
+            w.delete_rows(&[w.store.key(&other)], window, cx)
         })
     });
     cx.run_until_parked();
@@ -1241,6 +1241,7 @@ fn sidebar_menu_exits_fade_from_where_they_were(cx: &mut TestAppContext) {
     crate::design::motion::freeze(Some(std::time::Duration::from_millis(500)));
     ws.update(cx, |w, cx| {
         w.row_menu = Some(crate::app::RowMenu {
+            top: w.store.key(&id).folder().to_string(),
             id,
             pos: point(px(320.), px(240.)),
             corner: gpui::Anchor::TopLeft,
@@ -1273,7 +1274,7 @@ fn trash_menu_exits_fade_from_where_they_were(cx: &mut TestAppContext) {
     crate::design::motion::freeze(Some(std::time::Duration::from_millis(500)));
     ws.update(cx, |w, cx| {
         w.trash_menu = Some((
-            "gone".to_owned(),
+            crate::store::EntryKey::new("", "gone"),
             point(px(900.), px(300.)),
             gpui::Anchor::TopLeft,
         ));

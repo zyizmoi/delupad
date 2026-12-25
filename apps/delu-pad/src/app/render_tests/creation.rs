@@ -115,9 +115,13 @@ fn save_a_copy_and_an_old_version_opened_as_a_copy_are_markdown(cx: &mut TestApp
     });
     act(&ws, cx, |w, window, cx| w.open(&id, window, cx));
     act(&ws, cx, |w, window, cx| {
-        assert!(w.store.save_version_now(&id).expect("a version"));
+        assert!(
+            w.store
+                .save_version_now(&w.store.key(&id))
+                .expect("a version")
+        );
         w.open_history(&id, window, cx);
-        let first = w.store.versions(&id)[0].name.clone();
+        let first = w.store.versions(&w.store.key(&id))[0].name.clone();
         w.history.as_mut().expect("history").selected = Some(first);
     });
     makes_markdown(&ws, cx, "an old version as a copy", |w, window, cx| {
@@ -139,7 +143,9 @@ fn a_new_note_that_takes_a_deleted_notes_name_is_read(cx: &mut TestAppContext) {
     let ideas = id_of(&ws, cx, "Ideas.md");
     let parking = id_of(&ws, cx, "Parking.md");
     act(&ws, cx, |w, window, cx| w.open(&parking, window, cx));
-    act(&ws, cx, |w, window, cx| w.delete_docs(&[ideas], window, cx));
+    act(&ws, cx, |w, window, cx| {
+        w.delete_rows(&[w.store.key(&ideas)], window, cx)
+    });
     super::ai::pump_clock(cx, 20);
     act(&ws, cx, |w, window, cx| w.new_doc(window, cx));
     draw(cx, &ws, DESK);

@@ -115,7 +115,7 @@ impl Win {
                     .entries
                     .iter()
                     .find(|e| Some(&e.id) != w.current.as_ref() && !e.id.starts_with("top:"));
-                other.expect("a second note").id.clone()
+                other.expect("a second note").key()
             })
         });
         let mut app = self.cx.cx.clone();

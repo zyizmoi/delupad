@@ -78,6 +78,8 @@ mod history_scrub;
 
 mod history_pick;
 
+mod keyboard_late;
+
 mod keyboard_ops;
 
 mod merge_recovery;
@@ -3242,7 +3244,7 @@ fn note_snapshot(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> (String,
         let ed = w.editor.as_ref().expect("the note is open").read(cx);
         let path = w
             .store
-            .file_path(w.current.as_ref().expect("a note is open"))
+            .file_path(&w.store.key(w.current.as_ref().expect("a note is open")))
             .expect("the note file");
         (
             ed.core.doc.plain_text(),

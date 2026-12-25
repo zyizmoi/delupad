@@ -25,6 +25,8 @@ impl FileState {
 
 #[derive(Clone)]
 pub struct FileDelta {
+    /// The key of the top-level folder it happened in: `id` alone is unique only there.
+    pub top: String,
     pub id: String,
     pub before: Option<FileState>,
     pub after: Option<FileState>,
@@ -42,24 +44,25 @@ impl FileChanges {
         if self.1 {
             return vec![];
         }
-        let mut merged: HashMap<String, FileDelta> = HashMap::new();
+        let mut merged: HashMap<(String, String), FileDelta> = HashMap::new();
         for delta in std::mem::take(
             &mut *self
                 .0
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner),
         ) {
-            if let Some(previous) = merged.get_mut(&delta.id) {
+            let at = (delta.top.clone(), delta.id.clone());
+            if let Some(previous) = merged.get_mut(&at) {
                 previous.after = delta.after;
             } else {
-                merged.insert(delta.id.clone(), delta);
+                merged.insert(at, delta);
             }
         }
         let mut changes: Vec<_> = merged
             .into_values()
             .filter(|c| c.before != c.after)
             .collect();
-        changes.sort_by(|a, b| a.id.cmp(&b.id));
+        changes.sort_by(|a, b| (&a.id, &a.top).cmp(&(&b.id, &b.top)));
         changes
     }
 }
@@ -104,6 +107,7 @@ impl Store {
             return;
         }
         let delta = FileDelta {
+            top: self.key.clone(),
             id: id.to_string(),
             before,
             after,

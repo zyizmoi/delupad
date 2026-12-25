@@ -2466,7 +2466,10 @@ fn remove_data_flushes_first_and_nothing_writes_it_back(cx: &mut TestAppContext)
     let (ws, cx) = open_with_note(cx);
     let (note_file, note_folder) = ws.read_with(cx, |w, _| {
         let id = w.current.clone().expect("a note is open");
-        let path = w.store.file_path(&id).expect("the open note's file");
+        let path = w
+            .store
+            .file_path(&w.store.key(&id))
+            .expect("the open note's file");
         (
             path.clone(),
             path.parent().expect("the note folder").to_path_buf(),

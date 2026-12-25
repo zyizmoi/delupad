@@ -20,8 +20,10 @@ pub(super) fn step(
                     && actual.bottom() <= visible.bottom(),
                 "frame {actual:?} exceeds work area {visible:?}"
             );
+            let id = ws.current.clone().unwrap();
             ws.row_menu = Some(RowMenu {
-                id: ws.current.clone().unwrap(),
+                top: ws.store.key(&id).folder().to_string(),
+                id,
                 pos: point(px(20.), px(100.)),
                 corner: Anchor::TopLeft,
                 from: None,
@@ -58,7 +60,7 @@ pub(super) fn step(
             let path = ws
                 .current
                 .as_ref()
-                .and_then(|id| ws.store.file_path(id))
+                .and_then(|id| ws.store.file_path(&ws.store.key(id)))
                 .unwrap();
             assert_eq!(
                 path.canonicalize().unwrap(),
@@ -84,7 +86,7 @@ pub(super) fn step(
             );
         }
         "mirror" => {
-            let id = ws.current.clone().unwrap();
+            let id = ws.open_note_key().unwrap();
             cx.defer(move |cx| {
                 cx.open_window(
                     crate::devtools::parked(

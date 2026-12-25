@@ -7,6 +7,7 @@
 use super::{draw, open_files, select_words};
 use crate::app::Workspace;
 use crate::shared_store::SharedStore;
+use crate::store::EntryKey;
 use gpui::{Entity, TestAppContext, VisualTestContext};
 
 /// One model call the reader made, as the fake transport saw it: the note its prompt was about
@@ -16,6 +17,8 @@ use gpui::{Entity, TestAppContext, VisualTestContext};
 pub(super) struct SeenCall {
     pub(super) note: String,
     pub(super) blocks: Vec<String>,
+    /// Every word sent.
+    pub(super) text: String,
 }
 
 /// The calls a test's reader made, in order.
@@ -52,7 +55,7 @@ impl RequestLog {
             blocks.push(rest[..end].to_owned());
             rest = &rest[end..];
         }
-        self.0.lock().unwrap().push(SeenCall { note, blocks });
+        self.0.lock().unwrap().push(SeenCall { note, blocks, text });
     }
 
     pub(super) fn calls(&self) -> Vec<SeenCall> {
@@ -144,7 +147,7 @@ pub(super) fn recording_fake_bridge(
 /// [`recording_bridge`] with the model's replies under the test's hand: a canned one that lands
 /// nothing, or an error, so a check's end (and where it is said) is predictable.
 #[cfg(not(target_family = "wasm"))]
-fn recording_bridge_with(
+pub(super) fn recording_bridge_with(
     ws: &Entity<Workspace>,
     cx: &mut VisualTestContext,
     inner: delu_ai::MockLlm,
@@ -693,7 +696,7 @@ fn a_new_note_after_a_deleted_one_gets_a_new_identity(cx: &mut TestAppContext) {
         "NOTE-A everyone always loves a quota, so nobody checks the numbers at all.\n",
     );
     ws.update_in(cx, |w, window, cx| {
-        w.delete_docs(&[entry_a], window, cx);
+        w.delete_rows(&[w.store.key(&entry_a)], window, cx);
     });
     cx.run_until_parked();
     let (rel_b, _, log_b) = make_noted_note(
@@ -1115,6 +1118,7 @@ fn new_note_goes_into_the_library_picked_in_the_sidebar(cx: &mut TestAppContext)
         });
         // a library's own row is the top level
         let folder_of = |p: Option<String>| p.filter(|p| !p.starts_with("top:"));
+        let beside = beside.map(|row| row.id().to_string());
         assert_eq!(folder_of(made), folder_of(beside));
     }
     // A folder page of the second library, opened while the first is in front, brings it forward:
@@ -1126,12 +1130,14 @@ fn new_note_goes_into_the_library_picked_in_the_sidebar(cx: &mut TestAppContext)
             .map(|e| e.id.clone())
             .expect("the second library's folder")
     });
+    // Its key: the first library has a "Sub" under the same id.
+    let folder = EntryKey::new(&y, &folder);
     ws.update(cx, |w, cx| w.pick_library(&x, cx));
     ws.update_in(cx, |w, window, cx| w.open_folder(&folder, window, cx));
     cx.run_until_parked();
     assert_eq!(
-        ws.read_with(cx, |w, _| w.creation_parent()),
-        Some(folder.clone())
+        ws.read_with(cx, |w, _| w.creation_parent()).as_ref(),
+        Some(&folder)
     );
     assert_eq!(new_note_top(&ws, cx), y, "into the folder on screen");
     // The same page with the first library picked afterwards: the note goes there.
@@ -1835,7 +1841,7 @@ fn a_reply_after_a_delete_leaves_nothing_stuck(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     ws.update_in(cx, |w, window, cx| {
-        w.delete_docs(std::slice::from_ref(&id), window, cx)
+        w.delete_rows(&[w.store.key(&id)], window, cx)
     });
     cx.run_until_parked();
     gate.release("my words");
@@ -2120,7 +2126,9 @@ fn a_check_that_lands_after_an_edit_writes_nothing_to_another_note(cx: &mut Test
         note_id(&ws, cx, "Untitled 5.md"),
         note_id(&ws, cx, "Stop making cities build parking.md"),
     );
-    let b_path = ws.read_with(cx, |w, _| w.store.file_path(&id_b).expect("B's file"));
+    let b_path = ws.read_with(cx, |w, _| {
+        w.store.file_path(&w.store.key(&id_b)).expect("B's file")
+    });
     let b_before = std::fs::read(&b_path).expect("B's bytes");
     ws.update_in(cx, |w, window, cx| w.open(&id_b, window, cx));
     cx.run_until_parked();
@@ -2177,8 +2185,12 @@ fn a_check_that_lands_after_a_rename_writes_nothing_to_another_note(cx: &mut Tes
         note_id(&ws, cx, "Untitled 5.md"),
         note_id(&ws, cx, "Stop making cities build parking.md"),
     );
-    let a_old = ws.read_with(cx, |w, _| w.store.file_path(&id_a).expect("A's file"));
-    let b_path = ws.read_with(cx, |w, _| w.store.file_path(&id_b).expect("B's file"));
+    let a_old = ws.read_with(cx, |w, _| {
+        w.store.file_path(&w.store.key(&id_a)).expect("A's file")
+    });
+    let b_path = ws.read_with(cx, |w, _| {
+        w.store.file_path(&w.store.key(&id_b)).expect("B's file")
+    });
     let b_before = std::fs::read(&b_path).expect("B's bytes");
     ws.update_in(cx, |w, window, cx| w.open(&id_b, window, cx));
     cx.run_until_parked();
@@ -2202,7 +2214,11 @@ fn a_check_that_lands_after_a_rename_writes_nothing_to_another_note(cx: &mut Tes
         cx.run_until_parked();
     }
     settle_reader(&ws, cx);
-    let a_new = ws.read_with(cx, |w, _| w.store.file_path(&id_a).expect("A's new file"));
+    let a_new = ws.read_with(cx, |w, _| {
+        w.store
+            .file_path(&w.store.key(&id_a))
+            .expect("A's new file")
+    });
     assert_ne!(a_new, a_old, "the note moved to its new name");
     assert!(a_new.exists(), "the renamed note is on disk");
     assert!(!a_old.exists(), "nothing was made again under the old name");
@@ -2249,8 +2265,12 @@ fn a_check_that_lands_after_a_move_writes_nothing_to_another_note(cx: &mut TestA
             .map(|e| e.id.clone())
             .expect("the folder is listed")
     });
-    let a_old = ws.read_with(cx, |w, _| w.store.file_path(&id_a).expect("A's file"));
-    let b_path = ws.read_with(cx, |w, _| w.store.file_path(&id_b).expect("B's file"));
+    let a_old = ws.read_with(cx, |w, _| {
+        w.store.file_path(&w.store.key(&id_a)).expect("A's file")
+    });
+    let b_path = ws.read_with(cx, |w, _| {
+        w.store.file_path(&w.store.key(&id_b)).expect("B's file")
+    });
     let b_before = std::fs::read(&b_path).expect("B's bytes");
     ws.update_in(cx, |w, window, cx| w.open(&id_b, window, cx));
     cx.run_until_parked();
@@ -2304,8 +2324,12 @@ fn a_check_that_lands_after_a_delete_writes_nothing_to_another_note(cx: &mut Tes
         note_id(&ws, cx, "Untitled 5.md"),
         note_id(&ws, cx, "Stop making cities build parking.md"),
     );
-    let a_path = ws.read_with(cx, |w, _| w.store.file_path(&id_a).expect("A's file"));
-    let b_path = ws.read_with(cx, |w, _| w.store.file_path(&id_b).expect("B's file"));
+    let a_path = ws.read_with(cx, |w, _| {
+        w.store.file_path(&w.store.key(&id_a)).expect("A's file")
+    });
+    let b_path = ws.read_with(cx, |w, _| {
+        w.store.file_path(&w.store.key(&id_b)).expect("B's file")
+    });
     let b_before = std::fs::read(&b_path).expect("B's bytes");
     ws.update_in(cx, |w, window, cx| w.open(&id_b, window, cx));
     cx.run_until_parked();
@@ -2318,7 +2342,7 @@ fn a_check_that_lands_after_a_delete_writes_nothing_to_another_note(cx: &mut Tes
         .advance_clock(std::time::Duration::from_millis(300));
     cx.run_until_parked();
     ws.update_in(cx, |w, window, cx| {
-        w.delete_docs(std::slice::from_ref(&id_a), window, cx)
+        w.delete_rows(&[w.store.key(&id_a)], window, cx)
     });
     for _ in 0..6 {
         cx.executor()
@@ -2757,7 +2781,12 @@ fn a_failed_call_that_the_engine_discards_still_says_so(cx: &mut TestAppContext)
         let key = w.reader.note_key().expect("a note key").to_owned();
         (key, run)
     });
-    assert_eq!(key, id_a, "the run belongs to the open note");
+    let top = ws.read_with(cx, |w, _| w.store.top_of(&id_a));
+    assert_eq!(
+        key,
+        crate::delu_reader::state::run_key(top.as_deref(), &id_a),
+        "the run belongs to the open note"
+    );
     ws.update(cx, |w, _| {
         let _ = w.reader.bridge.as_mut().expect("a bridge").finish(
             run.clone(),

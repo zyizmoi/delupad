@@ -193,7 +193,7 @@ fn a_sidebar_hover_leaves_the_folder_page_as_drawn(cx: &mut TestAppContext) {
             .find(|e| e.title == "Area" && e.meta.folder.is_some())
             .map(|e| e.id.clone())
             .expect("the Area folder");
-        w.open_folder(&id, window, cx);
+        w.open_folder(&w.store.key(&id), window, cx);
     });
     for _ in 0..2 {
         crate::design::motion::freeze(Some(std::time::Duration::from_millis(400)));

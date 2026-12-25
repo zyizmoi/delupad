@@ -1696,7 +1696,9 @@ fn a_block_chosen_after_the_plus_key_leaves_no_search(cx: &mut TestAppContext) {
 fn note_markdown_of(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> String {
     ws.read_with(cx, |w, _| {
         let id = w.current.clone().expect("a note is open");
-        let text = w.store.with(Some(&id), |s| Ok(s.markdown_text(&id)));
+        let text = w
+            .store
+            .with(Some(&w.store.key(&id)), |s| Ok(s.markdown_text(&id)));
         text.ok().flatten().expect("a Markdown note")
     })
 }

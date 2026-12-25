@@ -3065,7 +3065,7 @@ fn leaving_a_note_for_its_folder_page_clears_its_detached_list(cx: &mut TestAppC
             .expect("the library has a folder page")
     });
     cx.update(|window, cx| {
-        ws.update(cx, |w, cx| w.open_folder(&folder, window, cx));
+        ws.update(cx, |w, cx| w.open_folder(&w.store.key(&folder), window, cx));
     });
     cx.run_until_parked();
     let (detached, cards) =
@@ -3320,7 +3320,9 @@ fn a_comment_that_cannot_be_saved_gets_its_own_dialog(cx: &mut TestAppContext) {
     // while the note file itself stays writable.
     let id = ws.read_with(cx, |w, _| w.current.clone().expect("the note is open"));
     let root = ws
-        .read_with(cx, |w, _| w.store.file_path(&id).expect("the note file"))
+        .read_with(cx, |w, _| {
+            w.store.file_path(&w.store.key(&id)).expect("the note file")
+        })
         .parent()
         .expect("the library folder")
         .to_path_buf();
@@ -3930,7 +3932,7 @@ fn held_return_in_the_command_panel_never_reaches_the_note_from_any_surface(
     draw(cx, &ws, SURFACE_SIZE);
     let path = ws.read_with(cx, |w, _| {
         w.store
-            .file_path(w.current.as_ref().expect("a note is open"))
+            .file_path(&w.store.key(w.current.as_ref().expect("a note is open")))
             .expect("the note file")
     });
     let bytes0 = std::fs::read(&path).expect("the note file reads");
@@ -4387,7 +4389,7 @@ fn after_cancelling_the_comment_dialog_the_note_still_saves(cx: &mut TestAppCont
     let (block, len) = text_block(&ws, cx);
     let note_path = ws.read_with(cx, |w, _| {
         w.store
-            .file_path(&w.current.clone().expect("the note is open"))
+            .file_path(&w.store.key(&w.current.clone().expect("the note is open")))
             .expect("the note file")
     });
     // Type in the note and let the autosave timer fire.
@@ -5441,6 +5443,7 @@ fn the_status_popover_names_the_state_and_the_fix(cx: &mut TestAppContext) {
             probe_gen: 0,
             started_ms: crate::delu_reader::clock::now_ms(),
             note_key: key.clone(),
+            top: ws.read(cx).reader.top.clone(),
             provider,
             window: ws.downgrade(),
         });
@@ -9018,7 +9021,10 @@ fn the_detached_buttons_are_44_tall_at_phone_width_without_touch(cx: &mut TestAp
 fn sidecar_frozen(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> PermGuard {
     let ann_dir = ws.read_with(cx, |w, _| {
         let id = w.current.clone().expect("a note is open");
-        let note = w.store.file_path(&id).expect("the note's path");
+        let note = w
+            .store
+            .file_path(&w.store.key(&id))
+            .expect("the note's path");
         note.parent()
             .expect("the note's folder")
             .join(".delu")
@@ -11850,7 +11856,7 @@ fn a_comment_lands_right_after_a_new_note_title_renames_the_file(cx: &mut TestAp
     draw(cx, &ws, (1360., 900.));
     let (editing, cards, errors, file) = ws.read_with(cx, |w, _| {
         let id = w.current.clone().expect("open");
-        let file = w.store.file_path(&id).expect("a file");
+        let file = w.store.file_path(&w.store.key(&id)).expect("a file");
         (
             w.reader.editing.clone(),
             w.reader.cards.len(),

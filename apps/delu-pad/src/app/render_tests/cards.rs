@@ -96,7 +96,7 @@ fn bytes(ws: &Entity<Workspace>, cx: &mut VisualTestContext, title: &str) -> Str
             .find(|e| e.title == title)
             .expect("the note")
             .id;
-        w.store.file_path(id).expect("a file")
+        w.store.file_path(&w.store.key(id)).expect("a file")
     });
     std::fs::read_to_string(path).expect("the note's text")
 }

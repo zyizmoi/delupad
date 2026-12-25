@@ -37,7 +37,7 @@ impl Words {
             let ed = w.editor.as_ref().expect("the note is open").read(cx);
             let path = w
                 .store
-                .file_path(w.current.as_ref().expect("a note is open"))
+                .file_path(&w.store.key(w.current.as_ref().expect("a note is open")))
                 .expect("the note file");
             Words {
                 shown: delu_doc::markdown::write_mirror(&ed.core.doc, ""),

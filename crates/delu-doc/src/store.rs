@@ -468,6 +468,16 @@ pub struct TrashEntry {
     pub parent: Option<String>,
     /// What it was (folder, Markdown, 画板…), for its row's icon.
     pub meta: Meta,
+    /// The key of the top-level folder whose Trash holds it.
+    pub top: String,
+}
+
+impl TrashEntry {
+    /// What names this row above its library: two folders' Trash can each hold one under its id.
+    #[must_use]
+    pub fn key(&self) -> EntryKey {
+        EntryKey::new(&self.top, &self.id)
+    }
 }
 
 /// The 回收站 is emptied after 30 days.
@@ -555,7 +565,8 @@ impl Entry {
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct EntryKey {
-    folder: String,
+    /// Shared: a key is copied into every row set and history entry.
+    folder: std::sync::Arc<str>,
     id: String,
 }
 
@@ -564,7 +575,7 @@ impl EntryKey {
     #[must_use]
     pub fn new(folder: &str, id: &str) -> Self {
         Self {
-            folder: folder.to_string(),
+            folder: folder.into(),
             id: id.to_string(),
         }
     }
@@ -8946,6 +8957,7 @@ impl Store {
                     deleted: t.deleted,
                     parent: t.meta.parent.clone(),
                     meta: t.meta.clone(),
+                    top: self.key.clone(),
                 }
             })
             .collect();

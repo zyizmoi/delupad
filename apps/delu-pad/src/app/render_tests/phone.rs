@@ -889,7 +889,7 @@ fn the_phone_drawer_folder_row_folds_and_opens(cx: &mut TestAppContext) {
     crate::clock::advance(std::time::Duration::from_millis(400));
     draw(cx, &ws, (390., 844.));
     assert!(ws.read_with(cx, |w, _| w.mobile.drawer));
-    let was_open = ws.read_with(cx, |w, _| w.expanded.contains(&folder));
+    let was_open = ws.read_with(cx, |w, _| w.expanded.contains(&w.store.key(&folder)));
     let fold = cx.debug_bounds("folder-fold").expect("the folder chevron");
     cx.simulate_click(fold.center(), gpui::Modifiers::none());
     cx.run_until_parked();
@@ -898,7 +898,7 @@ fn the_phone_drawer_folder_row_folds_and_opens(cx: &mut TestAppContext) {
         assert!(w.mobile.drawer, "folding keeps the drawer open");
         assert_eq!(w.view, View::Doc, "folding stays on the note");
         assert_eq!(w.current.as_deref(), Some(note.as_str()));
-        assert_eq!(w.expanded.contains(&folder), !was_open);
+        assert_eq!(w.expanded.contains(&w.store.key(&folder)), !was_open);
     });
     let row = cx
         .update(|window, _| window.debug_bounds(&format!("tr-doc-{folder}")))
@@ -3129,7 +3129,7 @@ fn phone_surfaces_stay_inside_360(cx: &mut TestAppContext) {
     let note = ws.read_with(cx, |w, _| w.current.clone().unwrap_or_default());
     ws.update(cx, |w, cx| {
         w.confirm = Some(crate::app::Confirm::Delete {
-            ids: vec![note],
+            rows: vec![w.store.key(&note)],
             batch: false,
         });
         cx.notify();
@@ -3531,7 +3531,7 @@ fn the_phone_banner_carries_the_track(cx: &mut TestAppContext) {
     ws.update(cx, |w, _| {
         assert!(
             w.store
-                .save_version_now(&id)
+                .save_version_now(&w.store.key(&id))
                 .expect("the first version saves"),
             "the first version is written"
         );
@@ -3544,12 +3544,12 @@ fn the_phone_banner_carries_the_track(cx: &mut TestAppContext) {
     ws.update(cx, |w, _| {
         assert!(
             w.store
-                .save_version_now(&id)
+                .save_version_now(&w.store.key(&id))
                 .expect("the second version saves"),
             "the edited text is a second version"
         );
     });
-    let versions = ws.read_with(cx, |w, _| w.store.versions(&id));
+    let versions = ws.read_with(cx, |w, _| w.store.versions(&w.store.key(&id)));
     assert_eq!(versions.len(), 2, "two versions are kept: {versions:?}");
     let older = versions[1].name.clone();
     cx.update(|window, cx| {
@@ -3634,15 +3634,23 @@ fn a_touch_drag_on_the_track_moves_the_thumb(cx: &mut TestAppContext) {
         .expect("the note is open");
     draw(cx, &ws, (390., 844.));
     ws.update(cx, |w, _| {
-        assert!(w.store.save_version_now(&id).expect("v1 saves"));
+        assert!(
+            w.store
+                .save_version_now(&w.store.key(&id))
+                .expect("v1 saves")
+        );
     });
     cx.simulate_input(" beta");
     cx.run_until_parked();
     ws.update(cx, |w, cx| w.flush(cx));
     ws.update(cx, |w, _| {
-        assert!(w.store.save_version_now(&id).expect("v2 saves"));
+        assert!(
+            w.store
+                .save_version_now(&w.store.key(&id))
+                .expect("v2 saves")
+        );
     });
-    let versions = ws.read_with(cx, |w, _| w.store.versions(&id));
+    let versions = ws.read_with(cx, |w, _| w.store.versions(&w.store.key(&id)));
     assert_eq!(versions.len(), 2, "two versions: {versions:?}");
     let older = versions[1].name.clone();
     cx.update(|window, cx| {
@@ -3943,7 +3951,7 @@ fn move_dialog_makes_a_folder_and_selects_it(cx: &mut TestAppContext) {
         let folder = w
             .entries
             .iter()
-            .find(|e| e.id == new_id)
+            .find(|e| e.key() == new_id)
             .expect("the new folder is listed");
         assert!(
             folder.meta.folder.is_some(),
@@ -4636,7 +4644,7 @@ fn a_phone_rename_from_the_folder_page_opens_the_drawer_on_the_row(cx: &mut Test
     let (ws, cx, folder) = open_phone_folder(cx);
     crate::design::motion::freeze(Some(std::time::Duration::from_millis(500)));
     ws.update_in(cx, |w, window, cx| {
-        w.open_folder(&folder, window, cx);
+        w.open_folder(&w.store.key(&folder), window, cx);
     });
     draw(cx, &ws, (390., 844.));
     draw(cx, &ws, (390., 844.));
@@ -5070,7 +5078,7 @@ fn a_tap_anywhere_on_a_folder_card_opens_the_folder(cx: &mut TestAppContext) {
     let notes = ws.read_with(cx, |w, _| w.entries.iter().count());
     let on_essays = |cx: &mut VisualTestContext| {
         ws.update_in(cx, |w, window, cx| {
-            w.open_folder(&essays, window, cx);
+            w.open_folder(&w.store.key(&essays), window, cx);
         });
         draw(cx, &ws, PHONE);
     };

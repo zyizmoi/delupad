@@ -383,8 +383,10 @@ fn a_long_menu_stands_on_the_keyboard_and_scrolls(cx: &mut TestAppContext) {
     set_keyboard(320.);
     show(cx, &ws, SMALL);
     ws.update(cx, |w, cx| {
+        let id = w.current.clone().expect("a note is open");
         w.row_menu = Some(crate::app::RowMenu {
-            id: w.current.clone().expect("a note is open"),
+            top: w.store.key(&id).folder().to_string(),
+            id,
             pos: gpui::point(gpui::px(40.), gpui::px(160.)),
             corner: gpui::Anchor::TopLeft,
             sub: false,
@@ -594,7 +596,8 @@ fn a_row_menu_and_a_dialog_stay_clear_of_the_bars(cx: &mut TestAppContext) {
         show(cx, &ws, d);
         let at = gpui::point(gpui::px(d.size.0 - 10.), gpui::px(d.size.1 - 5.));
         ws.update_in(cx, |w, window, cx| {
-            w.open_touch_row_menu_at(&id, at, gpui::Anchor::TopLeft, true, window, cx)
+            let row = w.store.key(&id);
+            w.open_touch_row_menu_at(&row, at, gpui::Anchor::TopLeft, true, window, cx)
         });
         show(cx, &ws, d);
         assert_clear(cx, d, &["row-menu"], 0.);

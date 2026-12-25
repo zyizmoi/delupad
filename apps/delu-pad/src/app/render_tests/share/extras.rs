@@ -260,3 +260,49 @@ fn a_link_that_takes_no_change_offers_no_box(cx: &mut TestAppContext) {
         assert!(cx.debug_bounds(name).is_none(), "{name}");
     }
 }
+
+/// A linked note goes with the page from the shared note's own folder, though the other folder's
+/// note of that name was opened since.
+#[gpui::test]
+fn a_linked_note_is_never_its_namesake(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&[super::PASSWORD]);
+    let (rig, cx) = rig(
+        cx,
+        &[
+            ("Parking", "See [[Sources]].\n"),
+            ("Sources", "Our own words.\n"),
+        ],
+    );
+    let dir = delu_doc::test_dir::test_dir("delu-share-second").join("second");
+    std::fs::create_dir_all(&dir).expect("temp library");
+    std::fs::write(dir.join("Sources.md"), "PRIVATE words.\n").expect("note");
+    rig.ws.update(cx, |w, _| {
+        w.store.add_folder(&dir).expect("added");
+    });
+    rig.changed_outside(cx);
+    let (shared, namesake) = rig.ws.read_with(cx, |w, _| {
+        let row = |name: &str, second: bool| {
+            let at = |e: &&crate::store::Entry| {
+                let top = w.store.top_path(&e.top);
+                e.meta.rel == name && top.is_some_and(|p| p.ends_with("second")) == second
+            };
+            w.entries.iter().find(at).expect("listed").key()
+        };
+        (row("Parking.md", false), row("Sources.md", true))
+    });
+    for key in [&namesake, &shared] {
+        rig.ws
+            .update_in(cx, |w, window, cx| w.open_entry(key, window, cx));
+        cx.run_until_parked();
+    }
+    open_panel(&rig, cx);
+    press(cx, "share-linked");
+    rig.ws.update(cx, |w, cx| w.share_make(cx));
+    cx.run_until_parked();
+    let kept = link(cx).expect("a link");
+    let url = cx
+        .update(|_, cx| sharing(cx).read(cx).url(&kept.shared.link))
+        .expect("its address");
+    assert!(shows(&url, "Our own words"));
+    assert!(!shows(&url, "PRIVATE"));
+}

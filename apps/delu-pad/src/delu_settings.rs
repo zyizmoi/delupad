@@ -3847,14 +3847,16 @@ pub(crate) enum LocalProbe {
 }
 
 /// A press waiting on one fresh look at the local server: which probe
-/// generation answers it, when it started, and the note and provider it
-/// was pressed for (a look landing for another note or provider checks
+/// generation answers it, when it started, and the note, folder and provider
+/// it was pressed for (a look landing for another note or provider checks
 /// nothing).
 pub(crate) struct PressRecheck {
     pub(crate) kind: crate::delu_reader::CheckKind,
     pub(crate) probe_gen: u64,
     pub(crate) started_ms: u64,
     pub(crate) note_key: String,
+    /// Its folder: another may hold a note of the same id.
+    pub(crate) top: Option<String>,
     pub(crate) provider: Provider,
     /// The window the press was made in: the look may land in any window,
     /// the press resumes (or drops) in its own.
@@ -10696,9 +10698,9 @@ impl Workspace {
                     && (e.title == "Network and privacy"
                         || e.meta.rel.ends_with("Learn/Network and privacy.md"))
             })
-            .map(|e| e.id.clone());
-        if let Some(id) = found {
-            self.open(&id, window, cx);
+            .map(crate::store::Entry::key);
+        if let Some(row) = found {
+            self.open_key(&row, window, cx);
             return;
         }
         let text = delu_doc::welcome::FILES

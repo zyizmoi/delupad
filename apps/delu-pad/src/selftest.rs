@@ -426,7 +426,7 @@ impl Run {
         let id = id.to_string();
         self.ws(move |w, _, _| {
             w.store
-                .load(&id)
+                .load(&w.store.key(&id))
                 .map(|d| format!("{}\n{}", d.title.plain_text(), d.plain_text()))
                 .map_err(|e| format!("{e:#}"))
         })?
@@ -438,7 +438,7 @@ impl Run {
         // reread the index when it next lists.
         self.ws(move |w, _, _| {
             w.store.list();
-            w.store.file_path(&i)
+            w.store.file_path(&w.store.key(&i))
         })?
         .ok_or_else(|| format!("no file for {id}"))
     }
@@ -809,7 +809,7 @@ impl Run {
             .ok_or("no imported file")?;
         let file = self.file_of(&id)?;
         let i = id.clone();
-        self.ws(move |w, window, cx| w.delete_docs(std::slice::from_ref(&i), window, cx))?;
+        self.ws(move |w, window, cx| w.delete_rows(&[w.store.key(&i)], window, cx))?;
         let i = id.clone();
         self.until("the document in 回收站", 10, move |w, _, _| {
             w.trash.iter().any(|t| t.id == i) && !w.entries.iter().any(|e| e.id == i)
@@ -822,7 +822,12 @@ impl Run {
             ));
         }
         let i = id.clone();
-        self.ws(move |w, _, cx| w.restore_doc(&i, cx))?;
+        self.ws(move |w, _, cx| {
+            let row = w.trash.iter().find(|t| t.id == i);
+            if let Some(row) = row.map(crate::store::TrashEntry::key) {
+                w.restore_row(&row, cx);
+            }
+        })?;
         let i = id.clone();
         self.until("the restored document", 10, move |w, _, _| {
             w.entries.iter().any(|e| e.id == i) && !w.trash.iter().any(|t| t.id == i)

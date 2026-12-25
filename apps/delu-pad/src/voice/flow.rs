@@ -365,12 +365,7 @@ impl Workspace {
         if self.unsaved {
             self.flush(cx);
         }
-        let top = self
-            .current
-            .as_ref()
-            .and_then(|id| self.entries.iter().find(|e| &e.id == id))
-            .map(|e| e.top.clone())
-            .or_else(|| self.entries.iter().next().map(|e| e.top.clone()));
+        let top = self.voice_top();
         let Some(top) = top else { return Vec::new() };
         let mut out = Vec::new();
         for e in self.entries.iter() {
@@ -386,7 +381,7 @@ impl Workspace {
             {
                 continue;
             }
-            let Some(path) = self.store.file_path(&e.id) else {
+            let Some(path) = self.store.file_path(&e.key()) else {
                 continue;
             };
             out.push(Candidate {
@@ -638,7 +633,7 @@ impl Workspace {
         };
         let Some(path) = self
             .entry_of(key.as_str())
-            .and_then(|id| self.store.file_path(&id))
+            .and_then(|id| self.store.file_path(&self.store.key(&id)))
         else {
             return;
         };
@@ -744,11 +739,23 @@ impl Workspace {
         }
     }
 
+    /// The folder notes are routed in: the open note's, else the first one's.
+    fn voice_top(&self) -> Option<String> {
+        self.current
+            .as_deref()
+            .and_then(|id| self.store.top_of(id))
+            .or_else(|| self.entries.iter().next().map(|e| e.top.clone()))
+    }
+
+    /// The note at `rel` in that folder, chosen: what is done by its id goes to it.
     fn entry_of(&self, rel: &str) -> Option<String> {
-        self.entries
+        let top = self.voice_top()?;
+        let entry = self
+            .entries
             .iter()
-            .find(|e| e.meta.rel == rel)
-            .map(|e| e.id.clone())
+            .find(|e| e.top == top && e.meta.rel == rel)?;
+        self.store.choose(&entry.key());
+        Some(entry.id.clone())
     }
 
     /// Writes `text` over note `id` exactly, checked against the text it
@@ -764,7 +771,9 @@ impl Workspace {
         expect_current: &str,
     ) -> Option<crate::model::Document> {
         self.store
-            .with(Some(id), |s| s.replace_text(id, text, expect_current))
+            .with(Some(&self.store.key(id)), |s| {
+                s.replace_text(id, text, expect_current)
+            })
             .ok()
     }
 
@@ -783,7 +792,7 @@ impl Workspace {
         // replace_text made it the shared baseline, so a window left on
         // its pre-filing text would pass the H1 check on its next save
         // and write over the filing.
-        self.adopt_external(id, doc, cx);
+        self.adopt_external(&self.store.key(id), doc, cx);
     }
 
     /// Files the words into the note `rel` at the taken spot. The note is read from and written to
@@ -792,7 +801,7 @@ impl Workspace {
         let Some(id) = self.entry_of(rel) else {
             return self.voice_fail("That note is no longer in the library.", cx);
         };
-        let Some(path) = self.store.file_path(&id) else {
+        let Some(path) = self.store.file_path(&self.store.key(&id)) else {
             return self.voice_fail("That note cannot be written to.", cx);
         };
         if self.current.as_deref() == Some(id.as_str()) && !self.flush(cx) {
@@ -841,6 +850,7 @@ impl Workspace {
             );
         }
         self.voice.undo = Some(Undo {
+            top: self.voice_top(),
             id: id.clone(),
             voice: self.voice.record.clone(),
             filed: filed.clone(),
@@ -942,7 +952,7 @@ impl Workspace {
         let Some(id) = self.entry_of(rel) else {
             return self.voice_fail("Inbox is no longer in the library.", cx);
         };
-        let Some(path) = self.store.file_path(&id) else {
+        let Some(path) = self.store.file_path(&self.store.key(&id)) else {
             return self.voice_fail("Inbox cannot be written to.", cx);
         };
         if self.current.as_deref() == Some(id.as_str()) && !self.flush(cx) {
@@ -961,6 +971,7 @@ impl Workspace {
         self.voice_install_filed(&id, doc, cx);
         self.log_filed(rel, Some(Spot::EndOfNote), &filed);
         self.voice.undo = Some(Undo {
+            top: self.voice_top(),
             id: id.clone(),
             voice: self.voice.record.clone(),
             filed: filed.clone(),
@@ -1054,7 +1065,7 @@ impl Workspace {
         } else {
             self.creation_parent()
         };
-        match self.store.create_markdown_in(&doc, "", parent.as_deref()) {
+        match self.store.create_markdown_in(&doc, "", parent.as_ref()) {
             Ok(id) => {
                 self.entries.set(self.store.list());
                 self.sort();
@@ -1122,7 +1133,11 @@ impl Workspace {
         let Some(undo) = self.voice.undo.take() else {
             return;
         };
-        let Some(path) = self.store.file_path(&undo.id) else {
+        if let Some(top) = &undo.top {
+            self.store
+                .choose(&crate::store::EntryKey::new(top, &undo.id));
+        }
+        let Some(path) = self.store.file_path(&self.store.key(&undo.id)) else {
             return self.voice_trouble_toast("That note is no longer there, so I left it.", cx);
         };
         // The file is what the filing changed, so the file decides. A pending editor save is

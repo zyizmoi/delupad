@@ -14,6 +14,7 @@ use crate::design::{
 };
 use crate::editor::core::Core;
 use crate::input::{TextField, TextFieldEvent};
+use crate::store::EntryKey;
 use crate::theme::{self, Theme};
 use crate::ui::{format_date, format_time};
 use delu_doc::changes::Change;
@@ -243,7 +244,7 @@ fn version_line_deltas(
         let Some(older) = versions.get(i + 1) else {
             continue;
         };
-        if let Ok(lines) = store.version_diff(id, &v.name, Some(&older.name)) {
+        if let Ok(lines) = store.version_diff(&store.key(id), &v.name, Some(&older.name)) {
             delta.insert(v.name.clone(), delu_doc::diff::counts(&lines));
         }
     }
@@ -645,18 +646,22 @@ impl Workspace {
         self.reader_submit_editing(cx);
         self.finish_title(cx);
         self.flush(cx);
-        let versions = self.store.versions(id);
+        let versions = self.store.versions(&self.store.key(id));
         let delta = version_line_deltas(&self.store, id, &versions);
         // One parse per version marks the ticks that cannot be chosen.
         let unreadable: HashSet<String> = versions
             .iter()
-            .filter(|v| self.store.version_document(id, &v.name).is_err())
+            .filter(|v| {
+                self.store
+                    .version_document(&self.store.key(id), &v.name)
+                    .is_err()
+            })
             .map(|v| v.name.clone())
             .collect();
         let first = versions.first().map(|v| v.name.clone());
         let clash_here = self
             .store
-            .current_text(id)
+            .current_text(&self.store.key(id))
             .is_ok_and(|t| note_has_clash(&t));
         let clash_captions = self
             .sync_library_root()
@@ -712,7 +717,7 @@ impl Workspace {
             return;
         };
         let previous = h.versions.get(index + 1).map(|v| v.name.clone());
-        let doc = match self.store.version_document(&id, name) {
+        let doc = match self.store.version_document(&self.store.key(&id), name) {
             Ok(d) => d,
             Err(e) => return self.set_history_error(e.to_string(), cx),
         };
@@ -721,7 +726,7 @@ impl Workspace {
         let marks: HashMap<BlockId, Change> = match previous.filter(|_| marks_on) {
             Some(prev) => self
                 .store
-                .version_document(&id, &prev)
+                .version_document(&self.store.key(&id), &prev)
                 .ok()
                 .map(|older| delu_doc::changes::block_changes(&older, &doc))
                 .unwrap_or_default()
@@ -871,11 +876,14 @@ impl Workspace {
             return false;
         };
         let id = h.id.clone();
-        let Ok(old_doc) = self.store.version_document(&id, older_name) else {
+        let Ok(old_doc) = self
+            .store
+            .version_document(&self.store.key(&id), older_name)
+        else {
             return false;
         };
         let new_doc = match newer_name {
-            Some(name) => match self.store.version_document(&id, name) {
+            Some(name) => match self.store.version_document(&self.store.key(&id), name) {
                 Ok(d) => d,
                 Err(_) => return false,
             },
@@ -1073,11 +1081,11 @@ impl Workspace {
             return;
         }
         let (id, version_name) = (h.id.clone(), p.name.clone());
-        let a_raw = match self.store.version_text(&id, &version_name) {
+        let a_raw = match self.store.version_text(&self.store.key(&id), &version_name) {
             Ok(t) => t,
             Err(e) => return self.set_history_error(e.to_string(), cx),
         };
-        let b_text = match self.store.current_text(&id) {
+        let b_text = match self.store.current_text(&self.store.key(&id)) {
             Ok(t) => t,
             Err(e) => return self.set_history_error(e.to_string(), cx),
         };
@@ -1320,7 +1328,7 @@ impl Workspace {
         let Some(id) = self.current.clone() else {
             return;
         };
-        let Ok(live) = self.store.current_text(&id) else {
+        let Ok(live) = self.store.current_text(&self.store.key(&id)) else {
             return;
         };
         let Some(pair) = delu_sync::find_whole_clashes(&live)
@@ -1366,7 +1374,7 @@ impl Workspace {
             return false;
         };
         self.store
-            .current_text(id)
+            .current_text(&self.store.key(id))
             .is_ok_and(|t| note_has_clash(&t))
     }
 
@@ -1471,12 +1479,12 @@ impl Workspace {
         let Some(root) = self.sync_library_root() else {
             return false;
         };
-        let Some(id) = self
+        let Some(row) = self
             .entries
             .iter()
             .find(|e| {
                 self.store
-                    .file_path(&e.id)
+                    .file_path(&e.key())
                     .and_then(|p| {
                         p.strip_prefix(&root)
                             .ok()
@@ -1484,11 +1492,11 @@ impl Workspace {
                     })
                     .unwrap_or(false)
             })
-            .map(|e| e.id.clone())
+            .map(crate::store::Entry::key)
         else {
             return false;
         };
-        self.open(&id, window, cx);
+        self.open_key(&row, window, cx);
         true
     }
 
@@ -1499,7 +1507,10 @@ impl Workspace {
         let (Some(id), Some(ed)) = (self.current.clone(), self.editor.clone()) else {
             return;
         };
-        let live = self.store.current_text(&id).unwrap_or_default();
+        let live = self
+            .store
+            .current_text(&self.store.key(&id))
+            .unwrap_or_default();
         let internal = self
             .sync_library_root()
             .map(|root| root.join(delu_doc::store::INTERNAL));
@@ -1535,7 +1546,7 @@ impl Workspace {
             src_key,
             dir: self
                 .store
-                .file_path(&id)
+                .file_path(&self.store.key(&id))
                 .and_then(|p| p.parent().map(std::path::Path::to_path_buf)),
             ..Default::default()
         };
@@ -1606,7 +1617,7 @@ impl Workspace {
         let Some(live) = self
             .current
             .as_ref()
-            .and_then(|id| self.store.current_text(id).ok())
+            .and_then(|id| self.store.current_text(&self.store.key(id)).ok())
         else {
             return;
         };
@@ -1641,7 +1652,7 @@ impl Workspace {
         let Some(id) = self.current.clone() else {
             return;
         };
-        let Ok(live) = self.store.current_text(&id) else {
+        let Ok(live) = self.store.current_text(&self.store.key(&id)) else {
             return;
         };
         let pairs = delu_sync::find_whole_clashes(&live);
@@ -1691,20 +1702,24 @@ impl Workspace {
         if new_text == live {
             return self.refresh_clash_info(cx);
         }
-        match self.store.replace_text(&id, &new_text, &live) {
+        match self
+            .store
+            .replace_text(&self.store.key(&id), &new_text, &live)
+        {
             Ok(doc) => {
                 if let Some(ed) = &self.editor {
                     ed.update(cx, |e, cx| e.settle_clash(ordinal, doc, cx));
                 }
                 self.after_clash_write(cx);
                 let ws = cx.entity().downgrade();
-                let undo_id = id.clone();
+                // The toast outlives the note on screen, and its namesake may be there by then.
+                let settled = self.store.key(&id);
                 let undo_text = live;
                 self.show_toast_with(
                     crate::design::Toast::new(crate::editor_ui::ToastKind::Success, toast_msg)
                         .action("Undo", move |window, cx| {
                             let _ = ws.update(cx, |w, cx| {
-                                w.undo_clash_text(&undo_id, &undo_text, window, cx)
+                                w.undo_clash_text(&settled, &undo_text, window, cx)
                             });
                         }),
                     cx,
@@ -1735,7 +1750,7 @@ impl Workspace {
     /// the action's result first, like every write).
     pub(crate) fn undo_clash_text(
         &mut self,
-        id: &str,
+        note: &EntryKey,
         text: &str,
         _window: &mut Window,
         cx: &mut Context<Self>,
@@ -1743,11 +1758,11 @@ impl Workspace {
         if !self.flush(cx) {
             return;
         }
-        let Ok(current) = self.store.current_text(id) else {
+        let Ok(current) = self.store.current_text(note) else {
             return;
         };
-        if let Ok(doc) = self.store.replace_text(id, text, &current) {
-            if self.current.as_deref() == Some(id)
+        if let Ok(doc) = self.store.replace_text(note, text, &current) {
+            if self.is_open_key(note)
                 && let Some(ed) = &self.editor
             {
                 ed.update(cx, |e, cx| e.replace_document_undoable(doc, cx));
@@ -1792,7 +1807,10 @@ impl Workspace {
         // A clash pick's two texts are readings of the note, so the note it replaces is the
         // one they were read from.
         let expect = pick.clash.as_ref().map_or(&pick.b_text, |c| &c.live_text);
-        match self.store.replace_text(&id, &result, expect) {
+        match self
+            .store
+            .replace_text(&self.store.key(&id), &result, expect)
+        {
             Ok(doc) => {
                 let taken = pick.take_a.len();
                 let from = self
@@ -1838,7 +1856,7 @@ impl Workspace {
                 self.show_toast("This note changed on disk. Nothing was saved.", cx);
             }
             Err(e) if e.downcast_ref::<delu_doc::store::ChangedOnDisk>().is_some() => {
-                match self.store.current_text(&id) {
+                match self.store.current_text(&self.store.key(&id)) {
                     Ok(new_b) => {
                         pick.b_text = new_b;
                         let a_raw = pick.a_raw.clone();
@@ -1920,7 +1938,7 @@ impl Workspace {
         let marks: HashMap<BlockId, Change> = match (previous.filter(|_| on), shown) {
             (Some(prev), Some(shown)) => self
                 .store
-                .version_document(&id, &prev)
+                .version_document(&self.store.key(&id), &prev)
                 .ok()
                 .map(|older| delu_doc::changes::block_changes(&older, &shown))
                 .unwrap_or_default()
@@ -1968,7 +1986,7 @@ impl Workspace {
             return;
         };
         let id = h.id.clone();
-        match self.store.save_version_now(&id) {
+        match self.store.save_version_now(&self.store.key(&id)) {
             Ok(true) => self.show_toast_kind(
                 crate::editor_ui::ToastKind::Success,
                 crate::settings::tr("已保存当前版本", "Saved a version"),
@@ -1998,11 +2016,15 @@ impl Workspace {
         if let Some(h) = self.history.as_mut() {
             h.pick = None;
         }
-        let versions = self.store.versions(&id);
+        let versions = self.store.versions(&self.store.key(&id));
         let delta = version_line_deltas(&self.store, &id, &versions);
         let unreadable: HashSet<String> = versions
             .iter()
-            .filter(|v| self.store.version_document(&id, &v.name).is_err())
+            .filter(|v| {
+                self.store
+                    .version_document(&self.store.key(&id), &v.name)
+                    .is_err()
+            })
             .map(|v| v.name.clone())
             .collect();
         // Only follow a version if the page was already showing one: 保存当前
@@ -2048,8 +2070,8 @@ impl Workspace {
         else {
             return;
         };
-        let before = delu_doc::store::own_front(&self.store.front_matter_of(&id));
-        let doc = match self.store.restore_version(&id, &name) {
+        let before = delu_doc::store::own_front(&self.store.front_matter_of(&self.store.key(&id)));
+        let doc = match self.store.restore_version(&self.store.key(&id), &name) {
             Ok(d) => d,
             Err(e) => return self.set_history_error(e.to_string(), cx),
         };
@@ -2061,7 +2083,7 @@ impl Workspace {
             && let Some(p) = &self.preview
         {
             let live = p.core.doc.clone();
-            let _ = self.store.with(Some(&id), |s| {
+            let _ = self.store.with(Some(&self.store.key(&id)), |s| {
                 s.keep_unsaved(&id, &live);
                 Ok(())
             });
@@ -2069,7 +2091,7 @@ impl Workspace {
         // Leave the preview first: from here on the editor holds the live
         // document again, undo history and all, and `flush` must work.
         self.close_history(cx);
-        if self.store.save(&id, &doc).is_err() {
+        if self.store.save(&self.store.key(&id), &doc).is_err() {
             self.show_toast_with(
                 crate::design::Toast::new(
                     crate::editor_ui::ToastKind::Error,
@@ -2083,7 +2105,7 @@ impl Workspace {
             );
             return;
         }
-        let after = delu_doc::store::own_front(&self.store.front_matter_of(&id));
+        let after = delu_doc::store::own_front(&self.store.front_matter_of(&self.store.key(&id)));
         if let Some(ed) = self.editor.clone() {
             ed.update(cx, |e, cx| e.restore_document(doc, before, after, cx));
         }
@@ -2137,7 +2159,7 @@ impl Workspace {
             .as_ref()
             .and_then(|h| h.versions.iter().find(|v| v.name == name))
             .map(|v| (v.label.clone(), v.ms));
-        match self.store.version_document(&id, &name) {
+        match self.store.version_document(&self.store.key(&id), &name) {
             Ok(mut doc) => {
                 // Name the copy after *which* snapshot it is: a bare "副本" or
                 // "的历史版本" says nothing when several exist side by side.
@@ -2153,7 +2175,7 @@ impl Workspace {
                     crate::localized_format!("{}（{}）", "{} ({})", base, tag)
                 };
                 doc.title = crate::model::RichText::plain(title);
-                let from_markdown = self.store.is_markdown(&id);
+                let from_markdown = self.store.is_markdown(&self.store.key(&id));
                 match self.store.create_copy(&doc, from_markdown) {
                     Ok(new) => {
                         self.entries.set(self.store.list());
@@ -2179,7 +2201,7 @@ impl Workspace {
         else {
             return;
         };
-        if let Err(e) = self.store.delete_version(&id, &name) {
+        if let Err(e) = self.store.delete_version(&self.store.key(&id), &name) {
             return self.set_history_error(e.to_string(), cx);
         }
         self.refresh_history(window, cx);
@@ -2262,7 +2284,7 @@ impl Workspace {
         let label = (!text.trim().is_empty()).then(|| text.trim().to_string());
         if self
             .store
-            .set_version_label(&id, &r.name, label.as_deref())
+            .set_version_label(&self.store.key(&id), &r.name, label.as_deref())
             .is_err()
         {
             return self.set_history_error(
