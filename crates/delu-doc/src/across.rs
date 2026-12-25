@@ -516,9 +516,12 @@ struct MoveJournal {
     same_disk: bool,
     /// What was moved, in order: id, path before and path after, from each top. More than one only
     /// for a rename that moves twice (a folder's own page).
+    #[serde(default)]
     moves: Vec<(String, String, String)>,
-    /// Every entry that goes.
-    files: Vec<JournalFile>,
+    /// Every entry that goes. Beta 5 called this `files`: without that name it cannot read this
+    /// record and leaves it, where its own rules would strand what is under `leaving`.
+    #[serde(alias = "files")]
+    entries: Vec<JournalFile>,
     /// The sum of each file copied to another disk, by its path from what was moved.
     #[serde(default)]
     sums: Vec<(PathBuf, [u8; 32])>,
@@ -901,7 +904,7 @@ impl Store {
             step: "begin".to_string(),
             same_disk: early_same_disk,
             moves: vec![(id.to_string(), m.rel.clone(), rel.clone())],
-            files: ids
+            entries: ids
                 .iter()
                 .map(|k| {
                     let mut meta = self.index[k].clone();
@@ -980,7 +983,7 @@ impl Store {
         // neither needs no record.
         let mut records: Vec<MoveRecord> = vec![];
         let mut transfers: Vec<(String, String)> = vec![];
-        for f in &journal.files {
+        for f in &journal.entries {
             if self.index[&f.id].folder.is_some() {
                 continue;
             }
@@ -1340,7 +1343,7 @@ impl Store {
         // What went back is still this folder's: its entry and those of the folders over it keep
         // their id and History here, and the copy in the other folder is listed there under a new one.
         let kept: HashSet<String> = j
-            .files
+            .entries
             .iter()
             .filter(|file| {
                 let at = file.src_rel.strip_prefix(&prefix).unwrap_or("");
@@ -1349,7 +1352,7 @@ impl Store {
             .map(|file| file.id.clone())
             .collect();
         let kept_rels: HashSet<&str> = j
-            .files
+            .entries
             .iter()
             .filter(|file| kept.contains(&file.id))
             .map(|file| file.src_rel.as_str())
@@ -1366,7 +1369,7 @@ impl Store {
         // The moved entries by their ids in the other folder, and those ids' own here.
         let mut arrivals: HashMap<String, PathBuf> = HashMap::new();
         let mut was_id: HashMap<String, String> = HashMap::new();
-        for file in &j.files {
+        for file in &j.entries {
             let mut id = &file.id;
             if kept.contains(id) {
                 if let Some(copy) = to.index.remove(id) {
@@ -1392,7 +1395,7 @@ impl Store {
         // 版本历史 goes along, by id.
         crate::store::step("history");
         let history: Vec<String> = j
-            .files
+            .entries
             .iter()
             .map(|file| &file.id)
             .filter(|k| {
@@ -1403,7 +1406,7 @@ impl Store {
 
         // Where each page of this folder was, for the mentions written before the move.
         let mut mentionable: HashMap<PathBuf, String> = j
-            .files
+            .entries
             .iter()
             .filter(|file| file.meta.as_ref().is_some_and(|m| m.folder.is_none()))
             .map(|file| (self.abs(&file.src_rel), file.id.clone()))
@@ -1417,7 +1420,7 @@ impl Store {
         let folder = self.index.get(&moved).is_none_or(|m| m.folder.is_some());
         // The source lets go: its entries go (written as a deletion is).
         let gone: HashMap<String, Meta> = j
-            .files
+            .entries
             .iter()
             .filter(|file| !kept.contains(&file.id))
             .filter_map(|file| Some((file.id.clone(), self.index.remove(&file.id)?)))
@@ -1426,7 +1429,7 @@ impl Store {
             .retain(|k, _| !folder || !k.starts_with(&prefix) || stayed.contains(k));
         derive_tree(&mut self.index);
         self.keep_emptied(parent);
-        for file in &j.files {
+        for file in &j.entries {
             self.parsed.remove(&file.id);
         }
         for k in gone.keys() {
@@ -1615,15 +1618,22 @@ impl Store {
     /// The record at `path`, when one is there and can be read.
     fn read_journal(&mut self, path: &Path) -> Option<MoveJournal> {
         let bytes = crate::vfs::read(path).ok()?;
-        match serde_json::from_slice::<MoveJournal>(&bytes) {
-            Ok(j) if !j.moves.is_empty() => Some(j),
-            _ => {
-                self.warnings.push(
-                    "A move record in this folder could not be read; the move it describes was left alone".into(),
-                );
-                None
+        if let Ok(mut j) = serde_json::from_slice::<MoveJournal>(&bytes) {
+            // Beta 5 wrote no `moves`: what moved is the entry the others are inside.
+            if j.moves.is_empty()
+                && let Some(top) = j.entries.iter().min_by_key(|f| f.src_rel.len())
+            {
+                j.moves = vec![(top.id.clone(), top.src_rel.clone(), top.dst_rel.clone())];
+            }
+            if !j.moves.is_empty() {
+                return Some(j);
             }
         }
+        self.warnings.push(
+            "A move record in this folder could not be read; the move it describes was left alone"
+                .into(),
+        );
+        None
     }
 
     fn recover_move(&mut self) {
@@ -1679,7 +1689,7 @@ impl Store {
         if j.step != "left" && !letting_go && !copied && (here || !there) {
             // Back, or both copies stay: the files are not touched, and a file at the target is
             // not taken for the note. The other folder's index lets go of what this move named.
-            let named = j.files.iter().flat_map(|f| [&f.id, &f.stays_as]);
+            let named = j.entries.iter().flat_map(|f| [&f.id, &f.stays_as]);
             to.say_nothing_of(named.clone().map(String::as_str));
             let mut changed = false;
             for id in named {
@@ -1706,7 +1716,8 @@ impl Store {
                     &mut vec![],
                     &mut self.warnings,
                 );
-            } else if let Err(e) = let_go(&from, &out.join(base), &sums, &mut self.warnings) {
+            } else if here && let Err(e) = let_go(&from, &out.join(base), &sums, &mut self.warnings)
+            {
                 self.warnings.push(format!(
                     "Moved to the other folder, but the original file could not be removed ({src_rel}): {e}"
                 ));
@@ -1714,7 +1725,7 @@ impl Store {
             // What is at the old place now stayed behind.
             files_under(&from, Path::new(""), &mut back);
         }
-        for file in &j.files {
+        for file in &j.entries {
             if let Some(meta) = &file.meta {
                 to.index
                     .entry(file.id.clone())
@@ -1723,7 +1734,7 @@ impl Store {
         }
         derive_tree(&mut to.index);
         let _ = to.save_index();
-        let going: HashSet<&str> = j.files.iter().map(|file| file.id.as_str()).collect();
+        let going: HashSet<&str> = j.entries.iter().map(|file| file.id.as_str()).collect();
         let pages = |s: &Store| -> Vec<String> {
             s.index
                 .iter()
@@ -1789,7 +1800,7 @@ impl Store {
             }
         }
         // The index as it was before them, and the moves made again in it alone.
-        for file in &j.files {
+        for file in &j.entries {
             if let Some(m) = self.index.get_mut(&file.id) {
                 m.rel.clone_from(&file.src_rel);
             }
@@ -1859,7 +1870,7 @@ impl Store {
                 step: "begin".to_string(),
                 same_disk: true,
                 moves: vec![],
-                files: vec![],
+                entries: vec![],
                 sums: vec![],
                 pages: HashMap::new(),
                 back: vec![],
@@ -1873,17 +1884,17 @@ impl Store {
             }
         }
         let known: HashMap<String, usize> = j
-            .files
+            .entries
             .iter()
             .enumerate()
             .map(|(i, f)| (f.id.clone(), i))
             .collect();
         for (k, to) in new_rel {
-            match known.get(k).and_then(|i| j.files.get_mut(*i)) {
+            match known.get(k).and_then(|i| j.entries.get_mut(*i)) {
                 Some(file) => file.dst_rel.clone_from(to),
                 None => {
                     if let Some(m) = self.index.get(k) {
-                        j.files.push(JournalFile {
+                        j.entries.push(JournalFile {
                             id: k.clone(),
                             src_rel: m.rel.clone(),
                             dst_rel: to.clone(),
@@ -1897,7 +1908,7 @@ impl Store {
         if cands.is_empty() {
             return Ok(log);
         }
-        let moved: HashSet<&str> = j.files.iter().map(|f| f.id.as_str()).collect();
+        let moved: HashSet<&str> = j.entries.iter().map(|f| f.id.as_str()).collect();
         for k in cands {
             if moved.contains(k.as_str())
                 && !j.pages.contains_key(k)

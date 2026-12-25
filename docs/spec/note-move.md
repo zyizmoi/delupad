@@ -75,6 +75,8 @@ Three rules for every write:
 Token, target, `begin` or `left`, one disk or not; for each entry its two paths, two ids (its own, and the one the
 target's copy takes if it has to stay behind) and index fields; the sums from step 3, written before the arrival;
 a sum of each moved page that has links to rewrite; and, once `left`, what went back.
+  Beta 5 called the entries `files`; they are not called that now, so beta 5 cannot read this record and leaves it
+  (its rules would strand what is under `leaving`), and this build reads beta 5's.
 
 - **Back** when the source is still there and nothing proves an arrival. A file at the target is then not ours.
 - **Forward** when the source is gone and the target is there, or the step is `left`.
