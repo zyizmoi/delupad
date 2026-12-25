@@ -16,7 +16,7 @@ use gpui::{
 };
 use std::collections::{HashSet, VecDeque};
 
-const FOUR: &str = "# N\n\nfirst line\n\nsecond line\n\nthird line\n\nfourth line\n";
+const FOUR: &str = "first line\n\nsecond line\n\nthird line\n\nfourth line\n";
 
 struct Phone {
     ws: Entity<Workspace>,
@@ -26,6 +26,8 @@ struct Phone {
     queue: VecDeque<(i32, ImeOp)>,
     /// The line the keyboard was last told of: its number and text.
     known: (i32, String),
+    /// What a random run did so far, for its failure.
+    story: String,
     /// The lines its calls may change: the one it was told of, and those its own Return made.
     mine: HashSet<BlockId>,
 }
@@ -63,6 +65,7 @@ impl Phone {
             session: ImeSession::default(),
             queue: VecDeque::new(),
             known: (0, String::new()),
+            story: String::new(),
             mine: HashSet::new(),
         };
         phone.tap(cx, line, usize::MAX);
@@ -170,6 +173,7 @@ impl Phone {
             self.session
                 .apply_for(&mut self.handler, None, made_for, op, window, cx)
         });
+        let own_key = outcome == ImeOutcome::Backspace && self.mine.contains(&self.caret_line(cx));
         if outcome == ImeOutcome::Backspace {
             // The key joins the line to the one before it.
             let here = self.caret_line(cx);
@@ -188,13 +192,16 @@ impl Phone {
         for line in &before {
             assert!(
                 may.contains(&line.0) || after.contains(line),
-                "{said} for line {made_for} changed another: {before:?} to {after:?}"
+                "{said} for line {made_for} changed another: {before:?} to {after:?}; {}",
+                self.story
             );
         }
         if outcome != ImeOutcome::Dropped {
             let here = self.caret_line(cx);
             let made = !before.iter().any(|(id, _)| *id == here);
-            if made || may.contains(&here) {
+            // The keyboard's own Backspace on an empty first line takes the line away, and the
+            // caret goes to the next one.
+            if made || own_key || may.contains(&here) {
                 self.mine.insert(here);
             }
         }
@@ -386,7 +393,7 @@ fn the_keyboards_undo_of_a_move_between_lines_changes_nothing(cx: &mut TestAppCo
 /// The keyboard stays up while another note opens, and its history with it.
 #[gpui::test]
 fn the_keyboards_undo_brings_no_line_of_one_note_into_another(cx: &mut TestAppContext) {
-    let note = |name: &str, body: &str| (name.to_owned(), format!("# {name}\n\n{body}\n"));
+    let note = |name: &str, body: &str| (name.to_owned(), format!("{body}\n"));
     let (ws, cx) = open_files(
         cx,
         &[
@@ -436,7 +443,7 @@ fn the_keyboard_still_replaces_a_whole_line_when_it_is_asked_to(cx: &mut TestApp
         phone.hear(cx);
         outcome
     }
-    let note = "# N\n\nmilk\n\nmilk\n\nteh\n\nbread\n";
+    let note = "milk\n\nmilk\n\nteh\n\nbread\n";
     let (mut phone, cx) = Phone::on_line(cx, note, 1);
     let applied = Some(ImeOutcome::Applied);
     phone.tap(cx, 2, usize::MAX);
@@ -483,11 +490,11 @@ fn random_edits_with_a_late_keyboard_undo_to_the_opened_note(cx: &mut TestAppCon
         let (mut phone, cx) = Phone::on_line(cx, FOUR, 1);
         let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
         let opened = phone.lines(cx);
-        let mut steps = Vec::new();
+        phone.story = format!("seed {seed}:");
         for _ in 0..40 {
             let count = phone.lines(cx).len();
             let step = rng.below(13);
-            steps.push(step);
+            phone.story.push_str(&format!(" {step}"));
             match step {
                 0..=2 => phone.call(commit(["a", "b ", "\u{4f60}"][step])),
                 3 => {
@@ -535,18 +542,10 @@ fn random_edits_with_a_late_keyboard_undo_to_the_opened_note(cx: &mut TestAppCon
             cx.simulate_keystrokes("cmd-z");
             undone += 1;
         }
-        assert_eq!(
-            texts(&phone.lines(cx)),
-            texts(&opened),
-            "seed {seed}: {steps:?}"
-        );
+        assert_eq!(texts(&phone.lines(cx)), texts(&opened), "{}", phone.story);
         for _ in 0..undone {
             cx.simulate_keystrokes("cmd-shift-z");
         }
-        assert_eq!(
-            texts(&phone.lines(cx)),
-            texts(&last),
-            "seed {seed}: {steps:?}"
-        );
+        assert_eq!(texts(&phone.lines(cx)), texts(&last), "{}", phone.story);
     }
 }
