@@ -1479,7 +1479,7 @@ pub struct Workspace {
     pub folded_tops: std::collections::HashSet<String>,
     /// Expanded pages of the 我的文档 tree.
     pub expanded: HashSet<EntryKey>,
-    /// Folders whose "Show all n" was pressed: their `Folder/*` line hides nothing for the session
+    /// Folders whose "Show n more" was pressed: their `Folder/*` line hides nothing for the session
     /// (B2-23). The reveal clears when the library is listed again (`show_all_gen`).
     pub(crate) show_all_folders: HashSet<EntryKey>,
     pub(crate) show_all_gen: u64,
@@ -4599,6 +4599,13 @@ impl Workspace {
     /// The folder whose page this window shows, or showed last.
     pub(crate) fn folder_page_key(&self) -> Option<EntryKey> {
         self.folder_current.as_deref().map(|id| self.store.key(id))
+    }
+
+    /// The folder whose page is on screen: the sidebar marks its row as it marks an open note's.
+    pub(crate) fn shown_folder(&self) -> Option<EntryKey> {
+        (self.view == View::Folder)
+            .then(|| self.folder_page_key())
+            .flatten()
     }
 
     /// The listed entry of exactly `key`.

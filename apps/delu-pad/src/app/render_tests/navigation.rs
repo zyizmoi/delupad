@@ -2534,7 +2534,7 @@ fn return_in_the_drawer_closes_it_over_the_note(cx: &mut TestAppContext) {
     assert!(editor_focused(&ws, cx));
 }
 
-/// "Show all n" is a row the arrows reach: ↩ on it brings the folder's hidden notes in.
+/// "Show n more" is a row the arrows reach: ↩ on it brings the folder's hidden notes in.
 #[gpui::test]
 fn return_on_show_all_shows_the_hidden_notes(cx: &mut TestAppContext) {
     let (ws, cx) = open_files(
@@ -2904,7 +2904,7 @@ fn f6_lands_on_the_open_notes_row_then_leaves_the_tree(cx: &mut TestAppContext) 
 }
 
 /// B2-23: a `Folder/*` line still hides the notes it does not name, but the folder now ends with
-/// "Show all n"; the click reveals them, and a reload hides them again. The count still says 3.
+/// "Show n more"; the click reveals them, and a reload hides them again. The count still says 3.
 #[gpui::test]
 fn a_folder_says_how_many_notes_it_hides(cx: &mut TestAppContext) {
     let (ws, cx) = open_files(
@@ -2942,8 +2942,8 @@ fn a_folder_says_how_many_notes_it_hides(cx: &mut TestAppContext) {
         let more = rows
             .iter()
             .find(|r| r.hidden.is_some())
-            .expect("a Show all row");
-        assert_eq!(more.title.as_ref(), "Show all 2");
+            .expect("a Show more row");
+        assert_eq!(more.title.as_ref(), "Show 2 more");
         let a = rows
             .iter()
             .position(|r| r.title == "A")
@@ -2955,7 +2955,7 @@ fn a_folder_says_how_many_notes_it_hides(cx: &mut TestAppContext) {
         assert!(at > a, "the row sits at the folder's foot");
         assert!(!rows.iter().any(|r| r.title == "B" || r.title == "C"));
     });
-    let b = cx.debug_bounds("dl-show-all").expect("the Show all row");
+    let b = cx.debug_bounds("dl-show-more").expect("the Show more row");
     cx.simulate_click(b.center(), gpui::Modifiers::none());
     cx.run_until_parked();
     draw(cx, &ws, (1440., 900.));

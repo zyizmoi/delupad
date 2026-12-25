@@ -62,7 +62,6 @@ struct Rows {
     gap: f32,
     count: f32,
     pad: f32,
-    lv2: f32,
     label: f32,
     radius: f32,
 }
@@ -73,7 +72,6 @@ const PHONE: Rows = Rows {
     gap: 12.,
     count: 12.,
     pad: 10.,
-    lv2: 40.,
     label: 12.5,
     radius: 10.,
 };
@@ -83,7 +81,6 @@ const TABLET: Rows = Rows {
     gap: 10.,
     count: 12.,
     pad: 10.,
-    lv2: 36.,
     label: 12.5,
     radius: 6.,
 };
@@ -500,7 +497,7 @@ impl Workspace {
         sub: Option<String>,
         lead: Option<AnyElement>,
         count: Option<usize>,
-        level2: bool,
+        depth: usize,
         active: bool,
         folder: bool,
         refused: Option<&delu_doc::not_utf8::NotUtf8File>,
@@ -640,7 +637,7 @@ impl Workspace {
             .flex()
             .items_center()
             .gap(px(m.gap))
-            .pl(px(if level2 { m.lv2 } else { m.pad }))
+            .pl(px(m.pad + crate::sidebar_model::INDENT * depth as f32))
             .pr(px(m.pad))
             .rounded(px(m.radius))
             .cursor_pointer()
@@ -651,6 +648,11 @@ impl Workspace {
                 c(Token::Ink)
             } else {
                 c(Token::Ink2)
+            })
+            // a folder reads heavier than a note, a main folder heaviest, as on the desktop
+            .when(folder && !active, |d| {
+                d.text_color(c(Token::Ink))
+                    .font_weight(crate::delu_shell::folder_weight(depth))
             })
             // The New note row is an action, not a page: ink at 600 at rest,
             // never the selected fill (its gallery form, §11.3).
@@ -1041,7 +1043,7 @@ impl Workspace {
             None,
             Some(icon(kind.icon(), 18., c(Token::Ink3)).into_any_element()),
             (kind == Quick::Inbox && n > 0).then_some(n),
-            false,
+            0,
             self.view == View::Quick(kind),
             false,
             None,
@@ -1090,7 +1092,7 @@ impl Workspace {
                     None,
                     Some(icon("dl-graph", 18., c(Token::Ink3)).into_any_element()),
                     None,
-                    false,
+                    0,
                     self.view == View::Graph,
                     false,
                     None,
@@ -1103,13 +1105,15 @@ impl Workspace {
                 let Some(r) = rows.get(k) else {
                     return div().into_any_element();
                 };
-                if let Some(n) = r.hidden {
-                    // "Show all n": the notes a `Folder/*` line hides, revealed for the
+                // the chevron's column, empty: a name starts in line with its siblings'
+                let blank = || div().flex_none().w(px(18.)).into_any_element();
+                if r.hidden.is_some() {
+                    // "Show n more": the notes a `Folder/*` line hides, revealed for the
                     // session, as the desktop sidebar's row does (B2-23). Not a library
                     // row: no menu, no note count.
                     let id = r.id.trim_start_matches("more:");
                     let folder = EntryKey::new(&r.top, id);
-                    let name = format!("tr-show-all-{id}");
+                    let name = format!("tr-show-more-{id}");
                     div()
                         .px(px(8.))
                         .child(
@@ -1120,14 +1124,16 @@ impl Workspace {
                                 .h(px(m.height))
                                 .flex()
                                 .items_center()
-                                .pl(px(m.lv2))
+                                .gap(px(m.gap))
+                                .pl(px(m.pad + crate::sidebar_model::INDENT * r.depth as f32))
                                 .pr(px(m.pad))
                                 .rounded(px(m.radius))
                                 .cursor_pointer()
                                 .text_size(px(m.font))
                                 .text_color(c(Token::Ink3))
                                 .hover(|d| d.bg(c(Token::Paper3)))
-                                .child(format!("Show all {n}"))
+                                .child(blank())
+                                .child(r.title.clone())
                                 .on_click(cx.listener(move |w, _, _, cx| {
                                     cx.stop_propagation();
                                     w.show_all_folders.insert(folder.clone());
@@ -1143,6 +1149,7 @@ impl Workspace {
                     let row = if r.folder {
                         // The chevron folds and unfolds; the name opens the folder's page.
                         let fold_id = EntryKey::new(&r.top, &r.id);
+                        let open_folder = self.shown_folder().as_ref() == Some(&fold_id);
                         let lead = div()
                             .id(gpui::SharedString::from(format!("fold-{}", r.id)))
                             .aria_label(format!(
@@ -1175,10 +1182,10 @@ impl Workspace {
                             &r.id,
                             r.title.to_string(),
                             None,
-                            Some(lead),
+                            Some(if r.empty { blank() } else { lead }),
                             r.count,
-                            false,
-                            false,
+                            r.depth,
+                            open_folder,
                             true,
                             None,
                             m,
@@ -1194,9 +1201,9 @@ impl Workspace {
                             &r.id,
                             r.title.to_string(),
                             sub,
+                            Some(blank()),
                             None,
-                            None,
-                            true,
+                            r.depth,
                             active,
                             false,
                             None,
@@ -1220,7 +1227,7 @@ impl Workspace {
                     refused_sub.then(|| delu_doc::not_utf8::NOT_UTF8_LABEL.to_string()),
                     None,
                     None,
-                    false,
+                    0,
                     false,
                     false,
                     Some(f),
@@ -1979,7 +1986,7 @@ impl Workspace {
                         None,
                         Some(icon("pen-line", 18., c(Token::Ink)).into_any_element()),
                         None,
-                        false,
+                        0,
                         false,
                         false,
                         None,
@@ -2862,6 +2869,7 @@ mod touch_layout_tests {
             depth: 0,
             folder: false,
             open: false,
+            empty: false,
             count: None,
             hidden: None,
             modified: 0,

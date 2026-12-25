@@ -1346,7 +1346,7 @@ fn cmd_backslash_toggles_the_phone_drawer(cx: &mut TestAppContext) {
     assert!(ws.read_with(cx, |w, _| w.mobile.drawer));
 }
 
-/// QA 60 F1: the phone's library shows the notes a `Folder/*` line hides, under a "Show all n" row
+/// QA 60 F1: the phone's library shows the notes a `Folder/*` line hides, under a "Show n more" row
 /// as the desktop sidebar does, and the row brings them in. The drawer over a note has it too.
 #[gpui::test]
 fn the_phone_library_reveals_the_notes_its_folders_hide(cx: &mut TestAppContext) {
@@ -1399,8 +1399,8 @@ fn the_phone_library_reveals_the_notes_its_folders_hide(cx: &mut TestAppContext)
         rows + head,
         "the tree plus the fixed quick rows (Today, Inbox, Pinned, Graph) and the label"
     );
-    let name: &'static str = Box::leak(format!("tr-show-all-{essays}").into_boxed_str());
-    let row = cx.debug_bounds(name).expect("the Show all row is drawn");
+    let name: &'static str = Box::leak(format!("tr-show-more-{essays}").into_boxed_str());
+    let row = cx.debug_bounds(name).expect("the Show more row is drawn");
     for hidden_note in ["C", "D"] {
         let id = ws.read_with(cx, |w, _| {
             w.entries
@@ -1453,7 +1453,7 @@ fn the_phone_library_reveals_the_notes_its_folders_hide(cx: &mut TestAppContext)
     });
     crate::clock::advance(std::time::Duration::from_millis(400));
     draw(cx, &ws, (390., 844.));
-    let row = cx.debug_bounds(name).expect("the drawer's Show all row");
+    let row = cx.debug_bounds(name).expect("the drawer's Show more row");
     cx.simulate_click(row.center(), gpui::Modifiers::none());
     cx.run_until_parked();
     draw(cx, &ws, (390., 844.));

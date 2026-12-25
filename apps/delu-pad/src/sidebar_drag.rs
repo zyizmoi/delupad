@@ -287,7 +287,7 @@ impl Workspace {
             return ((i >= rows.len()).then(|| self.lone_top()).flatten(), None);
         };
         if r.hidden.is_some() {
-            // "Show all n": part of its folder
+            // "Show n more": part of its folder
             let folder = r.id.trim_start_matches("more:");
             return (Some(EntryKey::new(&r.top, folder)), None);
         }

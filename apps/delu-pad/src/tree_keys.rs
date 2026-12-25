@@ -229,7 +229,7 @@ impl Workspace {
             "enter" | "space" | "f2" if at.is_some() => {
                 let id = id_at(at.unwrap());
                 let row = self.tree_row_key(&rows, at.unwrap());
-                // "Show all n" is a row of its own: it brings its folder's hidden notes in
+                // "Show n more" is a row of its own: it brings its folder's hidden notes in
                 if let Some(folder) = id.strip_prefix("more:") {
                     if k.key != "f2" {
                         self.show_all_folders

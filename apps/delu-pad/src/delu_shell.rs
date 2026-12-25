@@ -542,7 +542,7 @@ pub(crate) fn named_by_order(
 }
 
 /// The tree's rows with every folder's children in the order the library lists (unlisted ones after, as they were).
-/// `show_all`: folders whose "Show all n" was pressed, whose `Folder/*` line then hides nothing.
+/// `show_all`: folders whose "Show n more" was pressed, whose `Folder/*` line then hides nothing.
 pub(crate) fn reorder<'a>(
     rows: Vec<(&'a Entry, usize)>,
     order: &[String],
@@ -568,8 +568,8 @@ pub(crate) fn reorder<'a>(
     };
     // a "- Name" line hides that folder from the tree (its notes still count in the footer)
     groups.retain(|g| g.first().is_none_or(|(e, _)| !hidden_by_order(order, e)));
-    // a "Folder/*" line shows only the notes listed by name, until the folder says "Show all n";
-    // a subfolder always shows: it is structure, "Show all n" counts notes only, so hiding it
+    // a "Folder/*" line shows only the notes listed by name, until the folder says "Show n more";
+    // a subfolder always shows: it is structure, "Show n more" counts notes only, so hiding it
     // would strand a folder the sidebar never mentions (a new one under Essays, QA 39).
     let only = |e: &Entry| {
         e.meta.folder.is_none()
@@ -594,6 +594,11 @@ pub(crate) fn reorder<'a>(
             out
         })
         .collect()
+}
+
+/// A folder's name in the sidebar at `depth`: a main folder, then the ones inside it. Notes are 400.
+pub(crate) fn folder_weight(depth: usize) -> FontWeight {
+    FontWeight(if depth == 0 { 600. } else { 500. })
 }
 
 fn glyph(name: &'static str, color: Hsla) -> Svg {
@@ -832,6 +837,14 @@ impl Workspace {
             })
             .when(active, |d| {
                 d.bg(c(Token::Paper3)).font_weight(FontWeight(650.))
+            })
+            .when(cfg!(test) && active, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .debug_selector(|| "active-row".into()),
+                )
             })
             .when(!active, |d| {
                 d.hover(|s| s.bg(c(Token::Paper3).opacity(0.6)))
@@ -1713,6 +1726,7 @@ impl Workspace {
                     None
                 };
                 let current_top = current.as_deref().and_then(|id| w.store.top_of(id));
+                let open_folder = w.shown_folder();
                 let lit = match w.tree_lit() {
                     Some(TreeLit::Rows(rows)) => rows,
                     _ => 0..0,
@@ -1742,21 +1756,24 @@ impl Workspace {
                         let row = match layout.at(i) {
                             Item::Tree(k) => {
                                 let r = &tree[k];
-                                if let Some(n) = r.hidden {
-                                    // "Show all n": the notes a Folder/* line hides, revealed for
+                                let pad = 8. + crate::sidebar_model::INDENT * r.depth as f32;
+                                // the chevron's column, empty: a name starts in line with its siblings'
+                                let blank = || div().flex_none().w(px(16.)).into_any_element();
+                                if r.hidden.is_some() {
+                                    // "Show n more": the notes a Folder/* line hides, revealed for
                                     // the session. Not a library row: no hover buttons, no menu.
-                                    return div()
+                                    div()
                                         // the row's own id says which folder; the probe is one name
                                         // (a test looks up a fixed selector)
-                                        .debug_selector(|| "dl-show-all".into())
+                                        .debug_selector(|| "dl-show-more".into())
                                         .id(SharedString::from(r.id.clone()))
                                         .relative()
-                                        .children(wash(i))
                                         .h(px(28.))
                                         .w_full()
                                         .flex()
                                         .items_center()
-                                        .pl(px(30. + 14. * r.depth.saturating_sub(1) as f32))
+                                        .gap(px(8.))
+                                        .pl(px(pad))
                                         .pr(px(8.))
                                         .rounded(px(6.))
                                         .cursor_pointer()
@@ -1764,9 +1781,10 @@ impl Workspace {
                                         .line_height(px(18.))
                                         .text_color(ink3)
                                         .hover(|s| s.bg(c(Token::Paper3).opacity(0.6)))
-                                        .child(format!("Show all {n}"))
+                                        .child(blank())
+                                        .child(r.title.clone())
                                         .when(w.tree_ringed(&r.top, &r.id), |d| {
-                                            d.relative().child(crate::design::focus::inset_ring(6.))
+                                            d.child(crate::design::focus::inset_ring(6.))
                                         })
                                         .on_click({
                                             let fid = EntryKey::new(
@@ -1778,13 +1796,14 @@ impl Workspace {
                                                 cx.notify();
                                             })
                                         })
-                                        .into_any_element();
-                                }
-                                if r.folder {
+                                } else if r.folder {
                                     // The chevron folds and unfolds; the row's name opens the
                                     // folder page and unfolds it (sidebar_click_row, navigation spec
                                     // §14 Q1: a click on a folder in the sidebar is a move).
                                     let (fold_top, fold_id) = (r.top.clone(), r.id.clone());
+                                    let active = open_folder
+                                        .as_ref()
+                                        .is_some_and(|k| k.id() == r.id && k.folder() == r.top);
                                     let lead = div()
                                         .id(SharedString::from(format!("fold-{}", r.id)))
                                         .aria_label(format!(
@@ -1818,14 +1837,19 @@ impl Workspace {
                                         &r.top,
                                         &r.id,
                                         r.title.clone(),
-                                        8. + 14. * r.depth as f32,
-                                        Some(lead),
+                                        pad,
+                                        Some(if r.empty { blank() } else { lead }),
                                         r.count,
-                                        false,
+                                        active,
                                         true,
                                         None,
                                         cx,
                                     )
+                                    // a folder reads heavier than a note, a main folder heaviest
+                                    .when(!active, |d| {
+                                        d.text_color(c(Token::Ink))
+                                            .font_weight(crate::delu_shell::folder_weight(r.depth))
+                                    })
                                     .debug_selector(|| "folder-row".into())
                                 } else {
                                     let active = current.as_deref() == Some(r.id.as_str())
@@ -1835,8 +1859,8 @@ impl Workspace {
                                         &r.top,
                                         &r.id,
                                         r.title.clone(),
-                                        30. + 14. * r.depth.saturating_sub(1) as f32,
-                                        None,
+                                        pad,
+                                        Some(blank()),
                                         None,
                                         active,
                                         false,
@@ -3982,7 +4006,7 @@ mod tests {
     }
 
     /// QA 39: a subfolder made under a folder whose `Folder/*` line lists only some notes stays
-    /// in the sidebar: the line curates notes ("Show all n" counts them), it does not hide
+    /// in the sidebar: the line curates notes ("Show n more" counts them), it does not hide
     /// structure the user just made.
     #[test]
     fn a_new_subfolder_stays_in_the_sidebar_under_a_folder_line() {

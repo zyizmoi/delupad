@@ -18,6 +18,9 @@ use crate::store::EntryKey;
 /// A list row's height: the row's 28 px and the 1 px gap under it.
 pub(crate) const ROW_H: f32 = 29.;
 
+/// How much further in each level of the tree starts, on every layout.
+pub(crate) const INDENT: f32 = 16.;
+
 /// One row of the Notes tree.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct TreeRow {
@@ -28,9 +31,11 @@ pub(crate) struct TreeRow {
     pub depth: usize,
     pub folder: bool,
     pub open: bool,
+    /// A folder with nothing in it: there is nothing to fold, so its row has no chevron.
+    pub empty: bool,
     /// Documents under a folder.
     pub count: Option<usize>,
-    /// A synthetic "Show all n" row under a folder whose `Folder/*` hides `n` notes (B2-23).
+    /// A synthetic "Show n more" row under a folder whose `Folder/*` hides `n` notes (B2-23).
     pub hidden: Option<usize>,
     /// The file's modified time, which the phone library's rows show as "2 min ago". The desktop
     /// sidebar does not show it; the phone list formats it for the rows in view, without looking
@@ -53,7 +58,7 @@ struct RowsKey {
     open: (usize, u64),
     order: Option<usize>,
     single: bool,
-    /// The folders whose "Show all n" was pressed (B2-23).
+    /// The folders whose "Show n more" was pressed (B2-23).
     show_all: (usize, u64),
 }
 
@@ -289,7 +294,8 @@ impl Workspace {
         let is_open = |e: &crate::store::Entry| {
             self.expanded.contains(&e.key()) || crate::shared_store::top_of_row(&e.id).is_some()
         };
-        let rows: Vec<(&crate::store::Entry, usize)> = crate::tree::Tree::new(&self.entries)
+        let tree = crate::tree::Tree::new(&self.entries);
+        let rows: Vec<(&crate::store::Entry, usize)> = tree
             .rows(is_open)
             .into_iter()
             // With one top-level folder the library itself stands for the tree: its own row goes
@@ -306,6 +312,9 @@ impl Workspace {
         };
         let row = |e: &crate::store::Entry, depth: usize| {
             let folder = e.meta.folder.is_some() && e.note.is_none();
+            let empty = folder && tree.children_of(e).is_empty();
+            // a main folder may be empty only because it is not listed yet, so it claims no number
+            let none = (empty && crate::shared_store::top_of_row(&e.id).is_none()).then_some(0);
             TreeRow {
                 id: e.id.clone(),
                 top: e.top.clone(),
@@ -313,8 +322,9 @@ impl Workspace {
                 depth,
                 folder,
                 open: is_open(e),
+                empty,
                 count: if folder {
-                    counts.get(&e.key()).copied()
+                    counts.get(&e.key()).copied().or(none)
                 } else {
                     None
                 },
@@ -333,7 +343,7 @@ impl Workspace {
             };
             out.push(row(e, depth));
             i += 1;
-            // the folder's own rows first, then "Show all n" at its foot (B2-23)
+            // the folder's own rows first, then "Show n more" at its foot (B2-23)
             while i < rows.len() && rows[i].1 > depth {
                 let (c, d) = rows[i];
                 out.push(row(c, d));
@@ -343,10 +353,11 @@ impl Workspace {
                 out.push(TreeRow {
                     id: format!("more:{}", e.id),
                     top: e.top.clone(),
-                    title: format!("Show all {hidden}").into(),
+                    title: format!("Show {hidden} more").into(),
                     depth: depth + 1,
                     folder: false,
                     open: false,
+                    empty: false,
                     count: None,
                     hidden: Some(hidden),
                     modified: 0,
@@ -356,7 +367,7 @@ impl Workspace {
         out
     }
 
-    /// The notes directly under `folder` that its `Folder/*` line hides (B2-23): what "Show all n"
+    /// The notes directly under `folder` that its `Folder/*` line hides (B2-23): what "Show n more"
     /// counts. 0 when no wildcard covers the folder, or the folder is already shown in full.
     fn hidden_children(&self, folder: &crate::store::Entry) -> usize {
         let Some(order) = self.shell.order() else {

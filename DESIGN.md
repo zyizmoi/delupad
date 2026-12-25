@@ -252,6 +252,8 @@ Phone and tablet sizes are in §10. The page type itself is set by the "Delu" do
 
 248 + 64 + 620 + 52 + 340 = 1324. Below that width one side pane gives way (§10). In focus mode the sidebar goes and the margin collapses to a 40 px glyph gutter 28 px from the text.
 
+**The Notes tree.** One rule for every row: the chevron's column at 8 + 16 per level (16 wide), then 8, then the name. A note, an empty folder and "Show 7 more" leave the column empty, so everything in one folder starts at one x, one step inside its folder. On touch the column starts at 10 and is 18 wide; the step is the same 16. A main folder is `--ink` 600, a folder inside it `--ink` 500, a note `--ink-2` 400. The open note's row and the shown folder's row are marked alike: `--paper-3`, `--ink`, 650. A folder's number counts the notes under it at any depth; an empty folder says 0 and has no chevron.
+
 **Radii**
 
 | Radius | Used for |
