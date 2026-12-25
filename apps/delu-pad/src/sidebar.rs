@@ -4,6 +4,7 @@
 
 use crate::app::{Confirm, Workspace};
 use crate::design::{MenuItem, MenuLabel, MenuSeparator, Popover};
+use crate::store::{Entry, EntryKey};
 use crate::theme::{self, Theme};
 use gpui::{prelude::FluentBuilder, *};
 
@@ -235,54 +236,52 @@ impl Workspace {
     /// Check or uncheck a 我的文档 row (entering 批量操作 if needed); false
     /// when the 50-page limit blocks it.
     /// A row 批量管理 can check: not a heading, and in the top-level folder it was entered from.
-    pub(crate) fn in_batch_scope(&self, id: &str) -> bool {
-        if crate::shared_store::top_of_row(id).is_some() {
+    pub(crate) fn in_batch_scope(&self, row: &EntryKey) -> bool {
+        if crate::shared_store::top_of_row(row.id()).is_some() {
             return false;
         }
         if self.batch.is_none() {
             return true;
         }
-        self.batch_top
-            .as_ref()
-            .is_none_or(|k| self.entries.iter().any(|e| e.id == id && &e.top == k))
+        self.batch_top.as_ref().is_none_or(|k| row.folder() == k)
     }
 
-    pub(crate) fn toggle_check(&mut self, id: &str) -> bool {
-        if crate::shared_store::top_of_row(id).is_some() {
+    pub(crate) fn toggle_check(&mut self, row: &EntryKey) -> bool {
+        if crate::shared_store::top_of_row(row.id()).is_some() {
             return false;
         }
         if self.batch.is_none() {
             self.batch_top = None;
         }
         let sel = self.batch.get_or_insert_with(Vec::new);
-        if let Some(i) = sel.iter().position(|x| x == id) {
+        if let Some(i) = sel.iter().position(|x| x == row) {
             sel.remove(i);
         } else if sel.len() < BATCH_LIMIT {
-            sel.push(id.to_string());
+            sel.push(row.clone());
         } else {
             return false;
         }
         true
     }
 
-    /// The checked rows, in list order.
-    fn checked(&self) -> Vec<String> {
+    /// The checked rows, in list order, of the folder 批量管理 was entered from.
+    fn checked(&self) -> Vec<EntryKey> {
         let Some(sel) = &self.batch else {
             return vec![];
         };
         self.entries
             .iter()
-            .filter(|e| sel.contains(&e.id))
-            .map(|e| e.id.clone())
+            .map(Entry::key)
+            .filter(|k| sel.contains(k) && self.in_batch_scope(k))
             .collect()
     }
 
     /// 批量创建副本: a "… 副本" of each checked row, folders with everything in them; leaves 批量操作.
     pub(crate) fn batch_copy(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let ids = self.checked();
-        if !ids.is_empty() {
-            self.copy_docs(
-                &ids,
+        let rows = self.checked();
+        if !rows.is_empty() {
+            self.copy_rows(
+                &rows,
                 false,
                 crate::settings::tr("批量创建副本", "Duplicate selection"),
                 window,
@@ -292,16 +291,16 @@ impl Workspace {
     }
 
     pub(crate) fn batch_move(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let ids = self.checked();
-        if !ids.is_empty() {
-            self.open_move(ids, window, cx);
+        let rows = self.checked();
+        if !rows.is_empty() {
+            self.open_move_rows(rows, window, cx);
         }
     }
 
     pub(crate) fn ask_batch_delete(&mut self, cx: &mut Context<Self>) {
-        let ids = self.checked();
-        if !ids.is_empty() {
-            self.confirm = Some(Confirm::Delete { ids, batch: true });
+        let rows = self.checked();
+        if !rows.is_empty() {
+            self.confirm = Some(Confirm::Delete { rows, batch: true });
             self.row_menu = None;
             cx.notify();
         }
@@ -332,28 +331,26 @@ impl Workspace {
             if let Some(key) = crate::shared_store::top_of_row(&m.id).map(str::to_string) {
                 return self.top_row_menu(&key, m, cx);
             }
+            let row = EntryKey::new(&m.top, &m.id);
             if !m.batch
                 && self
-                    .entries
-                    .iter()
-                    .any(|e| e.id == m.id && e.meta.folder.is_some() && e.note.is_none())
+                    .entry_at(&row)
+                    .is_some_and(|e| e.meta.folder.is_some() && e.note.is_none())
             {
                 return self.folder_row_menu(m, cx);
             }
             // A document with children (a folder with a 正文, #357): the document's menu, its
             // file for what concerns the page, the folder for 移动到, 重命名 and 删除.
-            let doc = self.note_or(&m.id);
-            let child = !m.batch && self.takes_children(&m.id);
+            let doc = self.note_key(&row);
+            let child = !m.batch && self.takes_children_at(&row);
             let Some((pinned, kind, markdown)) = self
-                .entries
-                .iter()
-                .find(|e| e.id == doc)
+                .entry_at(&doc)
                 .map(|e| (e.meta.pinned, e.meta.kind, e.meta.markdown))
             else {
                 return vec![];
             };
             // 转换为 Markdown / 转换为 Delupad 文档: documents only, not a 画板, a 数据表 or a folder's 正文.
-            let convertible = !m.batch && kind.is_doc() && doc == m.id;
+            let convertible = !m.batch && kind.is_doc() && doc == row;
             let item = |id: &'static str, ic: &'static str, label: &'static str| {
                 MenuItem::new(id)
                     .icon(ic)
@@ -367,7 +364,7 @@ impl Workspace {
                     .menu()
                     .w(px(ROW_MENU_W))
                     .dismiss(
-                        &[m.from.as_deref().and_then(|k| self.trigger_bounds(k))],
+                        &[self.row_menu_trigger(&m)],
                         crate::docmenu::on_ws(cx, |w, cx| {
                             w.row_menu = None;
                             cx.notify();
@@ -418,16 +415,16 @@ impl Workspace {
             };
             let (dup, mv, path, pin, dl, ren, del) = (
                 doc.clone(),
-                m.id.clone(),
+                row.clone(),
                 doc.clone(),
                 doc.clone(),
                 doc.clone(),
-                m.id.clone(),
-                m.id.clone(),
+                row.clone(),
+                row.clone(),
             );
             let pdf = doc.clone();
             let new_window = doc.clone();
-            let sub_doc = m.id.clone();
+            let sub_doc = row.clone();
             let conv = doc.clone();
             let sub_bounds = self.row_sub_bounds.clone();
             // The row menu leaves out the cloud entries 在新标签页打开, 分享,
@@ -437,10 +434,7 @@ impl Workspace {
                 .menu()
                 .w(px(ROW_MENU_W))
                 .dismiss(
-                    &[
-                        sub_bounds.get(),
-                        m.from.as_deref().and_then(|k| self.trigger_bounds(k)),
-                    ],
+                    &[sub_bounds.get(), self.row_menu_trigger(&m)],
                     crate::docmenu::on_ws(cx, |w, cx| {
                         w.row_menu = None;
                         cx.notify();
@@ -460,7 +454,7 @@ impl Workspace {
                         .on_hover(set_sub(false))
                         .on_click(cx.listener(move |w, _, window, cx| {
                             w.row_menu = None;
-                            w.new_child(&sub_doc, window, cx);
+                            w.new_child_at(&sub_doc, window, cx);
                         })),
                     )
                 })
@@ -470,7 +464,7 @@ impl Workspace {
                             .debug_selector(|| "rm-window".into())
                             .on_hover(set_sub(false))
                             .on_click(cx.listener(move |w, _, window, cx| {
-                                w.open_in_new_window(new_window.clone(), window, cx)
+                                w.open_row_in_new_window(&new_window, window, cx)
                             })),
                     )
                 })
@@ -478,14 +472,14 @@ impl Workspace {
                     item("rm-copy", "copy", crate::settings::text("创建副本"))
                         .on_hover(set_sub(false))
                         .on_click(
-                            cx.listener(move |w, _, window, cx| w.duplicate_doc(&dup, window, cx)),
+                            cx.listener(move |w, _, window, cx| w.duplicate_row(&dup, window, cx)),
                         ),
                 )
                 .child(
                     item("rm-move", "folder-input", crate::settings::text("移动到"))
                         .on_hover(set_sub(false))
                         .on_click(cx.listener(move |w, _, window, cx| {
-                            w.open_move(vec![mv.clone()], window, cx)
+                            w.open_move_rows(vec![mv.clone()], window, cx)
                         })),
                 )
                 // the file (or folder) picked out in Finder, and its path, where a path says
@@ -504,7 +498,7 @@ impl Workspace {
                     )
                     // 复制路径, 复制相对路径 (#549): the file an AI tool opens
                     .children(
-                        crate::copy_path::items(&m.id, true, cx)
+                        crate::copy_path::items(&row, true, cx)
                             .into_iter()
                             .map(|i| i.on_hover(set_sub(false))),
                     )
@@ -520,7 +514,7 @@ impl Workspace {
                         },
                     )
                     .on_hover(set_sub(false))
-                    .on_click(cx.listener(move |w, _, _, cx| w.toggle_pin(&pin, cx))),
+                    .on_click(cx.listener(move |w, _, _, cx| w.toggle_pin_row(&pin, cx))),
                 )
                 .child(divider())
                 .child(
@@ -558,16 +552,16 @@ impl Workspace {
                 .child(
                     item("rm-rename", "pen-line", crate::settings::text("重命名"))
                         .on_hover(set_sub(false))
-                        .on_click(
-                            cx.listener(move |w, _, window, cx| w.start_rename(&ren, window, cx)),
-                        ),
+                        .on_click(cx.listener(move |w, _, window, cx| {
+                            w.start_rename_row(&ren, window, cx)
+                        })),
                 )
                 .child(divider())
                 .child(
                     item("rm-del", "bin", crate::settings::text("删除"))
                         .destructive(true)
                         .on_hover(set_sub(false))
-                        .on_click(cx.listener(move |w, _, _, cx| w.ask_delete(&del, cx))),
+                        .on_click(cx.listener(move |w, _, _, cx| w.ask_delete_row(&del, cx))),
                 );
             let extra = usize::from(child) + usize::from(convertible);
             let menu_h = row_menu_height(ROW_ITEMS + extra, ROW_DIVIDERS);

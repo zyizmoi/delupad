@@ -22,7 +22,7 @@ fn open_empty_folder(
         // new_folder suppresses the landing focus (its rename owns the keys); land again
         // as a sidebar click would, which is the landing AC-4 pins.
         let id = w.folder_current.clone().expect("the new folder is open");
-        w.open_folder(&id, window, cx);
+        w.open_folder(&w.store.key(&id), window, cx);
         cx.notify();
     });
     cx.run_until_parked();
@@ -79,7 +79,7 @@ fn a_nonempty_folder_shows_no_empty_block(cx: &mut TestAppContext) {
         })
         .expect("the Essays folder row");
     ws.update_in(cx, |w, window, cx| {
-        w.open_folder(&folder, window, cx);
+        w.open_folder(&w.store.key(&folder), window, cx);
     });
     draw(cx, &ws, (1280., 800.));
     assert!(

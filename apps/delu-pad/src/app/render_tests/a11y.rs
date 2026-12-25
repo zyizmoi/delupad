@@ -1014,7 +1014,7 @@ fn a_panel_says_what_explains_its_choice(cx: &mut TestAppContext) {
     let (id, days) = ws.update(cx, |w, cx| {
         let id = w.entries.iter().next().expect("the note").id.clone();
         w.confirm = Some(Confirm::Delete {
-            ids: vec![id.clone()],
+            rows: vec![w.store.key(&id)],
             batch: false,
         });
         cx.notify();

@@ -12,6 +12,7 @@ use crate::design::{Button, Dialog, scrim};
 use crate::model::{Block, BlockKind, Document};
 use crate::printing::{self, Job};
 use crate::settings::display_title;
+use crate::store::EntryKey;
 use crate::ui::ToastKind;
 use delu_doc::vfs::{KindExt as _, PathExt as _};
 use gpui::*;
@@ -19,7 +20,7 @@ use std::path::{Path, PathBuf};
 
 /// The open 导出 Markdown 设置 dialog: the page, and 所有内容 picked.
 pub struct ExportMd {
-    pub id: String,
+    pub row: EntryKey,
     pub all: bool,
 }
 
@@ -802,19 +803,19 @@ impl Workspace {
     }
 
     /// Titles of `id`'s child pages, for its 子页面列表 blocks.
-    fn sub_page_titles(&self, id: &str) -> Vec<String> {
-        crate::tree::Tree::new(&self.entries)
-            .children(Some(id))
+    fn sub_page_titles(&self, row: &EntryKey) -> Vec<String> {
+        crate::tree::Tree::new(&self.entries_in(row.folder()))
+            .children(Some(row.id()))
             .iter()
             .map(|e| e.title.clone())
             .collect()
     }
 
     /// 下载为 → Markdown: the 导出 Markdown 设置 first.
-    pub fn open_export_md(&mut self, id: &str, cx: &mut Context<Self>) {
+    pub(crate) fn open_export_md(&mut self, row: &EntryKey, cx: &mut Context<Self>) {
         self.close_menus();
         self.export_md = Some(ExportMd {
-            id: id.to_string(),
+            row: row.clone(),
             all: false,
         });
         cx.notify();
@@ -824,14 +825,14 @@ impl Workspace {
     /// note with pictures or files packs the .md and `<name>.assets/` into one zip (the save
     /// screen makes one file, on every platform).
     fn export_markdown(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(ExportMd { id, all }) = self.export_md.take() else {
+        let Some(ExportMd { row, all }) = self.export_md.take() else {
             return;
         };
         cx.notify();
         // What is on the screen is what leaves: pending edits are saved first.
-        if self.current.as_deref() == Some(id.as_str()) {
+        if self.is_open_key(&row) {
             let again = ExportMd {
-                id: id.clone(),
+                row: row.clone(),
                 all,
             };
             if !self.save_before(cx, move |w, window, cx| {
@@ -841,30 +842,31 @@ impl Workspace {
                 return;
             }
         }
-        let Some(doc) = self.doc_of(&id, cx) else {
+        let Some(doc) = self.doc_of(&row, cx) else {
             return;
         };
-        let subs = self.sub_page_titles(&id);
+        let subs = self.sub_page_titles(&row);
+        let id = row.id().to_string();
         // Pictures resolve against the exported note's own top-level folder, not
         // whichever folder is active: a sidebar export of a folder-2 note while a
         // folder-1 note is open copies its pictures from folder 2 (A07-04).
         let root = self
             .store
-            .top_of(&id)
-            .and_then(|k| self.store.top_path(&k))
+            .top_path(row.folder())
             .unwrap_or_else(crate::store::Store::active_dir);
+        // Reaches this row's folder, though a note of the same id is open from another.
+        let store = self.store.at(&row);
         let stem = file_name(&doc);
         // A Markdown note leaves as the text of its own file; a DocxXML page (no Markdown source)
         // goes through the converter, its title a heading.
-        let note = self
-            .store
-            .with(Some(&id), |s| Ok(s.markdown_text(&id)))
+        let note = store
+            .with(Some(&store.key(&id)), |s| Ok(s.markdown_text(&id)))
             .ok()
             .flatten();
         // What leaves with the note is worked out once: for 所有内容, here, into a folder of its own
         // (the zip's), so the name, the zip and the write all follow from one answer.
         let packed = all.then(|| {
-            self.store.with(Some(&id), |s| {
+            store.with(Some(&store.key(&id)), |s| {
                 one_file(s, &id, note.as_deref(), &doc, &subs, &root, &stem)
             })
         });
@@ -899,15 +901,15 @@ impl Workspace {
             // L2: an export picked over a library note keeps what it replaces.
             let picked = place.local().to_path_buf();
             let out = this
-                .update(cx, |w, _| {
-                    let _ = w.store.with(Some(&id), |s| {
+                .update(cx, |_, _| {
+                    let _ = store.with(Some(&store.key(&id)), |s| {
                         s.snapshot_at(&picked);
                         Ok(())
                     });
                     match packed {
                         Some(done) => done.map(|(out, _)| out),
                         // Made here, where the file is read, once the place is chosen.
-                        None => w.store.with(Some(&id), |s| {
+                        None => store.with(Some(&store.key(&id)), |s| {
                             leaving(s, &id, note.as_deref(), &doc, &subs, &root, None)
                         }),
                     }
@@ -955,7 +957,12 @@ impl Workspace {
     }
 
     /// 下载为 → PDF: the page laid out on A4 by WebKit, saved where the user picks.
-    pub fn export_pdf(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn export_pdf(
+        &mut self,
+        row: &EntryKey,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.close_menus();
         if !printing::SUPPORTED {
             self.show_toast_kind(
@@ -969,11 +976,11 @@ impl Workspace {
             return;
         }
         cx.notify();
-        let Some(doc) = self.doc_of(id, cx) else {
+        let Some(doc) = self.doc_of(row, cx) else {
             return;
         };
-        let subs = self.sub_page_titles(id);
-        let library = self.store.library_of(id);
+        let subs = self.sub_page_titles(row);
+        let library = self.store.library_of(row);
         let name = file_name(&doc);
         let place = crate::save::ask(&format!("{name}.pdf"), cx);
         let view = printing::parent_of(window);
@@ -1049,7 +1056,12 @@ impl Workspace {
     }
 
     /// 打印: the system print panel over the same A4 layout as PDF.
-    pub fn print_doc(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn print_doc(
+        &mut self,
+        row: &EntryKey,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.close_menus();
         if !printing::SUPPORTED {
             self.show_toast_kind(
@@ -1062,11 +1074,11 @@ impl Workspace {
             );
             return;
         }
-        let Some(doc) = self.doc_of(id, cx) else {
+        let Some(doc) = self.doc_of(row, cx) else {
             return;
         };
-        let subs = self.sub_page_titles(id);
-        let library = self.store.library_of(id);
+        let subs = self.sub_page_titles(row);
+        let library = self.store.library_of(row);
         let name = file_name(&doc);
         // Built off the window thread, as PDF export (A14-01).
         let html_task = cx.background_executor().spawn(async move {
@@ -1183,7 +1195,10 @@ impl Workspace {
             return;
         }
         let then = held.take();
-        let Some((key, mut writer)) = self.store.tree_writer(parent.as_deref()) else {
+        let Some((key, mut writer)) = self
+            .store
+            .tree_writer(parent.as_deref().map(|p| self.store.key(p)).as_ref())
+        else {
             return self.show_toast_kind(
                 ToastKind::Error,
                 &crate::shared_store::no_folder().to_string(),
@@ -1223,10 +1238,14 @@ impl Workspace {
             let (imported, listed) = task.await;
             drop(task_guard);
             let _ = this.update_in(cx, |w, window, cx| {
-                w.take_import(listed, cx);
+                let folder = w.take_import(listed, cx);
                 w.remember_file_changes(imported.changes, crate::settings::tr("导入", "Import"));
                 let b = imported.brought;
                 let made: Vec<String> = b.made.iter().map(|(id, _)| id.clone()).collect();
+                // What came in is in that folder, though another may hold the same id.
+                for id in made.iter().chain(b.last.iter()) {
+                    w.store.choose(&EntryKey::new(&folder, id));
+                }
                 if let Some(then) = then {
                     then(w, &made);
                 }
@@ -1241,7 +1260,7 @@ impl Workspace {
                     .filter(|_| open)
                 {
                     w.reveal_in_tree(&id);
-                    w.open(&id, window, cx);
+                    w.open_key(&EntryKey::new(&folder, &id), window, cx);
                 }
                 if let Some(files) = b.too_many {
                     w.show_toast_kind(
@@ -1781,7 +1800,10 @@ impl Workspace {
         // Scanning and writing hundreds of files takes seconds (an fsync each),
         // so it runs on its own store off the window's thread; the library
         // lock keeps it one write, as `tree_writer` does for drags.
-        let Some((key, mut writer)) = self.store.tree_writer(parent.as_deref()) else {
+        let Some((key, mut writer)) = self
+            .store
+            .tree_writer(parent.as_deref().map(|p| self.store.key(p)).as_ref())
+        else {
             return self.show_toast_kind(
                 ToastKind::Error,
                 &crate::shared_store::no_folder().to_string(),
@@ -1880,7 +1902,9 @@ impl Workspace {
             return;
         }
         let row = self.default_folder();
-        let Some((key, mut writer)) = row.as_deref().and_then(|r| self.store.tree_writer(Some(r)))
+        let Some((key, mut writer)) = row
+            .as_deref()
+            .and_then(|r| self.store.tree_writer(Some(&self.store.key(r))))
         else {
             return self.show_toast_kind(
                 ToastKind::Error,
@@ -1921,7 +1945,7 @@ impl Workspace {
             let (done, changes, listed) = task.await;
             drop(task_guard);
             let _ = this.update_in(cx, |w, window, cx| {
-                w.take_import(listed, cx);
+                let top = w.take_import(listed, cx);
                 match done {
                     Ok(WelcomeDone::Tour(id)) => {
                         if !changes.is_empty() {
@@ -1935,10 +1959,13 @@ impl Workspace {
                                 cx,
                             );
                         }
+                        let row = EntryKey::new(&top, &id);
+                        w.store.choose(&row);
                         w.reveal_in_tree(&id);
-                        w.open(&id, window, cx);
+                        w.open_key(&row, window, cx);
                     }
                     Ok(WelcomeDone::Folder(folder)) => {
+                        w.store.choose(&EntryKey::new(&top, &folder));
                         w.remember_file_changes(
                             changes,
                             crate::settings::tr("导入开始指南", "Import the welcome notes"),
@@ -1952,8 +1979,10 @@ impl Workspace {
                             .map(|e| e.id.clone());
                         w.reveal_in_tree(&folder);
                         if let Some(id) = &first {
+                            let row = EntryKey::new(&top, id);
+                            w.store.choose(&row);
                             w.reveal_in_tree(id);
-                            w.open(id, window, cx);
+                            w.open_key(&row, window, cx);
                         }
                         let title = w
                             .entries
@@ -2006,7 +2035,7 @@ impl Workspace {
     /// one runs): the window's library takes over what the writer read and wrote (`Store::adopt`),
     /// so opening a new page finds it, and the list the writer made there. Reading the library
     /// again here instead held the window 90 ms for 2000 notes.
-    fn take_import(&mut self, listed: Listed, cx: &mut Context<Self>) {
+    fn take_import(&mut self, listed: Listed, cx: &mut Context<Self>) -> String {
         let Listed {
             key,
             writer,
@@ -2016,6 +2045,7 @@ impl Workspace {
         self.sync_peers(cx, &entries, None);
         self.entries.set(entries);
         self.sort();
+        key
     }
 
     fn finish_import_folder(
@@ -2026,6 +2056,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let folder;
         let (top, failed, cloud, left_out, saved, changes) = match imported {
             Imported::Empty { cloud } => {
                 let msg = if cloud > 0 {
@@ -2062,18 +2093,20 @@ impl Workspace {
                 changes,
                 listed,
             } => {
-                self.take_import(listed, cx);
+                folder = self.take_import(listed, cx);
                 (top, failed, cloud, left_out, saved, changes)
             }
         };
         self.remember_file_changes(changes, crate::settings::tr("导入文件夹", "Import folder"));
         if let Some(id) = top.clone() {
+            let row = EntryKey::new(&folder, &id);
+            self.store.choose(&row);
             if let Some(then) = then {
                 then(self, &id);
             }
             self.reveal_in_tree(&id);
             if open {
-                self.open(&id, window, cx);
+                self.open_key(&row, window, cx);
             }
         }
         if let Err(e) = saved {
@@ -2092,7 +2125,7 @@ impl Workspace {
             self.show_toast_kind(ToastKind::Info, &pictures_skipped(left_out), cx);
         } else if let Some(e) = top
             .as_ref()
-            .and_then(|id| self.entries.iter().find(|e| &e.id == id))
+            .and_then(|id| self.entry_at(&EntryKey::new(&folder, id)))
         {
             // 导入 copies: say what went where, and that the original stayed as it was.
             let (name, place) = (
@@ -2291,7 +2324,8 @@ impl Workspace {
         let id = self.store.create_copy(&doc, false).unwrap();
         self.entries.set(self.store.list());
         self.open(&id, window, cx);
-        self.export_md = Some(ExportMd { id, all: true });
+        let row = self.store.key(&id);
+        self.export_md = Some(ExportMd { row, all: true });
         self.export_markdown(window, cx);
         eprintln!("export-safety: HTML rejected outside file; Markdown export dispatched");
     }

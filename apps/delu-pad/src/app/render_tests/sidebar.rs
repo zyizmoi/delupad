@@ -29,7 +29,7 @@ fn a_failed_move_shows_one_plain_message(cx: &mut TestAppContext) {
     });
     let dir = ws.read_with(cx, |w, _| {
         w.store
-            .file_path(&id)
+            .file_path(&w.store.key(&id))
             .expect("the note file")
             .parent()
             .expect("the library folder")
@@ -1885,7 +1885,7 @@ fn an_outside_file_is_shown_where_it_is(cx: &mut TestAppContext) {
     draw(cx, &ws, (1352., 800.));
     draw(cx, &ws, (1352., 800.));
     let shown = ws.read_with(cx, |w, _| {
-        let file = w.store.file_path(&local).expect("the file");
+        let file = w.store.file_path(&w.store.key(&local)).expect("the file");
         assert_eq!(w.status_path(), crate::ui::tilde(&file));
         assert_eq!(w.crumb_folder(), ("Elsewhere".to_string(), None));
         w.status_path()
@@ -1916,7 +1916,7 @@ fn a_phone_names_a_note_by_its_library_and_file(cx: &mut TestAppContext) {
             format!("{library}/Essays/Parking.md")
         );
         // a computer still reads the whole path
-        let file = w.store.file_path(id).expect("the file");
+        let file = w.store.file_path(&w.store.key(id)).expect("the file");
         assert_eq!(w.shown_path(id, true), crate::ui::tilde(&file));
     });
 }
@@ -1949,6 +1949,7 @@ fn a_phone_offers_no_path_to_show_or_copy(cx: &mut TestAppContext) {
         for (row, offers) in &menus {
             ws.update(cx, |w, cx| {
                 w.row_menu = Some(crate::app::RowMenu {
+                    top: w.store.key(row).folder().to_string(),
                     id: (*row).to_string(),
                     pos: point(px(300.), px(100.)),
                     corner: gpui::Anchor::TopLeft,

@@ -57,7 +57,7 @@ impl Workspace {
             return false;
         }
         // An empty title renames nothing. A Markdown note's title is its file's name: shown again.
-        if title.trim().is_empty() && self.store.is_markdown(&id) {
+        if title.trim().is_empty() && self.store.is_markdown(&self.store.key(&id)) {
             let was = self.title_was.clone();
             self.take_file_title(&was, cx);
             return false;
@@ -75,9 +75,9 @@ impl Workspace {
         if let Some(ed) = &self.editor {
             ed.update(cx, |e, cx| e.receive_file_title(title, cx));
         }
-        if let Some(id) = &self.current
-            && self.entries.iter().any(|e| &e.id == id && e.title != title)
-            && let Some(e) = self.entries.edit().iter_mut().find(|e| &e.id == id)
+        if let Some(i) = self.current.as_deref().and_then(|id| self.row_at(id))
+            && self.entries.get(i).is_some_and(|e| e.title != title)
+            && let Some(e) = self.entries.edit().get_mut(i)
         {
             e.title = title.to_string();
         }
@@ -93,7 +93,9 @@ impl Workspace {
     /// The rename a title asked for failed: the file has its old title, so a later save tries again.
     pub(crate) fn title_not_followed(&mut self, id: &str) {
         if self.current.as_deref() == Some(id)
-            && let Ok(title) = self.store.with(Some(id), |s| s.file_title(id))
+            && let Ok(title) = self
+                .store
+                .with(Some(&self.store.key(id)), |s| s.file_title(id))
         {
             self.title_was = title;
         }
@@ -112,11 +114,13 @@ impl Workspace {
         let (Some(id), Some(ed)) = (self.current.clone(), &self.editor) else {
             return;
         };
-        if ed.read(cx).core.doc.title.text != self.title_was || !self.store.is_markdown(&id) {
+        if ed.read(cx).core.doc.title.text != self.title_was
+            || !self.store.is_markdown(&self.store.key(&id))
+        {
             return;
         }
         // The name still says the title: nothing to read.
-        let Some(path) = self.store.file_path(&id) else {
+        let Some(path) = self.store.file_path(&self.store.key(&id)) else {
             return;
         };
         if path
@@ -125,7 +129,9 @@ impl Workspace {
         {
             return;
         }
-        if let Ok(title) = self.store.with(Some(&id), |s| s.file_title(&id))
+        if let Ok(title) = self
+            .store
+            .with(Some(&self.store.key(&id)), |s| s.file_title(&id))
             && title != self.title_was.trim()
         {
             self.take_file_title(&title, cx);

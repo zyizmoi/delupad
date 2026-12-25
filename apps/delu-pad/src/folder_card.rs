@@ -769,10 +769,15 @@ impl Workspace {
             .absolute()
             .inset_0()
         };
-        let menu_on = self.row_menu.as_ref().is_some_and(|r| r.id == id);
+        let menu_on = self
+            .row_menu
+            .as_ref()
+            .is_some_and(|r| r.id == id && r.top == e.top);
         // The buttons come with hover only, not under a carried card.
         let reveal = if menu_on { 1. } else { (o - m).clamp(0., 1.) };
-        let (open_id, menu_id, new_id) = (id.clone(), id.clone(), id.clone());
+        // What the card opens and acts on: its own folder's, not a namesake's.
+        let (open_key, menu_id, new_id) = (e.key(), id.clone(), e.key());
+        let menu_top = e.top.clone();
         let hover_id = id.clone();
         let label = div()
             .absolute()
@@ -839,7 +844,7 @@ impl Workspace {
                         .on_click(cx.listener(
                             move |w, _, window, cx| {
                                 cx.stop_propagation();
-                                w.new_child(&new_id, window, cx);
+                                w.new_child_at(&new_id, window, cx);
                             },
                         )),
                     )
@@ -892,18 +897,15 @@ impl Workspace {
                     }
                 }),
             )
-            .on_click(cx.listener(move |w, _, window, cx| {
-                if w.batch.is_some() {
-                    w.card_click(&open_id, window, cx)
-                } else {
-                    w.try_open(&open_id, window, cx);
-                }
-            }))
+            .on_click(
+                cx.listener(move |w, _, window, cx| w.card_click_entry(&open_key, window, cx)),
+            )
             .when(self.batch.is_none(), |d| {
                 d.on_mouse_down(
                     MouseButton::Right,
                     cx.listener(move |w, ev: &MouseDownEvent, _, cx| {
                         w.row_menu = Some(RowMenu {
+                            top: menu_top.clone(),
                             id: menu_id.clone(),
                             pos: ev.position,
                             corner: Anchor::TopLeft,
@@ -1333,6 +1335,9 @@ impl Workspace {
             .as_ref()
             .and_then(|d| d.over.clone())
             .and_then(|f| self.folder_page.folders.bounds.borrow().get(&f).copied());
+        // The carried row, found before the drag is borrowed out of the page.
+        let carried = self.folder_page.folders.drag.as_ref();
+        let carried = carried.map(|d| self.shown_key(&d.id))?;
         let d = self
             .folder_page
             .folders
@@ -1385,7 +1390,8 @@ impl Workspace {
         }
         window.request_animation_frame();
         let [x, y, w, h] = d.rect.p;
-        let e = self.entries.iter().find(|e| e.id == d.id)?.clone();
+        // By field: the drag is borrowed out of the page.
+        let e = self.entries.iter().find(|e| e.key() == carried)?.clone();
         let chip = d.chip;
         // The carried card is a page's skeleton (a heading bar and lines of text),
         // painted straight onto the GPU: nothing is laid out while it moves.
@@ -1777,6 +1783,10 @@ impl Workspace {
             .filter(|(_, kind)| **kind != 0)
             .map(|(p, _)| p.clone())
             .collect();
+        if let Some(card) = &target {
+            let card = self.shown_key(card);
+            self.store.choose(&card);
+        }
         if !paths.is_empty() {
             self.import_paths(&paths, target, false, window, cx);
         }
@@ -1811,7 +1821,7 @@ impl Workspace {
         }
         let dragging = cx.has_active_drag() || crate::devtools::file_drag();
         let target_title = |w: &Self, id: Option<&String>| {
-            id.and_then(|id| w.entries.iter().find(|e| &e.id == id))
+            id.and_then(|id| w.listed(id))
                 .map(|e| display_title(&e.title))
                 .unwrap_or_else(|| w.front_top_name())
         };

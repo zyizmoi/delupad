@@ -14,6 +14,28 @@ use delu_share::{Extras, Wait};
 use crate::app::Workspace;
 use crate::html::{Alongside, PageNote, PageProperty, page_link};
 use crate::model::Document;
+use crate::store::{Entry, EntryKey};
+
+/// How a linked note is named in what was ticked: its id, with its folder when that is not the
+/// shared note's own.
+fn token(home: &str, note: &EntryKey) -> String {
+    if note.folder() == home {
+        note.id().to_owned()
+    } else {
+        format!("{}/{}", note.folder(), note.id())
+    }
+}
+
+/// The note a [`token`] names, from the shared note's folder.
+fn token_key(home: &str, token: &str) -> EntryKey {
+    let (folder, id) = token.split_once('/').unwrap_or((home, token));
+    EntryKey::new(folder, id)
+}
+
+/// Whether `token` may name the note `id`.
+pub(super) fn token_is(token: &str, id: &str) -> bool {
+    token.split_once('/').map_or(token, |(_, of)| of) == id
+}
 
 /// A file as it was last looked at: where it is, and when it was written and how long it is, or
 /// that it was not there.
@@ -27,7 +49,7 @@ pub(super) fn stamp(path: PathBuf) -> Stamp {
 }
 
 /// What a link in a note's file leads to: the address as the page's blocks hold it, or what a
-/// property spells, to the library note's entry.
+/// property spells, to the library note's [`token`].
 type Links = HashMap<String, String>;
 
 /// A linked note a tick would cover.
@@ -183,7 +205,7 @@ impl Workspace {
         self.entries
             .iter()
             .filter(|e| e.meta.markdown)
-            .filter_map(|e| self.store.file_path(&e.id))
+            .filter_map(|e| self.store.file_path(&e.key()))
             .filter_map(|p| Some(p.file_name()?.to_string_lossy().to_lowercase()))
             .collect()
     }
@@ -225,27 +247,31 @@ impl Workspace {
 
     /// The library note at `path`: a Markdown file of the library's own, and no link file,
     /// which could lead outside it.
-    fn share_note_at(&self, path: &Path) -> Option<String> {
+    fn share_note_at(&self, path: &Path, home: &str) -> Option<String> {
         let real = path.fs_canonicalize().ok()?;
-        self.entries
-            .iter()
-            .find(|entry| {
-                let meta = &entry.meta;
-                meta.markdown
-                    && !meta.local()
-                    && !meta.attachment()
-                    && meta.folder.is_none()
-                    && self.store.file_path(&entry.id).is_some_and(|p| {
-                        p.file_name() == real.file_name()
-                            && !p.fs_symlink_metadata().is_ok_and(|m| m.is_symlink())
-                            && p.fs_canonicalize().is_ok_and(|p| p == real)
-                    })
-            })
-            .map(|entry| entry.id.clone())
+        let at = |entry: &&Entry| {
+            let meta = &entry.meta;
+            let file = || self.store.file_path(&entry.key());
+            meta.markdown
+                && !meta.local()
+                && !meta.attachment()
+                && meta.folder.is_none()
+                && file().is_some_and(|p| {
+                    p.file_name() == real.file_name()
+                        && !p.fs_symlink_metadata().is_ok_and(|m| m.is_symlink())
+                        && p.fs_canonicalize().is_ok_and(|p| p == real)
+                })
+        };
+        // A folder inside another one lists a file twice: the shared note's own comes first.
+        let own = self.entries.iter().filter(|e| e.top == home);
+        own.chain(self.entries.iter())
+            .find(at)
+            .map(|entry| token(home, &entry.key()))
     }
 
     fn share_links(
         &self,
+        home: &str,
         source: &Path,
         addresses: impl IntoIterator<Item = String>,
         names: &HashSet<String>,
@@ -253,7 +279,7 @@ impl Workspace {
         addresses
             .into_iter()
             .filter_map(|url| {
-                let id = self.share_note_at(&self.share_target(source, &url, names)?)?;
+                let id = self.share_note_at(&self.share_target(source, &url, names)?, home)?;
                 Some((url, id))
             })
             .collect()
@@ -263,14 +289,14 @@ impl Workspace {
     /// and reads as `doc`. Linked notes are one step only.
     pub(super) fn share_beside(
         &self,
-        entry: &str,
+        entry: &EntryKey,
         note: &str,
         text: &str,
         doc: &Document,
         want: &Extras,
     ) -> Result<Beside, Wait> {
         let mut beside = Beside {
-            note: entry.to_owned(),
+            note: entry.id().to_owned(),
             text: text.to_owned(),
             ..Beside::default()
         };
@@ -280,10 +306,15 @@ impl Workspace {
         if !want.properties && want.linked.is_none() {
             return Ok(beside);
         }
-        let source = self.store.file_path(entry).ok_or(Wait::Unreadable)?;
+        let home = entry.folder();
+        let shared = self.store.at(entry);
+        let source = shared
+            .file_path(&shared.key(entry.id()))
+            .ok_or(Wait::Unreadable)?;
         let written = addresses(doc);
         let names = self.share_names();
         beside.links = self.share_links(
+            home,
             &source,
             written.iter().cloned().chain(property_links(text)),
             &names,
@@ -293,27 +324,26 @@ impl Workspace {
         }
         let skipped = crate::settings::prefs().graph.ignore_folders;
         for id in written.iter().filter_map(|url| beside.links.get(url)) {
+            let key = token_key(home, id);
+            let store = self.store.at(&key);
             if beside.linked.iter().any(|n| n.id == *id)
                 || beside.unreadable.contains(id)
-                || *id == entry
-                || self.store.same_file(id, entry)
+                || *id == entry.id()
+                || store.same_note(&store.key(key.id()), &shared.key(entry.id()))
                 || self
-                    .share_entry(id)
+                    .entry_at(&key)
                     .is_none_or(|e| crate::delu_graph::prefs::in_folders(&skipped, &e.meta.rel))
             {
                 continue;
             }
-            let Some(path) = self.store.file_path(id) else {
+            let Some(path) = store.file_path(&store.key(key.id())) else {
                 continue;
             };
             beside.watched.push(stamp(path.clone()));
-            let root = self
-                .store
-                .top_of(id)
-                .and_then(|key| self.store.top_path(&key));
+            let root = self.store.top_path(key.folder());
             // A file still only in the cloud is not fetched for this.
-            let loaded = (self.store.cloud_only(id).is_none())
-                .then(|| self.store.load_with_text(id).ok())
+            let loaded = (store.cloud_only(&store.key(key.id())).is_none())
+                .then(|| store.load_with_text(&store.key(key.id())).ok())
                 .flatten()
                 .filter(|(_, doc)| !crate::html::holds_clash(&doc.blocks));
             let (Some(root), Some((_, doc))) = (root, loaded) else {
@@ -323,7 +353,7 @@ impl Workspace {
             beside.linked.push(LinkedNote {
                 id: id.clone(),
                 name: crate::settings::display_title(&doc.title.text),
-                links: self.share_links(&path, addresses(&doc), &names),
+                links: self.share_links(home, &path, addresses(&doc), &names),
                 root,
                 doc,
             });
@@ -332,12 +362,13 @@ impl Workspace {
     }
 
     /// The comments of `note`, from its log in its top folder.
-    fn share_comments(&self, entry: &str, note: &str, beside: &mut Beside) -> Result<(), Wait> {
-        let top = self
-            .store
-            .top_of(entry)
-            .and_then(|key| self.store.top_path(&key))
-            .ok_or(Wait::NotFound)?;
+    fn share_comments(
+        &self,
+        entry: &EntryKey,
+        note: &str,
+        beside: &mut Beside,
+    ) -> Result<(), Wait> {
+        let top = self.store.top_path(entry.folder()).ok_or(Wait::NotFound)?;
         if !delu_md::is_safe_note_id(note) {
             return Ok(());
         }

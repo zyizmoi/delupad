@@ -16,9 +16,15 @@ pub(super) enum Step {
     TryAgain,
     Join,
     UseKey,
+    /// The recovery key sheet, with sync left on.
+    OpenKey,
+    /// Cancel a delete another device asked for.
+    KeepCopy,
     TurnOff,
     Merge,
     NewCopy,
+    /// A new copy that deletes the old one with the recovery key.
+    NewCopyByKey,
     Restore,
     DeleteEverywhere,
 }
@@ -30,10 +36,11 @@ impl Step {
             Self::TryNow => "Try now",
             Self::TryAgain => "Try again",
             Self::Join => "Join\u{2026}",
-            Self::UseKey => "Use key\u{2026}",
+            Self::UseKey | Self::OpenKey => "Use key\u{2026}",
+            Self::KeepCopy => "Keep the copy",
             Self::TurnOff => "Turn off",
             Self::Merge => "Merge and sync",
-            Self::NewCopy => "Make a new copy\u{2026}",
+            Self::NewCopy | Self::NewCopyByKey => "Make a new copy\u{2026}",
             Self::Restore => "Restore them",
             Self::DeleteEverywhere => "Delete them everywhere",
         }
@@ -45,9 +52,12 @@ impl Step {
             Self::TryAgain => "delu-try-again",
             Self::Join => "delu-add-again",
             Self::UseKey => "delu-lost-recover",
+            Self::OpenKey => "delu-open-key",
+            Self::KeepCopy => "delu-stop-cancel",
             Self::TurnOff => "delu-stop-off",
             Self::Merge => "delu-merge",
             Self::NewCopy => "delu-start-over",
+            Self::NewCopyByKey => "delu-key-start-over",
             Self::Restore => "delu-mass-restore",
             Self::DeleteEverywhere => "delu-mass-intended",
         }
@@ -58,9 +68,15 @@ impl Step {
 pub(super) fn steps(why: &DeluFailure) -> &'static [Step] {
     use DeluFailure as F;
     match why {
-        F::Revoked => &[Step::Join, Step::UseKey, Step::TurnOff],
+        // Where the recovery key was saved on the device that did this, only a new copy
+        // shuts it out.
+        F::Revoked => &[Step::Join, Step::UseKey, Step::NewCopyByKey, Step::TurnOff],
+        F::KeyOwed { .. } => &[Step::TryAgain, Step::NewCopy],
+        F::RecoveredElsewhere => &[Step::OpenKey],
         F::UnknownDevice | F::LeftOut | F::NewSigner => &[Step::Join],
-        F::VaultGone | F::VaultDeleting => &[Step::Join, Step::TurnOff],
+        F::VaultGone => &[Step::Join, Step::TurnOff],
+        F::VaultDeleting { by_key: true, .. } => &[Step::OpenKey, Step::Join, Step::TurnOff],
+        F::VaultDeleting { by_key: false, .. } => &[Step::KeepCopy, Step::Join, Step::TurnOff],
         F::ServerWentBack => &[Step::Merge],
         F::UncheckedKey | F::NothingReadable | F::RootRefused => &[Step::TryNow, Step::NewCopy],
         F::MassDeletePaused(_) => &[Step::Restore, Step::DeleteEverywhere],
@@ -80,6 +96,7 @@ pub(super) fn steps(why: &DeluFailure) -> &'static [Step] {
         | F::DailyLimit
         | F::ServerLimit
         | F::OldServer
+        | F::KeyDelete
         | F::Other(_) => &[Step::TryNow],
     }
 }
@@ -126,7 +143,21 @@ fn words(why: &DeluFailure, host: &str, synced: Option<&str>, back: &[&str]) -> 
         F::MassDeletePaused(gone) => format!(
             "{gone} synced files are gone from this folder. Nothing was deleted anywhere else."
         ),
-        F::VaultGone | F::VaultDeleting => "Another device deleted the synced copy. Your notes here are unchanged. If you made a new copy there, join it.".to_owned(),
+        F::VaultGone => "Another device deleted the synced copy. Your notes here are unchanged. If you made a new copy there, join it.".to_owned(),
+        F::VaultDeleting {
+            purge_after_ms,
+            by_key,
+        } => {
+            // A reason saved by an earlier build has no date.
+            let when = if *purge_after_ms > 0 {
+                let day = super::model::day_of(*purge_after_ms, crate::time::local_offset());
+                format!(", gone on {day}")
+            } else {
+                String::new()
+            };
+            let who = super::model::who_can_cancel(*by_key);
+            format!("The synced copy is being deleted{when}. {who} Your notes here are unchanged.")
+        }
         F::KeyLost => {
             "This device no longer has its key to the synced copy. Your notes here are unchanged."
                 .to_owned()
@@ -142,8 +173,13 @@ fn words(why: &DeluFailure, host: &str, synced: Option<&str>, back: &[&str]) -> 
         F::Other(_) => {
             "Something went wrong while syncing, and your notes here are unchanged.".to_owned()
         }
-        // About the server's host or its version: said the same everywhere.
-        F::DailyLimit | F::ServerLimit | F::OldServer => why.sentence(host),
+        // About the server's host or its version, or a Recover: said the same everywhere.
+        F::DailyLimit
+        | F::ServerLimit
+        | F::OldServer
+        | F::KeyOwed { .. }
+        | F::RecoveredElsewhere
+        | F::KeyDelete => why.sentence(host),
         // These come from a sheet, not from a round.
         F::Gated | F::WrongRecoveryKey | F::WrongCode | F::Expired | F::AlreadyActive => {
             why.sentence(host)
@@ -172,7 +208,7 @@ mod tests {
     fn every_reason_has_a_sentence_and_the_tables_next_step() {
         use DeluFailure as F;
         use Step::*;
-        let table: [(F, &str, &[Step]); 27] = [
+        let table: [(F, &str, &[Step]); 32] = [
             (F::DailyLimit, "Your sync server has used up", &[TryNow]),
             (F::ServerLimit, "Your sync server ran over", &[TryNow]),
             (F::OldServer, "Your sync server is older", &[TryNow]),
@@ -191,7 +227,27 @@ mod tests {
             (
                 F::Revoked,
                 "Another device removed this one.",
-                &[Join, UseKey, TurnOff],
+                &[Join, UseKey, NewCopyByKey, TurnOff],
+            ),
+            (
+                F::KeyOwed { full: false },
+                "Your other devices are signed out",
+                &[TryAgain, NewCopy],
+            ),
+            (
+                F::KeyOwed { full: true },
+                "Your sync server is full. Your other devices are signed out",
+                &[TryAgain, NewCopy],
+            ),
+            (
+                F::RecoveredElsewhere,
+                "Your recovery key was used on another device.",
+                &[OpenKey],
+            ),
+            (
+                F::KeyDelete,
+                "Only the recovery key can cancel this.",
+                &[TryNow],
             ),
             (
                 F::UnknownDevice,
@@ -239,9 +295,20 @@ mod tests {
                 &[Join, TurnOff],
             ),
             (
-                F::VaultDeleting,
-                "Another device deleted the synced copy.",
-                &[Join, TurnOff],
+                F::VaultDeleting {
+                    purge_after_ms: 0,
+                    by_key: false,
+                },
+                "The synced copy is being deleted. Any added device can cancel this.",
+                &[KeepCopy, Join, TurnOff],
+            ),
+            (
+                F::VaultDeleting {
+                    purge_after_ms: 0,
+                    by_key: true,
+                },
+                "The synced copy is being deleted. Only the recovery key can cancel this.",
+                &[OpenKey, Join, TurnOff],
             ),
             (
                 F::KeyLost,
@@ -488,9 +555,12 @@ mod tests {
             TryAgain,
             Join,
             UseKey,
+            OpenKey,
+            KeepCopy,
             TurnOff,
             Merge,
             NewCopy,
+            NewCopyByKey,
             Restore,
             DeleteEverywhere,
         ] {

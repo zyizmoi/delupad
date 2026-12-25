@@ -134,9 +134,7 @@ impl Workspace {
         let icon_btn = crate::ui::header_icon;
         // what "…" and "+" are said to act on
         let folder_name = self
-            .entries
-            .iter()
-            .find(|e| e.id == folder)
+            .listed(folder)
             .map(|e| display_title(&e.title))
             .unwrap_or_else(|| tr("文件夹", "Folder").to_string());
         // Menu state at render: a popover's outside press clears it on mouse-down, before a click would fire.
@@ -230,6 +228,7 @@ impl Workspace {
                             .as_ref()
                             .is_some_and(|m| m.from.as_deref() == Some(TB_MORE));
                         w.row_menu = (!open).then(|| crate::app::RowMenu {
+                            top: w.store.key(&id).folder().to_string(),
                             id: id.clone(),
                             pos,
                             corner,
@@ -328,11 +327,12 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         use crate::sidebar::{BATCH_LIMIT, Check, checkbox};
-        let ids: Vec<String> = self
+        let ids: Vec<crate::store::EntryKey> = self
             .level_entries(Some(folder))
             .iter()
+            .map(crate::store::Entry::key)
+            .filter(|k| self.in_batch_scope(k))
             .take(BATCH_LIMIT)
-            .map(|e| e.id.clone())
             .collect();
         let all = n > 0
             && ids

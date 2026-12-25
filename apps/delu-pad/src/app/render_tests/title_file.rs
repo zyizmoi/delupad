@@ -53,7 +53,7 @@ fn front<'a>(
     open_note(&ws, cx, &format!("{}.md", files[0].0));
     let dir = ws.read_with(cx, |w, _| {
         let id = w.current.clone().expect("a note is open");
-        let file = w.store.file_path(&id).expect("its file");
+        let file = w.store.file_path(&w.store.key(&id)).expect("its file");
         file.parent().expect("the library").to_path_buf()
     });
     (ws, cx, dir)
@@ -273,7 +273,7 @@ fn delete_plan(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestCo
     assert!(editor_focused(&ws, cx));
     let plan = id_of(&ws, cx, "Plan.md");
     ws.update_in(cx, |w, window, cx| {
-        w.delete_docs(std::slice::from_ref(&plan), window, cx)
+        w.delete_rows(&[w.store.key(&plan)], window, cx)
     });
     pause(cx);
     draw(cx, &ws, DESK);

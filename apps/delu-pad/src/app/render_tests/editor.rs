@@ -158,7 +158,9 @@ fn a_number_typed_on_a_markdown_heading_stays_text(cx: &mut TestAppContext) {
 fn note_file(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> String {
     ws.read_with(cx, |w, _| {
         let id = w.current.clone().expect("a note is open");
-        let text = w.store.with(Some(&id), |s| Ok(s.markdown_text(&id)));
+        let text = w
+            .store
+            .with(Some(&w.store.key(&id)), |s| Ok(s.markdown_text(&id)));
         text.ok().flatten().expect("a Markdown note")
     })
 }
@@ -733,7 +735,10 @@ fn a_focus_refresh_reads_the_open_note_only_when_its_stamp_moves(cx: &mut TestAp
     let (ws, cx) = open_with_note(cx);
     let (path, blocks_before) = ws.read_with(cx, |w, cx| {
         let id = w.current.clone().expect("the note is open");
-        let path = w.store.file_path(&id).expect("the note's file");
+        let path = w
+            .store
+            .file_path(&w.store.key(&id))
+            .expect("the note's file");
         let blocks = w
             .editor
             .as_ref()
@@ -1047,7 +1052,7 @@ fn backspace_joining_a_long_paragraph_into_the_title_loses_no_text(cx: &mut Test
         let id = w.current.clone().expect("open");
         let dir = w
             .store
-            .file_path(&id)
+            .file_path(&w.store.key(&id))
             .and_then(|p| p.parent().map(std::path::Path::to_path_buf))
             .expect("a folder");
         let title = w
@@ -1119,7 +1124,7 @@ fn a_background_save_lands_in_order_with_the_edits_typed_meanwhile(cx: &mut Test
     }
     let path = ws.read_with(cx, |w, _| {
         let id = w.current.clone().expect("open");
-        w.store.file_path(&id).expect("a file")
+        w.store.file_path(&w.store.key(&id)).expect("a file")
     });
     type_text(&ws, cx, "AAA");
     ws.update_in(cx, |w, _window, cx| {
@@ -1161,7 +1166,7 @@ fn an_explicit_flush_cancels_the_pending_autosave_timer(cx: &mut TestAppContext)
     draw(cx, &ws, (1360., 900.));
     let path = ws.read_with(cx, |w, _| {
         let id = w.current.clone().expect("open");
-        w.store.file_path(&id).expect("a file")
+        w.store.file_path(&w.store.key(&id)).expect("a file")
     });
     ws.update_in(cx, |w, window, cx| {
         let ed = w.editor.clone().expect("editor");
@@ -1246,7 +1251,7 @@ fn window_inactive_with_a_tree_write_pending_recovers_then_flushes_when_landed(
     draw(cx, &ws, (1360., 900.));
     let path = ws.read_with(cx, |w, _| {
         let id = w.current.clone().expect("open");
-        w.store.file_path(&id).expect("a file")
+        w.store.file_path(&w.store.key(&id)).expect("a file")
     });
     type_ccc_unsaved(&ws, cx);
     ws.update_in(cx, |w, window, cx| {
@@ -1304,7 +1309,7 @@ fn window_inactive_while_a_file_task_is_busy_recovers_without_blocking(cx: &mut 
     draw(cx, &ws, (1360., 900.));
     let path = ws.read_with(cx, |w, _| {
         let id = w.current.clone().expect("open");
-        w.store.file_path(&id).expect("a file")
+        w.store.file_path(&w.store.key(&id)).expect("a file")
     });
     type_ccc_unsaved(&ws, cx);
     let guard = ws.update_in(cx, |w, window, cx| {
@@ -1348,7 +1353,9 @@ async fn a_background_save_never_writes_older_text_over_a_sibling_windows_newer_
     let (a, cx) = open_with_note(cx);
     draw(cx, &a, (1360., 900.));
     let id = a.read_with(cx, |w, _| w.current.clone().expect("open"));
-    let path = a.read_with(cx, |w, _| w.store.file_path(&id).expect("a file"));
+    let path = a.read_with(cx, |w, _| {
+        w.store.file_path(&w.store.key(&id)).expect("a file")
+    });
     // the second window, on the same note
     let b = cx
         .update(|_window, app| {
@@ -1495,7 +1502,7 @@ fn a_long_title_beside_an_authors_title_key_keeps_every_character_and_undoes_exa
     let path_now = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
         ws.read_with(cx, |w, _| {
             let id = w.current.clone().expect("open");
-            w.store.file_path(&id).expect("a file")
+            w.store.file_path(&w.store.key(&id)).expect("a file")
         })
     };
     let settle = |cx: &mut VisualTestContext| {
@@ -1778,7 +1785,7 @@ fn an_open_note_that_turns_utf16_goes_read_only(cx: &mut TestAppContext) {
     let path = ws.read_with(cx, |w, _| {
         w.current
             .as_deref()
-            .and_then(|id| w.store.file_path(id))
+            .and_then(|id| w.store.file_path(&w.store.key(id)))
             .expect("the open note's file")
     });
     let bytes = utf16("Parking");
@@ -1790,7 +1797,10 @@ fn an_open_note_that_turns_utf16_goes_read_only(cx: &mut TestAppContext) {
         assert!(ed.read_only && ed.locked, "the editor is read only");
         assert!(!w.unsaved, "the buffer is parked, not pending");
         let id = w.current.clone().unwrap();
-        let versions = w.store.with(Some(&id), |s| Ok(s.versions(&id))).unwrap();
+        let versions = w
+            .store
+            .with(Some(&w.store.key(&id)), |s| Ok(s.versions(&id)))
+            .unwrap();
         assert!(!versions.is_empty(), "the unsaved text is in 版本历史");
         assert!(w.refused.iter().any(|f| f.id == id));
     });
@@ -1825,7 +1835,7 @@ fn a_second_non_utf8_refusal_still_parks_the_unsaved_tail(cx: &mut TestAppContex
     let path = ws.read_with(cx, |w, _| {
         w.current
             .as_deref()
-            .and_then(|id| w.store.file_path(id))
+            .and_then(|id| w.store.file_path(&w.store.key(id)))
             .expect("the open note's file")
     });
     let first_bytes = utf16("Parking");
@@ -1866,11 +1876,11 @@ fn a_second_non_utf8_refusal_still_parks_the_unsaved_tail(cx: &mut TestAppContex
         let ed = w.editor.as_ref().expect("the note is open").read(cx);
         assert!(ed.read_only && ed.locked, "the editor is read only again");
         let id = w.current.clone().expect("the open note");
-        let versions = w.store.versions(&id);
+        let versions = w.store.versions(&w.store.key(&id));
         let newest = versions.first().expect("a kept version");
         let text = w
             .store
-            .version_document(&id, &newest.name)
+            .version_document(&w.store.key(&id), &newest.name)
             .expect("the kept version")
             .plain_text();
         assert!(
@@ -1900,7 +1910,7 @@ fn words_typed_into_a_file_that_stopped_being_text_are_kept(cx: &mut TestAppCont
         assert!(w.unsaved, "the words are not in the file yet");
         w.current
             .as_deref()
-            .and_then(|id| w.store.file_path(id))
+            .and_then(|id| w.store.file_path(&w.store.key(id)))
             .expect("the open note's file")
     });
     std::fs::write(&path, utf16("Parking")).expect("another program wrote it");
@@ -1933,11 +1943,11 @@ fn words_typed_into_a_file_that_stopped_being_text_are_kept(cx: &mut TestAppCont
         let ed = w.editor.as_ref().expect("the note is open").read(cx);
         assert!(ed.core.doc.plain_text().contains("from the ferry town"));
         let id = w.current.clone().expect("the open note");
-        let versions = w.store.versions(&id);
+        let versions = w.store.versions(&w.store.key(&id));
         let newest = versions.first().expect("a kept version");
         let kept = w
             .store
-            .version_document(&id, &newest.name)
+            .version_document(&w.store.key(&id), &newest.name)
             .expect("the kept version")
             .plain_text();
         assert!(
@@ -3453,7 +3463,10 @@ fn delayed_split_merge_restores_the_seam_space_after_a_save_reader_sync_and_adop
     let seam_at = bench_text.find("every ").expect("the seam") + 6;
     let (path, bench_id) = ws.read_with(cx, |w, cx| {
         let id = w.current.clone().expect("the note is open");
-        let path = w.store.file_path(&id).expect("the note's file");
+        let path = w
+            .store
+            .file_path(&w.store.key(&id))
+            .expect("the note's file");
         let e = w.editor.as_ref().expect("the editor").read(cx);
         let bench = e
             .core
@@ -3622,7 +3635,7 @@ fn busy_pause_then_return_type_and_save_leaves_no_recovery_copy(cx: &mut TestApp
     draw(cx, &ws, (1360., 900.));
     let path = ws.read_with(cx, |w, _| {
         let id = w.current.clone().expect("open");
-        w.store.file_path(&id).expect("a file")
+        w.store.file_path(&w.store.key(&id)).expect("a file")
     });
     type_ccc_unsaved(&ws, cx);
     let guard = ws.update_in(cx, |w, window, cx| {
@@ -3662,7 +3675,7 @@ fn two_busy_pauses_leave_one_recovery_copy(cx: &mut TestAppContext) {
     draw(cx, &ws, (1360., 900.));
     let path = ws.read_with(cx, |w, _| {
         let id = w.current.clone().expect("open");
-        w.store.file_path(&id).expect("a file")
+        w.store.file_path(&w.store.key(&id)).expect("a file")
     });
     type_ccc_unsaved(&ws, cx);
     let guard = ws.update_in(cx, |w, window, cx| {
@@ -3705,7 +3718,7 @@ fn busy_pause_copy_is_discarded_when_switching_notes_saves(cx: &mut TestAppConte
                 .expect("a note")
         };
         let a = find("Parking");
-        let p = w.store.file_path(&a).expect("a file");
+        let p = w.store.file_path(&w.store.key(&a)).expect("a file");
         (a, find("Newsletter"), p)
     });
     ws.update_in(cx, |w, window, cx| w.open(&id_a, window, cx));
@@ -4254,7 +4267,9 @@ fn a_recovery_copy_at_quit_stays_with_its_notes_library(cx: &mut TestAppContext)
     let (ws, cx, dir_x, _) = open_with_the_other_library_in_front(cx);
     let own = ws.read_with(cx, |w, _| {
         let id = w.current.clone().expect("open");
-        let probe = w.store.recover_later_for(&id, &Default::default());
+        let probe = w
+            .store
+            .recover_later_for(&w.store.key(&id), &Default::default());
         let probe = probe.expect("a recovery copy");
         std::fs::remove_file(&probe).expect("removed");
         probe.parent().expect("its folder").to_path_buf()

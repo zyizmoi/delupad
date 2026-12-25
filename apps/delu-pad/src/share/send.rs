@@ -15,15 +15,15 @@ use delu_share::{
 };
 use gpui::{AppContext as _, Context, Task};
 
-use super::beside::{Beside, Stamp, stamp};
+use super::beside::{Beside, Stamp, stamp, token_is};
 use super::{AppClock, Http, Sharing, now_ms, sharing, words};
 use crate::app::Workspace;
 use crate::model::{Block, BlockKind, Document};
-use crate::store::Entry;
+use crate::store::{Entry, EntryKey};
 
 /// Where a note id was found.
 enum Found {
-    One(String),
+    One(EntryKey),
     /// Two files carry it: their names.
     Two(String, String),
     Trash,
@@ -127,7 +127,7 @@ fn seen(read: &Read) -> Vec<Stamp> {
 
 /// What Make link was pressed with.
 struct First {
-    entry: String,
+    entry: EntryKey,
     days: Option<u32>,
     extras: Extras,
     server: ServerAddress,
@@ -308,77 +308,106 @@ impl Workspace {
         if !meta.markdown || meta.local() || meta.attachment() || meta.folder.is_some() {
             return None;
         }
-        match self.store.cached_note_id(&entry.id) {
+        let store = self.store.at(&entry.key());
+        match store.cached_note_id(&store.key(&entry.id)) {
             Some(id) => id,
-            None => self
-                .store
-                .file_path(&entry.id)
+            None => store
+                .file_path(&store.key(&entry.id))
                 .and_then(|p| delu_doc::vfs::read_to_string(p).ok())
                 .and_then(|text| delu_md::identity_note_id(&text)),
         }
     }
 
-    pub(crate) fn share_entry(&self, id: &str) -> Option<&Entry> {
-        self.entries.iter().find(|e| e.id == id)
+    /// Whether `key` is the file `kept` is on.
+    fn share_is_file(&self, kept: &Kept, key: &EntryKey) -> bool {
+        key.id() == kept.file && self.share_reaches(kept, key.folder())
     }
 
-    /// The notes that carry the id `note`. The list's own reading picks them out, so a send
-    /// does not look at every file of a large library.
-    fn share_carriers(&self, note: &str) -> Vec<&Entry> {
+    /// Whether `kept` may be the link of a note in `folder`: a link stays with the folder it
+    /// was made in, so a copy of that folder has none.
+    fn share_reaches(&self, kept: &Kept, folder: &str) -> bool {
+        kept.library.is_empty() || self.store.library_id_of(folder) == kept.library
+    }
+
+    /// The listed file `kept` is on.
+    pub(super) fn share_home(&self, kept: &Kept) -> Option<&Entry> {
+        self.entries
+            .iter()
+            .find(|e| e.id == kept.file && self.share_is_file(kept, &e.key()))
+    }
+
+    /// The files that may be the note of a link made in the library `library`: those of that
+    /// folder. If it is open and has none, the note was moved, and any folder's may be it.
+    /// The list's own reading picks them out, so a send does not look at every file.
+    fn share_candidates(&self, note: &str, library: &str) -> Vec<&Entry> {
+        let all = self.entries.iter().filter(|e| {
+            self.store.may_carry_note_id(&e.key(), note)
+                && self.share_note_of(e).as_deref() == Some(note)
+        });
+        if library.is_empty() {
+            return all.collect();
+        }
+        let (home, others): (Vec<_>, Vec<_>) =
+            all.partition(|e| self.store.library_id_of(&e.top) == library);
+        if !home.is_empty() {
+            home
+        } else if self.store.has_library(library) && !self.store.note_in_trash(library, note) {
+            others
+        } else {
+            Vec::new()
+        }
+    }
+
+    fn share_find(&self, note: &str, library: &str) -> Found {
         let mut found: Vec<&Entry> = Vec::new();
-        for entry in self.entries.iter() {
-            if self.store.may_carry_note_id(&entry.id, note)
-                && self.share_note_of(entry).as_deref() == Some(note)
-                // A folder inside another one shows the same file twice.
-                && !found.iter().any(|f| self.store.same_file(&f.id, &entry.id))
-            {
+        for entry in self.share_candidates(note, library) {
+            // A folder inside another one shows the same file twice.
+            let store = self.store.at(&entry.key());
+            let twice = found.iter().any(|f| {
+                self.store
+                    .same_note(&self.store.at(&f.key()).key(&f.id), &store.key(&entry.id))
+            });
+            if !twice {
                 found.push(entry);
             }
         }
-        found
-    }
-
-    fn share_find(&self, note: &str) -> Found {
-        let found = self.share_carriers(note);
         let name = |e: &Entry| {
             self.store
-                .file_path(&e.id)
+                .file_path(&e.key())
                 .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
                 .unwrap_or_else(|| e.title.clone())
         };
+        let here = library.is_empty() || self.store.has_library(library);
         match found.as_slice() {
-            [one] => Found::One(one.id.clone()),
+            [one] => Found::One(one.key()),
             [a, b, ..] => Found::Two(name(a), name(b)),
-            [] if self.store.note_in_trash(note) => Found::Trash,
+            [] if here && self.store.note_in_trash("", note) => Found::Trash,
             [] => Found::Gone,
         }
     }
 
-    fn share_stamp(&self, entry: &str) -> Option<Stamp> {
-        Some(stamp(self.store.file_path(entry)?)).filter(|(_, seen)| seen.is_some())
+    fn share_stamp(&self, key: &EntryKey) -> Option<Stamp> {
+        let path = self.store.file_path(key)?;
+        Some(stamp(path)).filter(|(_, seen)| seen.is_some())
     }
 
     /// The note `note`, whole, from `entry`'s file, with what `extras` covers beside it, or why
     /// it cannot be read now.
     pub(super) fn share_read(
         &self,
-        entry: &str,
+        entry: &EntryKey,
         note: Option<&str>,
         extras: &Extras,
     ) -> Result<Read, Wait> {
-        let root = self
-            .store
-            .top_of(entry)
-            .and_then(|key| self.store.top_path(&key))
-            .ok_or(Wait::NotFound)?;
+        let root = self.store.top_path(entry.folder()).ok_or(Wait::NotFound)?;
         let stamp = self.share_stamp(entry).ok_or(Wait::Unreadable)?;
+        let store = self.store.at(entry);
         // A file still only in the cloud is not fetched for this.
-        if self.store.cloud_only(entry).is_some() {
+        if store.cloud_only(&store.key(entry.id())).is_some() {
             return Err(Wait::Unreadable);
         }
-        let (text, doc) = self
-            .store
-            .load_with_text(entry)
+        let (text, doc) = store
+            .load_with_text(&store.key(entry.id()))
             .map_err(|_| Wait::Unreadable)?;
         // What was read says which note it is: the list's word for it goes by time and size.
         if note.is_some_and(|note| delu_md::identity_note_id(&text).as_deref() != Some(note)) {
@@ -404,12 +433,12 @@ impl Workspace {
             return;
         }
         let sharing = sharing(cx);
-        let Some((note, file, extras)) = sharing
+        let Some(kept) = sharing
             .read(cx)
             .book
             .live()
             .find(|k| k.shared.link == link)
-            .map(|k| (k.shared.note.clone(), k.file.clone(), k.extras.clone()))
+            .cloned()
         else {
             return;
         };
@@ -420,17 +449,23 @@ impl Workspace {
         sharing.update(cx, |s, _| s.timers.remove(&link));
         // The file the link is on, moved to the Trash (by sync, with no dialog here), ends it,
         // though another file may carry the id.
-        if self.share_entry(&file).is_none() && self.store.trashed(&file) {
+        if self.share_home(&kept).is_none() && self.store.trashed(&kept.library, &kept.file) {
             return sharing.update(cx, |s, cx| s.stop(&[link], cx));
         }
-        let read = match self.share_find(&note) {
+        let (note, extras) = (kept.shared.note, kept.extras);
+        let read = match self.share_find(&note, &kept.library) {
             Found::Trash => return sharing.update(cx, |s, cx| s.stop(&[link], cx)),
             Found::Gone => Err(Wait::NotFound),
             Found::Two(a, b) => Err(Wait::TwoFiles(a, b)),
             Found::One(entry) => {
-                sharing.update(cx, |s, _| {
-                    if let Some(kept) = s.book.get_mut(&link) {
-                        kept.file.clone_from(&entry);
+                let library = self.store.library_id_of(entry.folder());
+                sharing.update(cx, |s, cx| {
+                    if let Some(kept) = s.book.get_mut(&link)
+                        && (kept.file != entry.id() || kept.library != library)
+                    {
+                        kept.file = entry.id().to_owned();
+                        kept.library = library;
+                        s.changed(cx);
                     }
                 });
                 self.share_read(&entry, Some(&note), &extras)
@@ -494,32 +529,35 @@ impl Workspace {
         sharing.update(cx, |s, _| s.timers.insert(link, task));
     }
 
-    /// The live link of the library note `entry`, if it has one.
-    pub(crate) fn share_link_of(&self, entry: &str, cx: &mut Context<Self>) -> Option<Kept> {
+    /// The live link of the library note `key`, if it has one.
+    pub(super) fn share_link_at(&self, key: &EntryKey, cx: &mut Context<Self>) -> Option<Kept> {
         let sharing = sharing(cx);
         let book = &sharing.read(cx).book;
         // Nothing is read for someone who shares nothing.
         book.live().next()?;
-        let note = self.share_note_of(self.share_entry(entry)?)?;
-        book.of_note(&note).cloned()
+        let note = self.share_note_of(self.entry_at(key)?)?;
+        book.live()
+            .find(|k| k.shared.note == note && self.share_reaches(k, key.folder()))
+            .cloned()
     }
 
-    /// The live link shown for `entry`. It reads no file, so a frame may ask.
-    pub(crate) fn share_shown(&self, entry: &str, cx: &mut Context<Self>) -> Option<Kept> {
+    /// The live link shown for `key`. It reads no note, so a frame may ask.
+    pub(super) fn share_shown(&self, key: &EntryKey, cx: &mut Context<Self>) -> Option<Kept> {
         let sharing = sharing(cx);
         let book = &sharing.read(cx).book;
         book.live().next()?;
         book.live()
-            .find(|k| k.file == entry)
+            .find(|k| self.share_is_file(k, key))
             .or_else(|| {
-                let note = self.store.cached_note_id(entry)??;
-                book.of_note(&note)
+                let note = self.store.cached_note_id(key)??;
+                book.live()
+                    .find(|k| k.shared.note == note && self.share_reaches(k, key.folder()))
             })
             .cloned()
     }
 
-    /// Whether a stopped link of `entry` still waits for the server in use. It reads no file.
-    pub(crate) fn share_stop_waits(&self, entry: &str, cx: &mut Context<Self>) -> bool {
+    /// Whether a stopped link of `key` still waits for the server in use. It reads no note.
+    pub(crate) fn share_stop_waits(&self, key: &EntryKey, cx: &mut Context<Self>) -> bool {
         let sharing = sharing(cx);
         let book = &sharing.read(cx).book;
         // A link never confirmed is not one the person knows of.
@@ -527,20 +565,26 @@ impl Workspace {
             k.stopping && k.shared.sent_at.is_some() && book.server.as_deref() == Some(&k.server)
         });
         waiting.any(|k| {
-            k.file == entry
-                || self.store.cached_note_id(entry).flatten().as_ref() == Some(&k.shared.note)
+            self.share_is_file(k, key)
+                || (self.store.cached_note_id(key).flatten().as_ref() == Some(&k.shared.note)
+                    && self.share_reaches(k, key.folder()))
         })
     }
 
-    /// The links whose page holds `entry`: its own, and those it goes with as a linked note.
+    /// The links whose page holds the note `entry` in front: its own, and those it goes with as
+    /// a linked note.
     fn share_holding(&self, entry: &str, cx: &mut Context<Self>) -> Vec<Kept> {
-        let own = self.share_link_of(entry, cx);
         let sharing = sharing(cx);
+        // Nothing is looked up for someone who shares nothing.
+        if sharing.read(cx).book.live().next().is_none() {
+            return Vec::new();
+        }
+        let own = self.share_link_at(&self.store.key(entry), cx);
         let carried = sharing
             .read(cx)
             .book
             .live()
-            .filter(|k| k.extras.linked.iter().flatten().any(|id| id == entry))
+            .filter(|k| k.extras.linked.iter().flatten().any(|t| token_is(t, entry)))
             .filter(|k| {
                 own.as_ref()
                     .is_none_or(|own| own.shared.link != k.shared.link)
@@ -565,7 +609,11 @@ impl Workspace {
 
     /// The comments of `entry` may have changed.
     pub(crate) fn share_commented(&mut self, entry: &str, cx: &mut Context<Self>) {
-        let Some(kept) = self.share_shown(entry, cx).filter(|k| k.extras.comments) else {
+        if sharing(cx).read(cx).book.live().next().is_none() {
+            return;
+        }
+        let key = self.store.key(entry);
+        let Some(kept) = self.share_shown(&key, cx).filter(|k| k.extras.comments) else {
             return;
         };
         let link = kept.shared.link;
@@ -624,7 +672,7 @@ impl Workspace {
             .book
             .live()
             .filter(|k| {
-                let now = self.share_stamp(&k.file);
+                let now = self.share_home(k).and_then(|e| self.share_stamp(&e.key()));
                 let Some((note, beside)) = sharing
                     .seen
                     .get(&k.shared.link)
@@ -668,50 +716,50 @@ impl Workspace {
 
     /// The notes that deleting `ids` takes with it which have a link, as (entry, link). A link
     /// is of the file it is on: deleting another file with the same id keeps it.
-    pub(crate) fn share_in(&self, ids: &[String], cx: &mut Context<Self>) -> Vec<(String, String)> {
+    pub(crate) fn share_in(
+        &self,
+        rows: &[EntryKey],
+        cx: &mut Context<Self>,
+    ) -> Vec<(EntryKey, String)> {
         let sharing = sharing(cx);
-        let links: Vec<(String, String, String)> = sharing
-            .read(cx)
-            .book
-            .live()
-            .map(|k| (k.shared.note.clone(), k.shared.link.clone(), k.file.clone()))
-            .collect();
+        let links: Vec<Kept> = sharing.read(cx).book.live().cloned().collect();
         if links.is_empty() {
             return Vec::new();
         }
-        let tree = crate::tree::Tree::new(&self.entries);
-        let going: HashSet<String> = tree
-            .outermost(ids)
-            .iter()
-            .flat_map(|id| tree.subtree(id))
-            .collect();
+        let going: HashSet<EntryKey> = self.subtrees(rows).into_iter().map(|(k, _)| k).collect();
         // A folder that is also a top-level folder of its own takes its notes too.
-        let dirs: Vec<PathBuf> = self
-            .entries
+        let dirs: Vec<PathBuf> = going
             .iter()
-            .filter(|e| e.meta.folder.is_some() && going.contains(&e.id))
-            .filter_map(|e| self.store.folder_dir(Some(&e.id)))
+            .filter(|k| self.entry_at(k).is_some_and(|e| e.meta.folder.is_some()))
+            .filter_map(|k| self.store.folder_dir(Some(k)))
             .collect();
         let goes = |entry: &Entry| {
-            going.contains(&entry.id)
-                || going.iter().any(|g| self.store.same_file(g, &entry.id))
-                || self
-                    .store
-                    .file_path(&entry.id)
+            let key = entry.key();
+            let store = self.store.at(&key);
+            going.contains(&key)
+                || going
+                    .iter()
+                    .any(|g| self.store.same_note(g, &store.key(&entry.id)))
+                || store
+                    .file_path(&store.key(&entry.id))
                     .is_some_and(|p| dirs.iter().any(|d| p.starts_with(d)))
         };
         links
             .into_iter()
-            .filter_map(|(note, link, file)| {
+            .filter_map(|kept| {
+                let note = &kept.shared.note;
                 let home = self
-                    .share_entry(&file)
-                    .filter(|e| self.share_note_of(e).as_deref() == Some(note.as_str()));
+                    .share_home(&kept)
+                    .filter(|e| self.share_note_of(e).as_ref() == Some(note));
                 let entry = match home {
                     Some(home) => Some(home).filter(|home| goes(home)),
-                    // The file is not where it was: any that carries the id may be the note.
-                    None => self.share_carriers(&note).into_iter().find(|e| goes(e)),
+                    // The file is not where it was.
+                    None => self
+                        .share_candidates(note, &kept.library)
+                        .into_iter()
+                        .find(|e| goes(e)),
                 };
-                Some((entry?.id.clone(), link))
+                Some((entry?.key(), kept.shared.link))
             })
             .collect()
     }
@@ -719,8 +767,8 @@ impl Workspace {
     /// Stops the links of the notes that did go, and sends again those that carried one.
     pub(crate) fn share_deleted(
         &mut self,
-        linked: &[(String, String)],
-        deleted: &[String],
+        linked: &[(EntryKey, String)],
+        deleted: &[EntryKey],
         cx: &mut Context<Self>,
     ) {
         let links: Vec<String> = linked
@@ -737,7 +785,9 @@ impl Workspace {
             .live()
             .filter(|k| {
                 let linked = k.extras.linked.iter().flatten();
-                linked.into_iter().any(|id| deleted.contains(id))
+                linked
+                    .into_iter()
+                    .any(|t| deleted.iter().any(|d| token_is(t, d.id())))
             })
             .map(|k| k.shared.link.clone())
             .collect();
@@ -747,9 +797,9 @@ impl Workspace {
     }
 
     /// Why `entry` cannot have a link, in words that say what to do about it.
-    pub(crate) fn share_why_not(&self, entry: &str) -> Option<&'static str> {
+    pub(crate) fn share_why_not(&self, entry: &EntryKey) -> Option<&'static str> {
         const NO_LINE: &str = "Delupad cannot add its id line to this file.";
-        let Some(found) = self.share_entry(entry) else {
+        let Some(found) = self.entry_at(entry) else {
             return Some("Move this note into your library to share it.");
         };
         if found.meta.local() {
@@ -845,23 +895,23 @@ impl Workspace {
         .detach();
     }
 
-    fn share_make_failed(&mut self, entry: &str, why: &str, cx: &mut Context<Self>) {
+    fn share_make_failed(&mut self, entry: &EntryKey, why: &str, cx: &mut Context<Self>) {
         sharing(cx).update(cx, |s, _| s.making.remove(entry));
         // Said on that note's panel only.
-        if let Some(panel) = self.share_panel.as_mut().filter(|p| p.entry == entry) {
+        if let Some(panel) = self.share_panel.as_mut().filter(|p| &p.entry == entry) {
             panel.error = Some(why.to_owned());
         }
         cx.notify();
     }
 
     /// The note id of `entry`, adding the `delu-id:` line the first time.
-    fn share_note_id(&mut self, entry: &str) -> Option<String> {
-        if let Some(id) = self.share_entry(entry).and_then(|e| self.share_note_of(e)) {
+    fn share_note_id(&mut self, entry: &EntryKey) -> Option<String> {
+        if let Some(id) = self.entry_at(entry).and_then(|e| self.share_note_of(e)) {
             return Some(id);
         }
         let id = crate::delu_reader::clock::UlidIds.new_id();
         self.store
-            .with(Some(entry), |s| s.set_note_id(entry, Some(&id)))
+            .with(Some(entry), |s| s.set_note_id(entry.id(), Some(&id)))
             .is_ok_and(|changed| changed)
             .then_some(id)
     }
@@ -889,14 +939,16 @@ impl Workspace {
             return self.share_make_failed(&entry, why, cx);
         }
         // Said before the id line goes into the note, so that it stays as it is.
-        if self.store.load(&entry).is_ok_and(|doc| is_empty(&doc)) {
+        let at = self.store.at(&entry);
+        if at.load(&at.key(entry.id())).is_ok_and(|doc| is_empty(&doc)) {
             return self.share_make_failed(&entry, EMPTY, cx);
         }
         let Some(note) = self.share_note_id(&entry) else {
             let why = "Delupad cannot add its id line to this file.";
             return self.share_make_failed(&entry, why, cx);
         };
-        let read = match self.share_find(&note) {
+        let library = self.store.library_id_of(entry.folder());
+        let read = match self.share_find(&note, &library) {
             Found::Two(a, b) => Err(Wait::TwoFiles(a, b)),
             _ => self.share_read(&entry, Some(&note), &extras),
         };
@@ -947,7 +999,8 @@ impl Workspace {
             let mut kept = Kept {
                 server: server.as_str().to_owned(),
                 shared,
-                file: entry.clone(),
+                file: entry.id().to_owned(),
+                library,
                 agreed_unread: built.unread,
                 extras: Extras {
                     linked: built.agreed,

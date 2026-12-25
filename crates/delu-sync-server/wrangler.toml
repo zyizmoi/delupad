@@ -28,11 +28,9 @@ new_sqlite_classes = ["VaultObject"]
 name = "VAULTS"
 class_name = "VaultObject"
 
-# Per-source limiters for the unauthenticated classes, a per-source
-# limiter for shape-failing signed-route traffic + creation attempts,
-# and the per-vault limiter that bounds what one vault's object sees
-# from many sources (the binding alone is per-location approximate —
-# slice-5 review I2d). Namespace ids are this project's own, not the
+# Per-source limiters for the unauthenticated classes and for shape-failing
+# signed-route traffic and creation attempts (the binding is per-location
+# approximate — slice-5 review I2d). Namespace ids are this project's own, not the
 # documentation samples (bindings sharing an id share counters
 # account-wide).
 [[ratelimits]]
@@ -54,14 +52,6 @@ period = 60
 [[ratelimits]]
 name = "SIGNED_LIMITER"
 namespace_id = "771003"
-
-[ratelimits.simple]
-limit = 120
-period = 60
-
-[[ratelimits]]
-name = "VAULT_LIMITER"
-namespace_id = "771004"
 
 [ratelimits.simple]
 limit = 120

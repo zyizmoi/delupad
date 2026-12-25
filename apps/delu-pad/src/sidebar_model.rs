@@ -13,6 +13,7 @@ use std::rc::Rc;
 use gpui::{SharedString, UniformListScrollHandle};
 
 use crate::app::Workspace;
+use crate::store::EntryKey;
 
 /// A list row's height: the row's 28 px and the 1 px gap under it.
 pub(crate) const ROW_H: f32 = 29.;
@@ -63,11 +64,14 @@ pub(crate) struct SidebarModel {
     /// Notes per library (`Entry::top`), for the footer's count.
     files: HashMap<String, usize>,
     /// Documents under each folder, by folder id.
-    pub counts: Rc<HashMap<String, usize>>,
+    pub counts: Rc<HashMap<EntryKey, usize>>,
     /// Today, Inbox and Pinned: their notes as indexes into the workspace's entries, in the page's
     /// order (B2-25). Rebuilt with the counts, so a frame only reads what it draws.
     pub quick: [Vec<usize>; 3],
     pub rows: Rc<Vec<TreeRow>>,
+    /// Ids two of `rows` have (notes of one name in two folders): their elements are named by
+    /// folder too.
+    pub twice: std::collections::HashSet<String>,
     /// The list's scroll position, kept across rebuilds.
     pub scroll: UniformListScrollHandle,
     /// Times the tree's rows were built (tests, devtools).
@@ -85,6 +89,7 @@ impl Default for SidebarModel {
             counts: Rc::default(),
             quick: Default::default(),
             rows: Rc::new(vec![]),
+            twice: Default::default(),
             scroll: UniformListScrollHandle::new(),
             rebuilds: 0,
             built: Default::default(),
@@ -162,7 +167,7 @@ impl Layout {
     }
 }
 
-pub(crate) fn open_key(open: &std::collections::HashSet<String>) -> (usize, u64) {
+pub(crate) fn open_key<K: Hash>(open: &std::collections::HashSet<K>) -> (usize, u64) {
     // Order-free: the sum of each id's hash.
     let mut sum = 0u64;
     for id in open {
@@ -257,14 +262,30 @@ impl Workspace {
         }
         let counts = self.sidebar_model.counts.clone();
         let rows = self.build_tree_rows(single, &counts);
+        let mut seen = std::collections::HashSet::new();
+        self.sidebar_model.twice = rows
+            .iter()
+            .filter(|r| !seen.insert(r.id.as_str()))
+            .map(|r| r.id.clone())
+            .collect();
         self.sidebar_model.rows = Rc::new(rows);
         self.sidebar_model.rows_key = Some(key);
         self.sidebar_model.rebuilds += 1;
     }
 
-    fn build_tree_rows(&self, single: bool, counts: &HashMap<String, usize>) -> Vec<TreeRow> {
-        let is_open =
-            |id: &str| self.expanded.contains(id) || crate::shared_store::top_of_row(id).is_some();
+    /// The name of a row's elements: its id, and its folder too when another row has the id.
+    pub(crate) fn row_tag(&self, folder: &str, id: &str) -> String {
+        if self.sidebar_model.twice.contains(id) {
+            format!("{folder}-{id}")
+        } else {
+            id.to_string()
+        }
+    }
+
+    fn build_tree_rows(&self, single: bool, counts: &HashMap<EntryKey, usize>) -> Vec<TreeRow> {
+        let is_open = |e: &crate::store::Entry| {
+            self.expanded.contains(&e.key()) || crate::shared_store::top_of_row(&e.id).is_some()
+        };
         let rows: Vec<(&crate::store::Entry, usize)> = crate::tree::Tree::new(&self.entries)
             .rows(is_open)
             .into_iter()
@@ -288,9 +309,9 @@ impl Workspace {
                 title: crate::settings::display_title(&e.title).into(),
                 depth,
                 folder,
-                open: is_open(&e.id),
+                open: is_open(e),
                 count: if folder {
-                    counts.get(&e.id).copied()
+                    counts.get(&e.key()).copied()
                 } else {
                     None
                 },
@@ -302,7 +323,7 @@ impl Workspace {
         let mut i = 0;
         while let Some((e, depth)) = rows.get(i).copied() {
             let folder = e.meta.folder.is_some() && e.note.is_none();
-            let hidden = if folder && is_open(&e.id) {
+            let hidden = if folder && is_open(e) {
                 self.hidden_children(e)
             } else {
                 0
@@ -339,7 +360,7 @@ impl Workspace {
             return 0;
         };
         // already showing every note: nothing left to reveal
-        if self.show_all_folders.contains(&folder.id) {
+        if self.show_all_folders.contains(&folder.key()) {
             return 0;
         }
         if !crate::delu_shell::wildcard_covers(order, &folder.meta.rel) {
@@ -348,7 +369,7 @@ impl Workspace {
         let listed = self.shell.listed();
         self.entries
             .iter()
-            .filter(|e| e.meta.parent.as_deref() == Some(folder.id.as_str()))
+            .filter(|e| e.top == folder.top && e.meta.parent.as_deref() == Some(folder.id.as_str()))
             .filter(|e| e.note.is_none() && !e.meta.attachment())
             .filter(|e| !crate::delu_shell::named_by_order(order, listed, e))
             .count()

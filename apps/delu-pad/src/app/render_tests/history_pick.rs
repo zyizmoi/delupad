@@ -167,7 +167,7 @@ fn phone_pick_save_button_writes_the_composed_bytes(cx: &mut TestAppContext) {
         "saving from the phone bar closes History"
     );
     assert_eq!(
-        ws.read_with(cx, |w, _| w.store.current_text(&id))
+        ws.read_with(cx, |w, _| w.store.current_text(&w.store.key(&id)))
             .expect("the file reads"),
         expected,
         "the file holds exactly the composed bytes"
@@ -209,16 +209,16 @@ fn save_writes_exactly_the_composed_bytes(cx: &mut TestAppContext) {
         "saving closes History"
     );
     assert_eq!(
-        ws.read_with(cx, |w, _| w.store.current_text(&id))
+        ws.read_with(cx, |w, _| w.store.current_text(&w.store.key(&id)))
             .expect("the file reads"),
         expected,
         "the file holds exactly the composed bytes"
     );
-    let newest = ws.read_with(cx, |w, _| w.store.versions(&id))[0]
+    let newest = ws.read_with(cx, |w, _| w.store.versions(&w.store.key(&id)))[0]
         .name
         .clone();
     assert_eq!(
-        ws.read_with(cx, |w, _| w.store.version_text(&id, &newest))
+        ws.read_with(cx, |w, _| w.store.version_text(&w.store.key(&id), &newest))
             .expect("the snapshot reads"),
         b_text,
         "History's newest entry is the text from before"
@@ -284,16 +284,16 @@ fn a_change_on_disk_writes_nothing_and_clears_the_picks(cx: &mut TestAppContext)
     let changed = "# Title\n\nSomething else entirely landed here today.\n";
     ws.update(cx, |w, _| {
         w.store
-            .save(&id, &fixture_doc(changed))
+            .save(&w.store.key(&id), &fixture_doc(changed))
             .expect("the disk change saves");
     });
     let on_disk = ws
-        .read_with(cx, |w, _| w.store.current_text(&id))
+        .read_with(cx, |w, _| w.store.current_text(&w.store.key(&id)))
         .expect("reads");
     click_selector(cx, "pick-save");
     draw(cx, &ws, (1280., 800.));
     assert_eq!(
-        ws.read_with(cx, |w, _| w.store.current_text(&id))
+        ws.read_with(cx, |w, _| w.store.current_text(&w.store.key(&id)))
             .expect("reads"),
         on_disk,
         "nothing was written"
@@ -314,9 +314,9 @@ fn nothing_taken_cannot_be_saved(cx: &mut TestAppContext) {
     set_test_level(Some(Level::Playful));
     let (ws, cx, id) = open_pick(cx, OLD, NEW);
     let before = ws
-        .read_with(cx, |w, _| w.store.current_text(&id))
+        .read_with(cx, |w, _| w.store.current_text(&w.store.key(&id)))
         .expect("reads");
-    let versions_before = ws.read_with(cx, |w, _| w.store.versions(&id).len());
+    let versions_before = ws.read_with(cx, |w, _| w.store.versions(&w.store.key(&id)).len());
     click_selector(cx, "pick-save");
     draw(cx, &ws, (1280., 800.));
     assert!(
@@ -327,13 +327,13 @@ fn nothing_taken_cannot_be_saved(cx: &mut TestAppContext) {
         "still picking"
     );
     assert_eq!(
-        ws.read_with(cx, |w, _| w.store.current_text(&id))
+        ws.read_with(cx, |w, _| w.store.current_text(&w.store.key(&id)))
             .expect("reads"),
         before,
         "the file is untouched"
     );
     assert_eq!(
-        ws.read_with(cx, |w, _| w.store.versions(&id).len()),
+        ws.read_with(cx, |w, _| w.store.versions(&w.store.key(&id)).len()),
         versions_before,
         "no snapshot was added"
     );
@@ -413,7 +413,7 @@ fn clash_fixture_with<'a>(
     let internal = ws
         .read_with(cx, |w, _| {
             w.store
-                .file_path(&id)
+                .file_path(&w.store.key(&id))
                 .and_then(|p| p.parent().map(|r| r.join(delu_doc::store::INTERNAL)))
         })
         .expect("note file path");
@@ -452,7 +452,7 @@ fn clash_fixture_with<'a>(
     .unwrap();
     // And what the sync recorded of whose words are whose, as it records it.
     let file = ws
-        .read_with(cx, |w, _| w.store.file_path(&id))
+        .read_with(cx, |w, _| w.store.file_path(&w.store.key(&id)))
         .expect("note file path");
     crate::delu_sync::dsync::AppHistory::open(
         file.parent().expect("the library"),
@@ -544,11 +544,11 @@ fn clash_action_bytes(cx: &mut TestAppContext, selector: &'static str) -> (Strin
     open_clash_menu(&ws, cx);
     click_selector(cx, selector);
     draw(cx, &ws, (1280., 800.));
-    let text = ws.read_with(cx, |w, _| w.store.current_text(&id).unwrap());
+    let text = ws.read_with(cx, |w, _| w.store.current_text(&w.store.key(&id)).unwrap());
     let internal = ws
         .read_with(cx, |w, _| {
             w.store
-                .file_path(&id)
+                .file_path(&w.store.key(&id))
                 .and_then(|p| p.parent().map(|r| r.join(delu_doc::store::INTERNAL)))
         })
         .expect("note file path");
@@ -605,22 +605,24 @@ fn clash_undo_restores_the_live_bytes(cx: &mut TestAppContext) {
     set_test_level(Some(Level::Playful));
     let (ws, cx, id, _v1) = clash_fixture(cx);
     cx.update(|_, cx| ws.update(cx, |w, cx| w.refresh_clash_info(cx)));
-    let live_before = ws.read_with(cx, |w, _| w.store.current_text(&id).unwrap());
+    let live_before = ws.read_with(cx, |w, _| w.store.current_text(&w.store.key(&id)).unwrap());
     draw(cx, &ws, (1280., 800.));
     open_clash_menu(&ws, cx);
     click_selector(cx, "clash-keep-mine");
     draw(cx, &ws, (1280., 800.));
     assert_ne!(
-        ws.read_with(cx, |w, _| w.store.current_text(&id).unwrap()),
+        ws.read_with(cx, |w, _| w.store.current_text(&w.store.key(&id)).unwrap()),
         live_before,
         "the action changed the note"
     );
     cx.update(|window, cx| {
-        ws.update(cx, |w, cx| w.undo_clash_text(&id, &live_before, window, cx));
+        ws.update(cx, |w, cx| {
+            w.undo_clash_text(&w.store.key(&id), &live_before, window, cx)
+        });
     });
     draw(cx, &ws, (1280., 800.));
     assert_eq!(
-        ws.read_with(cx, |w, _| w.store.current_text(&id).unwrap()),
+        ws.read_with(cx, |w, _| w.store.current_text(&w.store.key(&id)).unwrap()),
         live_before,
         "undo puts the pair back byte for byte"
     );
@@ -648,7 +650,7 @@ fn whose_words_are_not_known_the_choices_are_the_first_and_the_second(cx: &mut T
 }
 
 fn stored_in(w: &crate::app::Workspace, id: &str) -> String {
-    w.store.current_text(id).unwrap()
+    w.store.current_text(&w.store.key(id)).unwrap()
 }
 
 /// The phone's sheet covers the foot of the screen, so the page scrolls the pair up clear of
@@ -722,7 +724,7 @@ fn review_opens_from_the_pair_alone(cx: &mut TestAppContext) {
     let (ws, cx, id, _v1, _v2) = two_versions(cx, CLASH_LOCAL, CLASH_LIVE);
     leave_fixture_preview(&ws, cx);
     let file = ws
-        .read_with(cx, |w, _| w.store.file_path(&id))
+        .read_with(cx, |w, _| w.store.file_path(&w.store.key(&id)))
         .expect("note file path");
     let history = file
         .parent()
@@ -897,7 +899,7 @@ fn stored(
     cx: &mut gpui::VisualTestContext,
     id: &str,
 ) -> String {
-    ws.read_with(cx, |w, _| w.store.current_text(id).unwrap())
+    ws.read_with(cx, |w, _| w.store.current_text(&w.store.key(id)).unwrap())
 }
 
 /// The note's file once the pending save is written: the test clock stands still, so the save
@@ -1212,7 +1214,7 @@ fn clash_sentence_steps_out_with_its_label(cx: &mut TestAppContext) {
     click_selector(cx, "clash-keep-second");
     draw(cx, &ws, (1280., 800.));
     assert_eq!(
-        ws.read_with(cx, |w, _| w.store.current_text(&id).unwrap()),
+        ws.read_with(cx, |w, _| w.store.current_text(&w.store.key(&id)).unwrap()),
         "# Title\n\nOne stays. Other sentence. Three stays.\n",
         "nothing recorded: Keep the second keeps the second sentence"
     );
@@ -1236,7 +1238,7 @@ fn clash_keep_mine_on_the_second_sorted_device_keeps_its_own_words(cx: &mut Test
     click_selector(cx, "clash-keep-mine");
     draw(cx, &ws, (1280., 800.));
     assert_eq!(
-        ws.read_with(cx, |w, _| w.store.current_text(&id).unwrap()),
+        ws.read_with(cx, |w, _| w.store.current_text(&w.store.key(&id)).unwrap()),
         zeta,
         "Keep mine keeps this device's (second) version"
     );
@@ -1276,7 +1278,7 @@ fn clash_nested_pairs_label_in_order_and_act_on_the_right_pair(cx: &mut TestAppC
     assert!(cx.debug_bounds("clash-label-0").is_some(), "the outer pair");
     assert!(cx.debug_bounds("clash-label-1").is_none(), "none inside it");
     assert!(cx.debug_bounds("clash-label-2").is_some(), "the third pair");
-    let live_before = ws.read_with(cx, |w, _| w.store.current_text(&id).unwrap());
+    let live_before = ws.read_with(cx, |w, _| w.store.current_text(&w.store.key(&id)).unwrap());
     let label2 = cx.debug_bounds("clash-label-2").expect("third label");
     cx.simulate_mouse_down(
         label2.center(),
@@ -1287,7 +1289,7 @@ fn clash_nested_pairs_label_in_order_and_act_on_the_right_pair(cx: &mut TestAppC
     draw(cx, &ws, (1280., 800.));
     click_selector(cx, "clash-keep-second");
     draw(cx, &ws, (1280., 800.));
-    let text = ws.read_with(cx, |w, _| w.store.current_text(&id).unwrap());
+    let text = ws.read_with(cx, |w, _| w.store.current_text(&w.store.key(&id)).unwrap());
     let third = "<!-- delu-clash -->\nThird mine.\n<!-- delu-clash-also -->\nThird other.\n<!-- /delu-clash -->";
     assert!(live_before.contains(third), "{live_before:?}");
     let expected = live_before.replace(third, "Third other.");
@@ -1381,7 +1383,7 @@ fn a_paragraph_deleted_elsewhere_offers_to_keep_or_delete_it(cx: &mut TestAppCon
     );
     // The arrows go round the two rows: down three times is the second.
     keys(&ws, cx, "down down down enter");
-    let text = ws.read_with(cx, |w, _| w.store.current_text(&id).unwrap());
+    let text = ws.read_with(cx, |w, _| w.store.current_text(&w.store.key(&id)).unwrap());
     assert!(!text.contains("Mine words"), "{text:?}");
     assert!(!text.contains("delu-clash"), "{text:?}");
     assert!(text.contains("Tail paragraph stays."), "{text:?}");
@@ -1439,7 +1441,7 @@ fn clash_labels_carry_their_own_device_per_pair(cx: &mut TestAppContext) {
     let (ws, cx, id, _v1, _v2) = two_versions(cx, "# T\n\nP1 mine.\n\nMid.\n", live);
     leave_fixture_preview(&ws, cx);
     let file = ws
-        .read_with(cx, |w, _| w.store.file_path(&id))
+        .read_with(cx, |w, _| w.store.file_path(&w.store.key(&id)))
         .expect("note file path");
     let dir = file
         .parent()
@@ -1490,7 +1492,7 @@ fn clash_undo_snapshots_typing_done_after_the_action(cx: &mut TestAppContext) {
     set_test_level(Some(Level::Playful));
     let (ws, cx, id, _v1) = clash_fixture(cx);
     cx.update(|_, cx| ws.update(cx, |w, cx| w.refresh_clash_info(cx)));
-    let live_before = ws.read_with(cx, |w, _| w.store.current_text(&id).unwrap());
+    let live_before = ws.read_with(cx, |w, _| w.store.current_text(&w.store.key(&id)).unwrap());
     draw(cx, &ws, (1280., 800.));
     open_clash_menu(&ws, cx);
     click_selector(cx, "clash-keep-mine");
@@ -1512,12 +1514,14 @@ fn clash_undo_snapshots_typing_done_after_the_action(cx: &mut TestAppContext) {
         });
     });
     cx.update(|window, cx| {
-        ws.update(cx, |w, cx| w.undo_clash_text(&id, &live_before, window, cx));
+        ws.update(cx, |w, cx| {
+            w.undo_clash_text(&w.store.key(&id), &live_before, window, cx)
+        });
     });
     let internal = ws
         .read_with(cx, |w, _| {
             w.store
-                .file_path(&id)
+                .file_path(&w.store.key(&id))
                 .and_then(|p| p.parent().map(|r| r.join(delu_doc::store::INTERNAL)))
         })
         .expect("note file path");
@@ -1557,7 +1561,7 @@ fn clash_label_menu_drives_from_the_keyboard(cx: &mut TestAppContext) {
     cx.run_until_parked();
     draw(cx, &ws, (1280., 800.));
     assert_eq!(
-        ws.read_with(cx, |w, _| w.store.current_text(&id).unwrap()),
+        ws.read_with(cx, |w, _| w.store.current_text(&w.store.key(&id)).unwrap()),
         CLASH_OTHER,
         "Down + Enter chose Use this one"
     );
@@ -1602,13 +1606,13 @@ fn clash_pick_save_splices_the_span_and_snapshots_live(cx: &mut TestAppContext) 
         ws.update(cx, |w, cx| w.save_pick(window, cx));
     });
     draw(cx, &ws, (1280., 800.));
-    let text = ws.read_with(cx, |w, _| w.store.current_text(&id).unwrap());
+    let text = ws.read_with(cx, |w, _| w.store.current_text(&w.store.key(&id)).unwrap());
     assert_eq!(text, CLASH_OTHER, "span replaced by the other version");
     // The live (clash-bearing) text was snapshotted before the write.
     let internal = ws
         .read_with(cx, |w, _| {
             w.store
-                .file_path(&id)
+                .file_path(&w.store.key(&id))
                 .and_then(|p| p.parent().map(|r| r.join(delu_doc::store::INTERNAL)))
         })
         .expect("note file path");

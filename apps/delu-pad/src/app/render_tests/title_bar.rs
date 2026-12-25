@@ -244,7 +244,7 @@ fn controls_on_the_bar_keep_their_presses(cx: &mut TestAppContext) {
         ws.update_in(cx, |w, window, cx| {
             w.sidebar_open = false;
             let folder = w.default_folder().expect("the folder's page");
-            assert!(w.open_folder(&folder, window, cx));
+            assert!(w.open_folder(&w.store.key(&folder), window, cx));
         });
     });
 }

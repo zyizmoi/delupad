@@ -11,11 +11,12 @@ use super::{now_ms, sharing, words};
 use crate::app::Workspace;
 use crate::design::{Button, ButtonSize, Checkbox, Segment, Segmented, color};
 use crate::note_sheet::{SheetIds, bottom_sheet};
+use crate::store::EntryKey;
 
 /// The panel while it is open.
 #[derive(Debug, Clone)]
 pub(crate) struct SharePanel {
-    pub(crate) entry: String,
+    pub(crate) entry: EntryKey,
     /// How long a new link lasts; none, until stopped.
     pub(crate) days: Option<u32>,
     pub(crate) error: Option<String>,
@@ -77,7 +78,7 @@ impl Workspace {
         self.doc_sub = None;
         // The panel and the link are of what is on disk.
         self.flush(cx);
-        let Some(entry) = self.current.clone() else {
+        let Some(entry) = self.current.as_deref().map(|id| self.store.key(id)) else {
             return;
         };
         self.share_panel = Some(SharePanel {
@@ -94,7 +95,7 @@ impl Workspace {
         window.focus(&self.focus, cx);
         cx.notify();
         sharing(cx).read(cx).ask_keychain_again();
-        let kept = self.share_link_of(&entry, cx);
+        let kept = self.share_link_at(&entry, cx);
         let ticks = kept.as_ref().map(|k| k.extras.clone()).unwrap_or_default();
         // Coming to look is a good moment to try what waits.
         let linked = kept.is_some();
@@ -121,7 +122,7 @@ impl Workspace {
             properties: true,
             linked: Some(Vec::new()),
         };
-        let note = self.share_entry(&entry).and_then(|e| self.share_note_of(e));
+        let note = self.entry_at(&entry).and_then(|e| self.share_note_of(e));
         let mut read = match self.share_read(&entry, note.as_deref(), &all) {
             Ok(read) => read,
             Err(wait) => {
@@ -246,7 +247,7 @@ impl Workspace {
 
     /// Whether the header shows the link mark for `entry`.
     pub(crate) fn share_marked(&self, entry: &str, cx: &mut Context<Self>) -> bool {
-        self.share_shown(entry, cx).is_some()
+        self.share_shown(&self.store.key(entry), cx).is_some()
     }
 
     pub(crate) fn close_share_panel(&mut self, cx: &mut Context<Self>) {
@@ -359,6 +360,7 @@ impl Workspace {
             let now = now_ms();
             let url = state.read(cx).url(&kept.shared.link);
             let note = kept.shared.note.clone();
+            let library = kept.library.clone();
             let ends = match kept.shared.expires_at {
                 Some(at) => format!("Ends {}.", words::day(at, now)),
                 None => "Lasts until you stop it.".to_owned(),
@@ -420,7 +422,8 @@ impl Workspace {
                                     let links: Vec<String> = s
                                         .book
                                         .live()
-                                        .filter(|k| k.shared.note == note)
+                                        // A copy of the folder has its own link.
+                                        .filter(|k| k.shared.note == note && k.library == library)
                                         .map(|k| k.shared.link.clone())
                                         .collect();
                                     s.stop(&links, cx);

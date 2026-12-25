@@ -13,7 +13,7 @@ const KEY: &str = "Recovery key:";
 
 /// Said under the three lines of the file and the print. It holds none of the
 /// three labels, so [`read`] never takes a value from it.
-const WARNING: &str = "Anyone who has all three can read your notes. Keep this page somewhere safe. If you lose every device and this page, the synced copy can't be opened again. The notes on your devices stay as they are. Delupad keeps no copy of the key.";
+const WARNING: &str = "Anyone who has all three can read your notes, sign out your devices and delete the synced copy. Keep this page away from your devices. If a device is stolen, open Settings \u{203a} Sync and choose Remove, or Use key if you have no other device. If you lose every device and this page, the synced copy can't be opened again. The notes on your devices stay as they are. Delupad keeps no copy of the key.";
 
 /// A paste that holds none of the three.
 pub(super) const NOT_A_PAGE: &str =

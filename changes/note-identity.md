@@ -1,3 +1,3 @@
 Fixed 0.2.0-beta.5
 
-**Two folders can each hold a note with the same name.** Clicking either one now opens that note, and what you type is saved to it.
+**Two notes with the same name in different folders no longer write over each other.** What you open, type, delete or share is always the note you picked, in the command line too.
