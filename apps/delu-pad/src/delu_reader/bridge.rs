@@ -457,6 +457,7 @@ impl Bridge {
         // action in the note writes the line.
         bridge.load_evidence();
         bridge.load_homes();
+        bridge.adopt_copies();
         bridge.adopt_homes();
         bridge.strip_duplicate_carriers();
         bridge.flush_evidence();
@@ -565,6 +566,62 @@ impl Bridge {
         let id = NoteId::new(id);
         self.refresh_home(&id);
         self.refresh_quotes_for(&id);
+    }
+
+    /// The log of the note at `path` when its line's id, `line`, is also a namesake's: a move
+    /// copied it under an id of its own, kept in `.delu` until the note's next comment or answer
+    /// writes that line. It is the one made of `line`'s comments whose recorded home is this
+    /// note.
+    fn copy_log(&self, line: &str, path: &str, text: &str) -> Option<NoteId> {
+        self.home_by_id
+            .iter()
+            .filter(|(id, home)| {
+                id.as_str() != line && path_eq(path, home) && !self.gone_ids.contains(*id)
+            })
+            .filter_map(|(id, _)| {
+                let file = VaultPath::new(format!(".delu/annotations/{id}.jsonl")).ok()?;
+                let bytes = drive(delu_ports::Vault::read(&self.vault, &file))?.ok()?;
+                let events = delu_annot::parse_jsonl(&String::from_utf8(bytes).ok()?).events;
+                let made_of_line = events.iter().any(|e| {
+                    matches!(e, delu_annot::Event::Created { annotation, .. }
+                        if annotation.note_id.as_str() == line)
+                });
+                // With a record of what its file was, it must still be that file or hold its words.
+                let still_here = self.evidence.get(id.as_str()).is_none()
+                    || self.strong_evidence_ok(id, path, text)
+                    || self
+                        .open_quotes
+                        .get(id)
+                        .is_some_and(|qs| qs.iter().any(|q| text.contains(q.as_str())));
+                let at = events
+                    .iter()
+                    .filter(|e| matches!(e, delu_annot::Event::Home { .. }))
+                    .map(delu_annot::Event::at)
+                    .max();
+                (made_of_line && still_here).then(|| (at, id.clone()))
+            })
+            .max_by(|a, b| (a.0, a.1.as_str()).cmp(&(b.0, b.1.as_str())))
+            .map(|(_, id)| id)
+    }
+
+    /// Gives each note whose line's id has a copy of its own log that log's id, in the mirror only.
+    fn adopt_copies(&mut self) {
+        let notes: Vec<(VaultPath, NoteId)> = self
+            .ws
+            .notes()
+            .filter_map(|n| Some((n.path.clone(), n.id.clone()?)))
+            .collect();
+        for (p, line) in notes {
+            let Some(text) = self.ws.text(&p).map(str::to_owned) else {
+                continue;
+            };
+            if Self::spliceable(&text)
+                && let Some(id) = self.copy_log(line.as_str(), p.as_str(), &text)
+            {
+                let _ = drive(self.ws.set_own_id_line(&p, Some(&id)));
+                self.record_evidence_for(&id, p.as_str(), &text);
+            }
+        }
     }
 
     /// The mirror note id of the note at `path`, if it has one.
@@ -751,6 +808,10 @@ impl Bridge {
             }
         }
         self.quote_evidence(id, path, text)
+            || self
+                .file_ids
+                .get(path)
+                .is_some_and(|line| self.copy_log(line, path, text).as_ref() == Some(id))
     }
 
     /// Remembers that `id`'s note was seen gone, keeping the set bounded
@@ -1384,8 +1445,14 @@ impl Bridge {
             }
         }
         let mut evicting = false;
-        let wanted = if file_id.is_some() {
-            md.to_owned()
+        let wanted = if let Some(line) = &file_id {
+            match self.copy_log(line, path, md) {
+                Some(copy) => {
+                    self.record_evidence_for(&copy, path, md);
+                    Self::with_effective_id(md, copy.as_str())
+                }
+                None => md.to_owned(),
+            }
         } else {
             // The file carries no line. The mirror id may ride only
             // while evidence ties this file to that log (same file,
