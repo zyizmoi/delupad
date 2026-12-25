@@ -45,22 +45,8 @@ pub enum Place {
 
 #[cfg(test)]
 thread_local! {
-    /// Tests: the two libraries are on different disks.
+    /// Tests: the other-disk path, on one disk.
     static OTHER_DISK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    /// Tests: the process dies at this step (1: the target's index written, 2: the files arrived).
-    static DIE_AT: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
-}
-
-/// Tests: the process dies here when `DIE_AT` says so (nothing after it runs), or
-/// (`DIE_AT` 10 more) the step fails.
-fn die_at(_step: u8) -> Result<()> {
-    #[cfg(test)]
-    match DIE_AT.with(|d| d.get()) {
-        n if n == _step => panic!("died at step {_step}"),
-        n if n == _step + 10 => anyhow::bail!("failed at step {_step}"),
-        _ => {}
-    }
-    Ok(())
 }
 
 /// Whether `e` says the two paths are on different disks (a rename cannot move between them).
@@ -132,10 +118,30 @@ fn let_go(
     crate::store::step("compare");
     let mut back = vec![];
     sort_out(from, out, Path::new(""), sums, &mut back, warnings);
-    if let Some(dir) = out.parent() {
-        let _ = crate::vfs::remove_dir(dir);
-    }
     Ok(back)
+}
+
+/// The files under `p`, a file or a folder, by their paths from it.
+fn files_under(p: &Path, rel: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(found) = p.fs_symlink_metadata() else {
+        return;
+    };
+    if !found.is_dir() {
+        out.push(rel.to_path_buf());
+        return;
+    }
+    for e in crate::vfs::read_dir(p).into_iter().flatten().flatten() {
+        files_under(&e.path(), &rel.join(e.file_name()), out);
+    }
+}
+
+/// `rel` from `top`; `top` itself when `rel` is empty.
+fn under(top: &Path, rel: &Path) -> PathBuf {
+    if rel.as_os_str().is_empty() {
+        top.to_path_buf()
+    } else {
+        top.join(rel)
+    }
 }
 
 /// `let_go` for `at`, which was at `from`/`rel`.
@@ -254,6 +260,27 @@ impl std::fmt::Display for MovedExcept {
 }
 
 impl std::error::Error for MovedExcept {}
+
+/// What `follow_move` needs to know.
+struct Follow<'a> {
+    journal: &'a MoveJournal,
+    /// What stayed at the old place, by its path from what moved.
+    back: &'a [PathBuf],
+    /// The pages to look at in this library, and in the other.
+    staying: Vec<String>,
+    toward: Vec<String>,
+    /// Finishing at the next open.
+    resumed: bool,
+}
+
+/// What `follow_move` did.
+struct Followed {
+    /// This library's entries that went, as they were.
+    gone: HashMap<String, Meta>,
+    kept: HashSet<String>,
+    /// The ids whose History went over whole.
+    history: Vec<String>,
+}
 
 fn remove_tree(p: &Path) -> std::io::Result<()> {
     if p.fs_is_dir() {
@@ -474,30 +501,57 @@ fn raw_event_ids(text: &str) -> HashSet<String> {
     out
 }
 
-/// The durable record of a move in flight, in the source top's `.delu/`: written
-/// before the first step, its `step` advanced as the move lands, removed when the
-/// move is done. Opening the source top with one present resolves it
-/// (`Store::recover_move_journal`) without ever deleting a person's file:
-/// finish when the arrival is proven, otherwise both copies stay.
-#[derive(serde::Serialize, serde::Deserialize)]
+/// The durable record of a move in flight, in the source top's `.delu/`: written before the first
+/// step that changes anything, removed when the links have followed. A top opened with one present
+/// finishes the move or takes it back (`Store::recover_move_journal`) without ever deleting a
+/// person's words. A move between two top folders and a rename inside one write the same record.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 struct MoveJournal {
     token: String,
     /// The target top-level folder (absolute path as opened).
     target: PathBuf,
-    /// `begin` (before the carry) | `carried` | `arrived` | `leaving`.
+    /// `begin`, or `left` once the originals are let go (another disk).
     step: String,
     /// Source and target were on one device when the move started.
     same_disk: bool,
+    /// What was moved, in order: id, path before and path after, from each top. More than one only
+    /// for a rename that moves twice (a folder's own page).
+    moves: Vec<(String, String, String)>,
+    /// Every entry that goes.
     files: Vec<JournalFile>,
+    /// The sum of each file copied to another disk, by its path from what was moved.
+    #[serde(default)]
+    sums: Vec<(PathBuf, [u8; 32])>,
+    /// The sum of each moved page that may have links to rewrite, as it arrives: a moved page is
+    /// only followed while it still has it, for following it twice would not be safe.
+    #[serde(default)]
+    pages: HashMap<String, [u8; 32]>,
+    /// What changed while it was moving and went back (`left`).
+    #[serde(default)]
+    back: Vec<PathBuf>,
 }
 
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 struct JournalFile {
     id: String,
     src_rel: String,
     dst_rel: String,
-    /// The entry as the target's index names it (its `rel` is already the target's).
-    meta: Meta,
+    /// The entry as the target's index names it (its `rel` is already the target's). None for a
+    /// rename, which stays in one index.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    meta: Option<Meta>,
+    /// The id the target's copy takes if this one has to stay behind.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    stays_as: String,
+}
+
+/// The journal of a rename inside one folder, kept with its links still to follow.
+#[derive(Debug)]
+pub(super) struct Log {
+    journal: MoveJournal,
+    /// Held from before the journal is written until it goes: whoever else opens the folder
+    /// meanwhile leaves it to us.
+    lock: Option<crate::vfs::File>,
 }
 
 /// (length, mtime) of a file, empty stamp when unreadable: the stamp a
@@ -516,66 +570,21 @@ fn journal_path(top: &Path) -> PathBuf {
     top.join(".delu").join("move-journal.json")
 }
 
-fn write_journal(top: &Path, j: &MoveJournal) -> Result<()> {
-    crate::vfs::create_dir_all(top.join(".delu"))?;
-    write_atomic(&journal_path(top), &serde_json::to_vec(j)?)
+fn rename_journal_path(top: &Path) -> PathBuf {
+    top.join(".delu").join("rename-journal.json")
+}
+
+fn write_journal(path: &Path, j: &MoveJournal) -> Result<()> {
+    if let Some(dir) = path.parent() {
+        crate::vfs::create_dir_all(dir)?;
+    }
+    write_atomic(path, &serde_json::to_vec(j)?)
 }
 
 fn remove_journal(top: &Path) {
     let _ = crate::vfs::remove_file(journal_path(top));
 }
 
-fn same_bytes(a: &Path, b: &Path) -> bool {
-    match (crate::vfs::read(a), crate::vfs::read(b)) {
-        (Ok(x), Ok(y)) => x == y,
-        _ => false,
-    }
-}
-
-/// Whether two trees hold exactly the same files with the same bytes
-/// (a folder's other-disk arrival proof).
-fn tree_equal(a: &Path, b: &Path) -> bool {
-    fn walk(root: &Path, dir: &Path, out: &mut Vec<(String, Vec<u8>)>) -> bool {
-        let Ok(entries) = crate::vfs::read_dir(dir) else {
-            return false;
-        };
-        for e in entries.flatten() {
-            let p = e.path();
-            let rel = p
-                .strip_prefix(root)
-                .unwrap_or(&p)
-                .to_string_lossy()
-                .replace('\\', "/");
-            if p.fs_is_dir() {
-                if !walk(root, &p, out) {
-                    return false;
-                }
-            } else {
-                match crate::vfs::read(&p) {
-                    Ok(bytes) => out.push((rel, bytes)),
-                    Err(_) => return false,
-                }
-            }
-        }
-        true
-    }
-    let (mut x, mut y) = (vec![], vec![]);
-    walk(a, a, &mut x) && walk(b, b, &mut y) && {
-        x.sort();
-        y.sort();
-        x == y
-    }
-}
-
-fn identical_at(a: &Path, b: &Path) -> bool {
-    if a.fs_is_dir() || b.fs_is_dir() {
-        a.fs_is_dir() && b.fs_is_dir() && tree_equal(a, b)
-    } else {
-        same_bytes(a, b)
-    }
-}
-
-/// The `"event_id":"..."` of one raw log line, if it has one.
 fn line_event_id(line: &str) -> Option<String> {
     let i = line.find("\"event_id\":\"")?;
     let rest = &line[i + 12..];
@@ -718,13 +727,7 @@ impl Store {
             crate::model::tr("已在这个文件夹里", "Already in this folder")
         );
         // Two libraries locked in one order on every computer and window, so two moves the other way never wait on each other.
-        let (_a, _b) = if self.top_dir < to.top_dir {
-            let a = self.begin_write()?;
-            (a, to.begin_write()?)
-        } else {
-            let b = to.begin_write()?;
-            (self.begin_write()?, b)
-        };
+        let _locks = self.begin_write_both(to)?;
         anyhow::ensure!(
             !self.flat && !to.flat,
             crate::model::tr(
@@ -897,6 +900,7 @@ impl Store {
             target: dst_top.clone(),
             step: "begin".to_string(),
             same_disk: early_same_disk,
+            moves: vec![(id.to_string(), m.rel.clone(), rel.clone())],
             files: ids
                 .iter()
                 .map(|k| {
@@ -906,13 +910,41 @@ impl Store {
                         id: k.clone(),
                         src_rel: self.index[k].rel.clone(),
                         dst_rel: new_rel[k].clone(),
-                        meta,
+                        meta: Some(meta),
+                        stays_as: uuid::Uuid::new_v4().to_string(),
                     }
                 })
                 .collect(),
+            sums: vec![],
+            pages: HashMap::new(),
+            back: vec![],
         };
+        // The pages that move and may have links, each with where it is in what moves: a stop
+        // after they arrive follows only those that still read as they arrived.
+        let linked: Vec<(String, PathBuf)> = ids
+            .iter()
+            .filter(|k| {
+                let c = &self.index[*k];
+                c.folder.is_none()
+                    && c.kind.is_doc()
+                    && self
+                        .parsed_as_on_disk(k)
+                        .is_none_or(|p| !p.links.is_empty() || !p.files.is_empty())
+            })
+            .map(|k| {
+                let at = self.index[k].rel.strip_prefix(&prefix).unwrap_or("");
+                (k.clone(), PathBuf::from(at))
+            })
+            .collect();
+        if early_same_disk {
+            journal.pages = linked
+                .iter()
+                .filter_map(|(k, _)| Some((k.clone(), sum(&self.path(k)).ok()?)))
+                .collect();
+        }
+        let journal_at = journal_path(&src_top);
         crate::store::step("journal");
-        write_journal(&src_top, &journal)?;
+        write_journal(&journal_at, &journal)?;
         // The carry is a union: idempotent, harmless if a later step fails
         // (the source log stays put either way; nothing is rolled back).
         let carry = || -> Result<()> {
@@ -932,11 +964,6 @@ impl Store {
                 "注释无法随笔记一起移动",
                 "The note's comments could not move with it",
             ));
-        }
-        journal.step = "carried".to_string();
-        if let Err(e) = write_journal(&src_top, &journal) {
-            remove_journal(&src_top);
-            return Err(e);
         }
         // The move records go down before the first file step: from here on
         // every writer follows them to the target, whatever happens next.
@@ -1068,6 +1095,7 @@ impl Store {
             }
         }
         let undo = |to: &mut Store| {
+            to.say_nothing_of(ids.iter().map(String::as_str));
             to.index = previous.clone();
             for (k, _) in &foreign {
                 to.foreign.remove(k);
@@ -1086,11 +1114,25 @@ impl Store {
                 rel
             )
         };
-        let mut stage = |staged: &Path| -> Result<()> {
+        let stage = |sums: &mut Sums, staged: &Path| -> Result<()> {
             if let Some(dir) = staged.parent() {
                 crate::vfs::create_dir_all(dir)?;
             }
-            copy_tree(&from, staged, Path::new(""), &mut sums)
+            copy_tree(&from, staged, Path::new(""), sums)
+        };
+        // What was copied, written down before it arrives.
+        let note_copy = |journal: &mut MoveJournal, sums: &Sums| {
+            journal.same_disk = false;
+            journal.sums = sums
+                .iter()
+                .filter(|(at, _)| at.to_str().is_some())
+                .map(|(at, s)| (at.clone(), *s))
+                .collect();
+            journal.pages = linked
+                .iter()
+                .filter_map(|(k, at)| Some((k.clone(), *sums.get(at)?)))
+                .collect();
+            write_journal(&journal_at, journal)
         };
         let r = (|| -> Result<()> {
             if let Some(p) = dest.parent() {
@@ -1099,7 +1141,8 @@ impl Store {
             anyhow::ensure!(dest.fs_symlink_metadata().is_err(), taken());
             if !same_disk {
                 crate::store::step("copy");
-                stage(&staged)?;
+                stage(&mut sums, &staged)?;
+                note_copy(&mut journal, &sums)?;
             }
             crate::store::step("index");
             to.save_index()
@@ -1119,25 +1162,23 @@ impl Store {
                 _ => e.into(),
             })
         };
-        let arrived = die_at(1).and_then(|_| {
-            if !same_disk {
-                return arrive(&staged);
-            }
+        let arrived = if same_disk {
             match crate::vfs::rename_new(&from, &dest) {
                 // Told apart only now (a disk mounted inside another): copied after all.
                 Err(e) if other_disk(&e) => {
                     same_disk = false;
-                    journal.same_disk = false;
-                    write_journal(&src_top, &journal)?;
-                    stage(&staged)?;
-                    arrive(&staged)
+                    stage(&mut sums, &staged)
+                        .and_then(|()| note_copy(&mut journal, &sums))
+                        .and_then(|()| arrive(&staged))
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
                     Err(anyhow::anyhow!(taken()))
                 }
                 r => r.map_err(Into::into),
             }
-        });
+        } else {
+            arrive(&staged)
+        };
         if let Err(e) = arrived {
             undo(to);
             strip_move_records(&src_top, &token);
@@ -1146,9 +1187,6 @@ impl Store {
             let _ = remove_tree(&to.moving_dir().join(&token));
             return Err(e);
         }
-        journal.step = "arrived".to_string();
-        let _ = write_journal(&src_top, &journal);
-        let _ = die_at(2);
         let _ = crate::vfs::remove_dir(to.moving_dir().join(&token));
         if let Some(dir) = dest.parent()
             && let Ok(f) = crate::vfs::File::open(dir)
@@ -1167,149 +1205,33 @@ impl Store {
                     m.rel
                 )),
             }
-        }
-        back.sort();
-        // What went back is still this folder's: its entry and those of the folders over it keep
-        // their id and History here, and the copy in the other folder is listed there under a new one.
-        let kept: HashSet<String> = ids
-            .iter()
-            .filter(|k| {
-                let at = self.index[*k].rel.strip_prefix(&prefix).unwrap_or("");
-                back.iter().any(|b| b.starts_with(at))
-            })
-            .cloned()
-            .collect();
-        let stayed: HashSet<String> = back
-            .iter()
-            .map(|b| match b.to_string_lossy().replace('\\', "/") {
-                b if b.is_empty() => m.rel.clone(),
-                b => format!("{prefix}{b}"),
-            })
-            .chain(kept.iter().map(|k| self.index[k].rel.clone()))
-            .collect();
-        // The moved entries by their ids in the other folder.
-        let mut arrivals: HashMap<String, PathBuf> = ids
-            .iter()
-            .map(|k| (k.clone(), self.abs(&self.index[k].rel)))
-            .collect();
-        if !kept.is_empty() {
-            for k in &kept {
-                if let Some(copy) = to.index.remove(k) {
-                    let new = uuid::Uuid::new_v4().to_string();
-                    if let Some(was) = arrivals.remove(k) {
-                        arrivals.insert(new.clone(), was);
-                    }
-                    to.index.insert(new, copy);
-                }
+            back.sort();
+            journal.step = "left".to_string();
+            journal.back = back.clone();
+            crate::store::step("left");
+            // (until this is written, the holding folder says the move has to be finished)
+            if write_journal(&journal_at, &journal).is_ok() {
+                let _ = crate::vfs::remove_dir(&out);
             }
-            derive_tree(&mut to.index);
-            if let Err(e) = to.save_index() {
-                to.warnings.push(format!(
-                    "The other folder's index could not be updated: {e}"
-                ));
-            }
-            // Comments written to what stayed are not to follow it.
-            let theirs: HashSet<&String> = transfers
-                .iter()
-                .filter(|(k, _)| kept.contains(k))
-                .map(|(_, did)| did)
-                .collect();
-            rewrite_records_without(&src_top, |r| r.token == token && theirs.contains(&r.did));
-            transfers.retain(|(k, _)| !kept.contains(k));
         }
-        // 版本历史 goes along, by id.
-        crate::store::step("history");
-        let history: Vec<&String> = ids
-            .iter()
-            .filter(|k| {
-                !kept.contains(*k) && copy_history(&self.history_base(), &to.history_base(), k)
-            })
-            .collect();
-
-        // Where each page of this folder was, for the mentions written before the move.
-        let mentionable: HashMap<PathBuf, String> = self
-            .index
-            .iter()
-            .filter(|(_, c)| c.folder.is_none() && !c.local())
-            .map(|(k, c)| (self.abs(&c.rel), k.clone()))
-            .collect();
-        // The source lets go: its entries go (written as a deletion is).
-        let gone: HashMap<String, Meta> = ids
-            .iter()
-            .filter(|k| !kept.contains(*k))
-            .filter_map(|k| Some((k.clone(), self.index.remove(k)?)))
-            .collect();
-        self.foreign
-            .retain(|k, _| m.folder.is_none() || !k.starts_with(&prefix) || stayed.contains(k));
-        self.keep_emptied(m.parent.clone());
-        for k in &ids {
-            self.parsed.remove(k);
-        }
-        for k in gone.keys() {
-            self.loaded.borrow_mut().remove(k);
-        }
-        // The links follow, each file read now and written only over what was read: in the pages
-        // that arrived and those of the other folder that led here, then in the pages that stay.
-        let went = vec![relink::Shift {
-            files: HashMap::new(),
-            dirs: vec![(from.clone(), dest.clone())],
-        }];
-        let stayed: HashSet<PathBuf> = stayed.iter().map(|rel| self.abs(rel)).collect();
-        let cand = |k: &String| relink::Cand::new(k, (true, true, false), String::new());
-        let arrived = arrivals
-            .keys()
-            .filter(|k| {
-                to.index
-                    .get(*k)
-                    .is_some_and(|c| c.folder.is_none() && c.kind.is_doc())
-            })
-            .chain(&toward)
-            .map(cand)
-            .collect();
-        // (a file that stayed and has no copy there is still where it was)
-        let uncopied = stayed
-            .iter()
-            .filter(|p| {
-                p.strip_prefix(&from)
-                    .is_ok_and(|rest| dest.join(rest).fs_symlink_metadata().is_err())
-            })
-            .cloned()
-            .collect();
-        to.relink_files(
-            relink::Rewrite {
-                cands: arrived,
-                shifts: went.clone(),
-                was_at: arrivals,
-                stays: uncopied,
-                mentionable: mentionable.clone(),
-                copy_from: Some(src_top.clone()),
-                ..Default::default()
+        let Followed {
+            gone,
+            kept,
+            history,
+        } = self.follow_move(
+            to,
+            Follow {
+                journal: &journal,
+                back: &back,
+                staying,
+                toward,
+                resumed: false,
             },
-            true,
         );
-        let left_behind = staying.iter().chain(&kept).map(cand).collect();
-        self.relink_files(
-            relink::Rewrite {
-                cands: left_behind,
-                shifts: went,
-                stays: stayed,
-                mentionable,
-                ..Default::default()
-            },
-            true,
-        );
-        crate::store::step("leave");
-        // The page is in the target already: an index not written here only lists it until the next `list` finds its file gone.
-        if let Err(e) = self.save_index() {
-            self.warnings
-                .push(format!("Moved to the other folder, but the original folder's index could not be updated: {e}"));
-        }
-        journal.step = "leaving".to_string();
-        let _ = write_journal(&src_top, &journal);
-        let _ = die_at(3);
+        transfers.retain(|(k, _)| !kept.contains(k));
         crate::store::step("done");
         // Only what went over whole: a copy that failed leaves the versions where they were.
-        for k in history {
+        for k in &history {
             remove_history(&self.history_base(), k);
         }
         // The move is whole in the target and let go of in the source: its journal goes.
@@ -1403,6 +1325,181 @@ impl Store {
             ));
         }
         Ok(())
+    }
+
+    /// What a move leaves to do once the files are where they go, for one just made and one
+    /// finished at the next open: what stayed behind gets another id in the target, the History
+    /// goes along, this library lets the rest go, and the links follow, each file read now and
+    /// written only over what was read.
+    fn follow_move(&mut self, to: &mut Store, f: Follow<'_>) -> Followed {
+        let j = f.journal;
+        let (moved, src_rel, dst_rel) = j.moves[0].clone();
+        let src_top = self.top_dir.clone();
+        let (from, dest) = (self.abs(&src_rel), to.abs(&dst_rel));
+        let prefix = format!("{src_rel}/");
+        // What went back is still this folder's: its entry and those of the folders over it keep
+        // their id and History here, and the copy in the other folder is listed there under a new one.
+        let kept: HashSet<String> = j
+            .files
+            .iter()
+            .filter(|file| {
+                let at = file.src_rel.strip_prefix(&prefix).unwrap_or("");
+                f.back.iter().any(|b| b.starts_with(at))
+            })
+            .map(|file| file.id.clone())
+            .collect();
+        let kept_rels: HashSet<&str> = j
+            .files
+            .iter()
+            .filter(|file| kept.contains(&file.id))
+            .map(|file| file.src_rel.as_str())
+            .collect();
+        let stayed: HashSet<String> = f
+            .back
+            .iter()
+            .map(|b| match b.to_string_lossy().replace('\\', "/") {
+                b if b.is_empty() => src_rel.clone(),
+                b => format!("{prefix}{b}"),
+            })
+            .chain(kept_rels.iter().map(ToString::to_string))
+            .collect();
+        // The moved entries by their ids in the other folder, and those ids' own here.
+        let mut arrivals: HashMap<String, PathBuf> = HashMap::new();
+        let mut was_id: HashMap<String, String> = HashMap::new();
+        for file in &j.files {
+            let mut id = &file.id;
+            if kept.contains(id) {
+                if let Some(copy) = to.index.remove(id) {
+                    to.index.insert(file.stays_as.clone(), copy);
+                }
+                id = &file.stays_as;
+            }
+            arrivals.insert(id.clone(), self.abs(&file.src_rel));
+            was_id.insert(id.clone(), file.id.clone());
+        }
+        if !kept.is_empty() {
+            derive_tree(&mut to.index);
+            if let Err(e) = to.save_index() {
+                to.warnings.push(format!(
+                    "The other folder's index could not be updated: {e}"
+                ));
+            }
+            // Comments written to what stayed are not to follow it.
+            rewrite_records_without(&src_top, |r| {
+                r.token == j.token && kept_rels.contains(r.path.as_str())
+            });
+        }
+        // 版本历史 goes along, by id.
+        crate::store::step("history");
+        let history: Vec<String> = j
+            .files
+            .iter()
+            .map(|file| &file.id)
+            .filter(|k| {
+                !kept.contains(*k) && copy_history(&self.history_base(), &to.history_base(), k)
+            })
+            .cloned()
+            .collect();
+
+        // Where each page of this folder was, for the mentions written before the move.
+        let mut mentionable: HashMap<PathBuf, String> = j
+            .files
+            .iter()
+            .filter(|file| file.meta.as_ref().is_some_and(|m| m.folder.is_none()))
+            .map(|file| (self.abs(&file.src_rel), file.id.clone()))
+            .collect();
+        for (k, c) in &self.index {
+            if c.folder.is_none() && !c.local() {
+                mentionable.insert(self.abs(&c.rel), k.clone());
+            }
+        }
+        let parent = self.index.get(&moved).and_then(|m| m.parent.clone());
+        let folder = self.index.get(&moved).is_none_or(|m| m.folder.is_some());
+        // The source lets go: its entries go (written as a deletion is).
+        let gone: HashMap<String, Meta> = j
+            .files
+            .iter()
+            .filter(|file| !kept.contains(&file.id))
+            .filter_map(|file| Some((file.id.clone(), self.index.remove(&file.id)?)))
+            .collect();
+        self.foreign
+            .retain(|k, _| !folder || !k.starts_with(&prefix) || stayed.contains(k));
+        derive_tree(&mut self.index);
+        self.keep_emptied(parent);
+        for file in &j.files {
+            self.parsed.remove(&file.id);
+        }
+        for k in gone.keys() {
+            self.loaded.borrow_mut().remove(k);
+        }
+        // The links: in the pages that arrived and those of the other folder that led here, then
+        // in the pages that stay.
+        let went = vec![relink::Shift {
+            files: HashMap::new(),
+            dirs: vec![(from.clone(), dest.clone())],
+        }];
+        let stayed: HashSet<PathBuf> = stayed.iter().map(|rel| self.abs(rel)).collect();
+        let cand = |k: &String| relink::Cand::new(k, (true, true, false), String::new());
+        let arrived = arrivals
+            .keys()
+            .filter(|k| {
+                to.index
+                    .get(*k)
+                    .is_some_and(|c| c.folder.is_none() && c.kind.is_doc())
+            })
+            .filter(|k| {
+                !f.resumed
+                    || j.pages
+                        .get(&was_id[*k])
+                        .is_some_and(|s| sum(&to.path(k.as_str())).is_ok_and(|now| now == *s))
+            })
+            .chain(&f.toward)
+            .map(cand)
+            .collect();
+        // (a file that stayed and has no copy there is still where it was)
+        let uncopied = stayed
+            .iter()
+            .filter(|p| {
+                p.strip_prefix(&from)
+                    .is_ok_and(|rest| under(&dest, rest).fs_symlink_metadata().is_err())
+            })
+            .cloned()
+            .collect();
+        to.relink_files(
+            relink::Rewrite {
+                cands: arrived,
+                shifts: went.clone(),
+                was_at: arrivals,
+                stays: uncopied,
+                mentionable: mentionable.clone(),
+                copy_from: Some(src_top),
+                ..Default::default()
+            },
+            true,
+        );
+        let left_behind = f.staying.iter().chain(&kept).map(cand).collect();
+        self.relink_files(
+            relink::Rewrite {
+                cands: left_behind,
+                shifts: went,
+                stays: stayed,
+                mentionable,
+                ..Default::default()
+            },
+            true,
+        );
+        crate::store::step("leave");
+        // The page is in the target already: an index not written here only lists it until the next `list` finds its file gone.
+        if let Err(e) = self.save_index() {
+            self.warnings.push(format!(
+                "Moved to the other folder, but the original folder's index could not be updated: {e}"
+            ));
+        }
+        Followed {
+            gone,
+            kept,
+            history,
+        }
     }
 
     /// Reserves `did` for the entry `entry_id` in this top (an id minted in
@@ -1501,99 +1598,92 @@ fn remove_history(from: &Path, id: &str) {
 }
 
 impl Store {
-    /// A move journal in this top (see `MoveJournal`): resolve the interrupted
-    /// move without ever deleting a person's file. Finish (index entries
-    /// settled, and on another device the source files out) only when the
-    /// arrival is proven — same device and every file in the target, or
-    /// another device and every file byte-for-byte the same there now
-    /// (a folder: both trees exactly the same files and bytes). In every
-    /// other case both copies stay exactly as they are and the recorded
-    /// home decides which shows the comments. An unreachable target leaves
-    /// everything, journal included, for the next open.
+    /// Finishes, or takes back, a move or rename that a stop cut short, from the records in this
+    /// top's `.delu/`. No file a person wrote is deleted, save an original whose copy has the same
+    /// bytes in the target.
+    ///
+    /// ```
+    /// # fn open(store: &mut delu_doc::store::Store) {
+    /// store.recover_move_journal();
+    /// # }
+    /// ```
     pub fn recover_move_journal(&mut self) {
-        let Ok(bytes) = crate::vfs::read(journal_path(&self.top_dir)) else {
+        self.recover_rename();
+        self.recover_move();
+    }
+
+    /// The record at `path`, when one is there and can be read.
+    fn read_journal(&mut self, path: &Path) -> Option<MoveJournal> {
+        let bytes = crate::vfs::read(path).ok()?;
+        match serde_json::from_slice::<MoveJournal>(&bytes) {
+            Ok(j) if !j.moves.is_empty() => Some(j),
+            _ => {
+                self.warnings.push(
+                    "A move record in this folder could not be read; the move it describes was left alone".into(),
+                );
+                None
+            }
+        }
+    }
+
+    fn recover_move(&mut self) {
+        let path = journal_path(&self.top_dir);
+        if !path.fs_exists() {
+            return;
+        }
+        let Some(target) = self.read_journal(&path).map(|j| j.target) else {
             return;
         };
-        let j: MoveJournal = match serde_json::from_slice(&bytes) {
-            Ok(j) => j,
-            Err(e) => {
-                self.warnings.push(format!(
-                    "A move record in this folder could not be read; the move it describes was left alone: {e}"
-                ));
-                return;
-            }
-        };
-        let dst_top = j.target.clone();
-        if !dst_top.fs_is_dir() {
+        // Its folder is not reachable: wait.
+        if !target.fs_is_dir() {
             return;
         }
         let Ok(mut to) = Self::open_with(
-            dst_top.clone(),
-            &library_key(&dst_top),
+            target.clone(),
+            &library_key(&target),
             self.me.clone(),
             false,
         ) else {
             return;
         };
-        let src_of = |f: &JournalFile| self.top_dir.join(&f.src_rel);
-        let dst_of = |f: &JournalFile| dst_top.join(&f.dst_rel);
-        let all_dst = j.files.iter().all(|f| dst_of(f).fs_exists());
-        let identical = j
-            .files
-            .iter()
-            .all(|f| !src_of(f).fs_exists() || identical_at(&src_of(f), &dst_of(f)));
+        let Ok(_locks) = self.begin_write_both(&mut to) else {
+            return;
+        };
+        // (a move still running held them: its record is gone now)
+        let Some(j) = self.read_journal(&path) else {
+            return;
+        };
+        let (_, src_rel, dst_rel) = j.moves[0].clone();
+        let (from, dest) = (self.abs(&src_rel), to.abs(&dst_rel));
+        let out = self.internal().join("leaving").join(&j.token);
         let _ = remove_tree(&to.moving_dir().join(&j.token));
-        if all_dst && (j.same_disk || identical) {
-            for f in &j.files {
-                to.index
-                    .entry(f.id.clone())
-                    .or_insert_with(|| f.meta.clone());
-            }
-            derive_tree(&mut to.index);
-            let _ = to.save_index();
-            if !j.same_disk {
-                for f in &j.files {
-                    copy_history(&self.history_base(), &to.history_base(), &f.id);
-                }
-                let mut deepest: Vec<&JournalFile> = j.files.iter().collect();
-                deepest.sort_by_key(|f| std::cmp::Reverse(f.src_rel.len()));
-                for f in deepest {
-                    let p = src_of(f);
-                    if p.fs_exists() {
-                        let _ = remove_tree(&p);
-                    }
-                }
-                for f in &j.files {
-                    remove_history(&self.history_base(), &f.id);
-                }
-            }
-            let mut changed = false;
-            for f in &j.files {
-                changed |= self.index.remove(&f.id).is_some();
-            }
-            self.foreign.retain(|k, _| {
-                !j.files
+        let sums: Sums = j.sums.iter().cloned().collect();
+        let here = from.fs_symlink_metadata().is_ok();
+        let there = dest.fs_symlink_metadata().is_ok();
+        // The originals were being compared.
+        let letting_go = !j.same_disk && out.fs_exists();
+        // Another disk, not let go yet: both sides must still have what was copied.
+        let copied = !j.same_disk
+            && here
+            && there
+            && !sums.is_empty()
+            && sums.iter().all(|(at, s)| {
+                [&from, &dest]
                     .iter()
-                    .any(|f| k == &f.src_rel || k.starts_with(&format!("{}/", f.src_rel)))
+                    .all(|top| sum(&under(top, at)).is_ok_and(|now| now == *s))
             });
-            if changed {
-                derive_tree(&mut self.index);
-                let _ = self.save_index();
-            }
+        if !here && !there && !letting_go {
             remove_journal(&self.top_dir);
-            self.warnings
-                .push("Finished a move to another folder that was interrupted".into());
-        } else {
-            // Both copies stay — files untouched on both sides. The target
-            // index entries this move saved come out (index state is the
-            // machine's, not a person's file): the target file is adopted
-            // by its next list under a fresh entry id, and the recorded
-            // home settles which copy shows the comments. The move records
-            // already point writers at the target, and a settle unions
-            // anything the old log gains.
+            return;
+        }
+        if j.step != "left" && !letting_go && !copied && (here || !there) {
+            // Back, or both copies stay: the files are not touched, and a file at the target is
+            // not taken for the note. The other folder's index lets go of what this move named.
+            let named = j.files.iter().flat_map(|f| [&f.id, &f.stays_as]);
+            to.say_nothing_of(named.clone().map(String::as_str));
             let mut changed = false;
-            for f in &j.files {
-                changed |= to.index.remove(&f.id).is_some();
+            for id in named {
+                changed |= to.index.remove(id).is_some();
             }
             if changed {
                 derive_tree(&mut to.index);
@@ -1601,8 +1691,276 @@ impl Store {
             }
             remove_journal(&self.top_dir);
             self.warnings
-                .push("A move to another folder was interrupted; both copies were kept".into());
+                .push("A move to another folder was interrupted; nothing was removed".into());
+            return;
         }
+        let base = base_name(&src_rel);
+        let mut back = j.back.clone();
+        if j.step != "left" && !j.same_disk {
+            if letting_go {
+                sort_out(
+                    &from,
+                    &out.join(base),
+                    Path::new(""),
+                    &sums,
+                    &mut vec![],
+                    &mut self.warnings,
+                );
+            } else if let Err(e) = let_go(&from, &out.join(base), &sums, &mut self.warnings) {
+                self.warnings.push(format!(
+                    "Moved to the other folder, but the original file could not be removed ({src_rel}): {e}"
+                ));
+            }
+            // What is at the old place now stayed behind.
+            files_under(&from, Path::new(""), &mut back);
+        }
+        for file in &j.files {
+            if let Some(meta) = &file.meta {
+                to.index
+                    .entry(file.id.clone())
+                    .or_insert_with(|| meta.clone());
+            }
+        }
+        derive_tree(&mut to.index);
+        let _ = to.save_index();
+        let going: HashSet<&str> = j.files.iter().map(|file| file.id.as_str()).collect();
+        let pages = |s: &Store| -> Vec<String> {
+            s.index
+                .iter()
+                .filter(|(k, c)| {
+                    !going.contains(k.as_str())
+                        && c.folder.is_none()
+                        && !c.local()
+                        && c.kind.is_doc()
+                })
+                .map(|(k, _)| k.clone())
+                .collect()
+        };
+        let (staying, toward) = (pages(self), pages(&to));
+        let done = self.follow_move(
+            &mut to,
+            Follow {
+                journal: &j,
+                back: &back,
+                staying,
+                toward,
+                resumed: true,
+            },
+        );
+        for k in &done.history {
+            remove_history(&self.history_base(), k);
+        }
+        let _ = crate::vfs::remove_dir(&out);
+        remove_journal(&self.top_dir);
+        for q in [self.history_base(), to.history_base()] {
+            crate::versions::fit_budget(&q, crate::time::now_ms());
+        }
+        self.warnings
+            .push("Finished a move to another folder that was interrupted".into());
+    }
+
+    /// `recover_move` for a rename or move inside this folder, whose links were still to follow.
+    fn recover_rename(&mut self) {
+        let path = rename_journal_path(&self.top_dir);
+        if !path.fs_exists() {
+            return;
+        }
+        // Held by whoever is following those links right now.
+        let Some(_held) = self.try_hold_rename() else {
+            return;
+        };
+        let Ok(_write) = self.begin_write() else {
+            return;
+        };
+        let Some(j) = self.read_journal(&path) else {
+            return;
+        };
+        // The moves whose files are where they were going, each entry once, where the last left it.
+        let mut moves: Vec<(String, String)> = vec![];
+        for (id, from, to) in &j.moves {
+            if self.abs(from).fs_symlink_metadata().is_ok()
+                || self.abs(to).fs_symlink_metadata().is_err()
+            {
+                continue;
+            }
+            match moves.iter_mut().find(|(k, _)| k == id) {
+                Some(m) => m.1.clone_from(to),
+                None => moves.push((id.clone(), to.clone())),
+            }
+        }
+        // The index as it was before them, and the moves made again in it alone.
+        for file in &j.files {
+            if let Some(m) = self.index.get_mut(&file.id) {
+                m.rel.clone_from(&file.src_rel);
+            }
+        }
+        derive_tree(&mut self.index);
+        moves.retain(|(id, to)| self.index.get(id).is_some_and(|m| m.rel != *to));
+        if !moves.is_empty() {
+            match self.plan_relocate(&moves) {
+                Ok(mut plan) => {
+                    // A moved page is followed only while it reads as it did before the move.
+                    self.keep_unfollowed(&mut plan, &j.pages);
+                    if let Err(e) = self.land_relocate(plan) {
+                        self.warnings
+                            .push(format!("An interrupted rename could not be saved: {e}"));
+                    }
+                    self.warnings
+                        .push("Finished a rename that was interrupted".into());
+                }
+                Err(e) => self
+                    .warnings
+                    .push(format!("An interrupted rename could not be finished: {e}")),
+            }
+        }
+        let _ = crate::vfs::remove_file(&path);
+    }
+
+    /// Drops from `plan` the moved pages that no longer read as they did before the move: their
+    /// links have been followed, or another program wrote to them.
+    fn keep_unfollowed(&self, plan: &mut super::Moving, pages: &HashMap<String, [u8; 32]>) {
+        let new_rel = &plan.new_rel;
+        plan.job.retain(|k| {
+            new_rel.get(k).is_none_or(|rel| {
+                pages
+                    .get(k)
+                    .is_some_and(|s| sum(&self.abs(rel)).is_ok_and(|now| now == *s))
+            })
+        });
+    }
+
+    /// The lock of the rename record, if no one holds it.
+    fn try_hold_rename(&self) -> Option<crate::vfs::File> {
+        let path = super::lock_path_at(&self.top_dir).with_extension("rename");
+        crate::vfs::create_dir_all(path.parent()?).ok()?;
+        let f = crate::vfs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(path)
+            .ok()?;
+        f.try_lock().ok()?;
+        Some(f)
+    }
+
+    /// Adds `moves`, about to be made (`new_rel`: where every entry goes), to the record of this
+    /// gesture, and writes it down when links will have to follow (`cands`: the pages with some).
+    pub(super) fn journal_rename(
+        &mut self,
+        earlier: Option<Log>,
+        moves: &[(String, String)],
+        new_rel: &HashMap<String, String>,
+        cands: &[String],
+    ) -> Result<Log> {
+        let mut log = earlier.unwrap_or_else(|| Log {
+            journal: MoveJournal {
+                token: uuid::Uuid::new_v4().to_string(),
+                target: self.top_dir.clone(),
+                step: "begin".to_string(),
+                same_disk: true,
+                moves: vec![],
+                files: vec![],
+                sums: vec![],
+                pages: HashMap::new(),
+                back: vec![],
+            },
+            lock: None,
+        });
+        let j = &mut log.journal;
+        for (id, to) in moves {
+            if let Some(m) = self.index.get(id) {
+                j.moves.push((id.clone(), m.rel.clone(), to.clone()));
+            }
+        }
+        let known: HashMap<String, usize> = j
+            .files
+            .iter()
+            .enumerate()
+            .map(|(i, f)| (f.id.clone(), i))
+            .collect();
+        for (k, to) in new_rel {
+            match known.get(k).and_then(|i| j.files.get_mut(*i)) {
+                Some(file) => file.dst_rel.clone_from(to),
+                None => {
+                    if let Some(m) = self.index.get(k) {
+                        j.files.push(JournalFile {
+                            id: k.clone(),
+                            src_rel: m.rel.clone(),
+                            dst_rel: to.clone(),
+                            meta: None,
+                            stays_as: String::new(),
+                        });
+                    }
+                }
+            }
+        }
+        if cands.is_empty() {
+            return Ok(log);
+        }
+        let moved: HashSet<&str> = j.files.iter().map(|f| f.id.as_str()).collect();
+        for k in cands {
+            if moved.contains(k.as_str())
+                && !j.pages.contains_key(k)
+                && let Ok(s) = sum(&self.path(k))
+            {
+                j.pages.insert(k.clone(), s);
+            }
+        }
+        if log.lock.is_none() {
+            log.lock = self.try_hold_rename();
+        }
+        // (another process is renaming here: its record stays, and this rename goes without one)
+        if log.lock.is_some() {
+            crate::store::step("journal");
+            write_journal(&rename_journal_path(&self.top_dir), &log.journal)?;
+        }
+        Ok(log)
+    }
+
+    /// The links a gesture left to follow have been: its record goes.
+    pub(super) fn drop_rename_journal(&self, log: Log) {
+        if log.lock.is_some() {
+            let _ = crate::vfs::remove_file(rename_journal_path(&self.top_dir));
+        }
+    }
+
+    /// Before the entries `ids`, named here for a move that did not happen, are taken out again:
+    /// writes that nothing is said of them. An id can come from a path, so a file found at one of
+    /// those names later has it, and must not take the note's pin and place.
+    fn say_nothing_of<'a>(&mut self, ids: impl Iterator<Item = &'a str>) {
+        let mut said = false;
+        for id in ids {
+            if let Some(m) = self.index.get_mut(id) {
+                *m = Meta {
+                    folder: m.folder.clone(),
+                    created: m.created,
+                    modified: m.modified,
+                    parent: m.parent.clone(),
+                    markdown: m.markdown,
+                    name: m.name.clone(),
+                    rel: m.rel.clone(),
+                    kind: m.kind,
+                    ..Meta::default()
+                };
+                said = true;
+            }
+        }
+        if said && let Err(e) = self.save_index() {
+            self.warnings.push(format!(
+                "The other folder's index could not be updated: {e}"
+            ));
+        }
+    }
+
+    /// Both libraries' write locks, in the one order every move takes them.
+    fn begin_write_both(&mut self, to: &mut Store) -> Result<(WriteLock, WriteLock)> {
+        Ok(if self.top_dir < to.top_dir {
+            let a = self.begin_write()?;
+            (a, to.begin_write()?)
+        } else {
+            let b = to.begin_write()?;
+            (self.begin_write()?, b)
+        })
     }
 
     /// Decides this top's settle jobs (at most `limit`), the shown note's
@@ -2531,6 +2889,20 @@ mod tests {
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).is_err()
     }
 
+    /// Runs `run` with the process dying before the step `at`.
+    fn stopped_at(at: &'static str, run: impl FnOnce()) {
+        let _stop = Meanwhile::at(at, || panic!("stopped"));
+        assert!(
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).is_err(),
+            "no step {at}"
+        );
+    }
+
+    /// The first step after the files arrived.
+    fn after_arrival(other: bool) -> &'static str {
+        if other { "let go" } else { "history" }
+    }
+
     /// Every file a person can see in `dir`, by path, with its text.
     fn seen(dir: &Path) -> std::collections::BTreeMap<PathBuf, String> {
         let mut out = std::collections::BTreeMap::new();
@@ -2945,14 +3317,19 @@ mod tests {
         a.set_pinned(&p, true).unwrap();
         for other in [false, true] {
             OTHER_DISK.with(|o| o.set(other));
-            DIE_AT.with(|d| d.set(11));
-            assert!(
-                a.move_across(&mut b, &f, None, Place::Before(None))
-                    .is_err()
-            );
-            DIE_AT.with(|d| d.set(0));
+            {
+                // Another program takes the name just before the files arrive.
+                let taken = lb.0.join("夹");
+                let _meanwhile = Meanwhile::at("arrive", move || assert!(make(&taken, "taken")));
+                assert!(
+                    a.move_across(&mut b, &f, None, Place::Before(None))
+                        .is_err()
+                );
+            }
             OTHER_DISK.with(|o| o.set(false));
-            assert!(la.0.join("夹/页.xml").fs_is_file() && !lb.0.join("夹").fs_exists());
+            assert_eq!(lb.read("夹"), "taken");
+            crate::vfs::remove_file(lb.0.join("夹")).unwrap();
+            assert!(la.0.join("夹/页.xml").fs_is_file());
             assert_eq!(moving_left(&lb), 0);
             assert!(entry(&mut la.open(), &p).unwrap().meta.pinned);
             assert!(entry(&mut lb.open(), &p).is_none() && entry(&mut b, &p).is_none());
@@ -2982,13 +3359,15 @@ mod tests {
             let p = a.create_from_in(&doc("页"), Some(&f)).unwrap();
             a.set_pinned(&p, true).unwrap();
             OTHER_DISK.with(|o| o.set(other));
-            DIE_AT.with(|d| d.set(step));
-            let died = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                a.move_across(&mut b, &f, None, Place::Before(None))
-            }));
-            DIE_AT.with(|d| d.set(0));
+            let at = match step {
+                1 => "arrive",
+                2 => after_arrival(other),
+                _ => "done",
+            };
+            stopped_at(at, || {
+                let _ = a.move_across(&mut b, &f, None, Place::Before(None));
+            });
             OTHER_DISK.with(|o| o.set(false));
-            assert!(died.is_err());
             drop((a, b));
             let (mut a, mut b) = (la.open(), lb.open());
             let (in_a, in_b) = (entry(&mut a, &p), entry(&mut b, &p));
@@ -3408,12 +3787,9 @@ mod tests {
             ),
         );
         let p = entry_at(&mut a, "甲.md");
-        DIE_AT.with(|d| d.set(2));
-        let died = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            a.move_across(&mut b, &p, None, Place::Before(None))
-        }));
-        DIE_AT.with(|d| d.set(0));
-        assert!(died.is_err());
+        stopped_at("history", || {
+            let _ = a.move_across(&mut b, &p, None, Place::Before(None));
+        });
         drop((a, b));
         for _ in 0..2 {
             let (mut a, mut b) = (la.open(), lb.open());
@@ -3440,13 +3816,10 @@ mod tests {
         put_file(&la, "甲.md", &note_with_id("# 甲", "hello world line"));
         let p = entry_at(&mut a, "甲.md");
         OTHER_DISK.with(|o| o.set(true));
-        DIE_AT.with(|d| d.set(2));
-        let died = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            a.move_across(&mut b, &p, None, Place::Before(None))
-        }));
-        DIE_AT.with(|d| d.set(0));
+        stopped_at("let go", || {
+            let _ = a.move_across(&mut b, &p, None, Place::Before(None));
+        });
         OTHER_DISK.with(|o| o.set(false));
-        assert!(died.is_err());
         drop((a, b));
         let gone = lb.0.with_extension("gone");
         crate::vfs::rename(&lb.0, &gone).unwrap();
@@ -3492,12 +3865,9 @@ mod tests {
         );
         put_file(&lb, &format!(".delu/annotations/{CARRY_ID}.jsonl"), &prior);
         let p = entry_at(&mut a, "甲.md");
-        DIE_AT.with(|d| d.set(1));
-        let died = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            a.move_across(&mut b, &p, None, Place::Before(None))
-        }));
-        DIE_AT.with(|d| d.set(0));
-        assert!(died.is_err());
+        stopped_at("arrive", || {
+            let _ = a.move_across(&mut b, &p, None, Place::Before(None));
+        });
         drop((a, b));
         let (mut a, mut b) = (la.open(), lb.open());
         let merged = crate::vfs::read_to_string(log_path(&lb)).unwrap();
@@ -3539,13 +3909,10 @@ mod tests {
         );
         let p = entry_at(&mut a, "甲.md");
         OTHER_DISK.with(|o| o.set(true));
-        DIE_AT.with(|d| d.set(1));
-        let died = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            a.move_across(&mut b, &p, None, Place::Before(None))
-        }));
-        DIE_AT.with(|d| d.set(0));
+        stopped_at("arrive", || {
+            let _ = a.move_across(&mut b, &p, None, Place::Before(None));
+        });
         OTHER_DISK.with(|o| o.set(false));
-        assert!(died.is_err());
         drop((a, b));
         // The second writer, still appending to the source file.
         let mut batch = String::new();
@@ -3611,13 +3978,10 @@ mod tests {
         put_file(&la, "甲.md", &note_with_id("# 甲", "hello world line"));
         let p = entry_at(&mut a, "甲.md");
         OTHER_DISK.with(|o| o.set(true));
-        DIE_AT.with(|d| d.set(2));
-        let died = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            a.move_across(&mut b, &p, None, Place::Before(None))
-        }));
-        DIE_AT.with(|d| d.set(0));
+        stopped_at("let go", || {
+            let _ = a.move_across(&mut b, &p, None, Place::Before(None));
+        });
         OTHER_DISK.with(|o| o.set(false));
-        assert!(died.is_err());
         drop((a, b));
         // The person edits the copy in B before the app next opens A.
         let edited = format!("{}\nedited after the crash\n", lb.read("甲.md"));
@@ -3645,13 +4009,10 @@ mod tests {
         put_file(&la, "夹/甲.md", &note_with_id("# 甲", "hello world line"));
         let f = entry_at(&mut a, "夹");
         OTHER_DISK.with(|o| o.set(true));
-        DIE_AT.with(|d| d.set(2));
-        let died = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            a.move_across(&mut b, &f, None, Place::Before(None))
-        }));
-        DIE_AT.with(|d| d.set(0));
+        stopped_at("let go", || {
+            let _ = a.move_across(&mut b, &f, None, Place::Before(None));
+        });
         OTHER_DISK.with(|o| o.set(false));
-        assert!(died.is_err());
         drop((a, b));
         let edited = format!("{}\nedited at home\n", la.read("夹/甲.md"));
         put_file(&la, "夹/甲.md", &edited);
@@ -4085,10 +4446,8 @@ mod tests {
                         .unwrap()
                         .id;
                     OTHER_DISK.with(|o| o.set(rnd() % 2 == 0));
-                    let crash = rnd() % 4 == 0;
-                    if crash {
-                        DIE_AT.with(|d| d.set(1 + (rnd() % 3) as u8));
-                    }
+                    // A process that dies, before some step of the move.
+                    let stop = (rnd() % 4 == 0).then(|| (rnd() % 14) as usize);
                     let (fs, ts) = if from < dst {
                         let (l, r) = stores.split_at_mut(dst);
                         (&mut l[from], &mut r[0])
@@ -4096,16 +4455,22 @@ mod tests {
                         let (l, r) = stores.split_at_mut(from);
                         (&mut r[0], &mut l[dst])
                     };
-                    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        fs.move_across(ts, &entry, None, Place::Before(None))
-                    }));
-                    DIE_AT.with(|d| d.set(0));
+                    let mut moved = None;
+                    let mut run = || {
+                        moved = Some(fs.move_across(ts, &entry, None, Place::Before(None)));
+                    };
+                    let died = match stop {
+                        Some(n) => dies_at(n, run),
+                        None => {
+                            run();
+                            false
+                        }
+                    };
                     OTHER_DISK.with(|o| o.set(false));
-                    if crash {
-                        assert!(r.is_err());
+                    if died {
                         stores = reopen(&libs);
                     } else {
-                        r.unwrap().unwrap();
+                        moved.unwrap().unwrap();
                     }
                 }
                 7 => {

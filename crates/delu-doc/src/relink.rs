@@ -855,6 +855,8 @@ pub(crate) struct Rewrite {
     pub(crate) copy_from: Option<PathBuf>,
     /// (id, path before, path after) of what moved.
     pub(crate) gesture: Vec<(String, String, String)>,
+    /// The record a stop before the links have followed is finished from.
+    pub(super) log: Option<super::across::Log>,
     /// What an earlier rewrite changed in each file, when this move undoes it.
     pub(crate) ledgered: HashMap<String, LineEdits>,
     /// What the rewrites have done so far.
@@ -862,6 +864,11 @@ pub(crate) struct Rewrite {
 }
 
 impl Rewrite {
+    /// Leaves only the files `keep` says are still to be looked at.
+    pub(crate) fn retain(&mut self, keep: impl Fn(&str) -> bool) {
+        self.cands.retain(|c| keep(&c.id));
+    }
+
     /// The files it has yet to rewrite.
     pub(crate) fn cands_ids(&self) -> impl Iterator<Item = &str> {
         self.cands.iter().map(|c| c.id.as_str())
@@ -902,6 +909,8 @@ impl Rewrite {
         self.stays.extend(later.stays);
         self.mentionable.extend(later.mentionable);
         self.copy_from = self.copy_from.take().or(later.copy_from);
+        // (made from this one's: it holds both)
+        self.log = later.log.or_else(|| self.log.take());
         for (id, from, to) in later.gesture {
             match self.gesture.iter_mut().find(|g| g.0 == id) {
                 Some(g) => g.2 = to,
@@ -1128,6 +1137,9 @@ impl Store {
             crate::versions::fit_budget(&self.history_base(), crate::time::now_ms());
         }
         self.ledger.record(job.gesture, prog.rewrote);
+        if let Some(log) = job.log.take() {
+            self.drop_rename_journal(log);
+        }
     }
 
     /// Says that the links in page `id` could not be updated, and `why`.

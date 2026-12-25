@@ -1210,6 +1210,7 @@ mod mem {
         }
     }
 
+    #[derive(Debug)]
     pub struct File {
         data: Arc<Mutex<Vec<u8>>>,
         pos: u64,

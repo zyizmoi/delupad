@@ -580,6 +580,21 @@ impl EntryKey {
     }
 }
 
+/// A move inside one folder, worked out (`Store::plan_relocate`) and not yet made.
+struct Moving {
+    /// The links to follow once it is made.
+    job: relink::Rewrite,
+    /// Where every entry that goes ends up, by id.
+    new_rel: HashMap<String, String>,
+    /// Each moved folder (its path and a `/`), and where it goes.
+    dirs: Vec<(String, String)>,
+    /// What the folder order names: the files (path, title, new path) and the folders.
+    named: Vec<(String, String, String)>,
+    named_dirs: Vec<(String, String)>,
+    /// The folders something leaves.
+    left: Vec<String>,
+}
+
 pub struct Store {
     file_changes: Vec<std::sync::Weak<std::sync::Mutex<Vec<FileDelta>>>>,
     loaded: std::cell::RefCell<HashMap<String, String>>,
@@ -5275,13 +5290,70 @@ impl Store {
     /// first, then the paths of what is inside moved folders, then the links
     /// that pointed at them or out of them, so no mention breaks.
     fn relocate(&mut self, moves: &[(String, String)]) -> Result<()> {
+        let mut plan = self.plan_relocate(moves)?;
+        // Written down before a file moves, when links will have to follow: a stop is finished
+        // from it (`recover_move_journal`).
+        let cands: Vec<String> = self
+            .rewrites
+            .iter()
+            .flat_map(|j| j.cands_ids())
+            .chain(plan.job.cands_ids())
+            .map(str::to_string)
+            .collect();
+        let earlier = self.rewrites.as_mut().and_then(|j| j.log.take());
+        plan.job.log = Some(self.journal_rename(earlier, moves, &plan.new_rel, &cands)?);
+        let mut done: Vec<(PathBuf, PathBuf)> = vec![];
+        for (id, to) in moves {
+            let from = self.abs(&self.index[id].rel);
+            let dest = self.abs(to);
+            step("arrive");
+            let r = (|| -> Result<()> {
+                if let Some(p) = dest.parent() {
+                    crate::vfs::create_dir_all(p)?;
+                }
+                // A change of case only is the same file on macOS and Windows; on a case-sensitive
+                // disk (Linux, Android, the web) the other name may be another file (C04-10).
+                if same_file_at(&from, &dest) {
+                    // Its own name in another case: the same file, renamed in place.
+                    crate::vfs::rename(&from, &dest)?;
+                } else {
+                    crate::vfs::rename_new(&from, &dest).map_err(|e| {
+                        if e.kind() == std::io::ErrorKind::AlreadyExists {
+                            anyhow::anyhow!("A file with this name is already there: {to}")
+                        } else {
+                            e.into()
+                        }
+                    })?;
+                }
+                Ok(())
+            })();
+            if let Err(e) = r {
+                for (a, b) in done.iter().rev() {
+                    let _ = crate::vfs::rename(b, a);
+                }
+                // The gesture's earlier moves still have their links to follow.
+                if let Some(log) = plan.job.log.take() {
+                    match &mut self.rewrites {
+                        Some(j) => j.log = Some(log),
+                        None => self.drop_rename_journal(log),
+                    }
+                }
+                return Err(e);
+            }
+            done.push((from, dest));
+        }
+        self.land_relocate(plan)
+    }
+
+    /// What moving `moves` comes to, from the index and the links as listed: nothing is written.
+    fn plan_relocate(&self, moves: &[(String, String)]) -> Result<Moving> {
         anyhow::ensure!(!self.flat, "An old-format library has no real folders");
         let left: Vec<String> = moves
             .iter()
             .filter_map(|(id, _)| self.index.get(id)?.parent.clone())
             .collect();
         let mut new_rel: HashMap<String, String> = HashMap::new();
-        let mut dirs: Vec<(String, &str)> = vec![];
+        let mut dirs: Vec<(String, String)> = vec![];
         for (id, to) in moves {
             let m = self
                 .index
@@ -5304,7 +5376,7 @@ impl Store {
                         new_rel.insert(k.clone(), format!("{to}/{rest}"));
                     }
                 }
-                dirs.push((prefix, to));
+                dirs.push((prefix, to.clone()));
             }
             new_rel.insert(id.clone(), to.clone());
         }
@@ -5494,39 +5566,26 @@ impl Store {
                 (m.folder.is_some() && m.rel != *to).then(|| (m.rel.clone(), to.clone()))
             })
             .collect();
-        let mut done: Vec<(PathBuf, PathBuf)> = vec![];
-        for (id, to) in moves {
-            let from = self.abs(&self.index[id].rel);
-            let dest = self.abs(to);
-            step("arrive");
-            let r = (|| -> Result<()> {
-                if let Some(p) = dest.parent() {
-                    crate::vfs::create_dir_all(p)?;
-                }
-                // A change of case only is the same file on macOS and Windows; on a case-sensitive
-                // disk (Linux, Android, the web) the other name may be another file (C04-10).
-                if same_file_at(&from, &dest) {
-                    // Its own name in another case: the same file, renamed in place.
-                    crate::vfs::rename(&from, &dest)?;
-                } else {
-                    crate::vfs::rename_new(&from, &dest).map_err(|e| {
-                        if e.kind() == std::io::ErrorKind::AlreadyExists {
-                            anyhow::anyhow!("A file with this name is already there: {to}")
-                        } else {
-                            e.into()
-                        }
-                    })?;
-                }
-                Ok(())
-            })();
-            if let Err(e) = r {
-                for (a, b) in done.iter().rev() {
-                    let _ = crate::vfs::rename(b, a);
-                }
-                return Err(e);
-            }
-            done.push((from, dest));
-        }
+        Ok(Moving {
+            job,
+            new_rel,
+            dirs,
+            named,
+            named_dirs,
+            left,
+        })
+    }
+
+    /// The files of `plan` are where they are going: the index, the folder order and the links follow.
+    fn land_relocate(&mut self, plan: Moving) -> Result<()> {
+        let Moving {
+            job,
+            new_rel,
+            dirs,
+            named,
+            named_dirs,
+            left,
+        } = plan;
         for (k, rel) in &new_rel {
             if let Some(m) = self.index.get_mut(k) {
                 m.rel = rel.clone();
