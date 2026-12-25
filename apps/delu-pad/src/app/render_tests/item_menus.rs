@@ -91,6 +91,8 @@ fn a_note_and_a_folder_have_one_menu_with_delete_apart(cx: &mut TestAppContext) 
 /// and Back from a note opened from it returns to the page as it was left.
 #[gpui::test]
 fn connections_is_a_place_of_its_own(cx: &mut TestAppContext) {
+    // the way back into the cards has tests of its own (lines.rs)
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
     let (ws, cx, [page, note, folder]) = project(cx);
     let offered = ws.read_with(cx, |w, _| {
         [&note, &folder].map(|row| w.row_acts(row, None).contains(&Act::Connections))
