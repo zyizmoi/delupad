@@ -70,11 +70,11 @@ pub(crate) fn send(addr: SocketAddr, request: &HttpRequest) -> Result<HttpRespon
 }
 
 /// A running server over `folder`; dropping it stops it.
-struct Running(Option<tokio::runtime::Runtime>);
+pub(super) struct Running(Option<tokio::runtime::Runtime>);
 
 impl Running {
     /// Starts the server and points the harness at it.
-    fn start(h: &Harness, folder: &Path) -> Self {
+    pub(super) fn start(h: &Harness, folder: &Path) -> Self {
         let (config, now) = {
             let server = h.server.lock().unwrap();
             (server.config.clone(), server.now.clone())

@@ -72,9 +72,10 @@ pub use vault::{GitConfig, GitVault};
 pub type ClashHook<'a> = &'a dyn Fn(&str, &str, &[u8], &str, &[u8]);
 
 /// The pre-sync snapshot callback of [`SyncContext::on_presync`]:
-/// `(path, this device's current bytes)`. Returning `Err` stops the sync
-/// before the checkout that would change `path` (nothing is applied).
-pub type PresyncHook<'a> = &'a dyn Fn(&str, &[u8]) -> Result<(), String>;
+/// `(path, this device's current bytes, the bytes coming in)`, the last
+/// empty for a deletion. Returning `Err` stops the sync before the
+/// checkout that would change `path` (nothing is applied).
+pub type PresyncHook<'a> = &'a dyn Fn(&str, &[u8], &[u8]) -> Result<(), String>;
 
 /// When a sync runs, as the caller sees it. Time is an input: this crate never reads a clock.
 #[derive(Clone, Copy)]
@@ -89,8 +90,8 @@ pub struct SyncContext<'a> {
     /// review; `None` skips snapshots.
     pub on_clash: Option<ClashHook<'a>>,
     /// Called for each file the coming checkout will overwrite or delete
-    /// (a fast-forward or merge result), with this device's current bytes,
-    /// before the checkout. The app saves them to History; returning
+    /// (a fast-forward or merge result), with this device's current bytes and
+    /// those coming in, before the checkout. The app saves them to History; returning
     /// `Err` aborts the sync before anything is applied. `None` skips
     /// snapshots (headless runs).
     pub on_presync: Option<PresyncHook<'a>>,

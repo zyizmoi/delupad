@@ -3520,23 +3520,32 @@ fn x10_pending_resend_parent_pruned() {
         &k_body,
         7,
     );
-    // The resend keeps being refused (re-armed: the fake consumes one
-    // failure per arm) while A pull-commits behind K.
+    // Every manifest keeps being refused (re-armed: the fake consumes one
+    // failure per arm). Round 0 pulls K while the delta on D1 waits. That one
+    // does not build on K and the feed does not have it, so round 1 makes a
+    // new one on K, and round 2 finds that one waiting.
     for n in 0..3 {
         h.arm_manifest_failure();
         tick(&h, 5_000);
-        let r = must_round(&mut ea, &format!("X10 A pending-resend round {n}"));
-        assert!(
-            r.pending_push,
-            "X10 A round {n} must report pending_push while resend refused: {r:?}"
-        );
-        assert!(r.conflicts.is_empty(), "X10 A round {n} conflicted: {r:?}");
+        match try_round(&mut ea) {
+            Ok(r) => {
+                assert!(n != 1, "X10 A round 1 must fail at the new manifest: {r:?}");
+                assert!(
+                    r.pending_push,
+                    "X10 A round {n} must report pending_push while resend refused: {r:?}"
+                );
+                assert!(r.conflicts.is_empty(), "X10 A round {n} conflicted: {r:?}");
+            }
+            Err(error) => assert!(n == 1, "X10 A round {n}: {error}"),
+        }
+        if n == 0 {
+            assert!(
+                manifest_ids_of(&state_a, &vault_id).contains(&d1),
+                "X10: D1 (parent of the pending sealed manifest) was pruned while the resend was pending; ids={}",
+                mids(&state_a, &vault_id)
+            );
+        }
     }
-    assert!(
-        manifest_ids_of(&state_a, &vault_id).contains(&d1),
-        "X10: D1 (parent of the pending sealed manifest) was pruned while the resend was pending; ids={}",
-        mids(&state_a, &vault_id)
-    );
     // The failure arm was consumed by the last refused round; the
     // resend now lands.
     for n in 0..4 {

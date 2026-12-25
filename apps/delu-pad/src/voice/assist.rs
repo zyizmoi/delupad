@@ -76,7 +76,8 @@ impl Workspace {
         let cost = cost_micro
             .unwrap_or_else(|| crate::delu_reader::runtime::logged_cost(model, &usage, false));
         if !self.reader.test_double && usage.input > 0 {
-            self.reader_spend(model, &usage, cx);
+            // As in `logged_cost` above: these calls are counted as cloud calls.
+            self.reader_spend(model, &usage, false, cx);
         }
         crate::delu_reader::decide::log_call(crate::delu_reader::decide::Call {
             at_ms: crate::delu_reader::clock::now_ms(),

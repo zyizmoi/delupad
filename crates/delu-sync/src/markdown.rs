@@ -190,7 +190,7 @@ fn leading_ws(s: &str) -> &str {
 /// pair, and with any code fence it leaves open closed, which would hide the
 /// marks after it.
 fn version(text: &str) -> String {
-    let mut out = without_marks(text)
+    let mut out = without_marks(text, true)
         .trim_end_matches(['\r', '\n'])
         .to_string();
     if let Some(fence) = open_fence(&out) {
@@ -1266,6 +1266,123 @@ impl Level {
     }
 }
 
+/// What two additions at one place have alike.
+enum Alike {
+    /// The whole of the second stands in the first.
+    InFirst,
+    /// The whole of the first stands in the second.
+    InSecond,
+    /// So many units at the start and at the end.
+    Ends(usize, usize),
+}
+
+/// The rule for two additions to a note at one place: what they have alike is
+/// written once where one stands whole in the other, and at the start and end. Else a line
+/// both have stays in both, or two sections would be run together. A heading, a
+/// rule or code belongs to what stands around it, so the start and end stop
+/// there.
+fn alike(first: &[&str], second: &[&str]) -> Alike {
+    if stands_in(second, first) {
+        Alike::InFirst
+    } else if stands_in(first, second) {
+        Alike::InSecond
+    } else {
+        let (before, after) = same_ends(first, second, |unit| !belongs_to_its_section(unit));
+        Alike::Ends(before, after)
+    }
+}
+
+/// How many units both start with, and then how many both end with, up to one
+/// that is not `shared`.
+fn same_ends(first: &[&str], second: &[&str], shared: impl Fn(&str) -> bool) -> (usize, usize) {
+    let same = |(x, y): &(&&str, &&str)| x == y && shared(x);
+    let before = first.iter().zip(second).take_while(same).count();
+    let after = first
+        .iter()
+        .rev()
+        .zip(second.iter().rev())
+        .take_while(same)
+        .count()
+        .min(first.len() - before)
+        .min(second.len() - before);
+    (before, after)
+}
+
+/// Whether all of `part` stands in `whole` as one unbroken stretch. A part
+/// with no letter or digit (a rule, an empty checkbox) says nothing about where
+/// it came from.
+fn stands_in(part: &[&str], whole: &[&str]) -> bool {
+    part.iter().any(|unit| unit.contains(char::is_alphanumeric))
+        && whole.windows(part.len()).any(|stretch| stretch == part)
+}
+
+/// Whether a unit is a heading, a rule or code.
+fn belongs_to_its_section(unit: &str) -> bool {
+    // Behind a line break, or a rule could open frontmatter.
+    let text = format!("\n{unit}");
+    delu_md::parse(&text).blocks().first().is_some_and(|block| {
+        matches!(
+            block.kind,
+            delu_md::BlockKind::Heading { .. }
+                | delu_md::BlockKind::ThematicBreak
+                | delu_md::BlockKind::CodeBlock { .. }
+        )
+    })
+}
+
+/// Reads a version of a pair as the units of a note. They hold every byte but
+/// the line breaks between them, so what a Markdown reader makes no block of (a
+/// link definition) is in one. `text` must open with a line break: two rules at
+/// its start would read as frontmatter.
+fn with_units<T>(text: &str, read: impl FnOnce(&Units<'_>) -> T) -> T {
+    let layout = locate(text);
+    read(&Units::blocks(text, &split(&layout).segments))
+}
+
+/// The two versions of an old pair as they stand one after the other in a new
+/// version. They are two readings of one stretch, not two sections, so what
+/// both have is in the middle as often as at the ends: a unit the first has is
+/// cut out of the second wherever it stands, each as often as it is there, or
+/// every later merge would stack it again. A heading, a rule or code stays with
+/// what stands around it, and no other byte is touched.
+pub(crate) fn old_versions(first: &str, second: &str) -> (String, String) {
+    let (one, two) = (format!("\n{first}"), format!("\n{second}"));
+    with_units(&one, |a| {
+        with_units(&two, |b| {
+            if stands_in(&b.bodies, &a.bodies) {
+                return (first.to_string(), String::new());
+            }
+            if stands_in(&a.bodies, &b.bodies) {
+                return (second.to_string(), String::new());
+            }
+            let mut left: HashMap<&str, usize> = HashMap::new();
+            for unit in &a.bodies {
+                *left.entry(unit).or_default() += 1;
+            }
+            let mut cut = Vec::new();
+            for (unit, range) in b.bodies.iter().zip(&b.ranges) {
+                if let Some(n) = left.get_mut(unit).filter(|n| **n > 0)
+                    && unit.contains(char::is_alphanumeric)
+                    && !belongs_to_its_section(unit)
+                {
+                    *n -= 1;
+                    cut.push(range.clone());
+                }
+            }
+            if cut.is_empty() {
+                return (first.to_string(), second.to_string());
+            }
+            let mut rest = two.clone();
+            for range in cut.into_iter().rev() {
+                rest.replace_range(range, "");
+            }
+            // The line breaks around it are the pair's to write.
+            let rest = rest.trim_matches(['\r', '\n']).to_string();
+            (first.to_string(), rest)
+        })
+    })
+}
+
 /// The merged text being written, unit by unit.
 struct Out {
     text: String,
@@ -1403,10 +1520,12 @@ impl Merge<'_, '_> {
     /// Both versions, each whole, in one pair.
     fn pair(&mut self, gap: &str, was: &str, first: &str, second: &str) {
         // A text file is not Markdown: nothing is added to its versions.
-        let whole = if self.out.level == Level::Line {
-            without_marks
-        } else {
-            version
+        let whole = |text: &str| {
+            if self.out.level == Level::Line {
+                without_marks(text, false)
+            } else {
+                version(text)
+            }
         };
         let (first, second) = (whole(first), whole(second));
         let text = clash_block(&first, &second, self.out.eol.as_str());
@@ -1497,8 +1616,9 @@ impl Merge<'_, '_> {
         }
     }
 
-    /// What both sides added at one place: shared units once, then both, ours
-    /// first. Blocks added where there was no base text pair instead (§5).
+    /// What both sides added at one place: what [`alike`] finds in both once,
+    /// then the rest of each, ours first. Blocks added where there was no base
+    /// text pair instead (§5).
     /// Text is shared only if it came from one place: what one side moved here
     /// and the other copied or wrote are two texts, and both stay.
     fn added(&mut self, b: &Range<usize>, o: Range<usize>, t: Range<usize>) {
@@ -1506,21 +1626,19 @@ impl Merge<'_, '_> {
         let moved = |side, r| !self.moved_in(side, b, r).is_empty();
         // What only one side added has nothing to be shared with.
         let one_place = o.is_empty() || t.is_empty() || moved(ours, &o) == moved(theirs, &t);
-        let both = || {
-            ours.keys[o.clone()]
-                .iter()
-                .zip(&theirs.keys[t.clone()])
-                .take_while(|_| one_place)
+        let (ok, tk) = (&ours.keys[o.clone()], &theirs.keys[t.clone()]);
+        let (before, after) = if !one_place {
+            (0, 0)
+        } else if self.out.level == Level::Line || self.base.bodies.is_empty() {
+            // A text file, or two whole notes: a title both have is one title.
+            same_ends(ok, tk, |_| true)
+        } else {
+            match alike(ok, tk) {
+                Alike::InFirst => return self.take(ours, ours.gap(o.start), &o),
+                Alike::InSecond => return self.take(theirs, theirs.gap(t.start), &t),
+                Alike::Ends(before, after) => (before, after),
+            }
         };
-        let before = both().take_while(|(x, y)| x == y).count();
-        let after = ours.keys[o.clone()]
-            .iter()
-            .rev()
-            .zip(theirs.keys[t.clone()].iter().rev())
-            .take_while(|(x, y)| one_place && x == y)
-            .count()
-            .min(o.len() - before)
-            .min(t.len() - before);
         let om = o.start + before..o.end - after;
         let tm = t.start + before..t.end - after;
         self.take(ours, ours.gap(o.start), &(o.start..om.start));
@@ -1529,7 +1647,10 @@ impl Merge<'_, '_> {
             crate::diff3::tokens(theirs.span(&tm)),
         );
         let unlike = !om.is_empty() && !tm.is_empty();
-        if unlike && self.out.level == Level::Block && self.base.bodies.is_empty() {
+        let in_a_pair = unlike
+            && (self.in_new_pair(ours, &om, theirs, &tm)
+                || self.in_new_pair(theirs, &tm, ours, &om));
+        if unlike && self.out.level == Level::Block && self.base.bodies.is_empty() || in_a_pair {
             self.pair(ours.gap(om.start), "", ours.span(&om), theirs.span(&tm));
         } else if one_place && !om.is_empty() && !ot.is_empty() && tt.starts_with(&ot) {
             self.take(theirs, theirs.gap(tm.start), &tm);
@@ -1678,6 +1799,58 @@ impl Merge<'_, '_> {
         }
     }
 
+    /// Whether all that `side` added at `r` stands unbroken in one version of a
+    /// pair the `other` side wrote at `at`. A pair the base has too says
+    /// nothing new, and a text file's versions are not read as blocks.
+    fn in_new_pair(
+        &self,
+        side: &Units<'_>,
+        r: &Range<usize>,
+        other: &Units<'_>,
+        at: &Range<usize>,
+    ) -> bool {
+        let added = side.bodies.get(r.clone()).unwrap_or_default();
+        if added.is_empty() || self.out.level == Level::Line {
+            return false;
+        }
+        other
+            .bodies
+            .get(at.clone())
+            .unwrap_or_default()
+            .iter()
+            .filter(|body| body.contains(CLASH_OPEN) && !self.base.bodies.contains(*body))
+            .flat_map(|body| find_clashes(body))
+            .any(|pair| {
+                [pair.first, pair.second].iter().any(|version| {
+                    with_units(&format!("\n{version}"), |units| {
+                        stands_in(added, &units.bodies)
+                    })
+                })
+            })
+    }
+
+    /// What one side added right beside a stretch where the other side wrote a
+    /// pair that holds it too (both had merged the same change before) is one
+    /// stretch with it: it would stand in the pair and beside it.
+    fn taken_in(&self, regions: Vec<Region>) -> Vec<Region> {
+        let beside = |(b, o, t): &Region, (_, po, pt): &Region| {
+            b.is_empty()
+                && (self.in_new_pair(self.ours, o, self.theirs, pt)
+                    || self.in_new_pair(self.theirs, t, self.ours, po))
+        };
+        let mut out: Vec<Region> = Vec::with_capacity(regions.len());
+        for region in regions {
+            match out.last_mut() {
+                Some(last) if beside(&region, last) || beside(last, &region) => {
+                    (last.0.end, last.1.end, last.2.end) =
+                        (region.0.end, region.1.end, region.2.end);
+                }
+                _ => out.push(region),
+            }
+        }
+        out
+    }
+
     /// Where one side deleted a unit the other kept, and beside it edited a unit
     /// the other deleted, taking words of the first into it, the two were run
     /// into one: a version is not empty where its side kept text of them.
@@ -1785,7 +1958,7 @@ fn merge_units(
             regions.push((p..p, o, t));
         }
     }
-    for region in merge.widened(regions) {
+    for region in merge.taken_in(merge.widened(regions)) {
         merge.region(region, sub);
     }
     let mut out = merge.out;
@@ -1826,7 +1999,16 @@ fn list_item_merge(
                     .filter(|i| i.depth == 0)
                     .map(|i| i.range.clone())
                     .collect();
-                (!tops.is_empty()).then_some(tops)
+                // Only what the items hold is merged. A link definition is no
+                // block: it stands beside the items, and one side's edit of it
+                // would be lost. The word merge reads the whole text.
+                let ends = std::iter::once(0).chain(tops.iter().map(|r| r.end));
+                let starts = tops.iter().map(|r| r.start).chain([text.len()]);
+                let only_items = ends.zip(starts).all(|(from, to)| {
+                    text.get(from..to)
+                        .is_some_and(|beside| beside.trim().is_empty())
+                });
+                (!tops.is_empty() && only_items).then_some(tops)
             }
             _ => None,
         }
@@ -1918,6 +2100,17 @@ fn submerge_block(
     let marked = [base, ours, theirs]
         .iter()
         .any(|s| !mark_sequence(s).is_empty());
+    // Item by item first: the word merge does not see an item both sides added.
+    let items = if marked {
+        None
+    } else {
+        list_item_merge(base, ours, theirs, names)
+    };
+    if let Some((merged, clashes)) = &items
+        && clashes.is_empty()
+    {
+        return (merged.clone(), Vec::new());
+    }
     let alike = marked
         || (crate::diff3::word_overlap(base, ours) && crate::diff3::word_overlap(base, theirs));
     if alike && let Some(merged) = merge_words_whole(base, ours, theirs, names) {
@@ -1926,7 +2119,7 @@ fn submerge_block(
     if let Some(done) = sentence_merge(base, ours, theirs) {
         return done;
     }
-    if !marked && let Some(done) = list_item_merge(base, ours, theirs, names) {
+    if let Some(done) = items {
         return done;
     }
     let (ours, theirs) = (version(ours), version(theirs));
