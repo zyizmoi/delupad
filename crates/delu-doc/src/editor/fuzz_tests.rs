@@ -1895,7 +1895,351 @@ pub(super) fn check(c: &Core) -> Result<(), String> {
     Ok(())
 }
 
+/// Two saves are checked, and they compare different things. [`saved_as_docxml`] writes the
+/// document as DocxXML, which holds all the model has, reads it and writes it again, and compares
+/// the two texts. [`saved_as_markdown`] writes what a `.md` note keeps of it, reads that, and
+/// compares what a person sees before and after: blocks, their words and marks, and pictures.
+/// (That a second save writes the same bytes is the format fuzzer's to check.)
 fn round_trip(c: &Core) -> Result<(), String> {
+    saved_as_docxml(c)?;
+    saved_as_markdown(c)
+}
+
+/// The words of `b`, each with its marks after it: marks and links as a person sees them.
+fn seen_words(b: &Block) -> String {
+    if matches!(b.kind, BlockKind::Code { .. }) {
+        return b.text.text.clone();
+    }
+    // An address typed as words reads back as a link to itself (as GitHub reads it), or as part
+    // of the same link just before it: no link is compared on its letters.
+    let mut addresses = vec![false; b.text.text.len()];
+    for (at, _) in b.text.text.char_indices() {
+        if let Some(n) = crate::paste::bare_url(&b.text.text[at..]) {
+            addresses[at..at + n].fill(true);
+        }
+    }
+    let mut out = String::new();
+    for (r, m) in b.text.spans() {
+        let start = r.start;
+        let text = &b.text.text[r];
+        let (mut marks, shown, link) = match m.inline.as_ref().map(|i| &i.kind) {
+            None => (String::new(), text.to_string(), m.link.clone()),
+            // A formula is one line in a cell and in a paragraph of words; bold on one does not show.
+            Some(InlineKind::Equation(src)) => {
+                let src: Vec<_> = src.split_whitespace().collect();
+                (
+                    "$".to_string(),
+                    src.join(" ").repeat(text.chars().count()),
+                    None,
+                )
+            }
+            Some(InlineKind::DocLink(l)) => (
+                String::new(),
+                l.title.repeat(text.chars().count()),
+                Some(format!("{}.md", l.id)),
+            ),
+            Some(InlineKind::Footnote(id)) => (
+                String::new(),
+                format!("[^{id}]").repeat(text.chars().count()),
+                None,
+            ),
+            // A person's name and other chips of the DocxXML: Markdown has nothing for them.
+            Some(_) => continue,
+        };
+        if marks.is_empty() {
+            for (on, mark) in [
+                (m.bold, 'b'),
+                (m.italic, 'i'),
+                (m.underline, 'u'),
+                (m.strike, 's'),
+                (m.code, 'c'),
+            ] {
+                if on {
+                    marks.push(mark)
+                }
+            }
+        }
+        let mut linked = String::new();
+        if let Some(url) = link {
+            let url = crate::markdown::percent_decode(&url);
+            let url = match url.strip_prefix("delu-wiki:") {
+                // A link to a note says its words (`[[page|words]]`), and Markdown cannot set
+                // one as code.
+                Some(wiki) => {
+                    marks.retain(|m| m != 'c');
+                    format!("[[{}", wiki.split('|').next().unwrap_or_default())
+                }
+                None => url,
+            };
+            linked = format!("={url}");
+        }
+        for (k, c) in shown.char_indices() {
+            out.push(c);
+            let address = m.inline.is_none() && addresses[start + k];
+            let link = if address { "" } else { &linked };
+            // (spaces at the edge of bold or italic are written outside it: they look the same)
+            if !(marks.is_empty() && link.is_empty()) && !c.is_whitespace() {
+                out.push_str(&format!("{{{marks}{link}}}"));
+            }
+        }
+    }
+    // Spaces at the ends do not show; a paragraph indented under another reads its indent as spaces.
+    out.trim().to_string()
+}
+
+/// A picture's line. (`![words](address)` typed on a line of its own is one too, as in Obsidian.)
+fn seen_picture(src: &str, caption: &str) -> String {
+    format!(
+        "picture {} {}",
+        crate::markdown::percent_decode(src),
+        caption.trim()
+    )
+}
+
+/// Taken out of the note before it is written, as what reads back differently on purpose:
+/// - `[[page]]`, `![words](address)`, `[^1]` and `$x$` typed as words are Obsidian's and
+///   Markdown's own, and are written as typed, to read as the link, picture, footnote and
+///   formula they spell;
+/// - a typed `^abc` ending a callout's title is Obsidian's block id, and the title's bold leaves it;
+/// - a formula inside a link to a note reads back as its `$…$` words: `[[…]]` holds words alone;
+/// - a formula whose source holds `$$`, or begins or ends with a `$`, cannot be told from the
+///   marks around it, and a formula with nothing in it has nothing to write;
+/// - a code span holds words alone: a footnote mark set as code reads back as its words;
+/// - text and background colours have no form in Markdown;
+/// - a quote whose words start with an emoji and a space reads as a callout: `> 💡 text` is how
+///   our export writes one, and a quote written so elsewhere reads the same. No word is lost;
+/// - a link over a footnote mark alone has no form in Markdown (`[[^1]]` is a link to a note):
+///   the link goes and the mark stays. (`seen` compares no link on a mark.)
+fn left_out(blocks: &mut [Block], in_cell: bool) {
+    for b in blocks {
+        if b.kind == BlockKind::Quote
+            && let Some(first) = b.children.first_mut()
+            && first.kind == BlockKind::Text
+            && first
+                .text
+                .text
+                .trim_start()
+                .split_once(' ')
+                .is_some_and(|(e, _)| crate::emoji::is_emoji(e))
+        {
+            first.text.replace(0..0, &RichText::plain("q "));
+        }
+        if matches!(b.kind, BlockKind::Callout { .. })
+            && let Some(title) = b.children.first_mut()
+            && let Some(at) = title.text.text.rfind(" ^")
+        {
+            let len = title.text.len();
+            title.text.update_marks(at..len, |m| m.bold = false);
+        }
+        // (code outside a cell stays code; in a cell it is words like any other)
+        if in_cell || !matches!(b.kind, BlockKind::Code { .. }) {
+            for (from, part) in [("[[", "["), ("![", "!"), ("[^", "[")] {
+                while let Some(at) = b.text.text.find(from) {
+                    let at = at + part.len();
+                    b.text.replace(at..at, &RichText::plain(" "));
+                }
+            }
+        }
+        let formulas: Vec<_> = b
+            .text
+            .spans()
+            .filter(|(_, m)| {
+                m.inline.as_ref().and_then(Inline::equation).is_some()
+                    && m.link.as_ref().is_some_and(|l| l.starts_with("delu-wiki:"))
+            })
+            .map(|(r, _)| r)
+            .collect();
+        for r in formulas {
+            b.text.update_marks(r, |m| m.link = None);
+        }
+        let odd: Vec<_> = b
+            .text
+            .spans()
+            .filter(|(_, m)| {
+                m.inline
+                    .as_ref()
+                    .and_then(Inline::equation)
+                    .is_some_and(|src| {
+                        let src = src.trim();
+                        src.is_empty()
+                            || src.contains("$$")
+                            || src.starts_with('$')
+                            || src.ends_with('$')
+                    })
+            })
+            .map(|(r, _)| r)
+            .collect();
+        for r in odd.into_iter().rev() {
+            b.text.replace(r, &RichText::default());
+        }
+        let len = b.text.len();
+        b.text.update_marks(0..len, |m| {
+            (m.text_color, m.bg_color) = (None, None);
+            if matches!(
+                m.inline.as_ref().map(|i| &i.kind),
+                Some(InlineKind::Footnote(_))
+            ) {
+                m.code = false;
+            }
+        });
+        // (last, the `$` of typed `$x$`: whichever later one would close it)
+        if in_cell || !matches!(b.kind, BlockKind::Code { .. }) {
+            let words = &b.text.text;
+            let typed: Vec<_> = words
+                .match_indices('$')
+                .map(|(at, _)| at)
+                .filter(|&at| {
+                    let before = words[..at].chars().next_back();
+                    words[at + 1..].match_indices('$').any(|(k, _)| {
+                        crate::paste::math_at(before, &words[at..=at + 1 + k]).is_some()
+                    }) && b
+                        .text
+                        .spans()
+                        .any(|(r, m)| r.contains(&at) && m.inline.is_none())
+                })
+                .collect();
+            // (from the last: the places before stay)
+            for at in typed.into_iter().rev() {
+                b.text.replace(at..at + 1, &RichText::plain("¤"));
+            }
+        }
+        left_out(&mut b.children, in_cell);
+        if let BlockKind::Table(t) = &mut b.kind {
+            for cell in t.rows.iter_mut().flatten() {
+                left_out(&mut cell.blocks, true);
+            }
+        }
+    }
+}
+
+/// The lines a table cell shows: the words and pictures of every block under it. A cell is lines
+/// and nothing more in Markdown, so what kind of block held them is not compared.
+fn seen_in_cell(blocks: &[Block], out: &mut Vec<String>) {
+    for b in blocks {
+        match &b.kind {
+            BlockKind::Image { src, caption, .. } => {
+                out.push(seen_picture(src, caption.as_deref().unwrap_or_default()))
+            }
+            _ => {
+                for line in seen_words(b).split('\n').map(str::trim) {
+                    if !line.is_empty() {
+                        out.push(line.to_string());
+                    }
+                }
+            }
+        }
+        if let BlockKind::Table(t) = &b.kind {
+            for cell in t.rows.iter().flatten() {
+                seen_in_cell(&cell.blocks, out);
+            }
+        }
+        seen_in_cell(&b.children, out);
+    }
+}
+
+/// A line for each block a person sees, indented as it nests.
+fn seen(blocks: &[Block], depth: usize, out: &mut Vec<String>) {
+    for b in blocks {
+        let mut words = seen_words(b);
+        let worded = b.kind.has_text() && !matches!(b.kind, BlockKind::Code { .. });
+        // A typed `^abc` at the end of a block is Obsidian's block id: out of sight, in the file.
+        if worded && let Some(id) = &b.md_id {
+            words = format!("{} ^{id}", words.trim_end()).trim().to_string();
+        }
+        let kind = match &b.kind {
+            BlockKind::Text => "p".to_string(),
+            // Markdown has six levels of heading.
+            BlockKind::Heading { level, .. } => format!("h{}", (*level).min(6)),
+            BlockKind::Bullet => "-".into(),
+            // A list is numbered from where it starts; each item's own number is not compared.
+            BlockKind::Ordered { .. } => "1.".into(),
+            BlockKind::Todo { done } => format!("todo {done}"),
+            BlockKind::Quote => ">".into(),
+            BlockKind::Callout { md, .. } => format!("callout {md:?}"),
+            // A language is written one way however it was typed (`C++`, `cpp`), and spaces at
+            // the ends of code's lines do not show.
+            BlockKind::Code { lang, .. } => {
+                let lines: Vec<_> = words.lines().map(str::trim_end).collect();
+                words = lines.join("\n").trim_end().to_string();
+                format!(
+                    "code {}",
+                    crate::lang::from_token(&lang.to_lowercase().replace(' ', ""))
+                )
+            }
+            BlockKind::Image { src, caption, .. } => {
+                seen_picture(src, caption.as_deref().unwrap_or_default())
+            }
+            // Column widths have no form in Markdown.
+            BlockKind::Grid => "columns".into(),
+            BlockKind::Column { .. } => "column".into(),
+            BlockKind::Table(t) => {
+                // A caption has no form of its own: it is the paragraph above its table.
+                if let Some(caption) = &t.caption {
+                    let above = crate::markdown::parse_file(caption, "t", None);
+                    seen(&above.blocks, depth, out);
+                }
+                let cells: Vec<String> = t
+                    .rows
+                    .iter()
+                    .flatten()
+                    .map(|c| {
+                        let mut lines = vec![];
+                        seen_in_cell(&c.blocks, &mut lines);
+                        lines.join("\n")
+                    })
+                    .collect();
+                format!("table {} {cells:?}", t.col_widths.len())
+            }
+            other => format!("{other:?}"),
+        };
+        // Nothing to see: an empty line, a quote with nothing in it, and a line of `^abc` alone,
+        // which names the block above it.
+        let nothing = match b.kind {
+            BlockKind::Text => words.is_empty() || words.starts_with('^'),
+            BlockKind::Quote => {
+                let mut inside = vec![];
+                seen(&b.children, 0, &mut inside);
+                inside.is_empty()
+            }
+            _ => false,
+        };
+        // Markdown cannot nest a block under a paragraph or a heading: it comes after it.
+        let flat = matches!(b.kind, BlockKind::Text | BlockKind::Heading { .. });
+        if !nothing {
+            out.push(format!("{}{kind}:{words}", "  ".repeat(depth)));
+        }
+        seen(&b.children, depth + usize::from(!flat), out);
+    }
+}
+
+fn saved_as_markdown(c: &Core) -> Result<(), String> {
+    let mut note = Document {
+        blocks: crate::markdown::keepable(c.doc.blocks.clone()),
+        ..Default::default()
+    };
+    left_out(&mut note.blocks, false);
+    let page = |id: &str| Some(format!("{id}.md"));
+    let opts = crate::markdown::Options {
+        mentions: Some(&page),
+        ..Default::default()
+    };
+    let md = crate::markdown::write_file_with(&note, "", &opts).text;
+    let back = crate::markdown::parse_file(&md, "t", None);
+    let (mut was, mut now) = (vec![], vec![]);
+    seen(&note.blocks, 0, &mut was);
+    seen(&back.blocks, 0, &mut now);
+    if was == now {
+        return Ok(());
+    }
+    let at = was.iter().zip(&now).take_while(|(a, b)| a == b).count();
+    Err(format!(
+        "read back from Markdown differs, at line {at}: {:?} is {:?}\n{md}",
+        was.get(at),
+        now.get(at)
+    ))
+}
+
+fn saved_as_docxml(c: &Core) -> Result<(), String> {
     // Known loss: in a table cell, spaces between a block's text and its nested blocks read back as the
     // indentation older versions wrote there (docs/architecture/FORMAT.md).
     fn trim_before_nested(blocks: &mut [Block], in_cell: bool) {
