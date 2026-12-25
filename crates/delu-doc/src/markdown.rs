@@ -510,8 +510,11 @@ impl<'a> Writer<'a> {
             }
             // Under a list, a paragraph's first space would make it the last item's (a file keeps the
             // others; an export, which keeps no spaces at a block's ends, none).
+            // (an empty item under a paragraph is written at the margin: the list is there too)
+            let after_item =
+                prev_list || out.last().is_some_and(|p| p.text.lines().any(bare_marker));
             let s = match s.strip_prefix(' ') {
-                Some(rest) if prev_list && !list && b.kind == BlockKind::Text => {
+                Some(rest) if after_item && !list && b.kind == BlockKind::Text => {
                     if self.opts.file {
                         format!("&#32;{rest}")
                     } else {
@@ -5793,6 +5796,23 @@ mod tests {
                 crate::docxml::serialize(&doc),
                 "{md}"
             );
+        }
+    }
+
+    /// After a paragraph with an empty item under it (written at the margin), the next
+    /// paragraph's first spaces do not make it part of the item.
+    #[test]
+    fn spaces_after_an_empty_item_stay_a_paragraph_of_their_own() {
+        for xml in [
+            "<p>a<ul><li></li></ul></p><p>  b</p>",
+            "<p><ul><li></li></ul></p><p>  -</p>",
+        ] {
+            let doc = crate::docxml::parse(xml).unwrap();
+            let md = write_file(&doc, "", None);
+            let back = parse_file(&md, "", None).blocks;
+            let last = back.last().unwrap();
+            assert_eq!(last.kind, BlockKind::Text, "{md}");
+            assert_eq!(last.text.text, doc.blocks[1].text.text, "{md}");
         }
     }
 
