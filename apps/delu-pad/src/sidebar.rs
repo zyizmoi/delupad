@@ -364,7 +364,7 @@ impl Workspace {
                     .menu()
                     .w(px(ROW_MENU_W))
                     .dismiss(
-                        &[m.from.as_deref().and_then(|k| self.trigger_bounds(k))],
+                        &[self.row_menu_trigger(&m)],
                         crate::docmenu::on_ws(cx, |w, cx| {
                             w.row_menu = None;
                             cx.notify();
@@ -434,10 +434,7 @@ impl Workspace {
                 .menu()
                 .w(px(ROW_MENU_W))
                 .dismiss(
-                    &[
-                        sub_bounds.get(),
-                        m.from.as_deref().and_then(|k| self.trigger_bounds(k)),
-                    ],
+                    &[sub_bounds.get(), self.row_menu_trigger(&m)],
                     crate::docmenu::on_ws(cx, |w, cx| {
                         w.row_menu = None;
                         cx.notify();
