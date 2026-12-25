@@ -699,8 +699,9 @@ impl Workspace {
             cx.notify();
             return;
         };
-        // What is typed goes to disk first.
-        if !self.flush(cx) {
+        // What is typed goes to disk first. A change from elsewhere that waits for the writer is
+        // not cut short for it: the round runs once it has landed.
+        if !self.flush_inner(true, cx) {
             return;
         }
         let user = prefs::get().user_name().to_owned();

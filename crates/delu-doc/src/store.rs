@@ -6792,6 +6792,17 @@ impl Store {
     /// caught half written, a 画板 emptied before it is written again) keeps
     /// the baseline: the caller keeps what it shows and tries again later.
     pub fn refresh_external(&self, id: &str) -> Result<Option<Document>> {
+        self.refresh_external_if(id, |_| true)
+    }
+
+    /// [`Self::refresh_external`], asking `take` first: false answers `None` and leaves the
+    /// baseline where it is, so the change waits (the writer is at those words) and a save
+    /// meanwhile is still refused, never written over it.
+    pub fn refresh_external_if(
+        &self,
+        id: &str,
+        take: impl FnOnce(&Document) -> bool,
+    ) -> Result<Option<Document>> {
         let disk = self.read_doc_text(id)?;
         if self
             .loaded
@@ -6807,6 +6818,9 @@ impl Store {
             "The note file is empty; it may still be being written"
         );
         let doc = self.parse_doc(id, &disk)?;
+        if !take(&doc) {
+            return Ok(None);
+        }
         // What the editor showed goes into 版本历史 first: an older copy a sync service put back, a
         // file cut short, would otherwise be all there is (#488). Another program saving as it
         // is typed in (a Markdown editor) adds one every five minutes, as a sitting here does.
@@ -6820,15 +6834,16 @@ impl Store {
 
     /// `id`'s file was just saved through another library (the same file, through a top-level
     /// folder nested with this one, whose editor shows the same document): an editor's baseline
-    /// here is that file now, so this library's next save of the same text is no conflict.
-    pub fn follow_saved(&self, id: &str) {
+    /// here is `text`, what was saved, so this library's next save of it is no conflict. Not what
+    /// the file holds by now, which may be someone else's.
+    pub fn follow_saved(&self, id: &str, text: &str) {
         if !self.loaded.borrow().contains_key(id) {
             return;
         }
-        if let Ok(t) = self.read_doc_text(id) {
-            self.loaded.borrow_mut().insert(id.to_string(), t);
-            self.written.borrow_mut().remove(id);
-        }
+        self.loaded
+            .borrow_mut()
+            .insert(id.to_string(), text.to_string());
+        self.written.borrow_mut().remove(id);
     }
 
     /// Release a closed editor's conflict-detection baseline, after its last window saved. What
@@ -6940,6 +6955,11 @@ impl Store {
         self.read_doc_text(id)
     }
 
+    /// `text` read as `id`'s file would be, without touching the file or the baseline.
+    pub fn read_as(&self, id: &str, text: &str) -> Result<Document> {
+        self.parse_doc(id, text)
+    }
+
     /// What saving `doc` would write, spliced onto the baseline the editor loaded:
     /// the editor's side of a three-way merge, without another writer's change.
     pub fn editor_text(&self, id: &str, doc: &Document) -> Result<String> {
@@ -6992,11 +7012,22 @@ impl Store {
         // against the newest version). The save's own snapshot then adds
         // nothing.
         self.keep_version(id, &disk, true, true);
-        self.loaded
+        let before = self
+            .loaded
             .borrow_mut()
             .insert(id.to_string(), disk.clone());
-        let doc = self.parse_doc(id, merged)?;
-        let meta = self.write_doc_against(id, &doc, Some(disk.clone()), false)?;
+        let meta = self
+            .parse_doc(id, merged)
+            .and_then(|doc| self.write_doc_against(id, &doc, Some(disk.clone()), false))
+            .inspect_err(|_| {
+                // Nothing of the merge was written: the editor does not hold the outside change,
+                // and its next save must not write over it.
+                if let Some(before) = before
+                    && self.loaded.borrow().get(id) == Some(&disk)
+                {
+                    self.loaded.borrow_mut().insert(id.to_string(), before);
+                }
+            })?;
         // The text on disk now: the baseline the write left (the serialized
         // merge, which normalizes `merged`, or the disk text when nothing
         // needed writing).
@@ -7145,12 +7176,15 @@ impl Store {
             let mut followed = doc.clone();
             relinks.apply(&mut followed);
             self.relinked.set(id, relinks);
-            // The rewrite changed only links (`Relinks::between` found nothing else):
-            // it is the baseline now, so the editor's own edits still go through the
-            // on-disk check in `write_doc_against` instead of writing over the file.
-            self.loaded
-                .borrow_mut()
-                .insert(id.to_string(), disk.clone());
+            // Where only links differ, or the rewrite was over our own newest text, the file is
+            // the baseline now, so the editor's own edits still go through the on-disk check in
+            // `write_doc_against`. With anything else in it (a change still waiting for the
+            // writer) the baseline stays and the save is refused, for the merge.
+            if self.gates.last_written_is(id, &disk) || self.differs_in_links_alone(id, &disk) {
+                self.loaded
+                    .borrow_mut()
+                    .insert(id.to_string(), disk.clone());
+            }
             return self.write_doc_against(id, &followed, Some(disk), false);
         }
         // H1: a Markdown editor save checks the disk against the baseline it loaded, as
@@ -7234,6 +7268,16 @@ impl Store {
     fn prune_relinks(&self) {
         let loaded = self.loaded.borrow();
         self.relinked.keep_only(|id| loaded.contains_key(id));
+    }
+
+    fn differs_in_links_alone(&self, id: &str, disk: &str) -> bool {
+        let Some(before) = self.loaded.borrow().get(id).cloned() else {
+            return false;
+        };
+        match (self.parse_doc(id, &before), self.parse_doc(id, disk)) {
+            (Ok(before), Ok(disk)) => Relinks::between(&before, &disk).is_some(),
+            _ => false,
+        }
     }
 
     /// The links a rewrite of `id`'s file (a move, `relocate`) changed since the editor loaded it:
@@ -7874,6 +7918,7 @@ impl Store {
             return Ok(false);
         }
         let text = crate::vfs::read_to_string(&path)?;
+        let held = self.editor_holds(id, &text);
         // Frontmatter that does not parse (an unclosed fence) is left
         // alone, byte for byte: no second block is prepended above it.
         if delu_md::frontmatter_broken(&text) {
@@ -7911,12 +7956,24 @@ impl Store {
         if was_secs > 0 && crate::vfs::read_to_string(&path).is_ok_and(|t| t == new) {
             let _ = crate::vfs::set_modified(&path, was_secs);
         }
-        self.gates.note_written(id, new.clone());
-        if self.loaded.borrow().contains_key(id) {
-            self.loaded.borrow_mut().insert(id.to_string(), new);
+        // Taken as the editor's own only over what it holds: a change still waiting for the writer
+        // is in this text too, and the next save has to find it.
+        if held {
+            if self.loaded.borrow().get(id) == Some(&text) {
+                self.loaded.borrow_mut().insert(id.to_string(), new.clone());
+            }
+            self.gates.note_written(id, new);
         }
         self.parsed.remove(id);
         Ok(true)
+    }
+
+    /// Whether `id`'s open editor holds `text`: the text it loaded, or one written through the
+    /// file's gate that is yet to be taken as loaded (a background save). A write of ours beside
+    /// the editor (the id line, links after a move) is the editor's own only over such a text.
+    fn editor_holds(&self, id: &str, text: &str) -> bool {
+        self.loaded.borrow().get(id).is_some_and(|l| l == text)
+            || self.gates.last_written_is(id, text)
     }
 
     /// The remembered stamp of a file this store last wrote (see

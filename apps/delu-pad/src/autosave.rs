@@ -19,7 +19,7 @@
 //! on the window's thread, as before.
 
 use crate::{
-    app::{SAVE_DELAY, SaveParts, SaveStatus, Workspace},
+    app::{Merge, SAVE_DELAY, SaveParts, SaveStatus, Workspace},
     store::{Meta, Store},
 };
 use gpui::*;
@@ -60,7 +60,7 @@ impl Workspace {
         if self.autosave_start(cx) {
             log_main("start", t0);
         } else {
-            self.flush_inner(cx);
+            self.flush_inner(true, cx);
             log_main("flush", t0);
         }
     }
@@ -224,13 +224,21 @@ impl Workspace {
                 // the editor's current text with the disk text and adopt it;
                 // only a failed merge keeps the save-failed status.
                 let here = self.current.as_deref() == Some(job.id.as_str());
-                if here
-                    && e.downcast_ref::<crate::store::ChangedOnDisk>().is_some()
-                    && self.merge_refused_save(&job.id, cx)
-                {
-                    self.dirty_since = None;
-                    cx.notify();
-                    return here && self.unsaved;
+                if here && e.downcast_ref::<crate::store::ChangedOnDisk>().is_some() {
+                    match self.merge_refused_save(&job.id, true, cx) {
+                        Merge::Landed => {
+                            self.dirty_since = None;
+                            cx.notify();
+                            return self.unsaved;
+                        }
+                        // The writer's pause looks again: no save runs round meanwhile.
+                        Merge::Waits => {
+                            self.dirty_since = None;
+                            cx.notify();
+                            return false;
+                        }
+                        Merge::Not => {}
+                    }
                 }
                 self.status = SaveStatus::Failed(crate::localized_format!(
                     "保存失败：{}",

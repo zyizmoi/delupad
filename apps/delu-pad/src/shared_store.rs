@@ -673,8 +673,15 @@ impl SharedStore {
     }
     /// `key` was just saved: its twins' editors (`twin_keys`) show the same text, so that file is their baseline now.
     pub fn saved(&self, key: &EntryKey) {
-        for twin in self.twin_keys(key) {
-            let _ = self.on(&twin, |s| s.follow_saved(twin.id()));
+        let twins = self.twin_keys(key);
+        if twins.is_empty() {
+            return;
+        }
+        let Some(text) = self.on(key, |s| s.baseline_text(key.id())).flatten() else {
+            return;
+        };
+        for twin in twins {
+            let _ = self.on(&twin, |s| s.follow_saved(twin.id(), &text));
         }
     }
     /// The open top-level folders inside folders `dirs` (deleted through the one holding them),
