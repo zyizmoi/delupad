@@ -5362,6 +5362,9 @@ impl Store {
             }
             done.push((from, dest));
         }
+        if let Some(log) = &mut plan.job.log {
+            self.journal_renamed(log);
+        }
         self.land_relocate(plan)
     }
 
@@ -6188,6 +6191,7 @@ impl Store {
         let mut added_ids: Vec<String> = vec![];
         let mut added = false;
         let dirty = disk_left_out || !gone.is_empty() || !renamed.is_empty();
+        let mut taken: Option<HashSet<String>> = None;
         for key in &keys {
             if disk.contains_key(key) {
                 continue;
@@ -6206,7 +6210,17 @@ impl Store {
             };
             // Found by every device alike: the same id on each (sync.md 3.3).
             let id = if self.v5 {
-                meta::path_id(key)
+                // A note renamed since it was found keeps the id its old name gave: a new file
+                // there takes the next one, again the same on every device.
+                let taken =
+                    taken.get_or_insert_with(|| disk.values().map(|a| a.id.clone()).collect());
+                let mut id = meta::path_id(key);
+                let mut n = 1;
+                while !taken.insert(id.clone()) {
+                    n += 1;
+                    id = meta::path_id(&format!("{key}\n{n}"));
+                }
+                id
             } else {
                 String::new()
             };

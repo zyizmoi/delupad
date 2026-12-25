@@ -610,6 +610,114 @@ struct MoveJournal {
     /// `None` in beta 5's record.
     #[serde(default)]
     history: Option<Vec<(String, String)>>,
+    /// What tells each of `moves` from any other file or folder at its place.
+    #[serde(default)]
+    marks: Vec<Mark>,
+    /// The sum of each page that stays and may link to what moves, and of each such page of the
+    /// other folder: where another file has taken an old place, only these are followed.
+    #[serde(default)]
+    stays: HashMap<String, [u8; 32]>,
+    #[serde(default)]
+    towards: HashMap<String, [u8; 32]>,
+}
+
+impl MoveJournal {
+    /// Whether what move `i` brings is at `path`. (Beta 5's record has no marks: what is there.)
+    fn arrived(&self, i: usize, path: &Path) -> bool {
+        path.fs_symlink_metadata().is_ok() && self.marks.get(i).is_none_or(|m| m.is(path))
+    }
+
+    /// The one move of a record between two folders turned out to end at `at`: the note has been
+    /// renamed there since.
+    fn ends_at(&mut self, at: &str) {
+        let Some((_, _, end)) = self.moves.first_mut() else {
+            return;
+        };
+        let was = std::mem::replace(end, at.to_string());
+        let inside = format!("{was}/");
+        for file in &mut self.files {
+            if file.dst_rel == was {
+                file.dst_rel = at.to_string();
+            } else if let Some(rest) = file.dst_rel.strip_prefix(&inside) {
+                file.dst_rel = format!("{at}/{rest}");
+            }
+            if let Some(m) = &mut file.meta {
+                m.rel.clone_from(&file.dst_rel);
+            }
+        }
+    }
+}
+
+/// What tells a moved file or folder from any other at its place. A path never does.
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+struct Mark {
+    /// The file's own number (`vfs::file_identity`), only with its creation time: a number alone
+    /// is given out again.
+    number: Option<(u64, u64, u64)>,
+    /// A file's SHA-256 (a folder has none).
+    sum: Option<[u8; 32]>,
+}
+
+impl Mark {
+    fn of(path: &Path) -> Self {
+        Self {
+            number: crate::vfs::file_identity(path).filter(|n| n.2 != 0),
+            sum: path.fs_is_file().then(|| sum(path).ok()).flatten(),
+        }
+    }
+
+    /// Whether the file or folder at `path` has that number or that sum. With neither to tell by
+    /// (a folder on the web), whatever is there.
+    fn is(&self, path: &Path) -> bool {
+        if self.number.is_none() && self.sum.is_none() {
+            return true;
+        }
+        self.number
+            .is_some_and(|n| crate::vfs::file_identity(path) == Some(n))
+            || self
+                .sum
+                .is_some_and(|s| sum(path).is_ok_and(|now| now == s))
+    }
+}
+
+/// Whether the page `id` of `store` still reads as the record has it.
+fn reads_as(store: &Store, sums: &HashMap<String, [u8; 32]>, id: &str) -> bool {
+    sums.get(id)
+        .is_some_and(|s| sum(&store.path(id)).is_ok_and(|now| now == *s))
+}
+
+/// The sum of each of the pages `ids` of `store`.
+fn sums_of(store: &Store, ids: &[String]) -> HashMap<String, [u8; 32]> {
+    ids.iter()
+        .filter_map(|k| Some((k.clone(), sum(&store.path(k)).ok()?)))
+        .collect()
+}
+
+/// Another file took the place of the entry `m`, which holds what the moved note had: what still
+/// equals the record goes, what was set since stays.
+fn unsay(m: &mut Meta, moved: &Meta) {
+    let blank = Meta::default();
+    if m.pinned == moved.pinned && m.pin_order == moved.pin_order {
+        (m.pinned, m.pin_order, m.pinned_at) = (false, None, 0);
+    }
+    if m.opened == moved.opened {
+        m.opened = 0;
+    }
+    if m.width == moved.width {
+        m.width = blank.width;
+    }
+    if m.catalogue_closed == moved.catalogue_closed {
+        m.catalogue_closed = blank.catalogue_closed;
+    }
+    if m.reading == moved.reading {
+        m.reading = false;
+    }
+    if m.info == moved.info {
+        m.info = blank.info;
+    }
+    if m.table_widths == moved.table_widths {
+        m.table_widths.clear();
+    }
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -679,6 +787,20 @@ fn write_journal(path: &Path, j: &MoveJournal) -> Result<()> {
         crate::vfs::create_dir_all(dir)?;
     }
     write_atomic(path, &serde_json::to_vec(j)?)
+}
+
+/// The record again, now that the files are where they go: from here on what is at an old place
+/// is another's. Ordered before what follows, not waited for.
+fn write_left(path: &Path, j: &mut MoveJournal) -> Result<()> {
+    j.step = "left".to_string();
+    crate::store::step("left");
+    crate::store::write_atomic_with(
+        path,
+        &serde_json::to_vec(j)?,
+        true,
+        crate::store::Flush::Ordered,
+        None,
+    )
 }
 
 fn remove_journal(path: &Path) {
@@ -995,6 +1117,41 @@ impl Store {
                 true
             }
         };
+        // The pages that stay and mention or link to what moves, and those of the other folder that
+        // link into it: from the links as listed, their files read once everything is where it goes.
+        let staying: Vec<String> = self
+            .index
+            .iter()
+            .filter(|(k, c)| {
+                !new_rel.contains_key(*k) && c.folder.is_none() && !c.local() && c.kind.is_doc()
+            })
+            .filter(|(k, c)| {
+                let dir = parent_rel(&c.rel);
+                self.parsed_as_on_disk(k).is_none_or(|p| {
+                    p.links.iter().any(|l| new_rel.contains_key(&l.target))
+                        || p.files
+                            .iter()
+                            .any(|h| layout::link_path(dir, h).is_some_and(|t| moved(&t).is_some()))
+                })
+            })
+            .map(|(k, _)| k.clone())
+            .collect();
+        let going = self.abs(&m.rel);
+        let toward: Vec<String> = to
+            .index
+            .iter()
+            .filter(|(_, c)| c.folder.is_none() && !c.local() && c.kind.is_doc())
+            .filter(|(k, c)| {
+                let dir = to.abs(parent_rel(&c.rel));
+                to.parsed_as_on_disk(k).is_none_or(|p| {
+                    p.files.iter().any(|h| {
+                        layout::link_target(&dir, h).is_some_and(|t| t.starts_with(&going))
+                    })
+                })
+            })
+            .map(|(k, _)| k.clone())
+            .collect();
+
         let mut journal = MoveJournal {
             token: token.clone(),
             target: dst_top.clone(),
@@ -1022,7 +1179,13 @@ impl Store {
                 &self.history_base(),
                 ids.iter().map(String::as_str),
             )),
+            marks: vec![],
+            stays: sums_of(self, &staying),
+            towards: sums_of(to, &toward),
         };
+        if early_same_disk {
+            journal.marks = vec![Mark::of(&self.abs(&m.rel))];
+        }
         // The pages that move and may have links, each with where it is in what moves: a stop
         // after they arrive follows only those that still read as they arrived.
         let linked: Vec<(String, PathBuf)> = ids
@@ -1109,41 +1272,6 @@ impl Store {
             return Err(e);
         }
 
-        // The pages that stay and mention or link to what moves, and those of the other folder that
-        // link into it: from the links as listed, their files read once everything is where it goes.
-        let staying: Vec<String> = self
-            .index
-            .iter()
-            .filter(|(k, c)| {
-                !new_rel.contains_key(*k) && c.folder.is_none() && !c.local() && c.kind.is_doc()
-            })
-            .filter(|(k, c)| {
-                let dir = parent_rel(&c.rel);
-                self.parsed_as_on_disk(k).is_none_or(|p| {
-                    p.links.iter().any(|l| new_rel.contains_key(&l.target))
-                        || p.files
-                            .iter()
-                            .any(|h| layout::link_path(dir, h).is_some_and(|t| moved(&t).is_some()))
-                })
-            })
-            .map(|(k, _)| k.clone())
-            .collect();
-        let going = self.abs(&m.rel);
-        let toward: Vec<String> = to
-            .index
-            .iter()
-            .filter(|(_, c)| c.folder.is_none() && !c.local() && c.kind.is_doc())
-            .filter(|(k, c)| {
-                let dir = to.abs(parent_rel(&c.rel));
-                to.parsed_as_on_disk(k).is_none_or(|p| {
-                    p.files.iter().any(|h| {
-                        layout::link_target(&dir, h).is_some_and(|t| t.starts_with(&going))
-                    })
-                })
-            })
-            .map(|(k, _)| k.clone())
-            .collect();
-
         // The target's index names them from here on (in memory; on disk below).
         let previous = to.index.clone();
         let t = now();
@@ -1227,6 +1355,10 @@ impl Store {
         // What was copied, written down before it arrives.
         let note_copy = |journal: &mut MoveJournal, sums: &Sums| {
             journal.same_disk = false;
+            journal.marks = vec![Mark {
+                sum: sums.get(Path::new("")).copied(),
+                ..Mark::of(&staged)
+            }];
             journal.sums = sums
                 .iter()
                 .filter(|(at, _)| at.to_str().is_some())
@@ -1310,13 +1442,12 @@ impl Store {
                 )),
             }
             back.sort();
-            journal.step = "left".to_string();
             journal.back = back.clone();
-            crate::store::step("left");
-            // (until this is written, the holding folder says the move has to be finished)
-            if write_journal(&journal_at, &journal).is_ok() {
-                let _ = crate::vfs::remove_dir(&out);
-            }
+        }
+        // (until this is written, what is at the target says whether the move has to be finished,
+        // and the holding folder that originals are in it)
+        if write_left(&journal_at, &mut journal).is_ok() && !same_disk {
+            let _ = crate::vfs::remove_dir(self.internal().join("leaving").join(&token));
         }
         let Followed {
             gone,
@@ -1465,6 +1596,16 @@ impl Store {
             })
             .chain(kept_rels.iter().map(ToString::to_string))
             .collect();
+        // What is at an old place now and did not go back is another's (a program saved the note
+        // again, a new one was made there): it keeps its entry, History and the links to it.
+        let strangers: HashSet<&str> = j
+            .files
+            .iter()
+            .filter(|file| {
+                !kept.contains(&file.id) && self.abs(&file.src_rel).fs_symlink_metadata().is_ok()
+            })
+            .map(|file| file.id.as_str())
+            .collect();
         // The moved entries by their ids in the other folder, and those ids' own here.
         let mut arrivals: HashMap<String, PathBuf> = HashMap::new();
         let mut was_id: HashMap<String, String> = HashMap::new();
@@ -1521,9 +1662,14 @@ impl Store {
         let gone: HashMap<String, Meta> = j
             .files
             .iter()
-            .filter(|file| !kept.contains(&file.id))
+            .filter(|file| !kept.contains(&file.id) && !strangers.contains(file.id.as_str()))
             .filter_map(|file| Some((file.id.clone(), self.index.remove(&file.id)?)))
             .collect();
+        for file in j.files.iter().filter(|f| strangers.contains(f.id.as_str())) {
+            if let (Some(m), Some(moved)) = (self.index.get_mut(&file.id), &file.meta) {
+                unsay(m, moved);
+            }
+        }
         self.foreign
             .retain(|k, _| !folder || !k.starts_with(&prefix) || stayed.contains(k));
         derive_tree(&mut self.index);
@@ -1555,7 +1701,11 @@ impl Store {
                         .get(&was_id[*k])
                         .is_some_and(|s| sum(&to.path(k.as_str())).is_ok_and(|now| now == *s))
             })
-            .chain(&f.toward)
+            .chain(
+                f.toward
+                    .iter()
+                    .filter(|k| strangers.is_empty() || reads_as(to, &j.towards, k)),
+            )
             .map(cand)
             .collect();
         // (a file that stayed and has no copy there is still where it was)
@@ -1579,7 +1729,13 @@ impl Store {
             },
             true,
         );
-        let left_behind = f.staying.iter().chain(&kept).map(cand).collect();
+        let left_behind = f
+            .staying
+            .iter()
+            .filter(|k| strangers.is_empty() || reads_as(self, &j.stays, k))
+            .chain(&kept)
+            .map(cand)
+            .collect();
         self.relink_files(
             relink::Rewrite {
                 cands: left_behind,
@@ -1802,50 +1958,82 @@ impl Store {
             return;
         };
         // (a move still running held them: its record is gone now)
-        let Some(j) = self.read_journal(path) else {
+        let Some(mut j) = self.read_journal(path) else {
             return;
         };
-        let (_, src_rel, dst_rel) = j.moves[0].clone();
-        let (from, dest) = (self.abs(&src_rel), to.abs(&dst_rel));
+        let (moved, src_rel, dst_rel) = j.moves[0].clone();
+        let from = self.abs(&src_rel);
         let out = self.internal().join("leaving").join(&j.token);
-        let _ = remove_tree(&to.moving_dir().join(&j.token));
+        // Never went in: on one disk the source is still there, from another the copy.
+        let staged = to.moving_dir().join(&j.token);
+        let never_went = if j.same_disk {
+            from.fs_symlink_metadata().is_ok()
+        } else {
+            staged
+                .join(base_name(&dst_rel))
+                .fs_symlink_metadata()
+                .is_ok()
+        };
         let sums: Sums = j.sums.iter().cloned().collect();
-        let here = from.fs_symlink_metadata().is_ok();
-        let there = dest.fs_symlink_metadata().is_ok();
         // The originals were being compared.
         let letting_go = !j.same_disk && out.fs_exists();
-        // Another disk, not let go yet: both sides must still have what was copied.
-        let copied = !j.same_disk
-            && here
-            && there
-            && !sums.is_empty()
-            && sums.iter().all(|(at, s)| {
-                [&from, &dest]
-                    .iter()
-                    .all(|top| sum(&under(top, at)).is_ok_and(|now| now == *s))
-            });
-        if !here && !there && !letting_go {
-            remove_journal(path);
-            return;
-        }
-        if j.step != "left" && !letting_go && !copied && (here || !there) {
-            // Back, or both copies stay: the files are not touched, and a file at the target is
-            // not taken for the note. The other folder's index lets go of what this move named.
-            let named = j.files.iter().flat_map(|f| [&f.id, &f.stays_as]);
-            to.say_nothing_of(named.clone().map(String::as_str));
+        // Where it is in the other folder now: where that folder lists it (renamed there since),
+        // or where it was going. Once the record says `left` it is known to have arrived; before,
+        // only its number or sum says so, never a file being there.
+        let left = j.step == "left";
+        let listed = to.index.get(&moved).map(|m| m.rel.clone());
+        let now_at = listed.into_iter().chain([dst_rel.clone()]).find(|rel| {
+            let at = to.abs(rel);
+            if left {
+                at.fs_symlink_metadata().is_ok()
+            } else {
+                j.arrived(0, &at)
+            }
+        });
+        if !left && !letting_go && now_at.is_none() {
+            // It did not arrive. The other folder's index lets go of what this move named. Where
+            // a file is, it is another's: if the note never went in, its entry loses only what
+            // the move wrote there, and if it went in and was changed, all of it stays.
             let mut changed = false;
-            for id in named {
-                changed |= to.index.remove(id).is_some();
+            for file in &j.files {
+                for id in [&file.id, &file.stays_as] {
+                    let Some(m) = to.index.get(id) else {
+                        continue;
+                    };
+                    if to.abs(&m.rel).fs_symlink_metadata().is_err() {
+                        // (said first: an id can come from a path, and what is found at that
+                        // name later has it)
+                        to.say_nothing_of(std::iter::once(id.as_str()));
+                        to.index.remove(id);
+                        changed = true;
+                    } else if never_went
+                        && let Some(m) = to.index.get_mut(id)
+                        && let Some(moved) = &file.meta
+                    {
+                        unsay(m, moved);
+                        changed = true;
+                    }
+                }
             }
             if changed {
                 derive_tree(&mut to.index);
                 let _ = to.save_index();
             }
+            let _ = remove_tree(&staged);
             remove_journal(path);
             self.warnings
                 .push("A move to another folder was interrupted; nothing was removed".into());
             return;
         }
+        let _ = remove_tree(&staged);
+        if now_at.is_none() && !letting_go && from.fs_symlink_metadata().is_err() {
+            remove_journal(path);
+            return;
+        }
+        if let Some(at) = &now_at {
+            j.ends_at(at);
+        }
+        let dest = to.abs(&j.moves[0].2);
         let base = base_name(&src_rel);
         let mut back = j.back.clone();
         if j.step != "left" && !j.same_disk {
@@ -1864,7 +2052,7 @@ impl Store {
                     &mut vec![],
                     &mut self.warnings,
                 );
-            } else if here
+            } else if from.fs_symlink_metadata().is_ok()
                 && let Err(e) = let_go(&from, &out.join(base), &proof, &mut self.warnings)
             {
                 self.warnings.push(format!(
@@ -1883,6 +2071,12 @@ impl Store {
         }
         derive_tree(&mut to.index);
         let _ = to.save_index();
+        // Said before anything is followed: a followed page no longer has its mark, and a stop
+        // from here on would have it taken for another's.
+        j.back.clone_from(&back);
+        if !left {
+            let _ = write_left(path, &mut j);
+        }
         let going: HashSet<&str> = j.files.iter().map(|file| file.id.as_str()).collect();
         let pages = |s: &Store| -> Vec<String> {
             s.index
@@ -1929,21 +2123,49 @@ impl Store {
         let Ok(_write) = self.begin_write() else {
             return;
         };
-        let Some(j) = self.read_journal(path) else {
+        let Some(mut j) = self.read_journal(path) else {
             return;
         };
         // The moves whose files are where they were going, each entry once, where the last left it.
         let mut moves: Vec<(String, String)> = vec![];
-        for (id, from, to) in &j.moves {
-            if self.abs(from).fs_symlink_metadata().is_ok()
-                || self.abs(to).fs_symlink_metadata().is_err()
-            {
+        let mut taken = false;
+        for (i, (id, from, to)) in j.moves.iter().enumerate() {
+            // Where the index lists it (renamed again since), or where it was going.
+            let listed = self
+                .index
+                .get(id)
+                .map(|m| &m.rel)
+                .filter(|rel| *rel != from);
+            let Some(now_at) = listed.into_iter().chain([to]).find(|rel| {
+                let at = self.abs(rel);
+                if j.step == "left" {
+                    at.fs_symlink_metadata().is_ok()
+                } else {
+                    j.arrived(i, &at)
+                }
+            }) else {
                 continue;
-            }
+            };
+            // Another file at the old name (one that differs in case only is the same file).
+            let old = self.abs(from);
+            taken |= old.fs_symlink_metadata().is_ok()
+                && crate::vfs::file_identity(&old) != crate::vfs::file_identity(&self.abs(now_at));
             match moves.iter_mut().find(|(k, _)| k == id) {
-                Some(m) => m.1.clone_from(to),
-                None => moves.push((id.clone(), to.clone())),
+                Some(m) => m.1.clone_from(now_at),
+                None => moves.push((id.clone(), now_at.clone())),
             }
+        }
+        // Said before anything is followed (as `recover_move` does), of the moves that were made.
+        if j.step != "left" && !moves.is_empty() {
+            j.moves = moves
+                .iter()
+                .filter_map(|(id, now_at)| {
+                    let was = j.files.iter().find(|f| f.id == *id)?;
+                    Some((id.clone(), was.src_rel.clone(), now_at.clone()))
+                })
+                .collect();
+            j.marks.clear();
+            let _ = write_left(path, &mut j);
         }
         // The index as it was before them, and the moves made again in it alone.
         for file in &j.files {
@@ -1958,6 +2180,13 @@ impl Store {
                 Ok(mut plan) => {
                     // A moved page is followed only while it reads as it did before the move.
                     self.keep_unfollowed(&mut plan, &j.pages);
+                    if taken {
+                        // Only the pages that read as when they were written down meant the
+                        // note by the old name.
+                        let new_rel = &plan.new_rel;
+                        plan.job
+                            .retain(|k| new_rel.contains_key(k) || reads_as(self, &j.stays, k));
+                    }
                     if let Err(e) = self.land_relocate(plan) {
                         self.warnings
                             .push(format!("An interrupted rename could not be saved: {e}"));
@@ -2021,13 +2250,23 @@ impl Store {
                 pages: HashMap::new(),
                 back: vec![],
                 history: None,
+                marks: vec![],
+                stays: HashMap::new(),
+                towards: HashMap::new(),
             },
             lock: None,
         });
         let j = &mut log.journal;
+        j.step = "begin".to_string();
         for (id, to) in moves {
             if let Some(m) = self.index.get(id) {
                 j.moves.push((id.clone(), m.rel.clone(), to.clone()));
+                // (read only when a record will be written)
+                j.marks.push(if cands.is_empty() {
+                    Mark::default()
+                } else {
+                    Mark::of(&self.abs(&m.rel))
+                });
             }
         }
         let known: HashMap<String, usize> = j
@@ -2057,11 +2296,15 @@ impl Store {
         }
         let moved: HashSet<&str> = j.files.iter().map(|f| f.id.as_str()).collect();
         for k in cands {
-            if moved.contains(k.as_str())
-                && !j.pages.contains_key(k)
+            let sums = if moved.contains(k.as_str()) {
+                &mut j.pages
+            } else {
+                &mut j.stays
+            };
+            if !sums.contains_key(k)
                 && let Ok(s) = sum(&self.path(k))
             {
-                j.pages.insert(k.clone(), s);
+                sums.insert(k.clone(), s);
             }
         }
         if log.lock.is_none() {
@@ -2075,6 +2318,15 @@ impl Store {
             write_journal(&at, &log.journal)?;
         }
         Ok(log)
+    }
+
+    /// The files of the record `log` are where they were going.
+    pub(super) fn journal_renamed(&self, log: &mut Log) {
+        if log.lock.is_some() {
+            let at = rename_journal_path(&self.top_dir, &log.journal.token);
+            // Best effort: without it recovery tells the files by their marks.
+            let _ = write_left(&at, &mut log.journal);
+        }
     }
 
     /// The links a gesture left to follow have been: its record goes.

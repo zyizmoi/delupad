@@ -54,8 +54,8 @@ Three rules for every write:
 |---|---|---|
 | 1 | **Plan.** Names, ids, and the pages with links to follow. Nothing is written. | Nothing happened |
 | 2 | **Journal**, in the source. Then the comments are copied to the target. | Back |
-| 3 | **Arrive.** One disk: `rename_new`. Another disk: copy to `.delu/library/moving/`, note the SHA-256 of each file as it is copied, flush, `rename_new`. | One disk: forward. Another: forward if both sides still have those bytes, else both stay |
-| 4 | **Let go** (another disk only). Rename the source out of the listing, delete each file whose copy is proved (`release`), put back what is not. Journal: `left`. | Forward |
+| 3 | **Arrive.** One disk: `rename_new`. Another disk: copy to `.delu/library/moving/`, note the SHA-256 of each file as it is copied, flush, `rename_new`. | Forward if the file at the target has the journal's number or sum, else back |
+| 4 | **Let go** (another disk only). Rename the source out of the listing, delete each file whose copy is proved (`release`), put back what is not. Then, on one disk too, journal: `left`. | Forward |
 | 5 | **Follow.** History, both indexes, then links in the moved pages, the pages that stay and the target's pages, by `relink_files`. | Forward |
 | 6 | **Done.** The History originals whose copies are proved go, then the journal. History goes over file by file (one disk: `rename_new`), only the files listed in the journal. | - |
 
@@ -78,15 +78,24 @@ Three rules for every write:
 
 Token, target, `begin` or `left`, one disk or not; for each entry its two paths, two ids (its own, and the one the
 target's copy takes if it has to stay behind) and index fields; the sums from step 3, written before the arrival;
-a sum of each moved page that has links to rewrite; and, once `left`, what went back.
+the mark of what moves (the file's number with its creation time, and a file's sum); a sum of each page that has
+links to rewrite, moved or not; the History files; and, once `left`, what went back.
 
 Each move and rename keeps its record in a file of its own, named by its token (`.delu/moves/`, `.delu/renames/`),
 so one that waits for its target is never written over, and each is finished on its own. Beta 5 had one file,
 `.delu/move-journal.json`: this build finishes what it left there, and beta 5 does not see the new ones (its rules
 would finish such a move and strand what is under `leaving`).
 
-- **Back** when the source is still there and nothing proves an arrival. A file at the target is then not ours.
-- **Forward** when the source is gone and the target is there, or the step is `left`.
+**A path is not a note.** A file standing somewhere never shows by itself that it is the one that moved.
+
+- **Forward** when the step is `left`, when originals are under `leaving`, or when the file at the target (where
+  it was going, or where that index now lists the id) has the number or the sum in the journal.
+- **Back** otherwise. A file at the target is then not ours: its entry and History stay. If the note never went in
+  (the source, or from another disk the copy, is still there), the entry loses only what the move wrote in it.
+- Recovery writes `left` before it follows anything, as the move does, so a stop during it is finished too.
+- A file at an old place that did not go back is another note: it keeps its entry and History, and then links
+  change only in pages that still have the journal's sum.
+- A new file takes the id its path gives; where a renamed note still has that id, the next one.
 - Following links twice is safe in a page that stayed: its new link no longer names an old place. In a page
   that moved it is not, so it is done only while the page still has the journal's sum.
 - Neither file there: only the journal goes. Target folder not reachable: wait, as today.
@@ -212,6 +221,14 @@ copy mixes comments, so `note-identity-rest` should not be released without it.
 - Links in a third folder: they break when a note moves on from the second (by reading).
 - Undo after a restart. History has every text a move rewrote.
 - Folders inside each other, symlinks, and one folder spread over two disks: as today.
+- The web gives a folder neither a number nor a sum: after a stop there, a folder found where it was going is
+  taken for the moved one.
+- Two stopped moves of notes that link to each other leave one of the two links dead: the first to be finished
+  rewrites a page the second then takes for changed.
+- A rename that waits, followed by a move of the renamed folder to another top folder, leaves its links as they were.
+- Records are in `.delu/`, which iCloud or Dropbox carry, but the locks that show their owner lives are each
+  computer's own. Delu Sync does not carry them.
+- A rename made while another process holds the rename lock has no record, so a stop leaves its links as they were.
 
 ## For the owner
 
