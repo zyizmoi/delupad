@@ -18,7 +18,7 @@ use crate::search::doc_icon;
 use crate::settings::display_title;
 use crate::store::{Entry, EntryKey};
 use crate::theme::{self, Theme};
-use crate::trash::{list_header_text, row_hover, row_line};
+use crate::trash::{row_hover, row_line};
 use crate::ui::{ROW_RADIUS, TipExt as _, icon, ui_text};
 use gpui::{prelude::FluentBuilder, *};
 use std::cell::RefCell;
@@ -1555,7 +1555,7 @@ impl Workspace {
             .text_color(if sorted {
                 Theme::text()
             } else {
-                list_header_text()
+                Theme::text_caption()
             })
             .when(sorted, |d| d.font_weight(FontWeight::SEMIBOLD))
             .when(on.is_some(), |d| {

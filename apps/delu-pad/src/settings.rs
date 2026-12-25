@@ -1535,11 +1535,8 @@ pub(crate) fn save(p: &Preferences) -> anyhow::Result<()> {
 pub(crate) fn refresh_all(this: &mut Workspace, cx: &mut Context<Workspace>) {
     fn refresh(ws: &mut Workspace, cx: &mut Context<Workspace>) {
         ws.settings_filter.update(cx, |f, cx| {
-            f.placeholder_color = Theme::text_disabled();
             f.set_placeholder(tr("搜索快捷键", "Search shortcuts"), cx)
         });
-        ws.search
-            .update(cx, |f, _| f.placeholder_color = Theme::text_disabled());
         if let Some(editor) = &ws.editor {
             editor.update(cx, |e, cx| {
                 e.cache.borrow_mut().clear();
@@ -3325,11 +3322,7 @@ impl Workspace {
                 }
             }
         }
-        let field = cx.new(|cx| {
-            let mut f = TextField::new(tr("搜索字体", "Search fonts"), cx);
-            f.placeholder_color = Theme::text_disabled();
-            f
-        });
+        let field = cx.new(|cx| TextField::new(tr("搜索字体", "Search fonts"), cx));
         // Typing re-filters the list; the keys walk it (the field stops the
         // window's own key handling, so the events come from here).
         let sub = cx.subscribe_in(&field, window, |w, _, ev: &TextFieldEvent, window, cx| {

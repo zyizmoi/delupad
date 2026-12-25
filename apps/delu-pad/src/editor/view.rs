@@ -11,7 +11,6 @@ use crate::docxml;
 use crate::input::{TextField, TextFieldEvent, clamp_range, from16, live_marked, to16};
 use crate::model::*;
 use crate::store::PageWidth;
-use crate::theme;
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 use std::cell::{Cell, RefCell};
@@ -1171,7 +1170,6 @@ impl Editor {
             f.wrap = true;
             f.mono = true;
             f.max_len = Some(10000);
-            f.placeholder_color = theme::ta(0xbb, 0xbf, 0xc4, 1.);
             f
         });
         let mut subs = vec![

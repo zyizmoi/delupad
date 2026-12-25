@@ -1512,7 +1512,6 @@ impl Workspace {
         let f = cx.new(|cx| {
             let mut f = crate::input::TextField::new("Find a note", cx);
             f.size = 12.5;
-            f.placeholder_color = crate::design::color::placeholder();
             f
         });
         let h = gpui::Focusable::focus_handle(f.read(cx), cx);

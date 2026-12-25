@@ -17,12 +17,6 @@ pub fn icon(name: &str, size: f32, color: Hsla) -> Svg {
 /// A toast's tone (`design::toast`).
 pub use crate::design::ToastTone as ToastKind;
 
-/// Column headers of the page lists: tertiary text (measured #88898B on
-/// the name / last-viewed / created columns).
-pub fn list_header_text() -> Hsla {
-    theme::c(0x88898b)
-}
-
 /// Hairline under a list header and between rows (black 4.5%).
 pub fn list_line() -> Hsla {
     theme::ca(craft::N1000, 0.045)

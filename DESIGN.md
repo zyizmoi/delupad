@@ -120,7 +120,7 @@ CSS names are used in the mockups. `Token::*` is the enum in [apps/delu-pad/src/
 |---|---|---|---|---|---| --- |
 | `--paper` | `Paper` | `background`, `primary_foreground` | Editor surface | `oklch(97.5% 0.008 85)` `#f9f6f1` | `oklch(18.5% 0.008 80)` `#15120f` | `#000000` |
 | `--paper-2` | `Paper2` | (`Theme::window()`) | Sidebar, status strips, footers | `oklch(95% 0.010 85)` `#f1eee7` | `oklch(15.5% 0.008 80)` `#0e0c08` | `#000000` |
-| `--paper-3` | `Paper3` | `muted`, `accent`, `secondary` | Hover, selected row, wikilink chip | `oklch(91.6% 0.013 85)` `#e7e3da` | `oklch(24% 0.010 80)` `#221f1a` | Dark |
+| `--paper-3` | `Paper3` | `muted`, `accent`, `secondary` | Hover, selected row, wikilink chip | `oklch(91.6% 0.013 85)` `#e7e3da` | `oklch(28.5% 0.010 80)` `#2d2a25` | Dark |
 | `--well` | `Well` | (`Theme::callout_fill()`) | Callout, quoted earlier note, code | `oklch(95% 0.010 85)` `#f1eee7` | `oklch(22.5% 0.010 80)` `#1e1b17` | Dark |
 | `--raised` | `Raised` | `popover`, `card`, `field` | Popovers, open note, inputs | `oklch(99% 0.005 85)` `#fdfcf8` | `oklch(22.5% 0.010 80)` `#1e1b17` | Dark |
 | `--rule` | `Rule` | `border` | Hairline dividers | `oklch(89% 0.012 85)` `#dedad2` | `oklch(26.5% 0.010 80)` `#282520` | Dark |
@@ -139,7 +139,9 @@ CSS names are used in the mockups. `Token::*` is the enum in [apps/delu-pad/src/
 | `--sel` | `delu_mobile::selection_fill()` | | Text selection (neutral) | `oklch(86% 0.022 85)` | `oklch(35% 0.018 80)` | Dark |
 | `--scrim` | `delu_palette::scrim_color()` | | Flat tint under palette, drawer | `oklch(21% 0.012 70 / 0.28)` | `oklch(8% 0.008 80 / 0.5)` | Dark |
 
-A unit test in `delu_theme.rs` checks every OKLCH value against its hex.
+A unit test in `delu_theme.rs` checks every OKLCH value against its hex. `--paper-3` shows on `--raised` as clearly in the dark look as in the light one (about 1.2 to 1), so the chosen row of a menu or the palette is easy to find.
+
+Every hint is `--ink-3`: a field's placeholder, "Enter a title", "Type / to insert content", a list's column names.
 
 ### 3.2 The two accents
 
@@ -414,7 +416,7 @@ States:
 
 Anatomy: 680 wide (640 on tablet portrait), 132 from the top on desktop (72 on tablets), `--raised`, 1 px `--rule-2`, radius 14, pop shadow, over the flat scrim.
 
-- Input row: 54 high, search icon 18, text 18/500, placeholder `--ink-4`.
+- Input row: 54 high, search icon 18, text 18/500, placeholder `--ink-3`.
 - Section label: 12/600 `--ink-3` ("Commands", "Notes").
 - Row: min 40 high, radius 6, icon 24 column, title, sub-label 12.5 `--ink-3`, right-aligned key caps or date. Matched letters are 750 on `--hl-mark`. Body snippets are serif 15.5.
 - Footer: `--paper-2`, 12 `--ink-3`: "↑ ↓ move", "↵ run", "> commands", "# tags", "esc close".

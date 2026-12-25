@@ -1818,22 +1818,17 @@ impl Workspace {
                 crate::settings::tr("搜索或做任何事…", "Search or do anything…"),
                 cx,
             );
-            // Ink3 on Raised measures 5.9:1 in the light look; the disabled ink
-            // (Ink4) measured 2.8:1, below AA for the field's only label (QA 14).
-            f.placeholder_color = Theme::text_placeholder();
             f.suggestions = false; // search: no autocorrect or suggestions (11.8)
             f
         });
         let settings_filter = cx.new(|cx| {
             let mut f = TextField::new(crate::settings::tr("搜索快捷键", "Search shortcuts"), cx);
-            f.placeholder_color = Theme::text_disabled();
             f.suggestions = false;
             f
         });
         let quick_field = |placeholder: &'static str, text: &str, cx: &mut Context<Self>| {
             cx.new(|cx| {
                 let mut f = TextField::new(placeholder, cx);
-                f.placeholder_color = Theme::text_disabled();
                 f.set_text(text, cx);
                 f
             })

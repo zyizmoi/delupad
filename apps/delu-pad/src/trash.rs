@@ -11,7 +11,7 @@ use crate::settings::display_title;
 use crate::store::{EntryKey, TRASH_DAYS, TrashEntry};
 use crate::theme::{self, Theme};
 use crate::ui::{ROW_RADIUS, TipExt, TitleBarExt, icon, ui_text};
-pub(crate) use crate::ui::{ToastKind, list_header_text, row_hover, row_line};
+pub(crate) use crate::ui::{ToastKind, row_hover, row_line};
 use gpui::{prelude::FluentBuilder, *};
 
 pub const TRASH_MENU_W: f32 = crate::design::menu_w::SM;
@@ -554,7 +554,7 @@ impl Workspace {
                 .pl(px(20.))
                 .text_size(px(13.))
                 .line_height(px(24.))
-                .text_color(list_header_text())
+                .text_color(Theme::text_caption())
                 .child(crate::settings::label(label))
         };
         // The rows' element names: the note's id, and its folder too for one two rows have.

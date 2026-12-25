@@ -745,10 +745,9 @@ impl Style {
                 "text" | "link" | "link_hover" | "caret" | "code_text" | "primary" => {
                     Some(0x000000)
                 }
-                "text_caption" | "text_placeholder" | "caption" | "code_line_number" => {
-                    Some(0x555555)
-                }
-                "block_placeholder" | "text_disabled" => Some(0x767676),
+                "text_caption" | "text_placeholder" | "block_placeholder" | "caption"
+                | "code_line_number" => Some(0x555555),
+                "text_disabled" => Some(0x767676),
                 "selection" => Some(0xbdbdbd),
                 "danger" => Some(0xb00020),
                 _ => None,

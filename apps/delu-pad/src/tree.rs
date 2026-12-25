@@ -483,12 +483,10 @@ impl Workspace {
         self.row_menu = None;
         let rows: Vec<EntryKey> = rows.iter().map(|k| self.row_of_key(k)).collect();
         let search = cx.new(|cx| {
-            let mut f = TextField::new(
+            TextField::new(
                 crate::settings::tr("搜索目标位置", "Search destinations"),
                 cx,
-            );
-            f.placeholder_color = Theme::text_placeholder();
-            f
+            )
         });
         let subs =
             vec![

@@ -133,7 +133,7 @@ impl Token {
         match self {
             Token::Paper => (O::pct(97.5, 0.008, 85.), O::pct(18.5, 0.008, 80.)),
             Token::Paper2 => (O::pct(95., 0.010, 85.), O::pct(15.5, 0.008, 80.)),
-            Token::Paper3 => (O::pct(91.6, 0.013, 85.), O::pct(24., 0.010, 80.)),
+            Token::Paper3 => (O::pct(91.6, 0.013, 85.), O::pct(28.5, 0.010, 80.)),
             Token::Well => (O::pct(95., 0.010, 85.), O::pct(22.5, 0.010, 80.)),
             Token::Raised => (O::pct(99., 0.005, 85.), O::pct(22.5, 0.010, 80.)),
             Token::Rule => (O::pct(89., 0.012, 85.), O::pct(26.5, 0.010, 80.)),
@@ -331,7 +331,7 @@ mod tests {
     const HEX: [(Token, u32, u32); 17] = [
         (Token::Paper, 0xf9f6f1, 0x15120f),
         (Token::Paper2, 0xf1eee7, 0x0e0c08),
-        (Token::Paper3, 0xe7e3da, 0x221f1a),
+        (Token::Paper3, 0xe7e3da, 0x2d2a25),
         (Token::Well, 0xf1eee7, 0x1e1b17),
         (Token::Raised, 0xfdfcf8, 0x1e1b17),
         (Token::Rule, 0xdedad2, 0x282520),
@@ -434,7 +434,7 @@ mod tests {
         let surfaces = [
             (0xf9f6f1, 0x15120f),
             (0xf1eee7, 0x0e0c08),
-            (0xe7e3da, 0x221f1a),
+            (0xe7e3da, 0x2d2a25),
             (0xfdfcf8, 0x1e1b17),
         ];
         for (bg_l, bg_d) in surfaces {
@@ -661,6 +661,28 @@ mod tests {
             ratio(Token::Ink3, Token::Raised) >= 4.5,
             "search placeholder (Ink3) on Raised"
         );
+    }
+
+    /// The chosen row of a menu or the palette is `--paper-3` on `--raised`: Enter runs it, so it
+    /// is told apart in both looks (the dark one was 1.04 to 1).
+    #[test]
+    fn the_chosen_row_shows_on_a_raised_surface() {
+        let lum = |c: Hsla| {
+            let Rgba { r, g, b, .. } = Rgba::from(c);
+            let ch = |v: f32| {
+                if v <= 0.04045 {
+                    v / 12.92
+                } else {
+                    ((v + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * ch(r) + 0.7152 * ch(g) + 0.0722 * ch(b)
+        };
+        for look in [light, dark] {
+            let (a, b) = (lum(look(Token::Paper3)), lum(look(Token::Raised)));
+            let ratio = (a.max(b) + 0.05) / (a.min(b) + 0.05);
+            assert!(ratio >= 1.19, "{ratio:.2}");
+        }
     }
 
     #[test]

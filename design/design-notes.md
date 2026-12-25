@@ -36,7 +36,7 @@ Anchor hue 85 (warm). No pure black or white. Two exceptions: the paper set of P
 | --- | --- | --- | --- | --- | --- |
 | `--paper` | Editor surface | `oklch(97.5% 0.008 85)` `#f9f6f1` | `oklch(18.5% 0.008 80)` `#15120f` | `#ffffff` | `#000000` |
 | `--paper-2` | Sidebar, status strips | `oklch(95% 0.010 85)` `#f1eee7` | `oklch(15.5% 0.008 80)` `#0e0c08` | `#ffffff` | `#000000` |
-| `--paper-3` | Hover, selected row, wikilink chip | `oklch(91.6% 0.013 85)` `#e7e3da` | `oklch(24% 0.010 80)` `#221f1a` | `#ececec` | Dark |
+| `--paper-3` | Hover, selected row, wikilink chip | `oklch(91.6% 0.013 85)` `#e7e3da` | `oklch(28.5% 0.010 80)` `#2d2a25` | `#ececec` | Dark |
 | `--well` | Callout, quoted earlier note | `oklch(95% 0.010 85)` `#f1eee7` | `oklch(22.5% 0.010 80)` `#1e1b17` | `#ffffff` | Dark |
 | `--raised` | Popovers, open note, inputs | `oklch(99% 0.005 85)` `#fdfcf8` | `oklch(22.5% 0.010 80)` `#1e1b17` | `#ffffff` | Dark |
 | `--rule` | Hairline dividers | `oklch(89% 0.012 85)` `#dedad2` | `oklch(26.5% 0.010 80)` `#282520` | `#999999` | Dark |
@@ -414,7 +414,7 @@ The graph adds no colour. The `--g-*` names only say which existing token a part
 | Disagrees | `--g-tension` | `--k-contra` | `oklch(54% 0.18 330)` | `oklch(73% 0.15 330)` |
 | Tension tile | `--g-tension-tint` | `--k-contra-tint` | `oklch(94.5% 0.03 330)` | `oklch(27% 0.055 330)` |
 | Tension glyph and label | `--g-tension-ink` | `--k-contra-ink` | `oklch(39% 0.14 330)` | `oklch(86% 0.08 330)` |
-| Collapsed area disc | `--g-area`, `--g-area-ring` | `--paper-3`, `--rule-2` | `oklch(91.6% 0.013 85)` | `oklch(24% 0.010 80)` |
+| Collapsed area disc | `--g-area`, `--g-area-ring` | `--paper-3`, `--rule-2` | `oklch(91.6% 0.013 85)` | `oklch(28.5% 0.010 80)` |
 | Path | `--g-path` | `--ink` | `oklch(21% 0.012 70)` | `oklch(93% 0.008 85)` |
 
 Dark is not a black canvas with lit nodes: notes are mid grey on the same warm paper as the editor, and the only saturated marks are the pear note and the plum tension lines.

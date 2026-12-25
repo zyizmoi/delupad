@@ -17,7 +17,6 @@ use gpui::{AppContext, Context, Window};
 use super::flow::local_minute;
 use super::{Surface, TitleState, store};
 use crate::app::Workspace;
-use crate::delu_theme::{Token, color};
 use crate::input::{TextField, TextFieldEvent};
 
 /// How long the choice call may take before the local ranking stands (like the gate).
@@ -466,7 +465,6 @@ impl Workspace {
                 let mut f = TextField::new("Title", cx);
                 f.size = 15.;
                 f.line_height = 22.;
-                f.placeholder_color = color(Token::Ink3);
                 f.max_len = Some(delu_voice::MAX_TITLE_CHARS);
                 f.set_text(&text, cx);
                 f
@@ -492,7 +490,6 @@ impl Workspace {
                     let mut f = TextField::new("Search your notes", cx);
                     f.size = 14.;
                     f.line_height = 20.;
-                    f.placeholder_color = color(Token::Ink3);
                     f
                 });
                 self.voice.search_sub = Some(cx.subscribe_in(

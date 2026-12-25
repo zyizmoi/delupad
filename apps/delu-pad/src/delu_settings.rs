@@ -4218,7 +4218,6 @@ fn ensure_ui(cx: &mut Context<Workspace>) {
         f.mono = true;
         f.size = 12.5;
         f.line_height = 18.;
-        f.placeholder_color = ink(Token::Ink3);
         f.suggestions = false; // a key is not prose (11.8)
         // A pasted key is never readable, not for a moment: dots while
         // typing, and a paste into the empty field saves at once (the
@@ -4257,7 +4256,6 @@ fn ensure_ui(cx: &mut Context<Workspace>) {
         f.mono = true;
         f.size = 12.5;
         f.line_height = 18.;
-        f.placeholder_color = ink(Token::Ink3);
         f.suggestions = false;
         f
     });

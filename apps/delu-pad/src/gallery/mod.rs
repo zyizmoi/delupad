@@ -562,7 +562,6 @@ impl Render for Gallery {
         for e in self.inputs.all() {
             e.update(cx, |t, _| {
                 t.color = color::foreground;
-                t.placeholder_color = color::placeholder();
             });
         }
         let dark = crate::theme::dark();

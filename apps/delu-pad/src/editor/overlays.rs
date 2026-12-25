@@ -312,7 +312,7 @@ fn none_swatch() -> Div {
         .items_center()
         .justify_center()
         .bg(crate::theme::raised(Theme::bg_body()))
-        .child(icon("swatch-none", 20., Theme::block_placeholder()))
+        .child(icon("swatch-none", 20., Theme::text_disabled()))
 }
 
 fn color_title(t: &'static str) -> Div {
