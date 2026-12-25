@@ -4058,7 +4058,10 @@ fn inline(t: &RichText, br: &str, files: &mut impl FnMut(&InlineKind) -> Option<
         if m.bold {
             x = format!("**{x}**");
         }
-        if let Some(url) = m.link.as_ref().filter(|_| !bare && wiki.is_none()) {
+        // (but not over a footnote mark alone: `[[^1]](…)` is a link to a note. The link goes,
+        // having no form there, and the mark stays.)
+        let mark = x.starts_with("[^") && x.ends_with(']');
+        if let Some(url) = m.link.as_ref().filter(|_| !bare && !mark && wiki.is_none()) {
             x = format!("[{x}]({})", url.replace(' ', "%20").replace(')', "%29"));
             if lead.is_empty() {
                 bang(&mut out)
@@ -5749,6 +5752,21 @@ mod tests {
                 "{md}"
             );
         }
+    }
+
+    /// Markdown has no link over a footnote mark alone (`[[^1]]` is a link to a note), so the
+    /// link goes and the mark stays. With words beside the mark the link stays on both.
+    #[test]
+    fn a_link_on_a_footnote_mark_alone_leaves_the_mark() {
+        let doc = |xml: &str| crate::docxml::parse(xml).unwrap();
+        let alone = doc("<p>a <a href=\"https://e.com\"><footnote-ref id=\"1\"/></a></p>");
+        assert_eq!(write_file(&alone, "", None), "a [^1]\n");
+        let beside = doc("<p><a href=\"https://e.com\"><footnote-ref id=\"1\"/>y</a></p>");
+        let back = parse_file(&write_file(&beside, "", None), "", None);
+        assert_eq!(
+            crate::docxml::serialize(&back),
+            crate::docxml::serialize(&beside)
+        );
     }
 
     /// A space typed at the end of a block with a block id is held as `&#32;`, and the id after it
