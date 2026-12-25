@@ -2999,6 +2999,28 @@ fn find_closer(s: &str, delim: &str, ch: u8) -> Option<usize> {
     None
 }
 
+/// Where the destinations of the pictures written inside a line of `text` are: `![alt](dest)`,
+/// which stays words (`md_inline`), read as there.
+pub(crate) fn inline_picture_dests(text: &str) -> Vec<std::ops::Range<usize>> {
+    let (mut out, mut at) = (vec![], 0);
+    while let Some(i) = text.get(at..).and_then(|t| t.find("![")) {
+        let i = at + i;
+        at = i + 2;
+        if escaped(text.as_bytes(), i) {
+            continue;
+        }
+        let rest = text.get(i + 1..).unwrap_or_default();
+        if let Some((_, url, used)) = link_at(rest) {
+            // (`url` is a part of `rest`)
+            if let Some(start) = (url.as_ptr() as usize).checked_sub(text.as_ptr() as usize) {
+                out.push(start..start + url.len());
+            }
+            at = i + 1 + used;
+        }
+    }
+    out
+}
+
 /// `[label](url "title")` at the start of `s`: (label, url, bytes used).
 fn link_at(s: &str) -> Option<(&str, &str, usize)> {
     let b = s.as_bytes();

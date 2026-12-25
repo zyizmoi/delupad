@@ -1172,11 +1172,21 @@ fn stale(b: &Block, opts: &Options, absolute: bool) -> bool {
 /// from the file's folder when the file is there; otherwise it stays as it
 /// was, the library's own (`.assets/…`, as older builds wrote it).
 pub fn resolve_present(blocks: &mut [Block], dir: &Path) {
+    resolve_present_by(blocks, dir, &|p| p.fs_is_file() || crate::vfs::lazy(p));
+}
+
+/// `resolve_present`, a file being there as `present` says: a move reads a page as it was
+/// before it, when what has moved since was still beside it.
+pub(crate) fn resolve_present_by(
+    blocks: &mut [Block],
+    dir: &Path,
+    present: &dyn Fn(&Path) -> bool,
+) {
     for b in blocks.iter_mut() {
-        resolve_present(&mut b.children, dir);
+        resolve_present_by(&mut b.children, dir, present);
         if let BlockKind::Table(t) = &mut b.kind {
             for cell in t.rows.iter_mut().flatten() {
-                resolve_present(&mut cell.blocks, dir);
+                resolve_present_by(&mut cell.blocks, dir, present);
             }
         }
         let BlockKind::Image { src, .. } = &mut b.kind else {
@@ -1189,7 +1199,7 @@ pub fn resolve_present(blocks: &mut [Block], dir: &Path) {
             continue;
         }
         let path = from_dir(dir, src);
-        if path.fs_is_file() || crate::vfs::lazy(&path) {
+        if present(&path) {
             *src = path.to_string_lossy().into_owned();
         }
     }
