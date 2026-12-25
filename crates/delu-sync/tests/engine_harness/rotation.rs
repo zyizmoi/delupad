@@ -395,7 +395,11 @@ struct LostText {
 impl LostText {
     fn round_ended(&mut self, w: &World, device: usize) {
         let text = w.read(device, "shared.md");
-        let lines = text.lines().filter(|line| !line.is_empty());
+        // A pair's marks are no text: without them its two versions would read
+        // as one.
+        let lines = text
+            .lines()
+            .filter(|line| !line.is_empty() && !line.contains("delu-clash"));
         self.synced
             .insert(device, lines.map(str::to_owned).collect());
     }
@@ -428,6 +432,32 @@ impl LostText {
         }
         out
     }
+}
+
+/// The lines a restore may double are lines, never the marks of a pair that was
+/// lost with them: the check would then read the pair's versions as one text.
+#[test]
+fn the_marks_of_a_lost_pair_are_not_lost_text() {
+    let mut w = World::new(2);
+    let backup = w.h.backup();
+    for d in 0..2 {
+        w.write(d, "shared.md", &format!("only from{d}\n"));
+        w.round(d).expect("sent");
+    }
+    assert!(w.read(1, "shared.md").contains(CLASH_OPEN));
+    let mut lost = LostText::default();
+    lost.backed_up();
+    lost.round_ended(&w, 1);
+    w.h.restore(&backup);
+    lost.restored();
+    w.write(
+        1,
+        "shared.md",
+        &format!("{}\nnew from1\n", w.read(1, "shared.md")),
+    );
+    let lines = lost.may_double(&w, &[1]);
+    let expected = ["only from0", "only from1"].map(str::to_owned);
+    assert_eq!(lines, BTreeSet::from(expected));
 }
 
 #[test]
