@@ -2,7 +2,7 @@
 //! still open, how the others follow, and what a restored or dishonest server
 //! can do about it.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use delu_crypt::{
     KeyRecord, Reader, RecoveryKey, VaultKey, device_fingerprint_text, parse_header,
@@ -28,6 +28,8 @@ mod deletions;
 mod history;
 #[path = "left_out.rs"]
 mod left_out;
+#[path = "restored_twice.rs"]
+mod restored;
 #[path = "review4.rs"]
 mod review4;
 #[path = "review5.rs"]
@@ -379,6 +381,55 @@ fn doubled(text: &str) -> Option<&str> {
     None
 }
 
+/// The one double a restore may leave (sync-protocol §3 "What both sides
+/// added"): what a device had synced and the server lost, where the device had
+/// typed a line of its own on top of it that no other device had yet.
+#[derive(Default)]
+struct LostText {
+    /// The lines of the note each device had after its last whole round.
+    synced: BTreeMap<usize, BTreeSet<String>>,
+    in_backup: BTreeSet<String>,
+    lost: BTreeSet<String>,
+}
+
+impl LostText {
+    fn round_ended(&mut self, w: &World, device: usize) {
+        let text = w.read(device, "shared.md");
+        let lines = text.lines().filter(|line| !line.is_empty());
+        self.synced
+            .insert(device, lines.map(str::to_owned).collect());
+    }
+
+    fn backed_up(&mut self) {
+        self.in_backup = self.synced.values().flatten().cloned().collect();
+    }
+
+    fn restored(&mut self) {
+        let gone = self.synced.values().flatten();
+        self.lost
+            .extend(gone.filter(|line| !self.in_backup.contains(*line)).cloned());
+    }
+
+    /// The lines that may stand twice once the devices have settled.
+    fn may_double(&self, w: &World, devices: &[usize]) -> BTreeSet<String> {
+        let mut out = BTreeSet::new();
+        for device in devices {
+            let Some(synced) = self.synced.get(device) else {
+                continue;
+            };
+            let own = format!("from{device}");
+            let text = w.read(*device, "shared.md");
+            if text
+                .lines()
+                .any(|line| line.ends_with(&own) && !synced.contains(line))
+            {
+                out.extend(synced.intersection(&self.lost).cloned());
+            }
+        }
+        out
+    }
+}
+
 #[test]
 fn a_line_a_reader_gets_twice_is_found_and_one_on_both_sides_is_not() {
     let both = clash("same\nmine\n", "same\ntheirs\n");
@@ -587,6 +638,21 @@ fn recovery_follows_the_key_through_two_removals() {
         w.session(recovered).recovery_public,
         w.session(0).recovery_public
     );
+}
+
+/// The head a device signs into the wrap of one it adds comes from its first
+/// round when it joined with none.
+#[test]
+fn a_device_back_by_the_recovery_key_can_add_another() {
+    let mut w = World::new(1);
+    w.write(0, "one.md", "a note\n");
+    w.round(0).expect("sent");
+    let recovered = w.recover().expect("recovered");
+    assert_eq!(w.session(recovered).head_manifest_id, None);
+    w.round(recovered).expect("reads");
+    let added = w.add(recovered);
+    w.round(added).expect("reads");
+    assert_eq!(w.read(added, "one.md"), "a note\n");
 }
 
 #[test]
@@ -990,6 +1056,7 @@ proptest! {
         // A restore from before its removal lets a device back in.
         let mut back_in = std::collections::BTreeSet::new();
         let mut late: Vec<(usize, String)> = Vec::new();
+        let mut lost_text = LostText::default();
         for (n, step) in steps.into_iter().enumerate() {
             let count = gone.len();
             match step {
@@ -1003,7 +1070,9 @@ proptest! {
                 }
                 // What a round answers after a restore is settled at the end.
                 Step::Round(d) => {
-                    let _ = w.round(d % count);
+                    if w.round(d % count).is_ok() {
+                        lost_text.round_ended(&w, d % count);
+                    }
                 }
                 Step::CutRound(d) => {
                     w.h.arm_manifest_failure();
@@ -1029,7 +1098,9 @@ proptest! {
                 Step::PassOn { which, heard_first } if !forks.is_empty() => {
                     if heard_first {
                         for h in (0..count).filter(|h| !gone[*h]) {
-                            let _ = w.round(h);
+                            if w.round(h).is_ok() {
+                                lost_text.round_ended(&w, h);
+                            }
                         }
                     }
                     let at = which % forks.len();
@@ -1060,17 +1131,22 @@ proptest! {
                 }
                 Step::Add(by) if count < MOST_DEVICES && !gone[by % count] => {
                     if w.round(by % count).is_ok() {
+                        lost_text.round_ended(&w, by % count);
                         let new = w.add(by % count);
                         gone.push(false);
-                        let _ = w.round(new);
+                        if w.round(new).is_ok() {
+                            lost_text.round_ended(&w, new);
+                        }
                     }
                 }
                 Step::Backup => {
                     backup = w.h.backup();
                     removed_at_backup.clone_from(&gone);
+                    lost_text.backed_up();
                 }
                 Step::Restore => {
                     w.h.restore(&backup);
+                    lost_text.restored();
                     // What was written on top of the history now lost would
                     // stop any device, whoever had written it.
                     forks.clear();
@@ -1083,6 +1159,7 @@ proptest! {
             }
         }
         let honest: Vec<usize> = (0..gone.len()).filter(|d| !gone[*d]).collect();
+        let may_double = lost_text.may_double(&w, &honest);
         let settled = w.settle(&honest);
         prop_assert!(settled.is_ok(), "{settled:?}");
 
@@ -1108,7 +1185,13 @@ proptest! {
 
         for &d in &honest {
             for (path, text) in w.library(d) {
-                prop_assert_eq!(doubled(&text), None, "{}: {} holds a line twice: {}", d, path, text);
+                let once: Vec<&str> =
+                    text.lines().filter(|line| !may_double.contains(*line)).collect();
+                let once = once.join("\n");
+                prop_assert_eq!(
+                    doubled(&once), None,
+                    "{}: {} holds a line twice: {}", d, path, text
+                );
             }
             let text = w.files_text(d);
             for (by, line) in &late {

@@ -616,11 +616,9 @@ impl Editor {
                 Some(Menu::Reminder { block, offset }) => {
                     self.reminder_popover(block, offset, window, cx)
                 }
-                Some(Menu::Clash {
-                    ordinal,
-                    selected,
-                    first,
-                }) => self.clash_menu(ordinal, selected, first, window, cx),
+                Some(Menu::Clash { ordinal, selected }) => {
+                    self.clash_menu(ordinal, selected, window, cx)
+                }
                 _ => None,
             });
         if ghost.is_some() {
@@ -901,7 +899,7 @@ impl Editor {
             f32::from(content.top()) + env.size.1
                 - env.keyboard.max(env.safe.bottom)
                 - if env.keyboard > 0. {
-                    crate::delu_mobile::toolbar::HEIGHT
+                    env.toolbar_height()
                 } else {
                     0.
                 }
@@ -1163,7 +1161,6 @@ impl Editor {
         &self,
         ordinal: usize,
         selected: usize,
-        first: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
@@ -1173,13 +1170,18 @@ impl Editor {
         let ink3 = crate::delu_theme::color(crate::delu_theme::Token::Ink3);
         let rule = crate::delu_theme::color(crate::delu_theme::Token::Rule);
         let rule2 = crate::delu_theme::color(crate::delu_theme::Token::Rule2);
-        let proven = self.clash_info.is_proven(ordinal);
-        let deleted = self.clash_info.deleted_at(ordinal);
-        let (stays, sheet_stays) = other_stays(self.clash_info.device_at(ordinal));
+        let pair = self.clash_info.pair(ordinal);
+        let deleted = pair.deleted();
+        let (stays, sheet_stays) = other_stays(pair.device());
+        // Where whose is not known, a row is told apart by the words it keeps.
+        let (first, second) = if pair.known() {
+            Default::default()
+        } else {
+            (first_words(&pair.versions.0), first_words(&pair.versions.1))
+        };
         // (choice, title, the menu's line, the sheet's line, test selector)
-        let rows: Vec<(ClashChoice, &str, &str, &str, &str)> = self
-            .clash_info
-            .choices(ordinal)
+        let rows: Vec<(ClashChoice, &str, &str, &str, &str)> = pair
+            .choices()
             .iter()
             .map(|&choice| {
                 let (title, sub, phone_sub, dbg) = match (choice, deleted) {
@@ -1213,11 +1215,17 @@ impl Editor {
                         sheet_stays.as_str(),
                         "clash-use-this-one",
                     ),
-                    (ClashChoice::KeepThisOne, _) => (
-                        "Keep this one",
-                        "this version stays",
-                        "This version stays; the other goes to History",
-                        "clash-keep-this-one",
+                    (ClashChoice::KeepFirst, _) => (
+                        "Keep the first",
+                        first.as_str(),
+                        first.as_str(),
+                        "clash-keep-first",
+                    ),
+                    (ClashChoice::KeepSecond, _) => (
+                        "Keep the second",
+                        second.as_str(),
+                        second.as_str(),
+                        "clash-keep-second",
                     ),
                     (ClashChoice::KeepBoth, _) => (
                         "Keep both",
@@ -1249,12 +1257,16 @@ impl Editor {
             })
         };
         if self.phone {
-            let info = &self.clash_info;
-            let quote = info.other_texts.get(ordinal).cloned().unwrap_or_default();
-            let sub_line = if info.rel_at(ordinal).is_empty() {
-                "from another device".to_string()
+            // The sheet names the other version and shows it; where whose is not known there
+            // is no other one.
+            let (heading, rel, quote) = if pair.known() {
+                (
+                    format!("Also from {}", pair.device()),
+                    pair.rel.clone(),
+                    pair.other_text().to_owned(),
+                )
             } else {
-                format!("{} · from another device", info.rel_at(ordinal))
+                (pair.label(), String::new(), String::new())
             };
             let mut sheet = div()
                 .flex()
@@ -1286,23 +1298,17 @@ impl Editor {
                         .text_size(px(17.))
                         .font_weight(gpui::FontWeight(700.))
                         .text_color(ink)
-                        .child(if proven {
-                            format!("Also from {}", info.device_at(ordinal))
-                        } else {
-                            format!(
-                                "Version {} · from {}",
-                                if first { "A" } else { "B" },
-                                info.neutral_device(ordinal, first)
-                            )
-                        }),
-                )
-                .child(
+                        .child(heading),
+                );
+            if !rel.is_empty() {
+                sheet = sheet.child(
                     div()
                         .mt(px(2.))
                         .text_size(px(12.5))
                         .text_color(ink3)
-                        .child(sub_line),
+                        .child(rel),
                 );
+            }
             if !quote.is_empty() {
                 sheet = sheet.child(
                     div()
@@ -1339,6 +1345,8 @@ impl Editor {
                             div()
                                 .flex()
                                 .flex_col()
+                                .flex_1()
+                                .min_w_0()
                                 .child(
                                     div()
                                         .text_size(px(15.5))
@@ -1351,6 +1359,7 @@ impl Editor {
                                         .mt(px(1.))
                                         .text_size(px(12.5))
                                         .text_color(ink3)
+                                        .truncate()
                                         .child(phone_sub.to_string()),
                                 ),
                         )
@@ -1384,6 +1393,22 @@ impl Editor {
                     .on_mouse_down(MouseButton::Left, make_close())
                     .child("Cancel"),
             );
+            let painted = self.clash_sheet.clone();
+            let sheet = sheet.debug_selector(|| "clash-sheet".into()).child(
+                canvas(
+                    move |b, window, _| {
+                        let now = Some((ordinal, b.top()));
+                        if painted.replace(now) != now {
+                            window.request_animation_frame();
+                        }
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full(),
+            );
             let el = div()
                 .absolute()
                 .top_0()
@@ -1402,8 +1427,17 @@ impl Editor {
             return Some(self.owned_list(el, cx).into_any_element());
         }
         let rect = self.clash_bounds.borrow().get(&ordinal).copied()?;
-        let vw = f32::from(crate::window_frame::content(window).right());
+        let content = crate::window_frame::content(window);
+        let vw = f32::from(content.right());
         let lx = (f32::from(rect.left()) - 2.).min((vw - 260.).max(8.));
+        // Below the pair where the menu fits there, so it covers neither version.
+        let tall = px(rows.len() as f32 * 38. + 23.);
+        let top = self
+            .clash_block_of(ordinal)
+            .and_then(|id| self.block_bounds.borrow().get(&id).copied())
+            .map(|pair| pair.bottom() + px(super::clash::RING_OUT + 4.))
+            .filter(|top| *top + tall <= content.bottom() - px(8.))
+            .unwrap_or_else(|| rect.bottom() + px(6.));
         let hover = |idx: usize| {
             cx.listener(move |e: &mut Editor, _: &MouseMoveEvent, _, cx| {
                 if let Some(Menu::Clash { selected: s, .. }) = &mut e.menu
@@ -1444,19 +1478,24 @@ impl Editor {
                     .on_mouse_down(MouseButton::Left, act(*choice))
                     .child(
                         div()
+                            .flex_none()
                             .text_size(px(13.))
                             .font_weight(gpui::FontWeight(600.))
                             .text_color(ink)
                             .child(title.to_string()),
                     )
-                    .child(
-                        div()
-                            .ml_auto()
-                            .text_size(px(11.5))
-                            .text_color(ink3)
-                            .whitespace_nowrap()
-                            .child(sub.to_string()),
-                    ),
+                    .when(!sub.is_empty(), |d| {
+                        d.child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_right()
+                                .text_size(px(11.5))
+                                .text_color(ink3)
+                                .truncate()
+                                .child(sub.to_string()),
+                        )
+                    }),
             );
         }
         let el = div()
@@ -1464,7 +1503,7 @@ impl Editor {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(m);
         Some(at(
-            self.rel(point(px(lx), rect.bottom() + px(6.))),
+            self.rel(point(px(lx), top)),
             Anchor::TopLeft,
             self.owned_list(el, cx),
         ))
@@ -3614,6 +3653,24 @@ fn other_stays(device: &str) -> (String, String) {
         (format!("{device}'s stays"), format!("{device}'s version"))
     };
     (short, format!("{whose} stays; yours goes to History"))
+}
+
+/// The first line of words in a version, as the note would read it.
+fn first_words(version: &str) -> String {
+    let mut words = String::new();
+    delu_doc::markdown::parse_file(version, "", None).for_each_block(|b| {
+        if words.is_empty() {
+            words = b
+                .text
+                .text
+                .lines()
+                .next()
+                .unwrap_or_default()
+                .trim()
+                .to_owned();
+        }
+    });
+    words
 }
 
 #[cfg(test)]

@@ -1304,6 +1304,11 @@ fn link_line(t: &RichText) -> Vec<(String, Option<String>)> {
     out
 }
 
+/// Whether `![…](…)` in words of `b` marked `m` is a picture: not in code.
+fn holds_pictures(b: &Block, m: &Marks) -> bool {
+    !m.code && !matches!(b.kind, BlockKind::Code { .. } | BlockKind::Raw { .. })
+}
+
 impl Document {
     /// A fresh, untouched document: no title and a single empty paragraph.
     pub fn is_blank(&self) -> bool {
@@ -1383,6 +1388,72 @@ impl Document {
             }
             ord += 1;
         });
+    }
+
+    /// The destination of every picture written inside a line of words (`see ![p](p.png) here`,
+    /// which is kept as words), in order, tables' cells included.
+    pub(crate) fn inline_pictures(&self) -> Vec<String> {
+        let mut out = vec![];
+        self.for_each_block(|b| {
+            for (r, m) in b.text.spans() {
+                if holds_pictures(b, m) {
+                    let words = &b.text.text[r];
+                    out.extend(
+                        crate::paste::inline_picture_dests(words)
+                            .into_iter()
+                            .map(|d| words[d].to_string()),
+                    );
+                }
+            }
+        });
+        out
+    }
+
+    /// Change the destinations of `inline_pictures`: `f` gives the new one of one it changes,
+    /// put in `<…>` when it could not stand bare. Whether any changed.
+    pub(crate) fn map_inline_pictures(
+        &mut self,
+        f: &mut dyn FnMut(&str) -> Option<String>,
+    ) -> bool {
+        fn walk(blocks: &mut [Block], f: &mut dyn FnMut(&str) -> Option<String>) -> bool {
+            let mut changed = false;
+            for b in blocks {
+                if b.text.text.contains("![") {
+                    let mut out = RichText::default();
+                    let mut hit = false;
+                    for (r, m) in b.text.spans() {
+                        let mut words = b.text.text[r].to_string();
+                        if holds_pictures(b, m) {
+                            for d in crate::paste::inline_picture_dests(&words).into_iter().rev() {
+                                let Some(mut new) = f(&words[d.clone()]) else {
+                                    continue;
+                                };
+                                if !words[..d.start].ends_with('<')
+                                    && new.contains([' ', '\t', '(', ')'])
+                                {
+                                    new = format!("<{new}>");
+                                }
+                                words.replace_range(d, &new);
+                                hit = true;
+                            }
+                        }
+                        out.push(&words, m.clone());
+                    }
+                    if hit {
+                        b.text = out;
+                        changed = true;
+                    }
+                }
+                changed |= walk(&mut b.children, f);
+                if let BlockKind::Table(t) = &mut b.kind {
+                    for cell in t.rows.iter_mut().flatten() {
+                        changed |= walk(&mut cell.blocks, f);
+                    }
+                }
+            }
+            changed
+        }
+        walk(&mut self.blocks, f)
     }
 
     /// Every link (`[text](url)`), in order, tables' cells included.

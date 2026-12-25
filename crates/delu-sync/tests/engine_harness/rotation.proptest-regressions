@@ -9,3 +9,5 @@ cc 20e295bf39e42d78a44eae41e420f053aef89618c330ba2f34cdd5552b4f5965 # shrinks to
 cc aaf96b25506be5e3ee43fc72d75f91be7b7f15963c24ea1b1d1d7e95a5d641a1 # shrinks to steps = [Write(1), Round(1), Round(1), Restore, Add(2), Remove { by: 3, gone: 2, lost_reply: false }]
 cc f541ec362aa89bb8b48704dfeb10527533aa0c86f6ee8f998b67475902ca1114 # shrinks to steps = [Write(0), Write(4), Write(2), CutRound(1), Add(2), Backup, CutRound(3), Round(1), Remove { by: 4, gone: 1, lost_reply: false }]
 cc ffcae7dd47ff84a3a8b0668470b06428e10dc1d056db8f10a14c0c5fd35ff482 # shrinks to steps = [Add(0), Add(0), Write(4), Write(1), CutRound(4), Write(0), Write(2)]
+cc 97975e7f5c144b9447ba0607d3fb8ca4a250c166d4a192023f52e7b96945bf26 # shrinks to steps = [Write(2), Write(0), Round(0), CutRound(2), Backup, Write(0), Round(0), CutRound(2), Write(4)]
+cc ba809f324e3c98b7229e32fcb2e931a562d6c07d9bcb7d73072f5de05e5911f8 # shrinks to steps = [Write(0), Write(0), Round(0), Write(4), Backup, Round(1), Write(0), Add(0), Write(2), Restore, Round(2)]

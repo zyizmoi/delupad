@@ -48,6 +48,7 @@ impl Store {
             },
             flat: self.flat,
             loaded: Default::default(),
+            opened: Default::default(),
             written: Default::default(),
             titled: Default::default(),
             copied: Default::default(),
@@ -114,7 +115,7 @@ impl Store {
             save_job: None,
             ledger: self.ledger.clone(),
             relinked: self.relinked.clone(),
-            rewrites: vec![],
+            rewrites: None,
             relink_turn: self.relink_turn.clone(),
             deferring: false,
             slim: only.is_some(),
@@ -135,6 +136,9 @@ impl Store {
         };
         if let Some(t) = self.loaded.borrow().get(id) {
             w.loaded.borrow_mut().insert(id.to_string(), t.clone());
+            if let Some(o) = self.opened.borrow().get(id) {
+                w.opened.borrow_mut().insert(id.to_string(), o.clone());
+            }
         }
         if let Some(t) = self.written.borrow().get(id) {
             w.written.borrow_mut().insert(id.to_string(), *t);

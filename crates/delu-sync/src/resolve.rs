@@ -290,6 +290,125 @@ pub fn find_whole_clashes(text: &str) -> Vec<ClashConflict> {
         .collect()
 }
 
+/// The two versions of `pair` (found in `text`), in the order of the file, every line break a
+/// `\n`. A property's first is the front matter's line for the key, its second the pair's.
+///
+/// ```
+/// use delu_sync::{clash_versions, find_clashes};
+///
+/// let text = "<!-- delu-clash -->Ours.<!-- delu-clash-also -->Theirs.<!-- /delu-clash -->";
+/// let found = find_clashes(text);
+/// assert_eq!(clash_versions(text, &found[0]), ("Ours.".into(), "Theirs.".into()));
+/// ```
+pub fn clash_versions(text: &str, pair: &ClashConflict) -> (String, String) {
+    let plain = |v: &str| v.replace("\r\n", "\n");
+    if is_property_pair(text, pair) {
+        let head = property_line(text, &pair.first).unwrap_or_default();
+        (plain(&head), plain(&pair.first))
+    } else {
+        (plain(&pair.first), plain(&pair.second))
+    }
+}
+
+/// The front matter's line in `text` for the property `entry` is a version of.
+fn property_line(text: &str, entry: &str) -> Option<String> {
+    let (key, _) = entry.lines().next()?.split_once(':')?;
+    let head = text.get(..frontmatter_close_end(text)?)?;
+    let line = head.get(head_entry_range(head, key.trim_end())?)?;
+    Some(line.to_owned())
+}
+
+/// A pair's two versions, told apart by a device that held one of them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OwnVersion {
+    /// The version this device's earlier text showed.
+    pub mine: String,
+    /// The other one.
+    pub theirs: String,
+}
+
+/// Of each pair `after` brought to a note that read `before`, which version was this device's
+/// (sync-clash-and-caret §2.4). A pair is left out where that is not known: `before` shows both
+/// versions or neither.
+///
+/// A version that says nothing is a deletion, which no text shows. It is this device's only where
+/// the other is not in `before` and `never_a_third` says the library has had no third device.
+///
+/// ```
+/// use delu_sync::own_versions;
+///
+/// let after = "<!-- delu-clash -->Dawn.<!-- delu-clash-also -->Dusk.<!-- /delu-clash -->";
+/// let own = own_versions("Dusk.", after, true);
+/// assert_eq!((own[0].mine.as_str(), own[0].theirs.as_str()), ("Dusk.", "Dawn."));
+/// ```
+pub fn own_versions(before: &str, after: &str, never_a_third: bool) -> Vec<OwnVersion> {
+    let (before, after) = (before.replace("\r\n", "\n"), after.replace("\r\n", "\n"));
+    let held: Vec<(String, String)> = find_whole_clashes(&before)
+        .iter()
+        .map(|pair| clash_versions(&before, pair))
+        .collect();
+    let (old, new) = (outside_pairs(&before), outside_pairs(&after));
+    let mut own = Vec::new();
+    for pair in find_whole_clashes(&after) {
+        let (a, b) = clash_versions(&after, &pair);
+        if a == b || held.iter().any(|(x, y)| *x == a && *y == b) {
+            continue;
+        }
+        let (has_a, has_b) = if is_property_pair(&after, &pair) {
+            let had = property_line(&before, &b).unwrap_or_default();
+            (had == a, had == b)
+        } else {
+            // Words that stand elsewhere in the note stand there on both sides of the merge:
+            // a version was here where the earlier text holds it oftener.
+            let was_here =
+                |v: &str, other: &str| occurrences(&old, v, other) > occurrences(&new, v, other);
+            match (a.trim().is_empty(), b.trim().is_empty()) {
+                (true, false) => {
+                    let words = was_here(&b, "");
+                    (!words && never_a_third && !before.trim().is_empty(), words)
+                }
+                (false, true) => {
+                    let words = was_here(&a, "");
+                    (words, !words && never_a_third && !before.trim().is_empty())
+                }
+                _ => (was_here(&a, &b), was_here(&b, &a)),
+            }
+        };
+        if has_a != has_b {
+            let (mine, theirs) = if has_a { (a, b) } else { (b, a) };
+            own.push(OwnVersion { mine, theirs });
+        }
+    }
+    own
+}
+
+/// `text` with every clash pair, marks and versions, taken out.
+fn outside_pairs(text: &str) -> String {
+    let mut out = String::new();
+    let mut at = 0;
+    for pair in find_clashes(text) {
+        if pair.range.start >= at {
+            out.push_str(text.get(at..pair.range.start).unwrap_or_default());
+            out.push('\u{0}');
+            at = pair.range.end;
+        }
+    }
+    out.push_str(text.get(at..).unwrap_or_default());
+    out
+}
+
+/// How often `version` stands in `text`, not counting where it is only part of `other`.
+fn occurrences(text: &str, version: &str, other: &str) -> usize {
+    if version.is_empty() {
+        return 0;
+    }
+    if other.len() > version.len() && other.contains(version) {
+        text.replace(other, "\u{0}").matches(version).count()
+    } else {
+        text.matches(version).count()
+    }
+}
+
 /// Applies one label-menu choice to `pair` in `text`, returning the new note
 /// text byte-exactly (the caller snapshots to History before writing).
 /// `mine_first` says whether `pair.first` is this device's version (the
@@ -690,8 +809,9 @@ pub(crate) fn mark_sequence(text: &str) -> Vec<&'static str> {
 
 /// `text` with no clash mark left and every version kept, each pair as Keep
 /// both would leave it. A version of a new pair goes through this, so that a
-/// pair never holds another.
-pub(crate) fn without_marks(text: &str) -> String {
+/// pair never holds another. In a note (`shared_once`) what the two versions
+/// both have is written once ([`old_versions`](crate::markdown::old_versions)).
+pub(crate) fn without_marks(text: &str, shared_once: bool) -> String {
     // Each pair is taken off in a piece of its own, from the line it opens on
     // to the next such line, so a note of many pairs is not read again for
     // every one of them.
@@ -710,14 +830,17 @@ pub(crate) fn without_marks(text: &str) -> String {
     cuts.push(text.len());
     cuts.windows(2)
         .filter_map(|w| text.get(*w.first()?..*w.get(1)?))
-        .map(keep_both_in)
+        .map(|piece| keep_both_in(piece, shared_once))
         .collect()
 }
 
 /// [`without_marks`] for one piece.
-fn keep_both_in(text: &str) -> String {
+fn keep_both_in(text: &str, shared_once: bool) -> String {
     let mut out = text.to_string();
-    while let Some(pair) = find_clashes(&out).into_iter().next() {
+    while let Some(mut pair) = find_clashes(&out).into_iter().next() {
+        if shared_once {
+            (pair.first, pair.second) = crate::markdown::old_versions(&pair.first, &pair.second);
+        }
         let next = apply_clash_action(&out, &pair, ClashAction::KeepBoth, true);
         if next.len() >= out.len() {
             break;

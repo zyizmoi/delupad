@@ -199,6 +199,19 @@ impl Env {
     pub(crate) fn typing_in_short_window(&self) -> bool {
         self.short() && self.input.soft_keyboard()
     }
+
+    /// The height the keyboard toolbar takes: its own, or 0 where it would leave the page less
+    /// than the line being typed and one more. On a phone on its side it gives way, as the title
+    /// bar does (DESIGN.md §10).
+    pub(crate) fn toolbar_height(&self) -> f32 {
+        let two_lines = 2. * crate::editor_theme::body_line() + crate::editor_theme::block_gap();
+        let left = self.size.1 - self.keyboard - self.safe.top - toolbar::HEIGHT;
+        if self.typing_in_short_window() && left < two_lines {
+            0.
+        } else {
+            toolbar::HEIGHT
+        }
+    }
 }
 
 thread_local! {
