@@ -687,6 +687,9 @@ impl AndroidWindow {
             state.keyboard.session = session;
             state.input_handler.get_or_insert(handler);
         }
+        if outcome == Some(ImeOutcome::Refused) {
+            log::info!("android keyboard: its undo would have written over another line; refused");
+        }
         if outcome == Some(ImeOutcome::Backspace) {
             let backspace = KeyPress {
                 code: Keycode::Del,
@@ -758,7 +761,9 @@ impl AndroidWindow {
             (state.keyboard.seq, state.secret_input)
         };
         super::ime_queue::report(&shown, seq, secret);
-        self.state.borrow_mut().keyboard.shown = Some(shown);
+        let mut state = self.state.borrow_mut();
+        state.keyboard.session.told(&shown.text, shown.anchor..shown.head);
+        state.keyboard.shown = Some(shown);
     }
 
     /// The system Back action no longer arrives as a key event: the host
