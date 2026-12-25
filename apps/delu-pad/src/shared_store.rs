@@ -1948,7 +1948,7 @@ mod tests {
     #[test]
     fn a_save_through_nested_folders_never_vouches_for_a_third_note() {
         let page = "<title>Note</title>\n<p>first</p>\n";
-        let (mut s, o) = nested("Note.xml", page);
+        let (mut s, _) = nested("Note.xml", page);
         let (outer, inner) = ids(&mut s, "Note.xml");
         let (outer, inner) = (s.key(&outer), s.key(&inner));
         let c = delu_doc::test_dir::test_dir("delu-shared-third");

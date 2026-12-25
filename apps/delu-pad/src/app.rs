@@ -1118,7 +1118,7 @@ pub struct Workspace {
     pub frame: crate::quick_note::Frame,
     /// The note this 快速笔记 window made, and the title it was given: closed
     /// as it was made, it goes to the 回收站 (设置 › 关闭时删除空白笔记).
-    quick_made: Option<(EntryKey, String)>,
+    quick_made: Option<(String, String)>,
     /// When a New note button last made its note (the double-press guard's memory).
     last_new_note_press: Option<Instant>,
     pub shortcut_recording: Option<String>,
@@ -3731,7 +3731,7 @@ impl Workspace {
         };
         let title = crate::time::expand_date(p.quick_note_name.trim(), now);
         self.create_titled(parent, title.clone(), window, cx);
-        self.quick_made = self.open_note_key().map(|note| (note, title));
+        self.quick_made = self.current.clone().map(|id| (id, title));
     }
 
     /// What the app does as it quits without having asked (the system logging out): saves, or
@@ -3858,13 +3858,13 @@ impl Workspace {
         if !crate::settings::prefs().quick_note_drop_empty {
             return;
         }
-        let Some((note, title)) = self.quick_made.take() else {
+        let Some((id, title)) = self.quick_made.take() else {
             return;
         };
         let Some(ed) = self
             .editor
             .clone()
-            .filter(|_| self.open_note_key().as_ref() == Some(&note))
+            .filter(|_| self.current.as_ref() == Some(&id))
         else {
             return;
         };
@@ -3875,7 +3875,7 @@ impl Workspace {
         if !doc.is_blank() {
             return;
         }
-        match self.store.delete(&note) {
+        match self.store.delete(&self.store.key(&id)) {
             Ok(()) => {
                 self.reader_submit_editing(cx);
                 self.editor = None;

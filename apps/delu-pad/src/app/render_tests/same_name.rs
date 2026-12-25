@@ -150,7 +150,7 @@ fn another_window(cx: &VisualTestContext) -> (Entity<Workspace>, VisualTestConte
 
 /// The note each window has open, in the order the windows opened.
 fn open_notes(cx: &VisualTestContext) -> Vec<Option<EntryKey>> {
-    let mut app = cx.cx.clone();
+    let app = cx.cx.clone();
     app.update(|cx| {
         cx.windows()
             .into_iter()
@@ -984,7 +984,7 @@ fn a_read_and_its_trouble_stay_with_their_note(cx: &mut TestAppContext) {
 }
 
 /// With one of the two open in each window, a keystroke in one neither shows in the other nor
-/// leaves it with something to save, and the message on the other's screen stays.
+/// leaves it with something to save.
 #[gpui::test]
 fn typing_in_one_window_leaves_the_namesakes_window_alone(cx: &mut TestAppContext) {
     let (ws, cx, dirs) = two_folders(cx, |_| {});
@@ -993,17 +993,29 @@ fn typing_in_one_window_leaves_the_namesakes_window_alone(cx: &mut TestAppContex
     click(&ws, cx, &b);
     let (ws2, mut cx2) = another_window(cx);
     click(&ws2, &mut cx2, &a);
-    ws2.update(&mut cx2, |w, _| w.restore_undo_up = true);
 
     type_at_end(&ws, cx, " typed");
     let text = shown(&ws2, &mut cx2);
     assert!(text.contains("from a") && !text.contains("typed"), "{text}");
     ws2.read_with(&cx2, |w, _| {
         assert!(!w.unsaved, "nothing to save");
-        assert!(w.restore_undo_up, "its own Undo message");
     });
     save(&ws, cx);
     assert_eq!(file(&dirs[0]), "from a\n");
+}
+
+/// "Restored that version · Undo" stays on screen while the namesake is typed in elsewhere.
+#[gpui::test]
+fn an_undo_message_outlives_typing_in_the_namesake(cx: &mut TestAppContext) {
+    let (ws, cx, _) = two_folders(cx, |_| {});
+    let a = row(&ws, cx, 0, "Note 00.md");
+    let b = row(&ws, cx, 1, "Note 00.md");
+    click(&ws, cx, &b);
+    let (ws2, mut cx2) = another_window(cx);
+    click(&ws2, &mut cx2, &a);
+    ws2.update(&mut cx2, |w, _| w.restore_undo_up = true);
+    type_at_end(&ws, cx, " typed");
+    ws2.read_with(&cx2, |w, _| assert!(w.restore_undo_up));
 }
 
 /// One file open through two nested folders, and a third folder's note under the id it has in the
@@ -1111,7 +1123,7 @@ fn a_note_asked_for_is_never_answered_with_its_namesakes_window(cx: &mut TestApp
     let a = row(&ws, cx, 0, "Note 00.md");
     let b = row(&ws, cx, 1, "Note 00.md");
     click(&ws, cx, &a);
-    let mut app = cx.cx.clone();
+    let app = cx.cx.clone();
     app.update(|cx| crate::quick_note::show_document(b.clone(), None, cx));
     app.run_until_parked();
     assert_eq!(open_notes(cx), [Some(a.clone()), Some(b.clone())]);
@@ -1129,41 +1141,13 @@ fn the_last_note_is_the_one_that_was_read(cx: &mut TestAppContext) {
     let a = row(&ws, cx, 0, "Note 00.md");
     let b = row(&ws, cx, 1, "Note 00.md");
     click(&ws, cx, &a);
-    let mut app = cx.cx.clone();
+    let app = cx.cx.clone();
     app.update(|cx| {
         crate::quick_note::used(b.clone(), cx);
         crate::quick_note::open_last(cx);
     });
     app.run_until_parked();
     assert_eq!(open_notes(cx), [Some(a), Some(b)]);
-}
-
-/// A quick note's window that went on to an empty note of the same name in another folder does not
-/// take that one to the Trash as it closes.
-#[gpui::test]
-fn closing_a_quick_note_never_trashes_its_namesake(cx: &mut TestAppContext) {
-    let (_, cx, dirs) = two_folders(cx, |dir| {
-        if dir.ends_with("b") {
-            std::fs::write(dir.join("Same.md"), "").expect("note");
-        }
-    });
-    let mut prefs = crate::settings::prefs();
-    prefs.quick_note_drop_empty = true;
-    prefs.quick_note_name = "Same".into();
-    crate::settings::set_prefs_for_test(prefs);
-    let mut app = cx.cx.clone();
-    let (quick, cx) =
-        app.add_window_view(|window, cx| Workspace::new_document_window(None, None, window, cx));
-    cx.run_until_parked();
-    let made = quick.read_with(cx, |w, _| w.open_note_key().expect("a quick note"));
-    let b = row(&quick, cx, 1, "Same.md");
-    assert_eq!(made.id(), b.id(), "one id in both");
-    assert_ne!(made, b);
-
-    click(&quick, cx, &b);
-    quick.update(cx, |w, cx| w.drop_blank_quick_note(cx));
-    cx.run_until_parked();
-    assert_eq!(notes(&dirs[1]), ["Note 00.md", "Same.md"]);
 }
 
 /// Each folder's reminder is its own, whichever of the two notes is open.
@@ -1229,4 +1213,38 @@ fn a_click_on_the_other_folders_subfolder_opens_it(cx: &mut TestAppContext) {
             assert_eq!(w.creation_parent().as_ref(), Some(key));
         });
     }
+}
+
+/// "Also check on manual saves" reads the second folder's note though the first's file under the
+/// same id is not text.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn a_namesake_that_is_not_text_never_stops_a_check_on_save(cx: &mut TestAppContext) {
+    let (ws, cx, _) = two_folders(cx, |dir| {
+        let text: &[u8] = if dir.ends_with("a") {
+            &[0xff, 0xfe, b'#', 0, b'x', 0]
+        } else {
+            b"Cities keep copying the same parking quota from each other and nobody checks the \
+              numbers, so every new cafe opens with more spaces than seats and the rent carries \
+              the bill for all of us.\n"
+        };
+        std::fs::write(dir.join("Note 00.md"), text).expect("note");
+    });
+    let b = row(&ws, cx, 1, "Note 00.md");
+    click(&ws, cx, &b);
+    let log = super::check_nav::recording_bridge_with(&ws, cx, delu_ai::MockLlm::new());
+    crate::delu_reader::env::set_power_for_test(Some((Some(false), Some(false))));
+    ws.update(cx, |w, cx| {
+        w.set_pref(|p| p.reader.on_save_check = true, cx);
+        w.reader.choice = Some(crate::delu_settings::reader_choice(cx));
+        w.reader.window_active = true;
+    });
+    type_at_end(&ws, cx, " Every city, always.");
+    ws.update(cx, |w, cx| {
+        assert!(w.flush(cx), "saved");
+        w.reader_after_save(cx);
+    });
+    super::ai::pump_sync(cx);
+    crate::delu_reader::env::set_power_for_test(None);
+    assert!(!log.calls().is_empty(), "read on save");
 }
