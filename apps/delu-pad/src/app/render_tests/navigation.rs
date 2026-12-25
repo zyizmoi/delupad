@@ -3848,6 +3848,12 @@ fn settings_says_back_to_note_only_from_a_note(cx: &mut TestAppContext) {
     cx.update(|window, app| {
         ws.update(app, |w, cx| {
             w.close_surface(window, cx);
+        })
+    });
+    // the step back is taken after the event that asked for it
+    cx.run_until_parked();
+    cx.update(|window, app| {
+        ws.update(app, |w, cx| {
             let folder = w.entries.iter().find(|e| e.title == "Essays");
             let folder = folder.map(|e| e.key()).expect("the folder");
             w.open_folder(&folder, window, cx);

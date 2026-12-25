@@ -191,8 +191,8 @@ fn a_long_name_ends_before_the_buttons_under_the_pointer(cx: &mut TestAppContext
     };
     let at = more(&ws, cx).center();
     cx.simulate_mouse_move(at, None, gpui::Modifiers::none());
-    draw(cx, &ws, DESK);
-    draw(cx, &ws, DESK);
+    // not `draw`: it resizes the window, which takes the pointer off the row
+    super::asked(cx);
     let label = cx
         .debug_bounds("pointed-label")
         .expect("the row is pointed at");
@@ -211,9 +211,9 @@ fn a_folder_cards_buttons_leave_its_notes_title_free(cx: &mut TestAppContext) {
     let paper = format!("folder-paper-{}", ideas.id()).leak();
     let rest = cx.debug_bounds(paper).expect("the note peeps out");
     cx.simulate_mouse_move(rest.center(), None, gpui::Modifiers::none());
-    for _ in 0..90 {
-        draw(cx, &ws, DESK);
-    }
+    super::asked(cx);
+    let over = ws.read_with(cx, |w, _| w.folder_page.folders.hovered.clone());
+    assert_eq!(over.as_deref(), Some(ideas.id()), "the card is pointed at");
     let up = cx.debug_bounds(paper).expect("the note peeps out");
     let more = ws
         .read_with(cx, |w, _| {

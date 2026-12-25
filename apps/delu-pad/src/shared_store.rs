@@ -180,6 +180,12 @@ fn folder_of(key: &EntryKey) -> Option<String> {
     (!key.folder().is_empty()).then(|| key.folder().to_string())
 }
 
+/// `s` takes over `writer`, which listed `entries`: those, or its own listing when an open note
+/// kept an entry the writer did not know.
+fn take_over(s: &mut Store, writer: Store, entries: Vec<Entry>) -> Vec<Entry> {
+    if s.adopt(writer) { s.list() } else { entries }
+}
+
 /// Said when something needs a top-level folder and none is open (or can be).
 pub fn no_folder() -> anyhow::Error {
     anyhow::anyhow!(
@@ -849,9 +855,8 @@ impl SharedStore {
     pub fn end_loading(&self, done: Vec<(String, Store)>) -> bool {
         let mut sh = self.0.borrow_mut();
         for (key, w) in done {
-            if let Some(s) = sh.tops.store(&key) {
-                s.adopt(w);
-            }
+            let due = sh.tops.store(&key).is_some_and(|s| s.adopt(w));
+            sh.listed_meanwhile |= due;
         }
         sh.loading = false;
         std::mem::take(&mut sh.listed_meanwhile)
@@ -886,10 +891,7 @@ impl SharedStore {
             let fresh = {
                 let mut sh = self.0.borrow_mut();
                 match sh.tops.store(&key) {
-                    Some(s) if s.writes() == n => {
-                        s.adopt(w);
-                        Some(entries)
-                    }
+                    Some(s) if s.writes() == n => Some(take_over(s, w, entries)),
                     Some(s) => Some(s.list()),
                     None => None,
                 }
@@ -908,9 +910,10 @@ impl SharedStore {
     /// A writer of top-level folder `key` done writing and listing (an import): its library
     /// takes over what it read and wrote, and every top-level folder's entries with `entries` for `key`.
     pub fn adopt_listed(&self, key: &str, writer: Store, entries: Vec<Entry>) -> Vec<Entry> {
-        if let Some(s) = self.0.borrow_mut().tops.store(key) {
-            s.adopt(writer);
-        }
+        let entries = match self.0.borrow_mut().tops.store(key) {
+            Some(s) => take_over(s, writer, entries),
+            None => entries,
+        };
         self.merge_entries(key, entries)
     }
     /// Whether top-level folders show as rows of the tree: always, one or many (
@@ -1469,10 +1472,7 @@ impl SharedStore {
         entries: Vec<Entry>,
     ) -> Vec<Entry> {
         let fresh = match self.0.borrow_mut().tops.store(key) {
-            Some(s) if s.writes() == n => {
-                s.adopt(writer);
-                entries
-            }
+            Some(s) if s.writes() == n => take_over(s, writer, entries),
             Some(s) => s.list(),
             None => entries,
         };

@@ -6578,7 +6578,10 @@ impl Store {
     /// off the main thread) read: the index as merged, the 回收站 and what each
     /// document's file holds. Safe whatever was written meanwhile: whether
     /// the next write reads the device files again is decided from the disk.
-    pub fn adopt(&mut self, mut from: Store) {
+    ///
+    /// True when an open page's entry was put back: what `from` listed names it wrongly, so a
+    /// `list` is due.
+    pub fn adopt(&mut self, mut from: Store) -> bool {
         use std::mem::{replace, take};
         // What is replaced is freed off this thread (`drop_later`); the writer, emptied, here
         // (its `Drop` writes what it kept of the views).
@@ -6609,10 +6612,25 @@ impl Store {
         }
         self.clock.set(self.clock.get().max(from.clock.get()));
         self.prune_relinks();
+        // `from` knows no open pages. One whose making could not be recorded (a full disk, a held
+        // sync folder) it took for a file found anew, under another id, and no save of the open
+        // page would find its file again: it keeps its own. One with a record went where it says.
+        let unrecorded: HashMap<String, Meta> = self
+            .loaded
+            .borrow()
+            .keys()
+            .filter(|id| !self.kept(id))
+            .filter_map(|id| Some((id.clone(), old.0.get(id)?.clone())))
+            .collect();
+        let put_back = self.reclaim_open(unrecorded);
+        if put_back {
+            *self.synced.get_mut() = None;
+        }
         // A writer that began before this one (a listing, another window's move) read an older
         // library: taking it over afterwards would put the old paths back.
         self.writes.set(self.writes.get() + 1);
         crate::drop_later::drop_later((old, old_meta, spare));
+        put_back
     }
 
     /// FORMAT 6: the files `list` found here noted in `meta::Here` (a
@@ -18600,6 +18618,10 @@ mod tests {
             for words in ["ab", "abc"] {
                 let id = made.as_ref().map(String::as_str).unwrap_or_default();
                 saved.push(s.save(id, &doc_with("", words)).is_ok());
+                // The app lists in the background, in a copy that knows no open notes.
+                let mut listing = s.tree_writer();
+                listing.list();
+                assert!(s.adopt(listing), "the open note keeps its entry");
             }
             records(0o755);
             let id = made.expect("the file is there, so the note is made");
