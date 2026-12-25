@@ -4139,6 +4139,195 @@ mod tests {
         }
     }
 
+    /// A folder copied whole has two notes of one `delu-id`, each with its own comments. A move
+    /// of one beside the other and its 撤销 leave each log as it was.
+    #[test]
+    fn undo_beside_a_copy_gives_the_note_only_its_own_comments() {
+        let (la, lb) = (Lib::new("copy-a"), Lib::new("copy-b"));
+        let log = format!(".delu/annotations/{CARRY_ID}.jsonl");
+        let mine = format!(
+            "{}\n",
+            carry_line("01M9XPQR080009Q59WX2PSCK4A", "hello world line")
+        );
+        let theirs = format!(
+            "{}\n",
+            carry_line("01M9XPQR080009Q59WX2PSCK4B", "hello world line")
+        );
+        for (l, events) in [(&la, &mine), (&lb, &theirs)] {
+            put_file(l, "甲.md", &note_with_id("# 甲", "hello world line"));
+            put_file(l, &log, events);
+        }
+        let (mut a, mut b) = (la.open(), lb.open());
+        let was = entry_at(&mut a, "甲.md");
+        let _ = b.list();
+        let moved = a
+            .move_across(&mut b, &was, None, Place::Before(None))
+            .unwrap();
+        b.move_across_as(&mut a, moved.id(), None, Place::Before(None), &moved.undo())
+            .unwrap();
+        assert_eq!(crate::vfs::read_to_string(log_path(&la)).unwrap(), mine);
+        assert_eq!(crate::vfs::read_to_string(log_path(&lb)).unwrap(), theirs);
+    }
+
+    /// Two copies of one note have one `delu-id`: moved beside each other, their comments are
+    /// not poured into one log when the old folder settles.
+    #[test]
+    fn a_settle_after_a_move_beside_a_copy_keeps_the_comments_apart() {
+        let (la, lb) = (Lib::new("copys-a"), Lib::new("copys-b"));
+        let log = format!(".delu/annotations/{CARRY_ID}.jsonl");
+        let mine = format!(
+            "{}\n",
+            carry_line("01M9XPQR080009Q59WX2PSCK4A", "hello world line")
+        );
+        let theirs = format!(
+            "{}\n",
+            carry_line("01M9XPQR080009Q59WX2PSCK4B", "hello world line")
+        );
+        for (l, events) in [(&la, &mine), (&lb, &theirs)] {
+            put_file(l, "甲.md", &note_with_id("# 甲", "hello world line"));
+            put_file(l, &log, events);
+        }
+        let (mut a, mut b) = (la.open(), lb.open());
+        let was = entry_at(&mut a, "甲.md");
+        let _ = b.list();
+        a.move_across(&mut b, &was, None, Place::Before(None))
+            .unwrap();
+        drop((a, b));
+        let (mut a, b) = (la.open(), lb.open());
+        let _ = a.list();
+        a.settle_move_records();
+        drop(b);
+        assert_eq!(crate::vfs::read_to_string(log_path(&lb)).unwrap(), theirs);
+    }
+
+    /// The comments a library has of the note at `rel`, as its own log's event ids.
+    fn comments_at(lib: &Lib, rel: &str) -> std::collections::BTreeSet<String> {
+        let (homes, _) = scan_log_homes(&lib.0);
+        let line = delu_md::identity_note_id(&lib.read(rel)).unwrap();
+        let did = homes
+            .iter()
+            .find(|(_, h)| *h == rel)
+            .map_or(line, |(did, _)| did.clone());
+        let log = lib.0.join(format!(".delu/annotations/{did}.jsonl"));
+        std::fs::read_to_string(log)
+            .unwrap_or_default()
+            .lines()
+            .filter(|l| l.contains("\"created\""))
+            .flat_map(raw_event_ids)
+            .collect()
+    }
+
+    fn home_line(path: &str) -> String {
+        format!(
+            "{{\"v\":1,\"type\":\"home\",\"event_id\":\"HM{path}\",\"at\":1,\"path\":\"{path}\"}}\n"
+        )
+    }
+
+    /// A copy moved beside another keeps its comments when it moves on to a free place, and
+    /// every file keeps its bytes.
+    #[test]
+    fn a_copy_takes_its_own_comments_on() {
+        let (la, lb, lc) = (Lib::new("on-a"), Lib::new("on-b"), Lib::new("on-c"));
+        let text = note_with_id("# 甲", "hello world line");
+        let log = format!(".delu/annotations/{CARRY_ID}.jsonl");
+        for (l, ev) in [
+            (&la, "01M9XPQR080009Q59WX2PSCK4A"),
+            (&lb, "01M9XPQR080009Q59WX2PSCK4B"),
+        ] {
+            put_file(l, "甲.md", &text);
+            put_file(
+                l,
+                &log,
+                &format!("{}\n", carry_line(ev, "hello world line")),
+            );
+        }
+        let (mut a, mut b, mut c) = (la.open(), lb.open(), lc.open());
+        let was = entry_at(&mut a, "甲.md");
+        let _ = (b.list(), c.list());
+        let moved = a
+            .move_across(&mut b, &was, None, Place::Before(None))
+            .unwrap();
+        assert_eq!(lb.read("甲 (2).md"), text, "no byte of the note changes");
+        assert_eq!(
+            comments_at(&lb, "甲 (2).md"),
+            ["01M9XPQR080009Q59WX2PSCK4A".to_string()].into()
+        );
+        assert_eq!(
+            comments_at(&lb, "甲.md"),
+            ["01M9XPQR080009Q59WX2PSCK4B".to_string()].into()
+        );
+        b.move_across(&mut c, moved.id(), None, Place::Before(None))
+            .unwrap();
+        assert_eq!(
+            comments_at(&lc, "甲 (2).md"),
+            ["01M9XPQR080009Q59WX2PSCK4A".to_string()].into()
+        );
+    }
+
+    /// Of two copies in one folder, the log's recorded home takes it along; the other moves
+    /// without it.
+    #[test]
+    fn only_the_copy_at_the_logs_home_takes_it_along() {
+        for at_home in [false, true] {
+            let (la, lb) = (Lib::new("home-a"), Lib::new("home-b"));
+            let log = format!(".delu/annotations/{CARRY_ID}.jsonl");
+            put_file(&la, "甲.md", &note_with_id("# 甲", "hello world line"));
+            put_file(&la, "乙.md", &note_with_id("# 甲", "hello world line"));
+            let events = format!(
+                "{}\n{}",
+                carry_line("01M9XPQR080009Q59WX2PSCK4A", "hello world line"),
+                home_line("甲.md")
+            );
+            put_file(&la, &log, &events);
+            let (mut a, mut b) = (la.open(), lb.open());
+            let rel = if at_home { "甲.md" } else { "乙.md" };
+            let was = entry_at(&mut a, rel);
+            let _ = b.list();
+            a.move_across(&mut b, &was, None, Place::Before(None))
+                .unwrap();
+            assert_eq!(lb.0.join(&log).fs_exists(), at_home);
+            assert_eq!(crate::vfs::read_to_string(log_path(&la)).unwrap(), events);
+        }
+    }
+
+    /// A comment written in the old folder after the move reaches the copy's own log.
+    #[test]
+    fn a_late_comment_on_a_moved_copy_stays_off_the_others_log() {
+        let (la, lb) = (Lib::new("late-a"), Lib::new("late-b"));
+        let text = note_with_id("# 甲", "hello world line");
+        let log = format!(".delu/annotations/{CARRY_ID}.jsonl");
+        for (l, ev) in [
+            (&la, "01M9XPQR080009Q59WX2PSCK4A"),
+            (&lb, "01M9XPQR080009Q59WX2PSCK4B"),
+        ] {
+            put_file(l, "甲.md", &text);
+            put_file(
+                l,
+                &log,
+                &format!("{}\n", carry_line(ev, "hello world line")),
+            );
+        }
+        let (mut a, mut b) = (la.open(), lb.open());
+        let was = entry_at(&mut a, "甲.md");
+        let _ = b.list();
+        a.move_across(&mut b, &was, None, Place::Before(None))
+            .unwrap();
+        let theirs = crate::vfs::read_to_string(log_path(&lb)).unwrap();
+        let late = carry_line("01M9XPQR080009Q59WX2PSCK4C", "hello world line");
+        let old = crate::vfs::read_to_string(log_path(&la)).unwrap();
+        std::fs::write(log_path(&la), format!("{old}{late}\n")).unwrap();
+        a.settle_move_records();
+        assert_eq!(crate::vfs::read_to_string(log_path(&lb)).unwrap(), theirs);
+        assert_eq!(
+            comments_at(&lb, "甲 (2).md"),
+            [
+                "01M9XPQR080009Q59WX2PSCK4A".to_string(),
+                "01M9XPQR080009Q59WX2PSCK4C".to_string()
+            ]
+            .into()
+        );
+    }
+
     /// The first step after the files arrived.
     fn after_arrival(other: bool) -> &'static str {
         if other { "let go" } else { "history" }
