@@ -2397,6 +2397,7 @@ impl Store {
     /// The links a gesture left to follow have been: its record goes.
     pub(super) fn drop_rename_journal(&self, log: Log) {
         if log.lock.is_some() {
+            crate::store::step("done");
             remove_journal(&rename_journal_path(&self.top_dir, &log.journal.token));
         }
     }

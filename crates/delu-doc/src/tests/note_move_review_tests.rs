@@ -584,6 +584,69 @@ fn a_stop_during_the_recovery_loses_nothing() {
     }
 }
 
+// Recovery that would do too much.
+
+/// A rename still running holds its record: another copy that opens the folder leaves it alone.
+#[test]
+fn a_rename_still_running_is_left_to_finish() {
+    let lib = Lib::new("running");
+    put_file(&lib, "甲.md", "words\n");
+    put_file(&lib, "留.md", "[甲](甲.md)\n");
+    let mut s = lib.open();
+    let id = entry_at(&mut s, "甲.md");
+    let looked = std::rc::Rc::new(std::cell::Cell::new(false));
+    let (root, saw) = (lib.0.clone(), looked.clone());
+    let meanwhile = Meanwhile::at("relink", move || {
+        let mut other = Store::open_at(root.clone()).unwrap();
+        assert_eq!(other.take_warnings(), Vec::<String>::new());
+        assert_eq!(
+            std::fs::read_dir(root.join(".delu/renames"))
+                .unwrap()
+                .count(),
+            1
+        );
+        saw.set(true);
+    });
+    s.rename(&id, "乙").unwrap();
+    drop(meanwhile);
+    assert!(looked.get());
+    assert_eq!(lib.read("留.md"), "[甲](乙.md)\n");
+}
+
+/// A stop anywhere in a move to another depth: a moved page whose links were already followed is not
+/// followed again, which would turn them from where it no longer is.
+#[test]
+fn a_followed_page_is_not_followed_again() {
+    for across in [false, true] {
+        for n in 0.. {
+            let case = format!("across {across}, step {n}");
+            let (la, lb) = (Lib::new("twice-a"), Lib::new("twice-b"));
+            put_file(&la, "内/页.md", "[留](../留.md)\n");
+            put_file(&la, "留.md", "[页](内/页.md)\n");
+            put_file(&la, "外/深/底.md", "words\n");
+            let (mut a, mut b) = (la.open(), lb.open());
+            let was = entry_at(&mut a, "内/页.md");
+            let deep = entry_at(&mut a, "外/深");
+            let _ = b.list();
+            let died = dies_at(n, || {
+                if across {
+                    drop(over(&mut a, &mut b, &was, false));
+                } else {
+                    drop(a.set_parent(&was, Some(&deep)));
+                }
+            });
+            drop((a, b));
+            let (mut a, mut b) = (la.open(), lb.open());
+            let _ = (a.list(), b.list());
+            assert_eq!(dead_links(&la.0), Vec::<String>::new(), "{case}");
+            assert_eq!(dead_links(&lb.0), Vec::<String>::new(), "{case}");
+            if !died {
+                break;
+            }
+        }
+    }
+}
+
 // Beta 5's record, finished by this build.
 
 /// What beta 5 left when it died (its one file, without what this build added, at its own steps),
