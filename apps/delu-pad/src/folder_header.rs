@@ -313,7 +313,7 @@ impl Workspace {
             .children(search)
             .child(more)
             .child(self.folder_page.track("tb-right"));
-        crate::trash::page_header_with(self, left, window, cx)
+        crate::trash::page_header_with(self, left, true, window, cx)
             .child(div().w(px(16.)).flex_none())
             .child(right)
             .into_any_element()
@@ -436,7 +436,7 @@ impl Workspace {
                         cx.notify();
                     })),
             );
-        crate::trash::page_header_with(self, left, window, cx)
+        crate::trash::page_header_with(self, left, false, window, cx)
             .child(right)
             .into_any_element()
     }
