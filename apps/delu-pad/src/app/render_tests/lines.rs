@@ -197,3 +197,32 @@ fn show_in_graph_carries_the_note_and_the_kinds_over(cx: &mut TestAppContext) {
     assert_eq!(ws.read_with(cx, |w, _| w.view), View::Lines);
     assert_eq!(scroll(&ws, cx), -90.);
 }
+
+/// A note that agrees lives under Links in the Graph when the two are also linked. With Links off
+/// here it is still on the page, so the Graph shows it too.
+#[gpui::test]
+fn a_note_seen_on_the_page_is_not_hidden_in_the_graph(cx: &mut TestAppContext) {
+    use crate::delu_graph::ui::scene::Filter;
+    let files = [
+        (
+            "Trees",
+            "---\nsupports:\n  - \"[[Shade]]\"\n---\n# Trees\n\nMore on [[Shade]] and [[Water]].\n",
+        ),
+        ("Shade", "# Shade\n\nCooler than sun.\n"),
+        ("Water", "# Water\n\nWet.\n"),
+    ]
+    .map(|(n, t)| (n.to_owned(), t.to_owned()));
+    let (ws, cx) = open_files(cx, &files);
+    let key = key(&ws, cx, "Trees");
+    ws.update(cx, |w, cx| w.lines_open(&key, cx));
+    draw_until_graph_built(cx, &ws, DESK);
+    draw(cx, &ws, DESK);
+    ws.update(cx, |w, cx| w.lines_switch(Some(Filter::Links), cx));
+    draw(cx, &ws, DESK);
+    ws.update(cx, |w, cx| {
+        assert!(w.lines_index("Shade").is_some(), "it agrees");
+        assert!(w.lines_index("Water").is_none(), "only linked");
+        w.lines_in_graph(cx);
+        assert_ne!(w.gx.mask & Filter::Links.bit(), 0);
+    });
+}

@@ -20,7 +20,7 @@ use gpui::*;
 use super::atoms::{btn, c, icon_btn};
 use super::page::chips_h;
 use super::panel::entry_by_rel;
-use super::scene::{Filter, hidden_words, word_filter};
+use super::scene::{Filter, card_bits, hidden_words, word_filter};
 use crate::app::{View, Workspace};
 use crate::delu_theme::Token;
 use crate::nav_history::Pos;
@@ -342,7 +342,9 @@ impl Workspace {
     }
 
     /// The Graph with the held note picked. A kind of this note is on or off there as it was here;
-    /// the kinds it does not have stay as the Graph had them.
+    /// the kinds it does not have stay as the Graph had them. The Graph hides a pair with its home
+    /// (Links, Similar or Tensions) or any kind it is, so those stay on for each note that is on
+    /// the page: a note seen here is seen there.
     pub(crate) fn lines_in_graph(&mut self, cx: &mut Context<Self>) {
         let Some(page) = &self.lines else { return };
         let Some(held) = self.entry_at(&page.held) else {
@@ -351,7 +353,16 @@ impl Workspace {
         let has = page.kinds.iter().fold(0, |m, (f, _)| m | f.bit());
         let mask = self.gx.mask & !has | has & !page.off;
         let rel = held.meta.rel.clone();
-        self.gx.mask = mask;
+        let here = page.content.clone();
+        let shown = self
+            .gx_cards(&rel, cx)
+            .iter()
+            .filter(|k| {
+                here.iter()
+                    .any(|c| c.notes.iter().any(|n| n.key == *k.other()))
+            })
+            .fold(0, |m, k| m | card_bits(k));
+        self.gx.mask = mask | shown;
         self.gx_show_in_graph(Some(rel), None, cx);
     }
 

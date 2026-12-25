@@ -973,7 +973,7 @@ Excerpt lines are sans 12/400 in `--ink-3`, line height 16, under the label with
 - **Pointing.** The lines of what is pointed at come forward and the rest steps back (lines to 16 %, notes to 42 %). The keyboard does the same with Tab. A press opens the note with those words selected. On touch the first tap points and the second opens.
 - **Kinds.** The Graph's chips, only those the note has, with their counts. Similar starts off, unless it is all there is. With nothing left it says so in the chips' words ("Links hidden · Show all").
 - **Room.** Two columns, or three when the pane is wide enough. While the page scrolls, the held note stays and its text moves so that its words are beside the others. On a phone the related notes stand inside the held note, under the words they belong to, and the lines run down its left edge.
-- **Show in graph.** The button in the bar opens the Graph with this note picked and the kinds as they were here. Back returns to the same place on the page.
+- **Show in graph.** The button in the bar opens the Graph with this note picked and the kinds as they were here. A home (§7) stays on while a note of it is on the page, so every note seen here has its line there. Back returns to the same place on the page.
 - **Cost.** Nothing is read or laid out before the page opens, it draws no frames at rest, and what it held goes when it is left.
 
 ## 11b. Voice capture
