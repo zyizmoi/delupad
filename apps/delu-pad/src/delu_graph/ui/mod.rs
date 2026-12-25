@@ -817,6 +817,11 @@ impl Workspace {
     /// The scene of the current build, made once per change.
     pub(crate) fn gx_scene(&mut self, cx: &mut Context<Self>) -> Option<Rc<Scene>> {
         if self.gx.scene.is_none() || self.gx.dirty {
+            // on the way from a Connections page or back no note is given another place
+            let travels = self.lines_turn.as_ref().and_then(|t| t.picture());
+            if self.gx.scene.is_some() && travels.is_some() {
+                return self.gx.scene.clone();
+            }
             self.graph.update(cx, |g, cx| g.retry_pending_layout(cx));
             let g = self.graph.read(cx);
             // engine busy (a big library updating in the background): keep the last drawn state

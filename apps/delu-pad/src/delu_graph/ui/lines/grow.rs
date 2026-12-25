@@ -134,6 +134,21 @@ impl Grow {
         }
     }
 
+    /// For a page that is there already, about to go back into the cards.
+    pub(super) fn open(plain: bool) -> Self {
+        let there = Fade::new(1., 256., 32.);
+        Self {
+            phase: Phase::Open,
+            ways: vec![there],
+            gone: there,
+            lines: 1.,
+            cards: vec![Card::default()],
+            rows: vec![None],
+            read: true,
+            ..Self::new(plain)
+        }
+    }
+
     /// The Graph is not there yet: whether to go on showing the folder page.
     pub(super) fn waits(&mut self, now: Instant) -> bool {
         self.tick(now);
@@ -291,6 +306,11 @@ impl Grow {
     ) {
         for i in 0..self.cards.len() {
             let Some(f) = found.get(i).and_then(Option::as_ref) else {
+                if i == 0 && self.cards[0].rect.w == 0. {
+                    // its card is not in sight there: there is nothing to go back into
+                    self.plain = true;
+                    return;
+                }
                 // the held note keeps the place it had; another comes from behind it
                 if i > 0 {
                     let held = self.cards[0].rect;
@@ -358,7 +378,7 @@ impl Flight {
         let (u, card) = (*self.ways.get(i)?, self.cards.get(i)?);
         Some(Leg {
             u,
-            text: smooth((u - 0.6) / 0.32),
+            text: smooth((u - 0.2) / 0.4),
             card,
             bare: self.bare,
         })
@@ -403,6 +423,11 @@ impl Leg<'_> {
         }
     }
 
+    /// How much of the card's words is seen: some of them still, when the page's own begin to show.
+    fn old(self) -> f32 {
+        1. - smooth(self.u / 0.45)
+    }
+
     /// The card's size.
     pub(super) fn size(self) -> (f32, f32) {
         (self.card.rect.w, self.card.rect.h)
@@ -417,10 +442,10 @@ impl Leg<'_> {
         }
     }
 
-    /// The words that were on the card go where they are, before the page's own come. `head`: where
-    /// the page's begin.
+    /// The words that were on the card go where they are, as the page's own come. `head`: where the
+    /// page's begin.
     pub(super) fn old_words(self, words: Option<Div>, head: f32) -> Option<Div> {
-        let seen = 1. - smooth(self.u / 0.24);
+        let seen = self.old();
         let words = words.filter(|_| self.card.own && seen > 0.)?;
         let (card, rect) = (self.card, self.card.rect);
         let foot = crate::folder_page::card_foot(rect.w);
@@ -569,6 +594,22 @@ mod tests {
         }
     }
 
+    /// A page that did not grow out of cards goes back into them from where it stands.
+    #[test]
+    fn a_page_that_is_there_goes_into_the_cards() {
+        for plain in [false, true] {
+            let mut g = Grow::open(plain);
+            let mut now = crate::clock::now();
+            assert!(g.under().is_none() && !g.moving());
+            assert!(g.shut());
+            g.fit(vec![None; 4]);
+            assert!(g.ways.len() == 5 && g.ways.iter().all(|w| w.p == 1.));
+            let frames = run(&mut g, &mut now, 200);
+            assert!((5..100).contains(&frames), "{frames}");
+            assert!(g.left());
+        }
+    }
+
     /// Turned round half way, no sheet jumps: each goes on from where it is.
     #[test]
     fn it_turns_round_where_it_is() {
@@ -591,6 +632,23 @@ mod tests {
             );
         }
         assert!(g.left());
+    }
+
+    /// The card's words turn into the page's: at no moment is the sheet empty.
+    #[test]
+    fn a_sheet_has_words_all_the_way() {
+        let (mut g, _) = grow(false);
+        for i in 0..=100 {
+            g.ways[0].p = i as f32 / 100.;
+            let flight = g.flight().expect("on its way");
+            let leg = flight.leg(0).expect("the held note");
+            assert!(
+                leg.old() + leg.text > 0.4,
+                "{i}: {} {}",
+                leg.old(),
+                leg.text
+            );
+        }
     }
 
     /// Read again on the way, a note goes on from where it is and a new one comes with the rest.

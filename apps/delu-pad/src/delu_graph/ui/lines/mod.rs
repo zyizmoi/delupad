@@ -60,6 +60,8 @@ pub(crate) struct Page {
     asked: bool,
     /// The Graph was being brought up to date when the page was read: it is read once more after.
     early: bool,
+    /// The Graph has been asked to give its notes their places.
+    placed: bool,
     /// Every kind the note has, and how many lines of it.
     kinds: Vec<(Filter, usize)>,
     /// What is on the page; none until it is read, and after a kind is switched.
@@ -88,6 +90,7 @@ impl Page {
             fresh: true,
             asked: false,
             early: false,
+            placed: false,
             kinds: Vec::new(),
             content: None,
             laid: None,
@@ -122,29 +125,33 @@ impl Workspace {
             self.mobile.notify_layer(cx);
         }
         let mut page = Page::new(held.clone());
-        let row = self.row_of_key(held);
-        let from_card = self.view == View::Folder
-            && self.folder_page.grid
-            && self
-                .folder_page_key()
-                .is_some_and(|k| k.folder() == row.folder())
-            && self.folder_page.folders.card_bounds(row.id()).is_some();
-        if from_card && motion::animating() {
+        if self.view == View::Folder && self.lines_has_card(held) && motion::animating() {
             page.grow = Some(Grow::new(!motion::playful()));
         }
         // turned round on its way to the Graph, the page is still there
         let kept =
-            self.lines_comes_back(held) && self.lines.as_ref().is_some_and(|p| p.held == *held);
+            self.lines_comes_back(held, cx) && self.lines.as_ref().is_some_and(|p| p.held == *held);
         if !kept {
             self.lines = Some(page);
         }
         self.show_view(View::Lines, cx);
     }
 
+    /// Whether the folder page has a card of the note `held`, as it was last drawn.
+    fn lines_has_card(&self, held: &EntryKey) -> bool {
+        let row = self.row_of_key(held);
+        self.folder_page.grid
+            && self
+                .folder_page_key()
+                .is_some_and(|k| k.folder() == row.folder())
+            && self.folder_page.folders.card_bounds(row.id()).is_some()
+    }
+
     /// The page comes back from the Graph it was shown in: they turn into each other again. False
     /// when it is a plain change.
-    fn lines_comes_back(&mut self, held: &EntryKey) -> bool {
+    fn lines_comes_back(&mut self, held: &EntryKey, cx: &App) -> bool {
         let rel = self.entry_at(held).map(|e| e.meta.rel.clone());
+        let placed = self.graph.read(cx).placed();
         let same = self.view == View::Graph
             && self.gx.mode == super::Mode::Graph
             && rel.is_some()
@@ -155,7 +162,10 @@ impl Workspace {
         if same {
             match &mut self.lines_turn {
                 Some(turn) if turn.held == *held => turn.aim(false),
-                turn => *turn = Some(Turn::to_page(held.clone(), !motion::playful())),
+                turn => {
+                    let plain = !motion::playful() || !placed;
+                    *turn = Some(Turn::to_page(held.clone(), plain));
+                }
             }
         }
         same
@@ -173,12 +183,18 @@ impl Workspace {
             turn.aim(true);
             return Some(turn);
         }
+        // the notes travel to where they will stay, or not at all: until then one fades into the other
+        let placed = self.graph.read(cx).placed();
+        if placed && self.gx.dirty {
+            // nobody sees the Graph now: its notes do not set out from their old places
+            self.gx.scene = None;
+        }
         let scene = self.gx_scene(cx)?;
         if scene.connected() == 0 || !scene.by_path.contains_key(rel) {
             return None;
         }
         let from = self.lines.as_ref()?.stands()?;
-        Some(Turn::to_graph(held, !motion::playful(), from))
+        Some(Turn::to_graph(held, !motion::playful() || !placed, from))
     }
 
     /// One frame of the way between the page and the Graph, before either is drawn.
@@ -280,21 +296,29 @@ impl Workspace {
         })
     }
 
-    /// Back from the page to the folder it opened from: its sheets go into their cards first, and
-    /// the step follows. False when there is nothing to show, or the way back is asked for again.
+    /// Back from the page to the folder that has its note's card: its sheets go into their cards first,
+    /// and the step follows. So does a page that was come back to, from the Graph or from a note: the
+    /// cards are measured as the folder is drawn now. False when there is nothing to show, or the way
+    /// back is asked for again.
     pub(crate) fn lines_shut(&mut self, cx: &mut Context<Self>) -> bool {
         let home = match self.nav_dest(Dir::Back) {
             Some(Place::Folder(k)) => self.folder_current.as_deref() == Some(k.id()),
             _ => false,
         };
-        let Some(page) = self
+        if self.view != View::Lines || !home || self.lines_turn.is_some() || !motion::animating() {
+            return false;
+        }
+        let card = self
             .lines
-            .as_mut()
-            .filter(|_| self.view == View::Lines && home)
-        else {
+            .as_ref()
+            .is_some_and(|p| self.lines_has_card(&p.held));
+        let Some(page) = &mut self.lines else {
             return false;
         };
-        let goes = motion::animating() && page.grow.as_mut().is_some_and(Grow::shut);
+        if page.grow.is_none() && page.content.is_some() && card {
+            page.grow = Some(Grow::open(!motion::playful()));
+        }
+        let goes = page.grow.as_mut().is_some_and(Grow::shut);
         if goes {
             page.hot = Hot::default();
             cx.notify();
@@ -409,6 +433,17 @@ impl Workspace {
         self.graph_push_annotations(cx);
         self.graph.update(cx, |g, cx| g.ensure_fresh(cx));
         cx.notify();
+    }
+
+    /// The Graph gives its notes their places while the page is looked at, once the page is at rest:
+    /// "Show in graph" then has places to travel to.
+    fn lines_place(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let Some(page) = &mut self.lines else { return };
+        let busy = page.content.is_none() || page.grow.as_ref().is_some_and(Grow::moving);
+        if busy || std::mem::replace(&mut page.placed, true) {
+            return;
+        }
+        cx.defer_in(window, |w, _, cx| w.graph.update(cx, |g, cx| g.place(cx)));
     }
 
     /// What the library says of the note at `rel`: beside a note of another folder, its folder too.
@@ -541,6 +576,7 @@ impl Workspace {
             self.lines_read(cx);
         }
         self.lines_grow(window, cx);
+        self.lines_place(window, cx);
         let main = self.main_w(window);
         let crumbs = div()
             .flex_grow(1.)

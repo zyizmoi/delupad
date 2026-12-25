@@ -598,6 +598,113 @@ fn the_page_turns_into_the_graph_and_back(cx: &mut TestAppContext) {
     }
 }
 
+/// The first way into the Graph after a start: the page had the notes placed while it was looked at,
+/// so they travel to where they stay. Pressed before that is done, one fades into the other.
+#[gpui::test]
+fn the_first_way_into_the_graph_goes_to_places_that_stay(cx: &mut TestAppContext) {
+    let (ws, cx) = open_page(cx, motion::Level::Playful);
+    let places = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
+        ws.read_with(cx, |w, _| {
+            let scene = w.gx.scene.as_ref().expect("the Graph's notes");
+            (0..scene.nodes.len())
+                .map(|i| scene.pos(i))
+                .collect::<Vec<_>>()
+        })
+    };
+    ws.read_with(cx, |w, cx| {
+        assert!(w.gx.scene.is_none(), "the Graph has not been open");
+        assert!(w.graph.read(cx).placed());
+    });
+    ws.update(cx, |w, cx| w.lines_in_graph(cx));
+    let first = places(&ws, cx);
+    assert!(first.iter().any(|p| *p != first[0]), "not a heap");
+    for _ in 0..5 {
+        frames(&ws, cx, 1);
+        ws.read_with(cx, |w, _| {
+            let turn = w.lines_turn.as_ref().expect("on its way");
+            assert!(turn.picture().is_some(), "the notes travel");
+        });
+        assert_eq!(places(&ws, cx), first);
+    }
+    turned(&ws, cx);
+    let there = places(&ws, cx);
+    let near = |a: &[f32; 2], b: &[f32; 2]| (a[0] - b[0]).hypot(a[1] - b[1]) < 0.5;
+    assert!(there.iter().zip(&first).all(|(a, b)| near(a, b)));
+
+    go_back(&ws, cx);
+    turned(&ws, cx);
+    ws.update(cx, |w, cx| {
+        w.graph.update(cx, |g, cx| g.request_layout(true, cx));
+        assert!(!w.graph.read(cx).placed());
+        w.lines_in_graph(cx);
+        let turn = w.lines_turn.as_ref().expect("a fade");
+        assert!(turn.picture().is_none(), "nothing travels");
+    });
+    turned(&ws, cx);
+}
+
+/// Folder, page, Graph, page, folder: the last step goes into the cards as it does without the visit
+/// to the Graph, however the page was opened. So it does after a note was opened from the page. The
+/// folder has another size by then, and its cards other places.
+#[gpui::test]
+fn back_goes_into_the_cards_after_a_visit_elsewhere(cx: &mut TestAppContext) {
+    let (ws, cx) = cards(cx);
+    let trees = key(&ws, cx, "Trees");
+    for (held, graph, w) in [
+        (true, true, 1000.),
+        (false, true, 1240.),
+        (true, false, 1000.),
+    ] {
+        let size = (w, DESK.1);
+        if held {
+            hold(&ws, cx, "Trees");
+            let at = card(&ws, cx, "Trees").center();
+            cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+        } else {
+            ws.update(cx, |w, cx| w.lines_open(&trees, cx));
+        }
+        settle(&ws, cx);
+        if graph {
+            ws.update(cx, |w, cx| w.lines_in_graph(cx));
+            turned(&ws, cx);
+        } else {
+            cx.update(|window, cx| ws.update(cx, |w, cx| w.lines_go(Some(0), None, window, cx)));
+            draw(cx, &ws, DESK);
+        }
+        go_back(&ws, cx);
+        for _ in 0..200 {
+            if ws.read_with(cx, |w, _| w.lines_turn.is_none()) {
+                break;
+            }
+            frames(&ws, cx, 1);
+        }
+        draw(cx, &ws, size);
+        assert_eq!(ws.read_with(cx, |w, _| w.view), View::Lines);
+
+        go_back(&ws, cx);
+        let mut way = Vec::new();
+        for _ in 0..200 {
+            draw_frames(cx, &ws, size, 1);
+            if ws.read_with(cx, |w, _| w.view) == View::Folder {
+                break;
+            }
+            way.push(cx.debug_bounds("lines-held").expect("its sheet"));
+        }
+        assert_eq!(ws.read_with(cx, |w, _| w.view), View::Folder);
+        assert!(way.len() > 5, "it moves: {way:?}");
+        draw(cx, &ws, size);
+        let home = card(&ws, cx, "Trees");
+        let last = way.last().expect("a way");
+        let near = |a: Pixels, b: Pixels| (a - b).abs() < px(3.);
+        assert!(way[0] != home, "it starts on the page");
+        assert!(
+            near(last.left(), home.left()) && near(last.size.width, home.size.width),
+            "{last:?} to {home:?}"
+        );
+        draw(cx, &ws, DESK);
+    }
+}
+
 /// Turned round on the way it is the same page, and one more Back goes on to the folder.
 #[gpui::test]
 fn the_way_to_the_graph_turns_round(cx: &mut TestAppContext) {

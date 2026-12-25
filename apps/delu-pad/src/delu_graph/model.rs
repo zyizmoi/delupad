@@ -974,6 +974,18 @@ impl GraphModel {
 
     // ---- layout
 
+    /// Every note is where it will stay: nothing is being built or laid out.
+    pub(crate) fn placed(&self) -> bool {
+        !self.building && !self.layout_hot && !self.layout_pending && !self.positions.is_empty()
+    }
+
+    /// Lays the graph out ahead of the Graph being opened, unless that is done or under way.
+    pub(crate) fn place(&mut self, cx: &mut Context<Self>) {
+        if !self.placed() && !self.layout_hot {
+            self.request_layout(false, cx);
+        }
+    }
+
     /// Lays the graph out, as the Graph canvas asks when it opens. `tidy`: a fresh layout the person asked
     /// for. On battery nothing runs unless `tidy`, and then for a capped number of ticks.
     pub(crate) fn request_layout(&mut self, tidy: bool, cx: &mut Context<Self>) {
