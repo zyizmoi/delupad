@@ -10,6 +10,8 @@ mod a11y;
 mod ai;
 #[cfg(not(target_family = "wasm"))]
 mod ai_words;
+mod arrive;
+mod arrive_review;
 mod block_names;
 
 #[cfg(not(target_family = "wasm"))]
