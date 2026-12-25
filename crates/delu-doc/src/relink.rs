@@ -11,7 +11,7 @@
 //! web build (OPFS) and the desktop read the same links the same way.
 
 use crate::markdown::{retarget_embeds, retarget_wiki, wiki_embeds};
-use crate::model::Document;
+use crate::model::{BlockKind, Document};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -304,7 +304,18 @@ impl Relinks {
 
     /// Whether `doc` has a link this changes.
     pub fn touches(&self, doc: &Document) -> bool {
-        doc.links().iter().any(|l| self.url(l).is_some())
+        let mut defined = false;
+        if !self.files.is_empty() {
+            doc.for_each_block(|b| {
+                defined |= b.kind == BlockKind::Text
+                    && b.text.text.starts_with('[')
+                    && delu_md::addresses(&b.text.text)
+                        .iter()
+                        .any(|a| self.files.contains_key(&a.url));
+            });
+        }
+        defined
+            || doc.links().iter().any(|l| self.url(l).is_some())
             || (!self.pictures.is_empty()
                 && doc
                     .inline_pictures()
@@ -322,6 +333,7 @@ impl Relinks {
         let mut changed = false;
         if !self.files.is_empty() {
             changed |= doc.map_links(&mut |l| self.files.get(l).cloned());
+            changed |= doc.map_definitions(&mut |l| self.files.get(l).cloned());
         }
         if !self.pictures.is_empty() {
             changed |= doc.map_inline_pictures(&mut |p| self.pictures.get(p).cloned());
@@ -961,8 +973,9 @@ pub(crate) struct Progress {
 
 impl Store {
     /// The file `c` as it reads once the move is done, from its `text`: None when nothing in it changes.
-    /// `[[…]]` links are edited in the text itself, name by name (`retarget_text`); links to files, pictures
-    /// and mentions are read as the file's document and written again (what a move has always done to them).
+    /// A Markdown file is edited in its text: `[[…]]` links name by name (`retarget_text`), links and pictures
+    /// address by address (`follow_addresses`), and not a byte of the rest changes. A DocxXML page is read
+    /// and written again.
     /// The text is read as written before the move (`parse_doc_before`), though the files have moved.
     /// `assets`: the pictures copied from another top folder so far.
     fn relinked_text(
@@ -991,38 +1004,107 @@ impl Store {
         let mut out = text.to_string();
         let mut relinks = Relinks::default();
         let mut links = false;
-        if c.files || (c.mentions && text.contains("type=\"doc\"")) {
+        if markdown && c.files {
+            // Which pictures and attachments the page keeps, and which pictures stand in a line.
             let mut doc = self.parse_doc_before(k, text, Some(job)).ok()?;
-            let was_links = markdown.then(|| doc.links());
-            let relinked = doc.map_links(&mut |h| layout::rebase_path(&was_dir, &dir, h, &moved));
-            if relinked && let Some(was) = was_links {
-                for (x, y) in was.iter().zip(doc.links()) {
-                    if *x != y && !x.starts_with("delu-wiki:") {
-                        relinks.files.entry(x.clone()).or_insert(y);
-                    }
+            let in_lines: HashSet<String> = doc.inline_pictures().into_iter().collect();
+            let mut sources: HashSet<PathBuf> = HashSet::new();
+            doc.map_sources(|src| {
+                if Path::new(src).fs_is_absolute() {
+                    sources.insert(PathBuf::from(src));
                 }
-            }
-            links |= relinked;
-            // A picture inside a line stays words: followed when its file was there.
-            let mut pictured = false;
-            if markdown {
-                let was_pictures = doc.inline_pictures();
-                pictured = doc.map_inline_pictures(&mut |h| {
-                    let at = layout::link_target(&was_dir, h)?;
-                    if !self.path_after(&at, Some(job)).fs_exists() {
-                        return None;
-                    }
-                    layout::rebase_path(&was_dir, &dir, h, &moved)
+                None
+            });
+            let mut edits: Vec<(Range<usize>, String)> = vec![];
+            // Only a page that arrived takes a copy of what stayed where it came from.
+            let from = job.copy_from.as_deref().filter(|_| here);
+            let taken =
+                |at: &Path| from.is_some_and(|f| crate::paths::portable_in(at, f).is_some());
+            let top = from.unwrap_or(&self.top_dir).to_path_buf();
+            for a in delu_md::addresses(&out) {
+                let Some(mut at) = layout::link_target(&was_dir, &a.url) else {
+                    continue;
+                };
+                // As the page reads it: `.assets/…` that is not beside it is the library's own.
+                let mut of_top = false;
+                if !sources.contains(&at)
+                    && let Some(own) = layout::link_target(&top, &a.url)
+                    && sources.contains(&own)
+                {
+                    (at, of_top) = (own, true);
+                }
+                // A picture whose file is not there stays as written.
+                if a.picture && !self.path_after(&at, Some(job)).fs_exists() {
+                    continue;
+                }
+                let moved_to = job.moved(&at).or_else(|| {
+                    (sources.contains(&at) && taken(&at)).then(|| self.copy_asset(&at, assets))?
                 });
-                for (x, y) in was_pictures.into_iter().zip(doc.inline_pictures()) {
-                    if x != y {
-                        relinks.pictures.entry(x).or_insert(y);
-                    }
+                let target = moved_to.unwrap_or(at);
+                // Written only where the address no longer leads there.
+                let beside = layout::link_target(&dir, &a.url);
+                if beside.as_ref() == Some(&target)
+                    || (of_top
+                        && layout::link_target(&self.top_dir, &a.url).as_ref() == Some(&target)
+                        && beside.is_some_and(|p| !p.fs_exists()))
+                {
+                    continue;
                 }
-                links |= pictured;
+                let Some(url) =
+                    layout::rebase_path(&was_dir, &dir, &a.url, &|_| Some(target.clone()))
+                else {
+                    continue;
+                };
+                let in_line = a.picture && in_lines.contains(&a.url);
+                // (a picture in a line that could not stand bare is put in `<…>`)
+                let (written, read) = match a.form {
+                    delu_md::AddressForm::Bare
+                        if in_line && url.contains([' ', '\t', '(', ')']) =>
+                    {
+                        (format!("<{url}>"), url)
+                    }
+                    delu_md::AddressForm::Bare => (a.written(&url), a.written(&url)),
+                    _ => (a.written(&url), url),
+                };
+                if in_line {
+                    relinks.pictures.entry(a.url).or_insert(read);
+                } else if !a.picture {
+                    relinks.files.entry(a.url).or_insert(read);
+                }
+                links |= in_line || !a.picture;
+                edits.push((a.range, written));
             }
+            for (range, written) in edits.into_iter().rev() {
+                out.replace_range(range, &written);
+            }
+            // A picture with no address (`![[pic.png]]`) is taken too, and its embed renamed when the
+            // copy had to be.
+            let name = |p: &Path| p.file_name().map(|n| n.to_string_lossy().into_owned());
+            for source in sources
+                .iter()
+                .filter(|s| taken(s) && job.moved(s).is_none())
+            {
+                let Some(copy) = self.copy_asset(source, assets) else {
+                    continue;
+                };
+                let (Some(old), Some(new)) = (name(source), name(&copy)) else {
+                    continue;
+                };
+                if old != new
+                    && let Some((edited, renamed)) =
+                        retarget_text(&out, &mut |t| (t.trim() == old).then(|| new.clone()))
+                {
+                    out = edited;
+                    relinks.wikis.extend(renamed);
+                }
+            }
+        }
+        if !markdown && (c.files || (c.mentions && text.contains("type=\"doc\""))) {
+            let mut doc = self.parse_doc_before(k, text, Some(job)).ok()?;
+            let relinked = doc.map_links(&mut |h| layout::rebase_path(&was_dir, &dir, h, &moved));
+            links |= relinked;
             // Pictures and attachments were read as paths on disk: what moved is elsewhere
-            // now. A Markdown file writes them relative to itself, a DocxXML page to the library.
+            // now. A DocxXML page writes them relative to the library.
             let mut resourced = false;
             doc.map_sources(|src| {
                 let at = Path::new(src);
@@ -1035,33 +1117,26 @@ impl Store {
                     crate::paths::portable_in(at, from)?;
                     self.copy_asset(at, assets)
                 });
-                resourced |= if markdown {
-                    crate::paths::portable(at, &was_dir)
-                        != crate::paths::portable(new.as_deref().unwrap_or(at), &dir)
-                } else {
-                    new.is_some()
-                };
+                resourced |= new.is_some();
                 new.map(|p| p.to_string_lossy().into_owned())
             });
-            let mentioned = !markdown
-                && doc
-                    .doc_links()
-                    .iter()
-                    .any(|l| match self.index.get(&l.target) {
-                        Some(t) => {
-                            let at = self.abs(&t.rel);
-                            let was_at = job.was_at.get(&l.target).unwrap_or(&at);
-                            crate::paths::portable(was_at, &was_dir)
-                                != crate::paths::portable(&at, &dir)
-                        }
-                        None => job.mentionable.values().any(|id| *id == l.target),
-                    });
-            if relinked || pictured || resourced || mentioned {
+            let mentioned = doc
+                .doc_links()
+                .iter()
+                .any(|l| match self.index.get(&l.target) {
+                    Some(t) => {
+                        let at = self.abs(&t.rel);
+                        let was_at = job.was_at.get(&l.target).unwrap_or(&at);
+                        crate::paths::portable(was_at, &was_dir)
+                            != crate::paths::portable(&at, &dir)
+                    }
+                    None => job.mentionable.values().any(|id| *id == l.target),
+                });
+            if relinked || resourced || mentioned {
                 // A refused serialization leaves this file alone entirely and
                 // says so in the warnings (review "later"); the move itself
                 // has already happened elsewhere.
-                let (text_out, refusal) =
-                    self.serialize_doc_checked(k, &doc, markdown.then_some(text));
+                let (text_out, refusal) = self.serialize_doc_checked(k, &doc, None);
                 match refusal {
                     Some(why) => {
                         self.warn_links(k, &why);
@@ -1923,6 +1998,21 @@ mod tests {
                 "{root}"
             );
         }
+    }
+
+    /// An open note holds a reference definition as words: following a rename there changes its
+    /// address as it does on disk, or the next save would put the old one back.
+    #[test]
+    fn a_reference_definition_is_followed_in_an_open_note() {
+        let was = "[a][r]\n\n[r]: to.md \"T\"\n";
+        let mut doc = crate::markdown::parse_file(was, "t", None);
+        let mut r = Relinks::default();
+        r.files.insert("to.md".into(), "moved.md".into());
+        assert!(r.touches(&doc));
+        assert!(r.apply(&mut doc));
+        let text: Vec<_> = doc.blocks.iter().map(|b| b.text.text.as_str()).collect();
+        assert!(text.contains(&"[r]: moved.md \"T\""), "{text:?}");
+        assert!(!r.touches(&doc));
     }
 
     #[test]

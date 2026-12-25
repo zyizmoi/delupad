@@ -923,7 +923,7 @@ impl ParsedMap {
 /// are this machine's mtimes, so it lives in the cache folder, not in the
 /// (possibly synced) library. Bump `PARSED_CACHE` when what `list` takes from
 /// a file changes; a release discards it anyway.
-const PARSED_CACHE: u32 = 13;
+const PARSED_CACHE: u32 = 14;
 
 #[derive(Serialize, Deserialize)]
 struct ParsedCache {
@@ -4197,6 +4197,17 @@ impl Store {
                     .into_iter()
                     .filter(|h| layout::file_link(h)),
             );
+            // A reference definition is read as words; a move rewrites its address too.
+            doc.for_each_block(|b| {
+                if b.text.text.contains("]:") {
+                    out.extend(
+                        delu_md::addresses(&b.text.text)
+                            .into_iter()
+                            .map(|a| a.url)
+                            .filter(|h| layout::file_link(h)),
+                    );
+                }
+            });
         }
         for src in doc.asset_sources() {
             let Some(rel) = crate::paths::portable_in(Path::new(&src), &self.top_dir) else {
