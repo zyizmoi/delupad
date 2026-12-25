@@ -587,7 +587,7 @@ impl Bridge {
                         if annotation.note_id.as_str() == line)
                 });
                 // With a record of what its file was, it must still be that file or hold its words.
-                let still_here = self.evidence.get(id.as_str()).is_none()
+                let still_here = !self.evidence.contains_key(id.as_str())
                     || self.strong_evidence_ok(id, path, text)
                     || self
                         .open_quotes

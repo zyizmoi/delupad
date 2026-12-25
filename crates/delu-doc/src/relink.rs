@@ -889,6 +889,8 @@ pub(crate) struct Rewrite {
     pub(crate) copy_from: Option<PathBuf>,
     /// (id, path before, path after) of what moved.
     pub(crate) gesture: Vec<(String, String, String)>,
+    /// The record of a move between two top folders, and where the page it brought is.
+    pub(super) noted: Option<(PathBuf, PathBuf)>,
     /// The record a stop before the links have followed is finished from.
     pub(super) log: Option<super::across::Log>,
     /// What an earlier rewrite changed in each file, when this move undoes it.
@@ -944,6 +946,7 @@ impl Rewrite {
         self.mentionable.extend(later.mentionable);
         self.renamed.extend(later.renamed);
         self.copy_from = self.copy_from.take().or(later.copy_from);
+        self.noted = self.noted.take().or(later.noted);
         // (made from this one's: it holds both)
         self.log = later.log.or_else(|| self.log.take());
         for (id, from, to) in later.gesture {
@@ -1377,6 +1380,9 @@ impl Store {
     /// What the store and the job note of a file `relink_one` wrote.
     fn rewrote(&mut self, job: &mut Rewrite, k: &str, path: &Path, text: &str, plan: Planned) {
         job.ledgered.remove(k);
+        if let Some((record, _)) = job.noted.as_ref().filter(|(_, page)| page == path) {
+            super::across::note_rewritten(record, path);
+        }
         if let Some(e) = LineEdits::between(text, &plan.out) {
             job.prog.rewrote.push((k.to_string(), e));
         }

@@ -370,6 +370,19 @@ fn files_under(p: &Path, rel: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+/// The own number of each file of what is at `from`, by its path from it.
+fn numbers_under(from: &Path) -> Vec<(PathBuf, (u64, u64, u64))> {
+    let mut files = vec![];
+    files_under(from, Path::new(""), &mut files);
+    files
+        .into_iter()
+        .filter_map(|rel| {
+            let number = crate::vfs::file_identity(&under(from, &rel)).filter(|n| n.2 != 0)?;
+            Some((rel, number))
+        })
+        .collect()
+}
+
 /// `rel` from `top`; `top` itself when `rel` is empty.
 fn under(top: &Path, rel: &Path) -> PathBuf {
     if rel.as_os_str().is_empty() {
@@ -833,6 +846,10 @@ struct MoveJournal {
     /// The person has been told that where the note went cannot be told.
     #[serde(default)]
     told: bool,
+    /// To another disk: each original's own number, by its path from what moves, noted before the
+    /// originals are let go.
+    #[serde(default)]
+    originals: Vec<(PathBuf, (u64, u64, u64))>,
 }
 
 impl JournalFile {
@@ -849,6 +866,33 @@ impl MoveJournal {
             .iter()
             .find(|f| f.id == id)
             .map_or(id, JournalFile::target_id)
+    }
+
+    /// The id the source named the entry `id` of the target by.
+    fn source_of<'a>(&'a self, id: &'a str) -> &'a str {
+        self.files
+            .iter()
+            .find(|f| f.target_id() == id)
+            .map_or(id, |f| f.id.as_str())
+    }
+
+    /// What move 0 brought is at `at` now: the mark is of that file from here on, for a copy or a
+    /// page rewritten has another number and sum.
+    fn note_arrived(&mut self, at: &Path) {
+        if let Some(mark) = self.marks.first_mut() {
+            *mark = Mark::of(at);
+        }
+    }
+
+    /// Whether what stands at `from` is what move 0 was to take: on one disk by `stands`, and
+    /// where it went to another, by the sum it was copied with.
+    fn left_there(&self, from: &Path) -> bool {
+        if self.same_disk {
+            return self.stands(from);
+        }
+        let copied = self.marks.first().and_then(|m| m.sum);
+        from.fs_symlink_metadata().is_ok()
+            && copied.is_none_or(|s| sum(from).is_ok_and(|now| now == s))
     }
 
     /// Whether what move `i` brings is at `path`. (Beta 5's record has no marks: what is there.)
@@ -888,7 +932,7 @@ impl MoveJournal {
 }
 
 /// What tells a moved file or folder from any other at its place. A path never does.
-#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 struct Mark {
     /// The file's own number (`vfs::file_identity`), only with its creation time: a number alone
     /// is given out again.
@@ -1067,6 +1111,16 @@ fn write_left(path: &Path, j: &mut MoveJournal) -> Result<()> {
         crate::store::Flush::Ordered,
         None,
     )
+}
+
+/// The page a move brought, at `page`, has been rewritten: another file now. The move's record at
+/// `path` learns it at once, or a stop from here on would leave it unsure.
+pub(super) fn note_rewritten(path: &Path, page: &Path) {
+    let read = crate::vfs::read(path).ok();
+    if let Some(mut j) = read.and_then(|b| serde_json::from_slice::<MoveJournal>(&b).ok()) {
+        j.note_arrived(page);
+        let _ = write_journal(path, &j);
+    }
 }
 
 fn remove_journal(path: &Path) {
@@ -1519,6 +1573,7 @@ impl Store {
             stays: sums_of(self, &staying),
             towards: sums_of(to, &toward),
             told: false,
+            originals: vec![],
         };
         if early_same_disk {
             journal.marks = vec![Mark::of(&self.abs(&m.rel))];
@@ -1785,7 +1840,18 @@ impl Store {
                 copy: &dest,
                 top: &to.top_dir,
             };
-            match let_go(&from, &out.join(base_name(&m.rel)), &proof, &mut self.warnings) {
+            journal.originals = numbers_under(&from);
+            let went = write_journal(&journal_at, &journal)
+                .map_err(|e| std::io::Error::other(e.to_string()))
+                .and_then(|()| {
+                    let_go(
+                        &from,
+                        &out.join(base_name(&m.rel)),
+                        &proof,
+                        &mut self.warnings,
+                    )
+                });
+            match went {
                 Ok(went_back) => back = went_back,
                 Err(e) => self.warnings.push(format!(
                     "Moved to the other folder, but the original file could not be removed ({}): {e}",
@@ -1797,6 +1863,7 @@ impl Store {
         }
         // (until this is written, what is at the target says whether the move has to be finished,
         // and the holding folder that originals are in it)
+        journal.note_arrived(&dest);
         if write_left(&journal_at, &mut journal).is_ok() && !same_disk {
             let _ = crate::vfs::remove_dir(self.internal().join("leaving").join(&token));
         }
@@ -1948,6 +2015,15 @@ impl Store {
     ) -> HashMap<String, String> {
         let mut given: HashSet<String> = HashSet::new();
         let mut out = HashMap::new();
+        // As for a file found there: a record under another path holds its id while its file is
+        // away, and a page in Trash keeps its own.
+        let held: HashMap<String, String> = to
+            .merged
+            .borrow()
+            .held_paths()
+            .into_iter()
+            .map(|(id, path)| (id.into(), path.into()))
+            .collect();
         for k in ids {
             let want = wanted
                 .ids
@@ -1955,7 +2031,12 @@ impl Store {
                 .find(|(now, _)| now == k)
                 .map_or(k, |(_, wanted)| wanted);
             let taken = |id: &String, given: &HashSet<String>| {
-                to.index.contains_key(id) || given.contains(id)
+                to.index.contains_key(id)
+                    || given.contains(id)
+                    || to.trash.contains_key(id)
+                    || held
+                        .get(id)
+                        .is_some_and(|p| p.trim_end_matches('/') != new_rel[k])
             };
             let id = if !taken(want, &given) {
                 want.clone()
@@ -2159,7 +2240,8 @@ impl Store {
                 stays: uncopied,
                 mentionable: mentionable.clone(),
                 renamed: renamed.clone(),
-                copy_from: Some(src_top),
+                copy_from: Some(src_top.clone()),
+                noted: Some((journal_path(&src_top, &j.token), dest.clone())),
                 ..Default::default()
             },
             true,
@@ -2416,20 +2498,16 @@ impl Store {
         // To another disk, a copy still staged never arrived, whatever is at the name it picked.
         let waiting = !j.same_disk && never_went;
         // Where it is in the other folder now: where that folder lists it (renamed there since),
-        // or where it was going. Once the record says `left` it is known to have arrived; before,
-        // only its number or sum says so, never a file being there. Else renamed there outside
-        // the app: told by its number alone, and only where one file has it.
+        // or where it was going. Only its number or sum says so, never a file being there, however
+        // the record reads. Else renamed there outside the app: told by its number alone, and only
+        // where one file has it.
         let (mut now_at, mut renamed) = (None, false);
         if !stands && !waiting {
             let listed = to.index.get(j.target_of(&moved)).map(|m| m.rel.clone());
-            now_at = listed.into_iter().chain([dst_rel.clone()]).find(|rel| {
-                let at = to.abs(rel);
-                if left {
-                    at.fs_symlink_metadata().is_ok()
-                } else {
-                    j.arrived(0, &at)
-                }
-            });
+            now_at = listed
+                .into_iter()
+                .chain([dst_rel.clone()])
+                .find(|rel| j.arrived(0, &to.abs(rel)));
             if now_at.is_none() {
                 let number = j.marks.first().and_then(|m| m.number);
                 now_at = number.and_then(|n| numbered(&to.top_dir, n));
@@ -2455,10 +2533,37 @@ impl Store {
             );
             remove_emptied(&out);
         }
+        // The note is at its old place though its History had gone over: it comes back.
+        if stands && left {
+            let gone_over: Vec<(String, String)> = j
+                .history
+                .iter()
+                .flatten()
+                .map(|(id, name)| (j.target_of(id).to_string(), name.clone()))
+                .collect();
+            let came = carry_history(
+                &to.history_base(),
+                &self.history_base(),
+                gone_over.iter(),
+                |id| j.source_of(id),
+                j.same_disk,
+            );
+            release_history(&came, &self.top_dir);
+            let over = to.history_base().join("history");
+            if gone_over
+                .iter()
+                .any(|(id, name)| over.join(id).join(name).fs_exists())
+            {
+                self.not_told(path, j);
+                return;
+            }
+        }
         // Nothing went: the note is where it was and nothing of it is in the other folder.
         let never = stands
             || waiting
-            || now_at.is_none() && (letting_go || !left) && from.fs_symlink_metadata().is_ok();
+            || now_at.is_none()
+                && (letting_go && from.fs_symlink_metadata().is_ok()
+                    || !left && j.left_there(&from));
         if never {
             // The other folder's index lets go of what this move named. Where a file is, it is
             // another's: if the note never went in, its entry loses only what the move wrote
@@ -2519,15 +2624,28 @@ impl Store {
                     &mut vec![],
                     &mut self.warnings,
                 );
-            } else if from.fs_symlink_metadata().is_ok()
-                && let Err(e) = let_go(&from, &out.join(base), &proof, &mut self.warnings)
-            {
-                self.warnings.push(format!(
-                    "Moved to the other folder, but the original file could not be removed ({src_rel}): {e}"
-                ));
+            } else if from.fs_symlink_metadata().is_ok() {
+                j.originals = numbers_under(&from);
+                let went = write_journal(path, &j)
+                    .map_err(|e| std::io::Error::other(e.to_string()))
+                    .and_then(|()| let_go(&from, &out.join(base), &proof, &mut self.warnings));
+                if let Err(e) = went {
+                    self.warnings.push(format!(
+                        "Moved to the other folder, but the original file could not be removed ({src_rel}): {e}"
+                    ));
+                }
             }
-            // What is at the old place now stayed behind.
-            files_under(&from, Path::new(""), &mut back);
+            // What is at the old place now stayed behind, if it is an original: a file made there
+            // since is another's.
+            let mut there = vec![];
+            files_under(&from, Path::new(""), &mut there);
+            back.extend(there.into_iter().filter(|rel| {
+                match j.originals.iter().find(|(at, _)| at == rel) {
+                    Some((_, n)) => crate::vfs::file_identity(&under(&from, rel)) == Some(*n),
+                    // (no numbers to tell by)
+                    None => j.originals.is_empty(),
+                }
+            }));
         }
         for file in &j.files {
             let Some(meta) = &file.meta else {
@@ -2559,6 +2677,7 @@ impl Store {
         // from here on would have it taken for another's.
         j.back.clone_from(&back);
         if !left {
+            j.note_arrived(&dest);
             let _ = write_left(path, &mut j);
         }
         let going: HashSet<&str> = j.files.iter().map(|file| file.id.as_str()).collect();
@@ -2605,17 +2724,20 @@ impl Store {
             return;
         }
         let name = stem_of(base_name(&j.moves[0].1));
-        let here = self
-            .top_dir
-            .file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .into_owned();
+        // Which folder has its History: this one, unless all of it had gone over.
+        let kept = self.history_base().join("history");
+        let still_here = j.history.iter().flatten().next().is_none()
+            || j.history
+                .iter()
+                .flatten()
+                .any(|(id, version)| kept.join(id).join(version).fs_exists());
+        let folder = if still_here { &self.top_dir } else { &j.target };
+        let folder = folder.file_name().unwrap_or_default().to_string_lossy();
         self.warnings.push(crate::localized_format!(
             "移动中断后无法确定“{}”去了哪里。它的历史版本仍保存在“{}”。",
             "Delupad cannot tell where “{}” went when a move was interrupted. Its earlier versions are kept in {}.",
             name,
-            here
+            folder
         ));
         j.told = true;
         let _ = write_journal(path, &j);
@@ -2817,6 +2939,7 @@ impl Store {
                 stays: HashMap::new(),
                 towards: HashMap::new(),
                 told: false,
+                originals: vec![],
             },
             lock: None,
         });
@@ -3625,24 +3748,23 @@ mod tests {
         }
     }
 
-    /// Both folders have the note, or the moved folder holds one the other has too: nothing
-    /// moves, and the refusal names the file that is there, never an id.
+    /// Both folders have the note, or the moved folder holds one the other has too: both are kept.
     #[test]
-    fn a_namesake_in_the_other_folder_is_named_in_the_refusal() {
-        for (rel, moved) in [("Note.md", "Note.md"), ("Sub/Note.md", "Sub")] {
+    fn a_namesake_in_the_other_folder_is_kept_beside_what_moves() {
+        for (rel, moved, at) in [
+            ("Note.md", "Note.md", "Note (2).md"),
+            ("Sub/Note.md", "Sub", "Sub (2)/Note.md"),
+        ] {
             let (la, lb) = (Lib::new("name-a"), Lib::new("name-b"));
             put_file(&la, rel, "from a\n");
             put_file(&lb, rel, "from b\n");
             let (mut a, mut b) = (la.open(), lb.open());
             let id = entry_at(&mut a, moved);
             let _ = b.list();
-            let why = over(&mut a, &mut b, &id, false).unwrap_err().to_string();
-            assert!(
-                why.starts_with("A file with this name is already there: "),
-                "{why}"
-            );
-            assert_eq!(la.read(rel), "from a\n");
+            over(&mut a, &mut b, &id, false).unwrap();
             assert_eq!(lb.read(rel), "from b\n");
+            assert_eq!(lb.read(at), "from a\n");
+            assert!(!la.0.join(rel).fs_exists());
         }
     }
 

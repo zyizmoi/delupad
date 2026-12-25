@@ -96,13 +96,19 @@ would finish such a move and strand what is under `leaving`).
   (its bytes only where no number was recorded) is the note, whatever is at the other name. From another disk,
   a copy still staged never arrived.
 - **Arrived** at the name it was going to, or where that index now lists the id: there is a file with the
-  number or the sum in the journal, or, once the step is `left`, there is a file at all.
+  number or the sum in the journal. The step `left` is no proof, however much later. The journal notes the
+  mark of what arrived, and the moved page's again as soon as the move has rewritten it.
 - **Renamed there outside the app**: else the one file or folder of the target folder with the number, told
   with its creation time. Never by its bytes (empty notes, templates and copies are equal).
 - **Back** when it is nowhere in the target and either originals under `leaving` could all be put back, or the
-  step is not `left` and something is at the old place. A file at the target is then not ours: its entry and
-  History stay. If the note never went in (the source, or from another disk the copy, is still there), the
-  entry loses only what the move wrote in it.
+  step is not `left` and what was to move is still at the old place (its number on one disk, the sum it was
+  copied with from another). A file at the target is then not ours: its entry and History stay. If the note
+  never went in (the source, or from another disk the copy, is still there), the entry loses only what the
+  move wrote in it.
+- **At its old place after its History went over** (a note dragged back): the History comes back with it. If
+  it cannot, the journal stays and Delupad says where the versions are.
+- **To another disk**, each original's number is noted before it is let go: only a file at the old place with
+  that number stayed behind, not one made there since.
 - **Unsure** otherwise: delete nothing, move no History, turn no link, and keep the journal. Delupad says once:
   "Delupad cannot tell where “Plan” went when a move was interrupted. Its earlier versions are kept in Work."
   A comment log named by a journal that is still there is not cleared.
@@ -111,6 +117,7 @@ would finish such a move and strand what is under `leaving`).
   change only in pages that still have the journal's sum.
 - A new file takes the id its path gives. An id belongs to a note also while its file is away: where a record
   under another name, or a page in Trash, holds that id, it takes the next one. The same name gets it back.
+  A note moved in asks the same of the folder it goes to.
   Emptying Trash deletes History only of an id that no page outside Trash has.
 - Following links twice is safe in a page that stayed: its new link no longer names an old place. In a page
   that moved it is not, so it is done only while the page still has the journal's sum.
