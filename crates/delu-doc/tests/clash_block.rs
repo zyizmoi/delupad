@@ -535,19 +535,22 @@ fn opening_a_note_of_many_pairs_grows_with_the_pairs() {
             .collect::<Vec<_>>()
             .join("\n")
     };
-    let took = |pairs: usize| {
-        let src = note(pairs);
-        (0..3)
-            .map(|_| {
-                let at = std::time::Instant::now();
-                assert_eq!(parse_file(&src, "Note", None).blocks.len(), pairs);
-                at.elapsed()
-            })
-            .min()
-            .unwrap_or_default()
+    let (few, many) = (note(400), note(3200));
+    let took = |src: &str, pairs: usize| {
+        let at = std::time::Instant::now();
+        assert_eq!(parse_file(src, "Note", None).blocks.len(), pairs);
+        at.elapsed()
     };
-    let (small, large) = (took(400), took(3200));
     // Eight times the pairs: about eight times the time, and sixty-four if each pair read the note.
+    // The best times are compared, over more rounds while a busy machine holds one of them up.
+    let (mut small, mut large) = (took(&few, 400), took(&many, 3200));
+    for round in 1..30 {
+        if round >= 3 && large < small * 24 {
+            break;
+        }
+        small = small.min(took(&few, 400));
+        large = large.min(took(&many, 3200));
+    }
     assert!(large < small * 24, "400 pairs {small:?}, 3200 {large:?}");
 }
 
