@@ -403,6 +403,19 @@ impl Workspace {
             .or_else(|| self.folder_page.anchor(slot))
     }
 
+    /// The button the open row menu belongs to: its dismissal leaves a press there to the button's
+    /// click, which toggles (`Popover::dismiss`). A touch row's "…" opens a menu with no `from`
+    /// (a long press's, New and all), so it is named by its row.
+    pub(crate) fn row_menu_trigger(&self, m: &crate::app::RowMenu) -> Option<Bounds<Pixels>> {
+        match m.from.as_deref() {
+            Some(slot) => self.trigger_bounds(slot),
+            None if crate::delu_mobile::touch_targets() => {
+                self.trigger_bounds(&format!("touch-more-{}", m.id))
+            }
+            None => None,
+        }
+    }
+
     /// Opens the 新建 menu `menu` (None shuts it).
     pub(crate) fn set_create_menu(
         &mut self,
@@ -953,7 +966,7 @@ impl Workspace {
                             .fit(crate::design::room(pos, m.corner))
                             .w(px(crate::design::menu_w::SM))
                             .dismiss(
-                                &[m.from.as_deref().and_then(|k| self.trigger_bounds(k))],
+                                &[self.row_menu_trigger(&m)],
                                 crate::docmenu::on_ws(cx, |w, cx| {
                                     w.row_menu = None;
                                     cx.notify();

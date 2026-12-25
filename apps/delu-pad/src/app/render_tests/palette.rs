@@ -873,6 +873,115 @@ fn a_second_press_on_the_model_field_closes_its_list(cx: &mut TestAppContext) {
     );
 }
 
+/// A folder page holding two notes and two folders, and the ids of those four by title.
+fn open_card_page(
+    cx: &mut TestAppContext,
+) -> (Entity<Workspace>, &mut VisualTestContext, [String; 4]) {
+    let (ws, cx) = open_files(
+        cx,
+        &[
+            "Project/Alpha",
+            "Project/Beta",
+            "Project/Sub/Gamma",
+            "Project/More/Delta",
+        ]
+        .map(|n| (n.to_owned(), "# Note\n\nx\n".to_owned())),
+    );
+    let ids = ws.read_with(cx, |w, _| {
+        ["Project", "Alpha", "Beta", "Sub"].map(|t| {
+            w.entries
+                .iter()
+                .find(|e| e.title == t)
+                .map(|e| e.id.clone())
+                .expect("listed")
+        })
+    });
+    let [project, alpha, beta, sub] = ids;
+    cx.update(|window, cx| ws.update(cx, |w, cx| w.open(&project, window, cx)));
+    (ws, cx, [project, alpha, beta, sub])
+}
+
+/// The "…" of a note card, a folder card and a list row, pressed twice.
+#[gpui::test]
+fn a_second_press_on_a_card_or_row_more_button_closes_its_menu(cx: &mut TestAppContext) {
+    let (ws, cx, [_, alpha, _, sub]) = open_card_page(cx);
+    let size = (1360., 900.);
+    let press_twice = |ws: &Entity<Workspace>, cx: &mut VisualTestContext, slot: String| {
+        second_press_closes(
+            ws,
+            cx,
+            size,
+            |w| w.more_bounds.borrow().get(&slot).copied(),
+            |w| w.row_menu.is_some(),
+        );
+    };
+    press_twice(&ws, cx, format!("page-gmore-{alpha}"));
+    press_twice(&ws, cx, format!("page-fmore-{sub}"));
+    ws.update(cx, |w, cx| {
+        w.folder_page.grid = false;
+        cx.notify();
+    });
+    press_twice(&ws, cx, format!("page-more-{alpha}"));
+    press_twice(&ws, cx, format!("page-more-{sub}"));
+}
+
+/// A card's menu shuts on Esc and on a press outside, and another card's "…" moves it there.
+#[gpui::test]
+fn a_card_menu_shuts_on_esc_or_outside_and_moves_to_another_card(cx: &mut TestAppContext) {
+    let (ws, cx, [_, alpha, beta, _]) = open_card_page(cx);
+    let size = (1360., 900.);
+    let slots = [alpha, beta].map(|id| format!("page-gmore-{id}"));
+    draw(cx, &ws, size);
+    let press = |cx: &mut VisualTestContext, at: gpui::Point<gpui::Pixels>| {
+        let m = gpui::Modifiers::none();
+        cx.simulate_mouse_move(at, None, m);
+        cx.simulate_mouse_down(at, gpui::MouseButton::Left, m);
+        draw(cx, &ws, size);
+        cx.simulate_mouse_up(at, gpui::MouseButton::Left, m);
+        draw(cx, &ws, size);
+    };
+    let [a, b] = slots.clone().map(|slot| {
+        ws.read_with(cx, |w, _| w.more_bounds.borrow().get(&slot).copied())
+            .expect("the card's button was drawn")
+            .center()
+    });
+    let from = |cx: &mut VisualTestContext| {
+        ws.read_with(cx, |w, _| w.row_menu.as_ref().and_then(|m| m.from.clone()))
+    };
+    press(cx, a);
+    assert_eq!(from(cx).as_ref(), Some(&slots[0]));
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert_eq!(from(cx), None, "Esc shuts it");
+    press(cx, a);
+    press(cx, point(px(size.0 - 4.), px(size.1 - 4.)));
+    assert_eq!(from(cx), None, "a press outside shuts it");
+    press(cx, a);
+    press(cx, b);
+    assert_eq!(from(cx).as_ref(), Some(&slots[1]), "one press moves it");
+}
+
+/// With a finger and the sidebar docked (a tablet), a row's "…" pressed twice shuts its menu.
+#[gpui::test]
+fn a_second_press_on_a_tablets_sidebar_more_button_closes_its_menu(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_note(cx);
+    let size = (1180., 820.);
+    draw(cx, &ws, size);
+    let slot = ws.read_with(cx, |w, _| {
+        assert!(!w.mobile.drawer, "setup: the sidebar is docked");
+        format!("touch-more-{}", w.entries[0].id)
+    });
+    second_press_closes(
+        &ws,
+        cx,
+        size,
+        |w| w.more_bounds.borrow().get(&slot).copied(),
+        |w| w.row_menu.is_some(),
+    );
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
 /// The folder page's header buttons: "+", the view switch and "…".
 #[gpui::test]
 fn a_second_press_on_the_folder_header_triggers_closes_them(cx: &mut TestAppContext) {

@@ -1733,7 +1733,18 @@ impl Workspace {
         t
     }
 
-    fn open_row_menu(&mut self, id: &str, key: &str, cx: &mut Context<Self>) {
+    /// A card's or list row's "…": opens its menu, and on a second press shuts it (the outside-press
+    /// dismissal leaves that press to this click, `Popover::dismiss`).
+    fn toggle_row_menu(&mut self, id: &str, key: &str, cx: &mut Context<Self>) {
+        if self
+            .row_menu
+            .as_ref()
+            .is_some_and(|m| m.from.as_deref() == Some(key))
+        {
+            self.row_menu = None;
+            cx.notify();
+            return;
+        }
         let b = self.more_bounds.borrow().get(key).copied();
         let Some(b) = b else { return };
         let (pos, corner) = crate::design::hang(b, crate::design::Align::End, None);
@@ -1780,7 +1791,7 @@ impl Workspace {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(move |w, _, _, cx| {
                 cx.stop_propagation();
-                w.open_row_menu(&id, &k2, cx);
+                w.toggle_row_menu(&id, &k2, cx);
             }))
     }
 

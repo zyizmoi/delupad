@@ -585,7 +585,7 @@ impl Workspace {
             .menu()
             .w(px(crate::design::menu_w::SM))
             .dismiss(
-                &[m.from.as_deref().and_then(|k| self.trigger_bounds(k))],
+                &[self.row_menu_trigger(&m)],
                 crate::docmenu::on_ws(cx, |w, cx| {
                     w.row_menu = None;
                     cx.notify();
