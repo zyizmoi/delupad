@@ -551,7 +551,7 @@ Mockup: [design/mockup-whats-new.html](design/mockup-whats-new.html). Code: `cha
 
 One menu for a note, a folder and a main folder, the same wherever it opens: a sidebar row, a card, a list row, a page's header, a right-click, a long press. Code: `item_menu.rs`, the one list. A place leaves out what cannot apply; it never adds, renames or moves a row.
 
-Order, a line between the groups: (New note, New folder, only where no "+" is beside it) · Rename, Move to…, Pin, Duplicate · Open in new window · Show in Finder, Copy path · Download, Convert · Delete. A main folder ends in "Remove from sidebar", which touches no file and is not red. With Option held, "Copy path" becomes "Copy relative path".
+Order, a line between the groups: (New note, New folder, only where no "+" is beside it) · Rename, Move to…, Pin, Duplicate · Connections (notes only), Open in new window · Show in Finder, Copy path · Download, Convert · Delete. A main folder ends in "Remove from sidebar", which touches no file and is not red. With Option held, "Copy path" becomes "Copy relative path".
 
 - Delete is always last, after a line, in the delete colour, its icon too; the editor's "…" does the same.
 - "…" ends a row that opens a dialog. No two rows share an icon. Sentence case.
@@ -830,9 +830,9 @@ Both arrows are always drawn. A greyed arrow is not hidden, so the bar never shi
 
 **One button for the comments (owner, 25 Dec 2026).** On the phone it is the dock's pill. The top bar has its reader count pill only while the dock is away: the keyboard is up, or the window is too short for a dock. The two are never there together, and the count is always in one of them. The pill stands between the folder title and the Links slot, so the title alone gives it room and no button moves when it comes or goes.
 
-**The web.** The address is the place, never its name: `#/n/<id>` for a note, `#/f/<key>` for a folder, `#/today`, `#/graph`, `#/trash`, `#/settings/<page>` (there is no Sync page here: sync is never offered on the web). The tab says "Delupad" on every page, because browser history is often synced and titles are private. A link to a note that is not in this library opens the default page with one toast: "That note isn't in this library."
+**The web.** The address is the place, never its name: `#/n/<id>` for a note, `#/f/<key>` for a folder, `#/lines/<id>` for a note's Connections page, `#/today`, `#/graph`, `#/trash`, `#/settings/<page>` (there is no Sync page here: sync is never offered on the web). The tab says "Delupad" on every page, because browser history is often synced and titles are private. A link to a note that is not in this library opens the default page with one toast: "That note isn't in this library."
 
-**Keys.** ⌘[ and ⌘] step back and forward. Esc closes the top layer first (a menu, a dialog, a sheet), then a phone page goes to the Settings list, then it leaves Settings, the Graph or Trash. ⌘W in one of those three closes the view and goes back; a second ⌘W, or ⌘W in a note, closes the window. The palette has "Go back" and "Go forward", each with the place's name under it.
+**Keys.** ⌘[ and ⌘] step back and forward. Esc closes the top layer first (a menu, a dialog, a sheet), then a phone page goes to the Settings list, then it leaves Settings, the Graph or Trash; on a note's Connections page it goes back. ⌘W in one of those three closes the view and goes back; a second ⌘W, or ⌘W in a note, closes the window. The palette has "Go back" and "Go forward", each with the place's name under it.
 
 Do:
 

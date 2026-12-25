@@ -2,8 +2,9 @@
 //! note, a folder and a main folder, and a "…" in one corner of every card.
 
 use super::{draw, open_files};
-use crate::app::{RowMenu, Workspace};
+use crate::app::{RowMenu, View, Workspace};
 use crate::item_menu::{Act, height};
+use crate::nav_history::Dir;
 use crate::store::EntryKey;
 use gpui::{Bounds, Entity, Modifiers, Pixels, TestAppContext, VisualTestContext, point, px};
 
@@ -84,6 +85,58 @@ fn a_note_and_a_folder_have_one_menu_with_delete_apart(cx: &mut TestAppContext) 
         let tall = f32::from(menu.size.height);
         assert!((tall - height(&acts)).abs() <= 2., "{tall} for {acts:?}");
     }
+}
+
+/// A note's "Connections" opens its lines page, a place of its own: Esc goes back to the folder,
+/// and Back from a note opened from it returns to the page as it was left.
+#[gpui::test]
+fn connections_is_a_place_of_its_own(cx: &mut TestAppContext) {
+    let (ws, cx, [page, note, folder]) = project(cx);
+    let offered = ws.read_with(cx, |w, _| {
+        [&note, &folder].map(|row| w.row_acts(row, None).contains(&Act::Connections))
+    });
+    assert_eq!(offered, [true, false], "for a note, not for a folder");
+    let go = |cx: &mut VisualTestContext, dir: Dir| {
+        cx.update(|window, cx| ws.update(cx, |w, cx| w.go(dir, window, cx)));
+        cx.run_until_parked();
+        draw(cx, &ws, DESK);
+    };
+    let at = |cx: &mut VisualTestContext| {
+        ws.read_with(cx, |w, _| {
+            let lines = w.lines.as_ref();
+            let kept = lines.map(|p| (p.held.clone(), p.off, p.scroll.offset().y));
+            (w.view, kept)
+        })
+    };
+
+    open_menu(&ws, cx, &note);
+    let row = drawn(cx, "rm-connections").center();
+    cx.simulate_click(row, Modifiers::none());
+    cx.run_until_parked();
+    draw(cx, &ws, DESK);
+    assert_eq!(at(cx), (View::Lines, Some((note.clone(), 0, px(0.)))));
+    let marked = ws.read_with(cx, |w, _| w.marked_folder());
+    assert_eq!(marked, Some(page), "its folder is where you are");
+    ws.update(cx, |w, _| {
+        let lines = w.lines.as_mut().expect("the page");
+        lines.off = 5;
+        lines.scroll.set_offset(point(px(0.), px(-40.)));
+    });
+
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    draw(cx, &ws, DESK);
+    assert_eq!(at(cx), (View::Folder, None), "one step, and nothing kept");
+
+    go(cx, Dir::Forward);
+    let left = (View::Lines, Some((note.clone(), 5, px(-40.))));
+    assert_eq!(at(cx), left);
+    cx.update(|window, cx| ws.update(cx, |w, cx| w.open_key(&note, window, cx)));
+    cx.run_until_parked();
+    draw(cx, &ws, DESK);
+    assert_eq!(at(cx), (View::Doc, None));
+    go(cx, Dir::Back);
+    assert_eq!(at(cx), left);
 }
 
 /// ⌥ makes Copy path copy the path from the main folder.

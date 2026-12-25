@@ -13,6 +13,7 @@ pub(crate) mod compass;
 pub(crate) mod excerpts;
 pub(crate) mod graph_view;
 pub(crate) mod last_line;
+pub(crate) mod lines;
 pub(crate) mod lists;
 pub(crate) mod loose;
 pub(crate) mod more;
