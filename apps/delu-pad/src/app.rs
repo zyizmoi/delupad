@@ -3983,10 +3983,24 @@ impl Workspace {
             .filter(|k| crate::shared_store::top_of_row(k.id()).is_none())
             .cloned()
             .collect();
+        if rows.is_empty() {
+            return;
+        }
         // A page goes with its child pages: each topmost page is
         // trashed as one item that carries its subtree.
         let groups = self.subtrees(&rows);
         let all: Vec<EntryKey> = groups.iter().map(|(k, _)| k.clone()).collect();
+        let picked: Vec<&Entry> = groups
+            .iter()
+            .filter(|(_, root)| root.is_none())
+            .filter_map(|(k, _)| self.entry_at(k))
+            .collect();
+        let notes = all
+            .iter()
+            .filter_map(|k| self.entry_at(k))
+            .filter(|e| self.shell_is_note(e))
+            .count();
+        let said = crate::note_name::trashed(&picked, notes);
         // A folder that is (or holds) a top-level folder of its own takes it off the sidebar.
         let dirs: Vec<std::path::PathBuf> = all
             .iter()
@@ -4209,18 +4223,11 @@ impl Workspace {
                         .map(|s| crate::settings::diagnostic(s)),
                 );
                 if errors.is_empty() {
-                    // Moved, not gone: say where, and offer to take it back.
-                    let mut t = crate::design::Toast::new(
-                        ToastKind::Success,
-                        crate::settings::tr("已移到回收站", "Moved to Trash"),
-                    );
-                    if token != 0 {
-                        let me = cx.entity();
-                        t = t.action(crate::settings::tr("撤销", "Undo"), move |window, cx| {
-                            me.update(cx, |w, cx| w.undo_file_change(token, window, cx));
-                        });
-                    }
-                    w.show_toast_with(t, cx);
+                    // Moved, not gone: say what and where, and offer to take it back. Longer when
+                    // more went than the one note.
+                    let toast = crate::design::Toast::new(ToastKind::Success, said);
+                    let toast = if notes > 1 { toast.lingering() } else { toast };
+                    w.show_undo_toast(toast, token, cx);
                 } else {
                     let msg = errors.join("；");
                     w.show_toast_kind(ToastKind::Error, &msg, cx);
@@ -4438,6 +4445,24 @@ impl Workspace {
             |tone, t| tone == ToastKind::Info && t == title,
             cx,
         );
+    }
+
+    /// `toast` with Undo for the step recorded as `token` (0: nothing to take back).
+    pub(crate) fn show_undo_toast(
+        &mut self,
+        toast: crate::design::Toast,
+        token: u64,
+        cx: &mut Context<Self>,
+    ) {
+        let me = cx.entity();
+        let toast = if token == 0 {
+            toast
+        } else {
+            toast.action(crate::settings::tr("撤销", "Undo"), move |window, cx| {
+                me.update(cx, |w, cx| w.undo_file_change(token, window, cx));
+            })
+        };
+        self.show_toast_with(toast, cx);
     }
 
     /// A toast with a description, an action or a close button, in front of this window's stack.

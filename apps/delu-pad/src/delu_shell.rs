@@ -4,6 +4,7 @@
 use crate::app::{RowMenu, View, Workspace};
 use crate::delu_theme::{self as delu, Token};
 use crate::design::focus::HoldsFocus as _;
+use crate::note_name::Named;
 use crate::sidebar_drag::TreeLit;
 use crate::store::{Entry, EntryKey};
 use crate::theme::Theme;
@@ -769,7 +770,9 @@ impl Workspace {
         label: SharedString,
         pad: f32,
         lead: Option<AnyElement>,
-        count: Option<usize>,
+        // What stands at the row's right end: a folder's or a quick row's number, or when a note
+        // with no words last changed.
+        tail: Option<String>,
         active: bool,
         folder: bool,
         refused: Option<&delu_doc::not_utf8::NotUtf8File>,
@@ -918,7 +921,7 @@ impl Workspace {
                         .text_color(c(Token::Ink2))
                         .child(delu_doc::not_utf8::NOT_UTF8_BADGE),
                 ),
-                None => count.map(|n| {
+                None => tail.map(|s| {
                     div()
                         .flex_none()
                         .when(held, |d| d.opacity(0.))
@@ -931,7 +934,7 @@ impl Workspace {
                         .text_size(px(11.))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(c(Token::Ink3))
-                        .child(n.to_string())
+                        .child(s)
                 }),
             })
             .children(buttons)
@@ -1682,7 +1685,7 @@ impl Workspace {
                     "Unfiled".into(),
                     8.,
                     Some(glyph("dl-mic", ink3).into_any_element()),
-                    Some(self.voice.unfiled_count),
+                    Some(self.voice.unfiled_count.to_string()),
                     self.voice.surface == crate::voice::Surface::Unfiled,
                     false,
                     None,
@@ -1867,7 +1870,7 @@ impl Workspace {
                                         r.title.clone(),
                                         pad,
                                         Some(if r.empty { blank() } else { lead }),
-                                        r.count,
+                                        r.tail(),
                                         active,
                                         true,
                                         None,
@@ -1889,12 +1892,16 @@ impl Workspace {
                                         r.title.clone(),
                                         pad,
                                         Some(blank()),
-                                        None,
+                                        r.tail(),
                                         active,
                                         false,
                                         None,
                                         cx,
                                     )
+                                    // not a title: its first words, or none
+                                    .when(!active && r.named != Named::Title, |d| {
+                                        d.text_color(ink3)
+                                    })
                                 }
                             }
                             Item::RefusedLabel => {
@@ -2088,7 +2095,7 @@ impl Workspace {
             kind.title().into(),
             8.,
             Some(glyph(kind.icon(), ink3).into_any_element()),
-            count,
+            count.map(|n| n.to_string()),
             self.view == View::Quick(kind),
             false,
             None,
@@ -2294,6 +2301,7 @@ impl Workspace {
     ) -> AnyElement {
         let ink3 = c(Token::Ink3);
         let open_key = e.key();
+        let name = crate::note_name::of(e);
         let folder = e
             .meta
             .parent
@@ -2348,7 +2356,8 @@ impl Workspace {
                             .overflow_hidden()
                             .whitespace_nowrap()
                             .text_ellipsis()
-                            .child(crate::settings::display_title(&e.title)),
+                            .when(name.by != Named::Title, |d| d.text_color(ink3))
+                            .child(name.text),
                     ),
             )
             .children((!compact).then(|| {
@@ -2492,7 +2501,7 @@ impl Workspace {
     }
 
     /// The library menu under the library name: the libraries (top-level folders) with the one in front
-    /// checked, then Add folder and Settings.
+    /// checked, then Add folder, Settings and Trash.
     fn library_menu(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         use crate::design::{MenuItem, MenuLabel, MenuSeparator, Popover, menu_w};
         // stays drawn for its exit (design/motion.md, "Slash menu and menus")
@@ -2565,6 +2574,15 @@ impl Workspace {
                         .on_click(cx.listener(|w, _, _, cx| {
                             w.shell.lib_open = false;
                             w.show_view(View::Settings, cx);
+                        })),
+                )
+                .child(
+                    MenuItem::new("library-trash")
+                        .icon("bin")
+                        .label("Trash")
+                        .on_click(cx.listener(|w, _, _, cx| {
+                            w.shell.lib_open = false;
+                            w.show_view(View::Trash, cx);
                         })),
                 );
             let (pos, corner) = crate::design::hang(b, crate::design::Align::Start, None);

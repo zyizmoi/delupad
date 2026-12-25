@@ -88,6 +88,8 @@ mod merge_recovery;
 
 mod menu_keys;
 
+mod names_and_moves;
+
 mod navigation;
 
 mod new_note;

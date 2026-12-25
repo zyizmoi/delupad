@@ -13,6 +13,7 @@ use std::rc::Rc;
 use gpui::{SharedString, UniformListScrollHandle};
 
 use crate::app::Workspace;
+use crate::note_name::Named;
 use crate::store::EntryKey;
 
 /// A list row's height: the row's 28 px and the 1 px gap under it.
@@ -27,7 +28,9 @@ pub(crate) struct TreeRow {
     pub id: String,
     /// The top-level folder it is in (`Entry::top`): two folders' rows can share an id.
     pub top: String,
+    /// What the row shows: a note without a title goes by its first words (`note_name`).
     pub title: SharedString,
+    pub named: Named,
     pub depth: usize,
     pub folder: bool,
     pub open: bool,
@@ -41,6 +44,17 @@ pub(crate) struct TreeRow {
     /// sidebar does not show it; the phone list formats it for the rows in view, without looking
     /// the entry up.
     pub modified: u64,
+}
+
+impl TreeRow {
+    /// What stands at the row's right end: a folder's number, or when a note with nothing to call
+    /// it by last changed.
+    pub(crate) fn tail(&self) -> Option<String> {
+        match self.named {
+            Named::Blank => Some(crate::ui::when(self.modified)).filter(|s| !s.is_empty()),
+            _ => self.count.map(|n| n.to_string()),
+        }
+    }
 }
 
 /// What a library edit or the calendar changes: the counts and the three quick lists.
@@ -354,10 +368,12 @@ impl Workspace {
             let empty = folder && tree.children_of(e).is_empty();
             // a main folder may be empty only because it is not listed yet, so it claims no number
             let none = (empty && crate::shared_store::top_of_row(&e.id).is_none()).then_some(0);
+            let name = crate::note_name::of(e);
             TreeRow {
                 id: e.id.clone(),
                 top: e.top.clone(),
-                title: crate::settings::display_title(&e.title).into(),
+                title: name.text,
+                named: name.by,
                 depth,
                 folder,
                 open: is_open(e),
@@ -393,6 +409,7 @@ impl Workspace {
                     id: format!("more:{}", e.id),
                     top: e.top.clone(),
                     title: format!("Show {hidden} more").into(),
+                    named: Named::Title,
                     depth: depth + 1,
                     folder: false,
                     open: false,

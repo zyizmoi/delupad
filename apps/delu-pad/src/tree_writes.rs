@@ -17,6 +17,7 @@
 
 use crate::{
     app::Workspace,
+    note_name::{Named, NoteName},
     store::{Entry, EntryKey, FileDelta, Store},
     ui::ToastKind,
 };
@@ -37,6 +38,9 @@ pub(crate) struct PendingMove {
     pub history: u64,
     /// One of several pages moved together (移动到), under one record of the file history.
     pub joined: bool,
+    /// What the page was called, for the message once it has moved. `None`: nothing is said (a
+    /// new place among the same siblings).
+    pub named: Option<NoteName>,
 }
 
 #[derive(Clone)]
@@ -100,6 +104,8 @@ pub(crate) struct TreeWrites {
 #[derive(Default)]
 struct Batch {
     total: usize,
+    /// What to say when all of them moved.
+    moved: String,
     reasons: Vec<String>,
     /// What its writes so far put on disk, one change a page.
     written: Vec<FileDelta>,
@@ -248,6 +254,21 @@ fn move_reason(e: &anyhow::Error, dest: Option<&str>) -> String {
         .find_map(|c| c.downcast_ref::<std::io::Error>())
         .map(|io| io_reason(io, dest));
     reason.unwrap_or_else(|| crate::settings::diagnostic(&e.to_string()))
+}
+
+/// What a move of one page says: `now` is what it is called where it went.
+fn moved_line(was: &NoteName, now: Option<&NoteName>, place: &str) -> String {
+    use crate::note_name::quoted;
+    let renamed =
+        now.filter(|n| n.by == Named::Title && was.by == Named::Title && n.text != was.text);
+    match renamed {
+        Some(n) => format!(
+            "Moved {} to {place} as {}",
+            quoted(&was.text),
+            quoted(&n.text)
+        ),
+        None => format!("Moved {} to {place}", quoted(&was.text)),
+    }
 }
 
 /// The last path segment of a top-folder key, for `move_reason`.
@@ -433,6 +454,7 @@ impl Workspace {
     fn say_batches(&mut self, cx: &mut Context<Self>) {
         let waiting = &self.tree_writes.pending;
         let mut said = vec![];
+        let mut moved = vec![];
         let mut rewritten = vec![];
         self.tree_writes.batches.retain(|history, batch| {
             let more = waiting
@@ -440,6 +462,9 @@ impl Workspace {
                 .any(|w| matches!(w, TreeWrite::Move(m) if m.history == *history));
             if !more {
                 said.extend(batch_failed(batch.total, &batch.reasons));
+                if !batch.rewrite && !batch.moved.is_empty() {
+                    moved.push((std::mem::take(&mut batch.moved), *history));
+                }
                 if batch.rewrite {
                     let written = (!batch.unsure).then(|| std::mem::take(&mut batch.written));
                     rewritten.push((*history, written));
@@ -453,6 +478,51 @@ impl Workspace {
         for line in said {
             self.show_toast_kind(ToastKind::Error, &line, cx);
         }
+        for (line, history) in moved {
+            self.show_moved(line, history, cx);
+        }
+    }
+
+    /// What the message says once all the pages of the 移动到 recorded as `history` have moved.
+    pub(crate) fn batch_says(&mut self, history: u64, moved: String) {
+        if let Some(batch) = self.tree_writes.batches.get_mut(&history) {
+            batch.moved = moved;
+        }
+    }
+
+    /// `m` has landed: what moved and where, by its new name too when the folder had one like it.
+    /// Never said before the write: a refusal has its own message.
+    fn say_moved(&mut self, m: &PendingMove, cx: &mut Context<Self>) {
+        let (Some(was), Some(into)) = (&m.named, &m.parent) else {
+            return;
+        };
+        if m.joined {
+            return;
+        }
+        let (_, top) = self.move_folders(m);
+        let top = top.unwrap_or_default();
+        let now = self
+            .entry_at(&EntryKey::new(&top, &m.id))
+            .map(crate::note_name::of);
+        let place = self.folder_place(&EntryKey::new(&top, into));
+        let line = moved_line(was, now.as_ref(), &place);
+        self.show_moved(line, m.history, cx);
+    }
+
+    fn show_moved(&mut self, line: String, history: u64, cx: &mut Context<Self>) {
+        self.show_undo_toast(
+            crate::design::Toast::new(ToastKind::Success, line),
+            history,
+            cx,
+        );
+    }
+
+    /// A folder's name in a message.
+    pub(crate) fn folder_place(&self, folder: &EntryKey) -> String {
+        self.entry_at(folder)
+            .map(|e| e.title.trim().to_string())
+            .filter(|t| !t.is_empty())
+            .unwrap_or_else(|| self.folder_name(folder.folder()))
     }
 
     /// `rename_row_ahead` by id, of the notes this window means by them.
@@ -843,6 +913,7 @@ impl Workspace {
                 self.batch_wrote(m, &changes, Some((from, to)));
                 self.cross_tree_history(m.history, from, to, &m.id, changes);
                 self.moved_open_document(&m.id, from, to, None, cx);
+                self.say_moved(m, cx);
             }
             Err(e) => {
                 if !self.partly_moved(m.history, from, to, &e, cx) {
@@ -961,6 +1032,7 @@ impl Workspace {
                     self.sync_sub_pages(cx);
                     self.tops_moved(cx);
                 }
+                self.say_moved(m, cx);
             }
             (TreeWrite::Move(m), Err(e)) => {
                 // Restore only hierarchy, preserving edits made while the write was pending.
@@ -1070,6 +1142,7 @@ impl Workspace {
         self.tree_writes.epoch += 1;
         self.tree_writes.saving = false;
         let was = self.graph_paths();
+        let mut landed = vec![];
         for write in std::mem::take(&mut self.tree_writes.pending) {
             let journal = self.store.track_file_changes();
             if let TreeWrite::Move(m) = &write
@@ -1105,6 +1178,7 @@ impl Workspace {
                             self.cross_tree_history(m.history, &from, &to, &m.id, changes);
                         }
                         self.moved_open_document(&m.id, &from, &to, None, cx);
+                        landed.push(m.clone());
                     }
                     Err(e) => {
                         if !self.partly_moved(m.history, &from, &to, &e, cx) {
@@ -1136,6 +1210,7 @@ impl Workspace {
                     } else {
                         self.tree_move_written(m, changes);
                     }
+                    landed.push(m.clone());
                 }
                 (Ok(()), TreeWrite::Rename(r)) => {
                     if !changes.is_empty() {
@@ -1169,6 +1244,9 @@ impl Workspace {
         }
         self.say_batches(cx);
         self.entries.set(self.store.list());
+        for m in &landed {
+            self.say_moved(m, cx);
+        }
         self.graph_follow_moves(was, cx);
         self.sort();
         self.sync_sub_pages(cx);
@@ -1200,7 +1278,33 @@ impl Workspace {
 
 #[cfg(test)]
 mod tests {
-    use super::batch_failed;
+    use super::{batch_failed, moved_line};
+    use crate::note_name::{Named, NoteName};
+
+    #[test]
+    fn a_move_says_the_new_name_when_the_folder_had_one_like_it() {
+        let name = |text: &str, by| NoteName {
+            text: text.to_string().into(),
+            by,
+        };
+        let title = |text| name(text, Named::Title);
+        for (was, now, said) in [
+            (title("Beta"), title("Beta"), "Moved “Beta” to Notes"),
+            (
+                title("Beta"),
+                title("Beta (2)"),
+                "Moved “Beta” to Notes as “Beta (2)”",
+            ),
+            // the number is not shown on a note without a title, so there is nothing to say
+            (
+                name("Untitled", Named::Blank),
+                name("Untitled", Named::Blank),
+                "Moved “Untitled” to Notes",
+            ),
+        ] {
+            assert_eq!(moved_line(&was, Some(&now), "Notes"), said);
+        }
+    }
 
     #[test]
     fn a_batch_says_its_refusals_once() {

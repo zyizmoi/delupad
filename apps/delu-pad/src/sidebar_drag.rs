@@ -172,7 +172,7 @@ pub(crate) fn row_face(e: &Entry) -> Div {
                 .whitespace_nowrap()
                 .text_ellipsis()
                 .text_size(px(13.))
-                .child(ui_text(crate::settings::display_title(&e.title))),
+                .child(ui_text(crate::note_name::of(e).text.to_string())),
         )
 }
 
@@ -370,6 +370,7 @@ impl Workspace {
             before,
             history: 0,
             joined: false,
+            named: None,
         };
         let file_before = self.entries.to_vec();
         self.apply_tree_move(&movement);

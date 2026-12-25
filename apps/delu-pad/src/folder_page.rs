@@ -13,10 +13,11 @@ use crate::delu_theme::{self as delu, Token};
 use crate::design::Popover;
 use crate::editor::image::picture;
 use crate::model::BlockKind;
+use crate::note_name::Named;
 use crate::search::doc_icon;
 use crate::settings::display_title;
 use crate::store::{Entry, EntryKey};
-use crate::theme::Theme;
+use crate::theme::{self, Theme};
 use crate::trash::{list_header_text, row_hover, row_line};
 use crate::ui::{ROW_RADIUS, TipExt as _, icon, ui_text};
 use gpui::{prelude::FluentBuilder, *};
@@ -81,9 +82,17 @@ struct ThumbContent {
     blocks: Vec<crate::model::Block>,
     eqnos: EquationNumbers,
     has_subpages: bool,
+    /// The note was read, and there is nothing in it.
+    empty: bool,
     listed: (u64, u64),
 }
 type Thumb = Rc<ThumbContent>;
+
+fn says_nothing(blocks: &[crate::model::Block]) -> bool {
+    blocks.iter().all(|b| {
+        matches!(b.kind, BlockKind::Text) && b.text.is_empty() && says_nothing(&b.children)
+    })
+}
 
 fn has_subpage_list(blocks: &[crate::model::Block]) -> bool {
     blocks.iter().any(|b| match &b.kind {
@@ -1676,6 +1685,7 @@ impl Workspace {
                     blocks: t.blocks.clone(),
                     eqnos: t.eqnos.clone(),
                     has_subpages: true,
+                    empty: false,
                     listed,
                 });
             }
@@ -1733,6 +1743,7 @@ impl Workspace {
         }
         let stamp = if has_subpages { full_stamp } else { base_stamp };
         let t: Thumb = Rc::new(ThumbContent {
+            empty: read && says_nothing(&blocks),
             blocks,
             eqnos,
             has_subpages,
@@ -2015,6 +2026,7 @@ impl Workspace {
                                 .as_ref()
                                 .is_some_and(|m| m.id == e.id && m.top == e.top);
                             let check = ws.card_check(e);
+                            let name = crate::note_name::of(e);
                             let key = SharedString::from(format!("page-row-{}", e.id));
                             // Carried away: its place an empty row, as a card's is.
                             if ws.card_dragging(&e.id) {
@@ -2110,7 +2122,10 @@ impl Workspace {
                                                 .overflow_hidden()
                                                 .whitespace_nowrap()
                                                 .text_ellipsis()
-                                                .child(ui_text(display_title(&e.title))),
+                                                .when(name.by != Named::Title, |d| {
+                                                    d.text_color(delu::color(Token::Ink3))
+                                                })
+                                                .child(ui_text(name.text.to_string())),
                                         )
                                         .when(e.meta.pinned, |d| {
                                             d.child(
@@ -2280,72 +2295,68 @@ impl Workspace {
 
     /// `before`: room ahead of the title for 批量管理's checkbox; `after`: room past it for the "…".
     fn thumb_page_with(&self, e: &Entry, thumb: &Thumb, pad: f32, before: f32, after: f32) -> Div {
-        if thumb.blocks.is_empty() && e.title.trim().is_empty() {
+        // its words are on the page already, so a note without a title is not called by them here
+        let titled = !crate::store::is_untitled(&e.title);
+        let title = display_title(if titled { &e.title } else { "" });
+        let mut p = div()
+            .size_full()
+            .p(px(pad))
+            .overflow_hidden()
+            .flex()
+            .flex_col();
+        p = p.child(
             div()
-                .size_full()
+                .flex_none()
                 .flex()
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .child(img(crate::trash::illus_for("illus/blank-doc.svg")).size(px(64.)))
+                .items_start()
+                .gap(px(6.))
+                .mb(px(8.))
+                .pl(px(before))
+                .pr(px(after))
+                .when_some(e.icon.as_ref(), |d, emoji| {
+                    d.child(
+                        div()
+                            .flex_none()
+                            .text_size(px(14.))
+                            .line_height(px(20.))
+                            .child(emoji.clone()),
+                    )
+                })
                 .child(
                     div()
-                        .mt(px(4.))
+                        .min_w_0()
                         .text_size(px(14.))
-                        .line_height(px(22.))
-                        .text_color(Theme::text_placeholder())
-                        .child(crate::settings::text("空白文档")),
-                )
-        } else {
-            let mut p = div()
-                .size_full()
-                .p(px(pad))
-                .overflow_hidden()
-                .flex()
-                .flex_col();
+                        .line_height(px(20.))
+                        .font_weight(FontWeight::BOLD)
+                        .when(!titled, |d| d.text_color(delu::color(Token::Ink3)))
+                        .child(title),
+                ),
+        );
+        if thumb.empty {
+            let gone = div()
+                .flex_none()
+                .text_size(px(12.))
+                .line_height(px(18.))
+                .text_color(delu::color(Token::Ink3))
+                .child("Empty");
+            let id = e.id.clone();
+            return p.child(gone.debug_selector(move || format!("note-empty-{id}")));
+        }
+        for (i, block) in thumb.blocks.iter().enumerate() {
+            let (mt, _) = bs::gap(&block.kind);
+            let prev = if i == 0 {
+                0.
+            } else {
+                bs::gap(&thumb.blocks[i - 1].kind).1
+            };
             p = p.child(
                 div()
                     .flex_none()
-                    .flex()
-                    .items_start()
-                    .gap(px(6.))
-                    .mb(px(8.))
-                    .pl(px(before))
-                    .pr(px(after))
-                    .when_some(e.icon.as_ref(), |d, emoji| {
-                        d.child(
-                            div()
-                                .flex_none()
-                                .text_size(px(14.))
-                                .line_height(px(20.))
-                                .child(emoji.clone()),
-                        )
-                    })
-                    .child(
-                        div()
-                            .min_w_0()
-                            .text_size(px(14.))
-                            .line_height(px(20.))
-                            .font_weight(FontWeight::BOLD)
-                            .child(e.title.clone()),
-                    ),
+                    .mt(px(mt.max(prev) * bs::SCALE))
+                    .child(thumb_block(block, 0, None, false, thumb)),
             );
-            for (i, block) in thumb.blocks.iter().enumerate() {
-                let (mt, _) = bs::gap(&block.kind);
-                let prev = if i == 0 {
-                    0.
-                } else {
-                    bs::gap(&thumb.blocks[i - 1].kind).1
-                };
-                p = p.child(
-                    div()
-                        .flex_none()
-                        .mt(px(mt.max(prev) * bs::SCALE))
-                        .child(thumb_block(block, 0, None, false, thumb)),
-                );
-            }
-            p
         }
+        p
     }
 
     fn render_doc_card(&self, e: &Entry, card_h: f32, cx: &mut Context<Self>) -> AnyElement {
@@ -2364,7 +2375,30 @@ impl Workspace {
             Some(_) => (CHECK_ROOM, 0.),
             None => (0., CARD_TOOLS_ROOM),
         };
-        let page = self.thumb_page_with(e, &thumb, 18., before, after);
+        let id3 = e.id.clone();
+        let foot = div()
+            .debug_selector(move || format!("note-edited-{id3}"))
+            .flex_none()
+            .px(px(18.))
+            .pt(px(8.))
+            .pb(px(14.))
+            .font_family(theme::MONO_FONT)
+            .text_size(px(11.))
+            .line_height(px(16.))
+            .text_color(delu::color(Token::Ink3))
+            .child(crate::ui::when(e.meta.modified));
+        let page = div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_hidden()
+                    .child(self.thumb_page_with(e, &thumb, 18., before, after)),
+            )
+            .child(foot);
         let arm = e.id.clone();
         // Carried away as a paper: its place stays as an empty slot of the
         // card's shape (no page, no cover), so nothing half-shows through.

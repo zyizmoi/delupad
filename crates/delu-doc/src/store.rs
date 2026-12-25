@@ -21,10 +21,11 @@ mod file_history;
 pub use file_history::{FileChanges, FileDelta, FileState};
 #[path = "layout.rs"]
 mod layout;
-pub(crate) use layout::name_fits as layout_name_fits;
 pub(crate) use layout::name_is_title as layout_name_is_title;
 pub(crate) use layout::says_less_than_title;
-pub use layout::{file_link, file_name_for, local_name_for, name_holds, relative, resolve};
+pub use layout::{
+    file_link, file_name_for, is_untitled, local_name_for, name_holds, relative, resolve,
+};
 #[path = "shape.rs"]
 mod shape;
 use layout::{base_name, join_rel, parent_rel, stem_of};

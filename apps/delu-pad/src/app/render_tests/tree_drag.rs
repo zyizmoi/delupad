@@ -531,6 +531,7 @@ fn ticked_cards_move_together_with_one_undo_and_one_message(cx: &mut TestAppCont
     let (from, to) = (at_card(&ws, cx, &alpha), at_card(&ws, cx, &sub));
     hold(&ws, cx, from, to);
     assert!(cx.debug_bounds("drag-count").is_some(), "how many");
+    assert!(cx.debug_bounds("drag-name").is_some(), "which one");
     up(&ws, cx, to);
     assert!(root.join("Project/Sub/Alpha.md").exists());
     assert!(root.join("Project/Gamma.md").exists());
@@ -559,7 +560,7 @@ fn one_undo_takes_back_every_ticked_card(cx: &mut TestAppContext) {
     drag(&ws, cx, from, to);
     assert!(root.join("Project/Sub/Alpha.md").exists());
     assert!(root.join("Project/Sub/Beta.md").exists());
-    assert!(toasts(cx).is_empty(), "nothing to say");
+    assert_one_toast(cx, "Moved 2 notes to Sub");
 
     cx.simulate_keystrokes("cmd-z");
     cx.run_until_parked();

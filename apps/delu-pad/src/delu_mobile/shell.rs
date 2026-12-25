@@ -18,6 +18,7 @@ use crate::delu_shell::LibraryList;
 use crate::delu_theme::{self as delu, Token};
 use crate::design::focus::HoldsFocus as _;
 use crate::design::motion;
+use crate::note_name::{Named, NoteName};
 use crate::store::EntryKey;
 use crate::theme::Theme;
 use crate::ui::{TipExt as _, TitleBarExt as _, icon};
@@ -485,10 +486,11 @@ impl Workspace {
         // The top-level folder of the entry the row shows; empty for a row that shows none.
         top: &str,
         id: &str,
-        label: String,
+        name: NoteName,
         sub: Option<String>,
         lead: Option<AnyElement>,
-        count: Option<usize>,
+        // What stands at the row's right end, as on the desktop (`TreeRow::tail`).
+        tail: Option<String>,
         depth: usize,
         active: bool,
         folder: bool,
@@ -499,6 +501,7 @@ impl Workspace {
         let open_id = id.to_string();
         let open_key = EntryKey::new(top, id);
         let refused_path = refused.map(|f| f.path.clone());
+        let label = name.text.to_string();
 
         let is_refused = refused.is_some();
         let key = key.to_string();
@@ -693,6 +696,10 @@ impl Workspace {
                             .overflow_hidden()
                             .relative()
                             .text_ellipsis()
+                            // not a title: the note's first words, or none
+                            .when(!active && name.by != Named::Title, |d| {
+                                d.text_color(c(Token::Ink3))
+                            })
                             // the path is a file, so it is mono where the row has no sentence under it
                             .when(is_refused && !two, |d| {
                                 d.font_family(crate::theme::MONO_FONT)
@@ -762,14 +769,14 @@ impl Workspace {
                         .when(cfg!(test), |d| d.debug_selector(|| "refused-badge".into()))
                         .child(delu_doc::not_utf8::NOT_UTF8_BADGE),
                 ),
-                None => count.map(|n| {
+                None => tail.map(|s| {
                     div()
                         .flex_none()
                         .font_family(crate::theme::MONO_FONT)
                         .text_size(px(m.count))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(c(Token::Ink3))
-                        .child(n.to_string())
+                        .child(s)
                 }),
             })
             .children(
@@ -1031,10 +1038,10 @@ impl Workspace {
             "quick",
             "",
             kind.title(),
-            kind.title().to_string(),
+            NoteName::title(kind.title()),
             None,
             Some(icon(kind.icon(), 18., c(Token::Ink3)).into_any_element()),
-            (kind == Quick::Inbox && n > 0).then_some(n),
+            (kind == Quick::Inbox && n > 0).then(|| n.to_string()),
             0,
             self.view == View::Quick(kind),
             false,
@@ -1080,7 +1087,7 @@ impl Workspace {
                     "graph",
                     "",
                     "graph",
-                    "Graph".to_string(),
+                    NoteName::title("Graph"),
                     None,
                     Some(icon("dl-graph", 18., c(Token::Ink3)).into_any_element()),
                     None,
@@ -1170,10 +1177,10 @@ impl Workspace {
                             "doc",
                             &r.top,
                             &r.id,
-                            r.title.to_string(),
+                            NoteName::title(r.title.clone()),
                             None,
                             Some(if r.empty { blank() } else { lead }),
-                            r.count,
+                            r.tail(),
                             r.depth,
                             open_folder,
                             true,
@@ -1185,14 +1192,19 @@ impl Workspace {
                         let active = current == Some(r.id.as_str()) && self.is_open_row(r);
                         let sub =
                             phone.then(|| note_meta(r, active, if active { now_notes } else { 0 }));
+                        // the phone's second line says when already
+                        let tail = if phone { None } else { r.tail() };
                         self.touch_row(
                             "doc",
                             &r.top,
                             &r.id,
-                            r.title.to_string(),
+                            NoteName {
+                                text: r.title.clone(),
+                                by: r.named,
+                            },
                             sub,
                             Some(blank()),
-                            None,
+                            tail,
                             r.depth,
                             active,
                             false,
@@ -1213,7 +1225,7 @@ impl Workspace {
                     "refused",
                     &f.top,
                     &crate::tree_keys::refused_key(f),
-                    f.rel.clone(),
+                    NoteName::title(f.rel.clone()),
                     refused_sub.then(|| delu_doc::not_utf8::NOT_UTF8_LABEL.to_string()),
                     None,
                     None,
@@ -1972,7 +1984,7 @@ impl Workspace {
                         "new-note",
                         "",
                         "new-note",
-                        crate::settings::tr("新建笔记", "New note").to_string(),
+                        NoteName::title(crate::settings::tr("新建笔记", "New note")),
                         None,
                         Some(icon("pen-line", 18., c(Token::Ink)).into_any_element()),
                         None,
@@ -2851,6 +2863,7 @@ mod touch_layout_tests {
             id: "n".into(),
             top: String::new(),
             title: "N".into(),
+            named: crate::note_name::Named::Title,
             depth: 0,
             folder: false,
             open: false,

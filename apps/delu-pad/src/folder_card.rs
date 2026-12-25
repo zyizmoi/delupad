@@ -1393,8 +1393,8 @@ impl Workspace {
         window.request_animation_frame();
         let [x, y, w, h] = d.rect.p;
         let chip = d.chip;
-        // The carried card is a page's skeleton (a heading bar and lines of text),
-        // painted straight onto the GPU: nothing is laid out while it moves.
+        // The carried card is a page's skeleton under its name; the lines of text are
+        // painted straight onto the GPU.
         let paper = Paper {
             cx: w / 2.,
             cy: h / 2.,
@@ -1405,10 +1405,24 @@ impl Workspace {
         };
         let lines = canvas(
             |_, _, _| {},
-            move |b, _, window, _| paper.paint(b.origin, Face::Sketch, window),
+            move |b, _, window, _| paper.paint(b.origin, Face::Titled, window),
         )
         .absolute()
         .inset_0();
+        let name = div()
+            .debug_selector(|| "drag-name".into())
+            .absolute()
+            .left(px(10.))
+            .right(px(10.))
+            .top(px(9.))
+            .overflow_hidden()
+            .whitespace_nowrap()
+            .text_ellipsis()
+            .text_size(px(11.))
+            .line_height(px(14.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(Theme::text())
+            .child(crate::note_name::of(&e).text);
         // A folder or a list row: its face as the sidebar draws it, on a lifted card.
         let face = chip.then(|| {
             div()
@@ -1456,7 +1470,7 @@ impl Workspace {
                     .rounded(px(10.))
                     .map(|d| match face {
                         Some(f) => d.child(f),
-                        None => d.child(lines),
+                        None => d.child(lines).child(name),
                     })
                     // several ticked ones move together: how many
                     .children((count > 1).then(|| {

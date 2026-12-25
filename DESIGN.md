@@ -502,6 +502,8 @@ Toasts are for the result of the user's own action, and mostly for undo: "Moved 
 
 The card menu's message is the reference: `--raised`, 1 px `--rule-2`, radius 10, pop shadow, 44 high, bottom centre of the editor (above the dock on phones). Check icon, "Marked as agreeing", an "Undo" button with no key name. 8 seconds.
 
+After a move or a delete it says what went where, by name for one thing and by number for more: Moved “Untitled” to Essays, Moved “Ideas” and 59 notes to Trash. When a folder already had a note of that name it adds the new one: as “Beta (2)”. It comes once the files have moved, never before. When more than one note went to the Trash it stays 10 seconds.
+
 - Do: one line, one action, plain words.
 - Don't: toast when the reader finishes, when a note arrives, or on save. The status bar already says "saved".
 
@@ -545,7 +547,17 @@ Order, a line between the groups: (New note, New folder, only where no "+" is be
 
 A folder's card is flat: a `--paper-2` back with a tab, a `--raised` front, 1 px `--rule-2`, radius 14; no gradient, glow or resting shadow. Its newest note peeps out behind the front, and rises a little under the pointer. The name is 15/600, two lines before it is cut. The foot is mono 11 `--ink-3`: how many notes are inside at any depth (the sidebar's number; "Empty" for none) and when one last changed.
 
+A note's card has when it last changed at its foot, in the same mono 11 `--ink-3`. With no words it says "Empty" in `--ink-3` where they would be. The card in your hand during a drag shows its name.
+
 Every card has its "…" at the top right, 8 from the edges on a note's card, 8 under the tab's line on a folder's. It is always drawn, `--ink-4` at rest and `--ink` under the pointer. Only the folder's "+" waits for the pointer.
+
+### A note without a title
+
+A list calls it by its first words, in `--ink-3`. With no words either it is "Untitled" in `--ink-3`, and in the sidebar the time of its last edit stands at the right, in mono 11, where a folder has its number. On its card, over its own words, it is "Untitled". This is what is shown, never the file: its name stays.
+
+### Moving
+
+The dialog's title says what goes: Move “Untitled” to, or Move 3 notes to. Below are a search field and the main folders' trees, drawn as in the sidebar. The folder the notes are in says "now here" in mono 11 and cannot be picked. The button is "Move".
 
 ### Other inherited components
 

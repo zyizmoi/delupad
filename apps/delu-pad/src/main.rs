@@ -123,6 +123,7 @@ mod native_header;
 mod native_header;
 mod nav_history;
 mod nav_ui;
+mod note_name;
 mod note_sheet;
 mod on_top;
 mod outline_sheet;
