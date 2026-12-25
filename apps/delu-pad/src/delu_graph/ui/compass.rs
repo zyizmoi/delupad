@@ -297,6 +297,7 @@ pub(crate) fn element(
                     count: 1,
                     src: None,
                     vis: true,
+                    mark: super::scene::between([0., 0.], 0., n.p, 0.),
                 });
                 f.nodes.push(DrawNode {
                     ix: 0,
@@ -394,8 +395,8 @@ pub(crate) fn element(
                 }
             }
             if axis {
-                // the four faint axis words; the two on the sides are turned a quarter, as the design has them
-                let ink4 = crate::delu_theme::color(Token::Ink4);
+                // the four axis words; the two on the sides are turned a quarter, as the design has them
+                let ink3 = crate::delu_theme::color(Token::Ink3);
                 let (hw, top, bottom) = (cxp - 14., -cyp + 14., h - cyp - 12.);
                 paint::text(
                     window,
@@ -406,7 +407,7 @@ pub(crate) fn element(
                     10.,
                     500.,
                     true,
-                    ink4,
+                    ink3,
                     true,
                     false,
                 );
@@ -419,17 +420,17 @@ pub(crate) fn element(
                     10.,
                     500.,
                     true,
-                    ink4,
+                    ink3,
                     true,
                     false,
                 );
                 // the side words slide along their edge clear of the node labels beside
                 // them, and hide rather than overprint one (QA3/F11)
                 for (word, x, deg) in [("agrees", -hw, -90.), ("disagrees", hw, 90.)] {
-                    let wd = f32::from(paint::shape(word, 10., 500., true, ink4, window).width);
+                    let wd = f32::from(paint::shape(word, 10., 500., true, ink3, window).width);
                     let half = wd / 2. + 3.;
                     if let Some(cy) = side_word_at(wd, x, &kept, top + half, bottom - half) {
-                        side_word(window, cx, o, word, [x, cy], deg, ink4);
+                        side_word(window, cx, o, word, [x, cy], deg, ink3);
                     }
                 }
             }

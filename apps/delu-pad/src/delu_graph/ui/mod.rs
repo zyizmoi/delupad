@@ -640,10 +640,6 @@ impl GraphUi {
     pub(crate) fn toggle(&mut self, f: Filter) {
         self.mask ^= f.bit();
     }
-
-    pub(crate) fn only_tensions(&self) -> bool {
-        self.mask == ONLY_TENSIONS
-    }
 }
 
 /// "14 Mar" from Unix ms.
@@ -1356,7 +1352,7 @@ impl Workspace {
         Some(count)
     }
 
-    /// A key in the Graph view (spec 6.13): 1 to 8 toggle the relation chips, T only tensions, P path,
+    /// A key in the Graph view (spec 6.13): 1 to 8 toggle the relation chips, T the Tensions list, P path,
     /// up and down move between cards, [ and ] the depth, Enter opens the note, Esc backs out.
     /// True when the key was used.
     pub(crate) fn gx_key(
@@ -1450,11 +1446,7 @@ impl Workspace {
                 }
             }
             "t" if matches!(self.gx.mode, Mode::Graph | Mode::Table) => {
-                self.gx.mask = if self.gx.only_tensions() {
-                    ALL_ON
-                } else {
-                    ONLY_TENSIONS
-                }
+                self.gx_set_mode(Mode::Tensions, cx);
             }
             "/" if matches!(self.gx.mode, Mode::Graph | Mode::Table) => {
                 self.gx_find_ensure(window, cx);

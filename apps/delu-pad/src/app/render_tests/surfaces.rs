@@ -574,9 +574,7 @@ fn the_graph_chip_row_clears_the_top_bar(cx: &mut TestAppContext) {
                 row.top() >= top.bottom(),
                 "{at}: the bar {top:?} covers the chip row {row:?}"
             );
-            let chip = cx
-                .debug_bounds("gx-chip-only")
-                .expect("only-tensions chip drawn");
+            let chip = cx.debug_bounds("gx-chip-1").expect("the first chip drawn");
             assert!(
                 chip.top() >= row.top() && chip.bottom() <= row.bottom(),
                 "{at}: the chip {chip:?} leaves its row {row:?}"

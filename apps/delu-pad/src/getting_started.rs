@@ -1848,6 +1848,7 @@ fn paint_gs_graph(
             count: 1,
             src: None,
             vis: true,
+            mark: a,
         };
         let st = paint::stroke_of(style, 1).faded(alpha);
         if let Some(p) = paint::line_path(&[&edge], o, &st, 0.) {

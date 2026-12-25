@@ -10,7 +10,7 @@ use super::atoms::{btn, btn_primary, c, icon_btn, kbd, kbd_s, kg_plum, mono, num
 use super::canvas::{Cells, GraphCanvas, Input, Out, Sink};
 use super::last_line::EndLine;
 use super::note_cards::in_filter;
-use super::scene::{ALL_ON, Camera, Filter, ONLY_TENSIONS, hidden_words};
+use super::scene::{ALL_ON, Camera, Filter, hidden_words};
 use super::{Mode, PathState, ZoomLanded};
 use crate::app::Workspace;
 use crate::delu_theme::Token;
@@ -637,12 +637,11 @@ impl Workspace {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Div {
-        let only = self.gx.only_tensions();
         let touch = self.gx_touch();
         // Only chips that fit whole are shown; the rest wait behind "More",
         // which pages the row forward (wrapping to the first). Widths are the
         // drawn pills measured whole (padding, sample, label, count), so no
-        // chip is ever half cut behind the pill or "Only tensions".
+        // chip is ever half cut behind the pill.
         let label_w =
             |text: &str| crate::delu_shell::bar_text_w(window, text, 12., FontWeight(550.));
         let count_w = |text: &str| {
@@ -665,14 +664,8 @@ impl Workspace {
             })
             .collect();
         let total: f32 = widths.iter().sum::<f32>() + 6. * (widths.len() - 1) as f32;
-        // Item 1 (follow-up): "Only tensions" carries no number. It is a filter
-        // preset, not a type: the Pulls against chip beside it counts relations
-        // (9 in the demo), while the top-right Tensions chip counts tension
-        // pairs on the Tensions page (6) — two different numbers under one word
-        // read as a bug, so the preset goes unnumbered.
-        let only_w = 6. + 8. + 2. + 16. + 6. + label_w("Only tensions");
         let more_w = 10. + 7. + 2. + label_w("More") + 3. + 14.;
-        let avail_all = (pane_w - 34. - only_w - 12.).max(0.);
+        let avail_all = (pane_w - 34.).max(0.);
         let all_fit = total <= avail_all;
         let from = if all_fit {
             0
@@ -746,46 +739,6 @@ impl Workspace {
                     }));
                 d.child(focusable(more, super::page::chip_h(touch) / 2.))
             })
-            .child(focusable(
-                div()
-                    .id("fc-only")
-                    .debug_selector(|| "gx-chip-only".into())
-                    .ml(px(6.))
-                    .h(px(super::page::chip_h(touch)))
-                    .pl(px(6.))
-                    .pr(px(8.))
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .gap(px(6.))
-                    .rounded_full()
-                    .border_1()
-                    .border_color(if only {
-                        gpui::transparent_black()
-                    } else {
-                        c(Token::Rule2)
-                    })
-                    .bg(if only {
-                        c(Token::Paper3)
-                    } else {
-                        c(Token::Paper)
-                    })
-                    .text_size(px(12.))
-                    .font_weight(FontWeight(550.))
-                    .cursor_pointer()
-                    .text_color(if only { c(Token::Ink) } else { c(Token::Ink3) })
-                    .child(kg_plum(16.))
-                    .child("Only tensions")
-                    .on_click(cx.listener(|w, _, _, cx| {
-                        w.gx.mask = if w.gx.only_tensions() {
-                            ALL_ON
-                        } else {
-                            ONLY_TENSIONS
-                        };
-                        cx.notify();
-                    })),
-                super::page::chip_h(touch) / 2.,
-            ))
     }
 
     pub(crate) fn gx_touch_phone(&self) -> bool {
@@ -1039,10 +992,8 @@ impl Workspace {
     }
 
     /// The phone's filters sheet: the scope, the relation chips (each carries its
-    /// line, so it is also the legend), the "Only tensions" preset, what is
-    /// hidden, and Done.
+    /// line, so it is also the legend), what is hidden, and Done.
     pub(crate) fn gx_filter_sheet(&self, ready: bool, cx: &mut Context<Self>) -> AnyElement {
-        let only = self.gx.only_tensions();
         let scope_line = if self.gx.scope.scope == super::scope::Scope::All {
             None
         } else {
@@ -1172,45 +1123,6 @@ impl Workspace {
                             .into_any_element()
                     }),
                 ))
-                .child(
-                    div().mt(px(10.)).flex().child(focusable(
-                        div()
-                            .id("fc-only-sheet")
-                            .h(px(36.))
-                            .px(px(10.))
-                            .flex()
-                            .flex_none()
-                            .items_center()
-                            .gap(px(6.))
-                            .w_auto()
-                            .rounded_full()
-                            .border_1()
-                            .border_color(if only {
-                                gpui::transparent_black()
-                            } else {
-                                c(Token::Rule2)
-                            })
-                            .bg(if only {
-                                c(Token::Paper3)
-                            } else {
-                                c(Token::Paper)
-                            })
-                            .text_size(px(12.))
-                            .font_weight(FontWeight(550.))
-                            .text_color(if only { c(Token::Ink) } else { c(Token::Ink3) })
-                            .child(kg_plum(16.))
-                            .child("Only tensions")
-                            .on_click(cx.listener(|w, _, _, cx| {
-                                w.gx.mask = if w.gx.only_tensions() {
-                                    ALL_ON
-                                } else {
-                                    ONLY_TENSIONS
-                                };
-                                cx.notify();
-                            })),
-                        18.,
-                    )),
-                )
                 .child(
                     div()
                         .mt(px(14.))
@@ -2627,6 +2539,10 @@ impl Workspace {
             }
             if let Some((d, t)) = building {
                 left.push(super::panel::indexing_words(d, t));
+            } else if st.layout_hot {
+                // the picture grows note by note: until it stands still, the strip says why it is
+                // not all there
+                left.push(placing_words(st.notes));
             } else {
                 let total = scene.map_or(0, |s| s.edges.len());
                 let shown = scene.map_or(0, |s| s.lines_visible(self.gx.mask));
@@ -2957,8 +2873,8 @@ impl Workspace {
             .into_any_element()
     }
 
-    /// The Graph's strip: the list's last line in the same words, with
-    /// the same button and the same × state. A build that cannot find similar notes says so.
+    /// The strip over the Tensions list: the Connections list's last line in the same words, with
+    /// the same button and the same × state. The picture itself carries no offer. A build that cannot find similar notes says so.
     pub(crate) fn gx_notice(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !self.gx_notice_shows() {
             return None;
@@ -3385,6 +3301,11 @@ pub(crate) struct StatusLineState {
     pub(crate) short: bool,
 }
 
+/// The strip while the notes are being put in their places.
+fn placing_words(notes: usize) -> String {
+    format!("Placing {}\u{2026}", crate::plural::counted(notes, "note"))
+}
+
 pub(crate) fn status_line(s: &StatusLineState) -> Vec<String> {
     let mut left = Vec::new();
     if let Some((title, depth, conn)) = &s.focus {
@@ -3432,7 +3353,14 @@ pub(crate) fn status_line(s: &StatusLineState) -> Vec<String> {
 
 #[cfg(test)]
 mod status_line_tests {
-    use super::{StatusLineState, status_line};
+    use super::{StatusLineState, placing_words, status_line};
+
+    /// While the picture is still growing the strip says what it is doing.
+    #[test]
+    fn the_strip_says_the_notes_are_being_placed() {
+        assert_eq!(placing_words(152), "Placing 152 notes\u{2026}");
+        assert_eq!(placing_words(1), "Placing 1 note\u{2026}");
+    }
 
     #[test]
     fn a_library_says_its_notes_areas_and_connections() {
