@@ -696,6 +696,41 @@ impl Scene {
         }
     }
 
+    /// The camera that has the note `ix` in the middle of `usable`, near enough to tell it from the
+    /// notes around it, and as far out as the notes it is connected with ask for.
+    pub(crate) fn around(&self, ix: u32, mask: u16, size: [f32; 2], usable: [f32; 4]) -> Camera {
+        let at = self.centre_on(ix, 1.);
+        let far = self
+            .neighbourhood(ix, 1, mask)
+            .iter()
+            .filter_map(|n| self.nodes.get(*n as usize))
+            .fold([1_f32; 2], |far, n| {
+                [
+                    far[0].max((n.p[0] - at.x).abs()),
+                    far[1].max((n.p[1] - at.y).abs()),
+                ]
+            });
+        let half = [
+            (usable[2] - usable[0]).max(10.) / 2.,
+            (usable[3] - usable[1]).max(10.) / 2.,
+        ];
+        let zoom = (half[0] / far[0])
+            .min(half[1] / far[1])
+            .clamp(APART_ZOOM, 1.);
+        self.centre_in(ix, zoom, size, usable)
+    }
+
+    /// The camera that has one note in the middle of `usable`.
+    pub(crate) fn centre_in(&self, ix: u32, zoom: f32, size: [f32; 2], usable: [f32; 4]) -> Camera {
+        let at = self.centre_on(ix, zoom);
+        let aside = |i: usize| ((usable[i] + usable[i + 2] - size[i]) / 2.).round() / zoom;
+        Camera {
+            x: at.x - aside(0),
+            y: at.y - aside(1),
+            zoom,
+        }
+    }
+
     /// The camera that centres one note at a mid zoom.
     pub(crate) fn centre_on(&self, ix: u32, zoom: f32) -> Camera {
         let p = self.nodes.get(ix as usize).map_or([0., 0.], |n| n.p);
@@ -1045,6 +1080,8 @@ const MAX_EDGES: usize = 3000;
 /// threshold is 0.80 for labels, fully arrived at 0.96; hubs come one step earlier so the graph names itself before
 /// the leaves arrive, the way area discs give way to the notes inside them.
 pub(crate) const HUB_ZOOM: f32 = 0.42;
+/// From here the dots of an area stand clear of each other: Show in graph comes at least this near.
+const APART_ZOOM: f32 = 0.55;
 /// Every visible note is named from here.
 pub(crate) const NOTE_ZOOM: f32 = 0.80;
 /// The zoom band over which a stage arrives (a label fades rather than pops). `NOTE_ZOOM + STAGE_BAND` is the
@@ -3414,6 +3451,38 @@ mod tests {
         let n = &f.nodes[3];
         assert_eq!(hit_node(&f, [n.p[0] + 2., n.p[1]], 8.), Some(n.ix));
         assert_eq!(hit_node(&f, [-500., -500.], 8.), None);
+    }
+
+    /// Show in graph: the note stands in the middle of the room there is, near enough to tell the
+    /// dots apart, and what it is connected with is in sight when that is far enough out.
+    #[test]
+    fn around_a_note_is_what_it_is_connected_with() {
+        let s = ring(12, 2);
+        let (size, usable) = ([1100., 700.], [410., 46., 1054., 654.]);
+        let ix = (0..12)
+            .find(|i| s.neighbourhood(*i, 1, ALL_ON).len() > 1)
+            .expect("a line");
+        let cam = s.around(ix, ALL_ON, size, usable);
+        assert!((APART_ZOOM..=1.).contains(&cam.zoom));
+        let on = |n: u32| {
+            let p = s.nodes[n as usize].p;
+            [
+                (p[0] - cam.x) * cam.zoom + size[0] / 2.,
+                (p[1] - cam.y) * cam.zoom + size[1] / 2.,
+            ]
+        };
+        let me = on(ix);
+        assert!(
+            (me[0] - 732.).abs() < 1. && (me[1] - 350.).abs() < 1.,
+            "{me:?}"
+        );
+        if cam.zoom > APART_ZOOM {
+            for n in s.neighbourhood(ix, 1, ALL_ON) {
+                let [x, y] = on(n);
+                assert!((usable[0] - 1.0..=usable[2] + 1.).contains(&x), "{x}");
+                assert!((usable[1] - 1.0..=usable[3] + 1.).contains(&y), "{y}");
+            }
+        }
     }
 
     /// F03: fitting into the rect right of the first-open card keeps every node's screen

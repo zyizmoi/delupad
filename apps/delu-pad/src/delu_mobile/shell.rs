@@ -1148,7 +1148,7 @@ impl Workspace {
                     let row = if r.folder {
                         // The chevron folds and unfolds; the name opens the folder's page.
                         let fold_id = EntryKey::new(&r.top, &r.id);
-                        let open_folder = self.shown_folder().as_ref() == Some(&fold_id);
+                        let open_folder = self.marked_folder().as_ref() == Some(&fold_id);
                         let lead = div()
                             .id(gpui::SharedString::from(format!("fold-{}", r.id)))
                             .aria_label(format!(

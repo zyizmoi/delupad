@@ -57,6 +57,7 @@ mod ids;
 mod label;
 mod layout;
 mod leiden;
+mod lines;
 mod model;
 mod petgraph_engine;
 mod places;
@@ -111,6 +112,7 @@ pub use layout::{
     layout_data_for, pack_areas, plan_layout, saved_fit_areas,
 };
 pub use leiden::{LeidenConfig, Partition, WeightedGraph, leiden};
+pub use lines::{LINE_CARDS, LineEnd, LinedNote, NoteLine, NoteLines, note_lines};
 pub use model::{
     Compass, Edge, EdgeType, Evidence, IdeaNode, IdeaRef, Node, NodeData, NoteNode, Origin,
     RelationKeys, Similarity, SourceKind, SourceRef, Stated, Status,

@@ -551,7 +551,7 @@ Mockup: [design/mockup-whats-new.html](design/mockup-whats-new.html). Code: `cha
 
 One menu for a note, a folder and a main folder, the same wherever it opens: a sidebar row, a card, a list row, a page's header, a right-click, a long press. Code: `item_menu.rs`, the one list. A place leaves out what cannot apply; it never adds, renames or moves a row.
 
-Order, a line between the groups: (New note, New folder, only where no "+" is beside it) · Rename, Move to…, Pin, Duplicate · Open in new window · Show in Finder, Copy path · Download, Convert · Delete. A main folder ends in "Remove from sidebar", which touches no file and is not red. With Option held, "Copy path" becomes "Copy relative path".
+Order, a line between the groups: (New note, New folder, only where no "+" is beside it) · Rename, Move to…, Pin, Duplicate · Connections (notes only), Open in new window · Show in Finder, Copy path · Download, Convert · Delete. A main folder ends in "Remove from sidebar", which touches no file and is not red. With Option held, "Copy path" becomes "Copy relative path".
 
 - Delete is always last, after a line, in the delete colour, its icon too; the editor's "…" does the same.
 - "…" ends a row that opens a dialog. No two rows share an icon. Sentence case.
@@ -830,9 +830,9 @@ Both arrows are always drawn. A greyed arrow is not hidden, so the bar never shi
 
 **One button for the comments (owner, 25 Dec 2026).** On the phone it is the dock's pill. The top bar has its reader count pill only while the dock is away: the keyboard is up, or the window is too short for a dock. The two are never there together, and the count is always in one of them. The pill stands between the folder title and the Links slot, so the title alone gives it room and no button moves when it comes or goes.
 
-**The web.** The address is the place, never its name: `#/n/<id>` for a note, `#/f/<key>` for a folder, `#/today`, `#/graph`, `#/trash`, `#/settings/<page>` (there is no Sync page here: sync is never offered on the web). The tab says "Delupad" on every page, because browser history is often synced and titles are private. A link to a note that is not in this library opens the default page with one toast: "That note isn't in this library."
+**The web.** The address is the place, never its name: `#/n/<id>` for a note, `#/f/<key>` for a folder, `#/lines/<id>` for a note's Connections page, `#/today`, `#/graph`, `#/trash`, `#/settings/<page>` (there is no Sync page here: sync is never offered on the web). The tab says "Delupad" on every page, because browser history is often synced and titles are private. A link to a note that is not in this library opens the default page with one toast: "That note isn't in this library."
 
-**Keys.** ⌘[ and ⌘] step back and forward. Esc closes the top layer first (a menu, a dialog, a sheet), then a phone page goes to the Settings list, then it leaves Settings, the Graph or Trash. ⌘W in one of those three closes the view and goes back; a second ⌘W, or ⌘W in a note, closes the window. The palette has "Go back" and "Go forward", each with the place's name under it.
+**Keys.** ⌘[ and ⌘] step back and forward. Esc closes the top layer first (a menu, a dialog, a sheet), then a phone page goes to the Settings list, then it leaves Settings, the Graph or Trash; on a note's Connections page it goes back. ⌘W in one of those three closes the view and goes back; a second ⌘W, or ⌘W in a note, closes the window. The palette has "Go back" and "Go forward", each with the place's name under it.
 
 Do:
 
@@ -893,7 +893,7 @@ Source: [design-notes §12](design/design-notes.md), frames in [design/mockup-id
 | Path | 2 px solid | arrowhead per step | `--ink` |
 | Between collapsed areas | 1 to 3 px by count | none | `--rule-2` |
 
-Tiles are 16 px squares, radius 5, filled with the canvas colour so the line seems to pass behind. The three coloured kinds fill the tile with their tint instead. A sample (chip, card, menu, table) draws "=" and "≠" in a gap of the line, without an arrowhead, so Agrees never reads as the Links arrow, with or without colour. Two notes with several relations share one line in the strongest style, tension first, with a count pill. The relation chips above the Graph carry a sample of each line, so the filter row is also the legend.
+Tiles are 16 px squares, radius 5, filled with the canvas colour so the line seems to pass behind. The three coloured kinds fill the tile with their tint instead. A sample (chip, card, menu, table) has its sign on the same tile, 14 px, and only the kinds without a sign can have an arrowhead, so Agrees never reads as the Links arrow, with or without colour. Two notes with several relations share one line in the strongest style, tension first, with a count pill. The relation chips above the Graph carry a sample of each line, so the filter row is also the legend.
 
 **Notes and labels.** Note radius 3 to 9 px by connection count. The current note is 12 px, pear with a 1.5 px ring. Loose notes are rings with no fill, and they are listed, never drawn on the canvas (see "Loose notes" below). Labels are sans 12/500 `--ink-2` with a 4 px canvas-coloured stroke, so a line never runs through a letter.
 
@@ -963,6 +963,18 @@ Excerpt lines are sans 12/400 in `--ink-3`, line height 16, under the label with
 **Still at rest.** The layout settles once and stays put. The Graph requests frames only during a drag, pan, zoom or a 160 ms camera move. At rest it uses no CPU. On battery there is no re-layout until the user presses Tidy. One addition: an excerpt whose text arrives late after a zoom fades in over 160 ms, then the Graph is at rest again. Leaving a note entered by zoom plays the growth in reverse on Back, Esc or the Back swipe (none of it at rest; Motion Off cuts at once).
 
 ---
+
+### A note's Connections page
+
+"Connections" in a note's "…" menu opens the note with its connected notes beside it, and a line from the words of one to the words of the other. It is a place of its own (§10b), and it stays as it opened: what changes meanwhile shows the next time.
+
+- **Notes.** The held note is a card with a 1.5 px `--ink-3` outline. Up to six related notes are cards with the passage the line ends at; the rest are rows of one list ("20 more linked notes"). Paragraphs left out are a line that counts them ("4 paragraphs"). A note from another folder names it at its foot, and the main folder too only when there is more than one. The text is the note's own and is never changed here.
+- **Lines.** The Graph's colours, strokes and signs, one meaning each. At rest a card has one line, its strongest; the words of the others carry a thin underline. A line runs under its words, 9 px below the middle of the text. Where there are no words, it ends at the title.
+- **Pointing.** The lines of what is pointed at come forward and the rest steps back (lines to 16 %, notes to 42 %). The keyboard does the same with Tab. A press opens the note with those words selected. On touch the first tap points and the second opens.
+- **Kinds.** The Graph's chips, only those the note has, with their counts. Similar starts off, unless it is all there is. With nothing left it says so in the chips' words ("Links hidden · Show all").
+- **Room.** Two columns, or three when the pane is wide enough. While the page scrolls, the held note stays and its text moves so that its words are beside the others. On a phone the related notes stand inside the held note, under the words they belong to, and the lines run down its left edge.
+- **Show in graph.** The button in the bar opens the Graph with this note picked and in the middle, near enough to tell its notes apart, and the kinds as they were here. A home (§7) stays on while a note of it is on the page, so every note seen here has its line there. Back returns to the same place on the page, and so does Esc while this note is the one picked.
+- **Cost.** Nothing is read or laid out before the page opens, it draws no frames at rest, and what it held goes when it is left.
 
 ## 11b. Voice capture
 

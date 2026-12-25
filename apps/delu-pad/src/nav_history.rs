@@ -45,6 +45,8 @@ pub enum Dir {
 pub enum Place {
     Note(EntryKey),
     Folder(EntryKey),
+    /// A note's lines to its connected notes (`delu_graph/ui/lines/`).
+    Lines(EntryKey),
     /// A new note that has no file yet (`fresh_note.rs`). Its first letter makes it a `Note`
     /// (`new_note_is`); left empty, it is nowhere to go back to.
     New,
@@ -97,6 +99,9 @@ pub enum Pos {
         mask: u16,
         edge: Option<delu_graph::EdgeId>,
     },
+    /// The lines page: the scroll handle's y offset in px and the kinds switched off, a bit
+    /// each.
+    Lines { scroll: f32, off: u16 },
 }
 
 /// One place plus its position.
@@ -550,6 +555,7 @@ mod mirror {
         match p {
             Place::Note(k) => json!(["n", k.id(), k.folder()]),
             Place::Folder(k) => json!(["f", k.id(), k.folder()]),
+            Place::Lines(k) => json!(["l", k.id(), k.folder()]),
             // An empty page does not outlive a reload: the library is there instead.
             Place::New | Place::Default => json!(["d"]),
             Place::Graph => json!(["g"]),
@@ -570,6 +576,7 @@ mod mirror {
         Some(match a.first()?.as_str()? {
             "n" => Place::Note(key()?),
             "f" => Place::Folder(key()?),
+            "l" => Place::Lines(key()?),
             "d" => Place::Default,
             "g" => Place::Graph,
             // "gp" was the queue of proposals: an old entry opens Tensions.
@@ -614,6 +621,7 @@ mod mirror {
                 mask,
                 edge.as_ref().map(|e| e.as_str())
             ]),
+            Some(Pos::Lines { scroll, off }) => json!(["l", scroll, off]),
         }
     }
 
@@ -646,6 +654,10 @@ mod mirror {
                     .get(5)
                     .and_then(|e| e.as_str())
                     .map(delu_graph::EdgeId::from_log),
+            }),
+            "l" => Some(Pos::Lines {
+                scroll: a.get(1)?.as_f64()? as f32,
+                off: a.get(2)?.as_u64()? as u16,
             }),
             _ => None,
         }
@@ -768,7 +780,10 @@ pub fn route_from_hash(hash: &str, known: impl Fn(&str) -> bool) -> Route {
         (Some("f"), Some(at)) if key(at).is_some() => {
             key(at).map_or(Route::Missing, |k| Route::Open(Place::Folder(k)))
         }
-        (Some("n" | "f"), _) => Route::Missing,
+        (Some("lines"), Some(at)) if key(at).is_some() => {
+            key(at).map_or(Route::Missing, |k| Route::Open(Place::Lines(k)))
+        }
+        (Some("n" | "f" | "lines"), _) => Route::Missing,
         (Some("graph"), Some("tensions")) => Route::Open(Place::Tensions),
         (Some("graph"), Some("proposed")) => Route::Open(Place::Tensions),
         (Some("graph"), Some("table")) => Route::Open(Place::Table),
@@ -798,6 +813,7 @@ pub fn hash_for(place: &Place, settings_page: &str) -> String {
     match place {
         Place::Note(k) => format!("#/n/{}", at(k)),
         Place::Folder(k) => format!("#/f/{}", at(k)),
+        Place::Lines(k) => format!("#/lines/{}", at(k)),
         Place::New => "#/new".to_string(),
         Place::Default => "#/".to_string(),
         Place::Graph => "#/graph".to_string(),
@@ -890,7 +906,7 @@ pub fn menu() -> Menu {
 fn place_exists(entries: &[crate::store::Entry], fresh: bool, p: &Place) -> bool {
     match p {
         Place::New => fresh,
-        Place::Note(k) => entries
+        Place::Note(k) | Place::Lines(k) => entries
             .iter()
             .any(|e| is_at(e, k) && e.meta.folder.is_none()),
         Place::Folder(k) => entries
@@ -948,6 +964,7 @@ impl Workspace {
                 crate::delu_graph::ui::Mode::Table => Place::Table,
             }),
             View::Quick(kind) => Some(Place::Quick(kind)),
+            View::Lines => self.lines.as_ref().map(|p| Place::Lines(p.held.clone())),
         }
     }
 
@@ -1045,6 +1062,9 @@ impl Workspace {
                 }),
                 p,
             ) if p.is_graph() => self.gx_restore(focus, cam, mode, mask, edge, cx),
+            (Some(Pos::Lines { scroll, off }), Place::Lines(_)) => {
+                self.lines_restore(scroll, off, cx)
+            }
             _ => {}
         }
     }
@@ -1137,6 +1157,10 @@ impl Workspace {
                     edge: self.gx.focus_edge.clone(),
                 }));
             }
+            View::Lines if self.nav.here() == self.nav_place().as_ref() => {
+                let pos = self.lines_pos();
+                self.nav.set_pos(pos);
+            }
             _ => {}
         }
     }
@@ -1162,6 +1186,12 @@ impl Workspace {
                 .iter()
                 .find(|e| is_at(e, key))
                 .map(|e| display_title(&e.title))
+                .unwrap_or_default(),
+            Place::Lines(key) => self
+                .entries
+                .iter()
+                .find(|e| is_at(e, key))
+                .map(|e| format!("{} \u{b7} connections", display_title(&e.title)))
                 .unwrap_or_default(),
             Place::New => "New note".into(),
             Place::Default => "Notes".into(),
@@ -1358,6 +1388,10 @@ impl Workspace {
             Place::Folder(key) => {
                 let key = self.said(key);
                 self.open_key(&key, window, cx);
+            }
+            Place::Lines(key) => {
+                let key = self.said(key);
+                self.lines_open(&key, cx);
             }
             // Still empty behind what was opened over it; after a browser step onto one that was
             // left, an empty page again.
@@ -1719,6 +1753,7 @@ impl Workspace {
         match place {
             Place::Note(k) => Place::Note(only(k)),
             Place::Folder(k) => Place::Folder(only(k)),
+            Place::Lines(k) => Place::Lines(only(k)),
             other => other.clone(),
         }
     }
@@ -2728,6 +2763,33 @@ mod tests {
             route_from_hash("#/", |_| false),
             Route::Open(Place::Default)
         );
+    }
+
+    #[test]
+    fn the_lines_page_has_an_address_and_keeps_its_place_over_a_reload() {
+        let key = EntryKey::new("", "a");
+        let place = Place::Lines(key.clone());
+        assert_eq!(hash_for(&place, ""), "#/lines/a");
+        assert_eq!(
+            route_from_hash("#/lines/a", |id| id == "a"),
+            Route::Open(place.clone())
+        );
+        assert_eq!(route_from_hash("#/lines/b", |id| id == "a"), Route::Missing);
+        assert!(
+            !super::place_exists(&[], false, &place),
+            "a gone note's page is passed over"
+        );
+
+        let mut h = NavHistory::default();
+        h.visit(place.clone());
+        let pos = Pos::Lines {
+            scroll: -120.,
+            off: 5,
+        };
+        h.set_pos(Some(pos.clone()));
+        let seq = h.seq().expect("an entry");
+        let mut back = NavHistory::from_mirror(&h.to_mirror(), seq).expect("the mirror");
+        assert_eq!(back.visit(place), Some(pos));
     }
 
     #[test]

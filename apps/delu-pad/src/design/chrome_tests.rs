@@ -121,7 +121,7 @@ fn surfaces_of(view: View) -> &'static [&'static str] {
             "phone top bar",
             "focus bar",
         ],
-        View::Default | View::Folder | View::Trash => &[
+        View::Default | View::Folder | View::Trash | View::Lines => &[
             "page header (trash, folder, empty library)",
             "touch sidebar, drawer, phone library",
         ],
@@ -221,6 +221,7 @@ fn views_are_registered() {
         View::Trash,
         View::Settings,
         View::Graph,
+        View::Lines,
         View::Quick(crate::delu_shell::Quick::Pinned),
     ] {
         for name in surfaces_of(view) {

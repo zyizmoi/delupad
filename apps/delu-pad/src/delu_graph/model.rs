@@ -1724,6 +1724,19 @@ impl GraphModel {
             .map_or_else(Vec::new, |c| c.cards(path, writable))
     }
 
+    /// `held` with `others` beside it and the lines between them, those `keep` keeps. None while
+    /// there is no graph yet.
+    pub(crate) fn note_lines(
+        &self,
+        held: &NoteKey,
+        others: &[NoteKey],
+        texts: &dyn delu_graph::NoteTexts,
+        keep: &dyn Fn(&delu_graph::Edge) -> bool,
+    ) -> Option<delu_graph::NoteLines> {
+        let engine = self.core.as_ref()?.petgraph()?;
+        Some(delu_graph::note_lines(held, others, engine, texts, keep))
+    }
+
     /// One choice of a card's menu.
     pub(crate) fn pick(
         &mut self,

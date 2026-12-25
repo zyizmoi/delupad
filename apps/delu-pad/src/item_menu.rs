@@ -20,6 +20,7 @@ pub(crate) enum Act {
     Pin,
     Duplicate,
     Select,
+    Connections,
     Window,
     Grid,
     List,
@@ -38,7 +39,7 @@ impl Act {
         match self {
             LookAgain | NewNote | NewFolder | NewChild => 0,
             Rename | Move | Pin | Duplicate | Select => 1,
-            Window => 2,
+            Connections | Window => 2,
             Grid | List => 3,
             Reveal | CopyPath => 4,
             Download | Convert => 5,
@@ -59,6 +60,7 @@ impl Act {
             Pin => "rm-pin",
             Duplicate => "rm-copy",
             Select => "rm-select",
+            Connections => "rm-connections",
             Window => "rm-window",
             Grid => "rm-view-grid",
             List => "rm-view-list",
@@ -84,6 +86,7 @@ impl Act {
             Pin => ("pin", crate::settings::text("添加到“置顶”")),
             Duplicate => ("copy", tr("创建副本", "Duplicate")),
             Select => ("batch", crate::settings::text("批量管理")),
+            Connections => ("dl-graph", tr("连接", "Connections")),
             Window => ("app-window", crate::settings::text("在新窗口中打开")),
             Grid => ("view-grid", tr("宫格", "Grid")),
             List => ("view-list", tr("列表", "List")),
@@ -183,6 +186,8 @@ impl Workspace {
         let kind = self.entry_at(&doc).map(|e| e.meta.kind);
         add(self.takes_children_at(row), &[NewChild]);
         add(true, &[Rename, Move, Pin, Duplicate]);
+        // a document has lines to show; a 画板 or a 数据表 has none
+        add(kind.is_some_and(|k| k.is_doc()), &[Connections]);
         add(window, &[Window]);
         add(paths, &[Reveal, CopyPath]);
         add(true, &[Download]);
@@ -231,6 +236,7 @@ impl Workspace {
                     self.set_unfolded(row, true);
                 }
             }
+            Act::Connections => self.lines_open(&doc, cx),
             Act::Window => self.open_row_in_new_window(&doc, window, cx),
             Act::Grid | Act::List => {
                 self.folder_page.grid = act == Act::Grid;
@@ -451,11 +457,12 @@ mod tests {
     use super::{Act, above, height};
     use gpui::TestAppContext;
 
-    const NOTE: [Act; 10] = [
+    const NOTE: [Act; 11] = [
         Act::Rename,
         Act::Move,
         Act::Pin,
         Act::Duplicate,
+        Act::Connections,
         Act::Window,
         Act::Reveal,
         Act::CopyPath,
@@ -469,11 +476,11 @@ mod tests {
     #[gpui::test]
     fn the_height_follows_the_rows_and_the_lines(cx: &mut TestAppContext) {
         let (pad, line) = (crate::design::menu::PAD * 2., crate::design::menu::SEP_H);
-        assert_eq!(height(&NOTE), pad + 320. + 4. * line);
-        assert_eq!(above(&NOTE, Act::Download), 7. * 32. + 3. * line);
+        assert_eq!(height(&NOTE), pad + 352. + 4. * line);
+        assert_eq!(above(&NOTE, Act::Download), 8. * 32. + 3. * line);
         cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
-        assert_eq!(height(&NOTE), pad + 440. + 4. * line);
-        assert_eq!(above(&NOTE, Act::Download), 7. * 44. + 3. * line);
+        assert_eq!(height(&NOTE), pad + 484. + 4. * line);
+        assert_eq!(above(&NOTE, Act::Download), 8. * 44. + 3. * line);
         crate::delu_mobile::clear_touch_for_test();
     }
 

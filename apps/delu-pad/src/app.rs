@@ -1046,6 +1046,8 @@ pub enum View {
     /// A quick list page (Today, Inbox or Pinned): a page of notes in the main pane.
     /// Not a full-page surface: the sidebar stays, so Back is the way out.
     Quick(crate::delu_shell::Quick),
+    /// A note with its connected notes and the lines between them (delu_graph/ui/lines/).
+    Lines,
 }
 
 /// Set once "Remove Delupad's data" has removed the app data folder: the quit
@@ -1560,6 +1562,8 @@ pub struct Workspace {
     pub(crate) graph: Entity<crate::delu_graph::GraphModel>,
     pub(crate) graph_sub: Option<gpui::Subscription>,
     pub(crate) gx: crate::delu_graph::ui::GraphUi,
+    /// The lines page, only while it is on screen.
+    pub(crate) lines: Option<crate::delu_graph::ui::lines::Page>,
     pub(crate) shell: crate::delu_shell::Shell,
     /// The files the last list (or an open) refused as non-UTF-8, shared by every surface:
     /// the sidebar group, the footer count, the toast and the dialog (`refused_dialog`).
@@ -2242,6 +2246,7 @@ impl Workspace {
             reader: crate::delu_reader::DeluReader::new(cx),
             graph: cx.new(|_| crate::delu_graph::GraphModel::new()),
             gx: Default::default(),
+            lines: None,
             graph_sub: None,
             shell: Default::default(),
             sidebar_model: Default::default(),
@@ -4202,7 +4207,7 @@ impl Workspace {
                     }
                 }
                 w.row_menu = None;
-                if w.current.is_none() && w.view != View::Folder {
+                if w.current.is_none() && !matches!(w.view, View::Folder | View::Lines) {
                     let view = w.view;
                     match neighbour_after_delete(&w.entries, was_at) {
                         Some(next) => {
@@ -4434,7 +4439,10 @@ impl Workspace {
         // the page is still on this window's stack. Trash is a list page too, and the Graph's
         // keys come home to the root the same way (`gx_find_cancel`): without this their keys
         // (⌘N included) reach no handler until something on the page is clicked.
-        if matches!(view, View::Quick(_) | View::Trash | View::Graph) {
+        if matches!(
+            view,
+            View::Quick(_) | View::Trash | View::Graph | View::Lines
+        ) {
             let (window, focus) = (self.window, self.focus.clone());
             cx.defer(move |cx| {
                 let _ = window.update(cx, |_, window, cx| window.focus(&focus, cx));
@@ -4667,6 +4675,18 @@ impl Workspace {
             .flatten()
     }
 
+    /// The folder row the sidebar marks as the place you are in: the folder page on screen, or
+    /// the folder of the note the lines page holds.
+    pub(crate) fn marked_folder(&self) -> Option<EntryKey> {
+        if self.view != View::Lines {
+            return self.shown_folder();
+        }
+        let held = &self.lines.as_ref()?.held;
+        let parent = self.entry_at(held)?.meta.parent.clone();
+        let id = parent.unwrap_or_else(|| crate::shared_store::top_row(held.folder()));
+        Some(EntryKey::new(held.folder(), &id))
+    }
+
     /// The listed entry of exactly `key`.
     pub(crate) fn entry_at(&self, key: &EntryKey) -> Option<&Entry> {
         self.entries
@@ -4696,6 +4716,11 @@ impl Workspace {
         for (old, new) in unfolded {
             self.expanded.remove(&old);
             self.expanded.insert(new);
+        }
+        if let Some(page) = &mut self.lines
+            && let Some(new) = renamed(&page.held)
+        {
+            page.held = new;
         }
         let folder = self.folder_current.as_deref();
         if let Some(new) = folder.and_then(|id| renamed(&self.store.opened_key(id))) {
@@ -6709,6 +6734,11 @@ impl Workspace {
             self.folder_current = Some(row.clone());
             self.view = View::Folder;
         }
+        // The lines page is kept only while it is shown: here, so that every way of leaving it
+        // gives its memory back.
+        if self.view != View::Lines {
+            self.lines = None;
+        }
         crate::design::menu::set_viewport(window);
         self.sync_note_rows();
         self.sync_reminders(cx);
@@ -7388,6 +7418,7 @@ impl Workspace {
             }
             View::Graph => self.gx_view(window, cx),
             View::Quick(kind) => self.render_quick_page(kind, window, cx),
+            View::Lines => self.lines_view(window, cx),
         };
         let move_dlg = self.render_move_dialog(cx);
         let refused_dlg = self.render_refused_dialog(cx);
@@ -7795,6 +7826,21 @@ impl Workspace {
                 // Esc shuts the history list first
                 if ev.keystroke.key == "escape" && w.nav_menu.take().is_some() {
                     cx.notify();
+                    w.esc_spend();
+                    cx.stop_propagation();
+                    return;
+                }
+                // Esc on the lines page is Back, which closes an open layer first
+                if ev.keystroke.key == "escape"
+                    && w.view == View::Lines
+                    && !w.search_open
+                    && w.rename.is_none()
+                {
+                    if w.row_menu.take().is_some() {
+                        cx.notify();
+                    } else {
+                        w.go(crate::nav_history::Dir::Back, window, cx);
+                    }
                     w.esc_spend();
                     cx.stop_propagation();
                     return;

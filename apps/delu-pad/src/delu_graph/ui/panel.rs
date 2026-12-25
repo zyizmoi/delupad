@@ -381,7 +381,7 @@ struct PreviewData {
 /// whose paths differ only by case are distinct files on most stores; resolving
 /// case-insensitively first would open the wrong one.
 /// The note at `rel` in the Graph's folder `top`: another folder may have one at the same path.
-fn entry_by_rel<'a>(
+pub(super) fn entry_by_rel<'a>(
     entries: &'a crate::entries::Entries,
     top: Option<&str>,
     rel: &str,

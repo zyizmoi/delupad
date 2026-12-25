@@ -1806,7 +1806,7 @@ impl Workspace {
                     None
                 };
                 let current_top = current.as_deref().and_then(|id| w.store.top_of(id));
-                let open_folder = w.shown_folder();
+                let open_folder = w.marked_folder();
                 let lit = match w.tree_lit() {
                     Some(TreeLit::Rows(rows)) => rows,
                     _ => 0..0,
@@ -2521,6 +2521,7 @@ impl Workspace {
             View::Folder => self.folder_current.as_ref().is_some_and(other),
             // The Graph is one library's.
             View::Graph => self.store.active_top().as_deref() != Some(key),
+            View::Lines => self.lines.as_ref().is_some_and(|p| p.held.folder() != key),
             _ => false,
         };
         if gives_way {

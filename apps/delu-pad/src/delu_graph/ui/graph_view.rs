@@ -51,67 +51,16 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> crate::design::focus::Focusable {
         let on = self.gx.mask & f.bit() != 0;
-        let (bg, fg) = if !available {
-            (c(Token::Paper), c(Token::Ink3))
-        } else if on {
-            (c(Token::Paper3), c(Token::Ink))
-        } else {
-            (c(Token::Paper), c(Token::Ink3))
-        };
-        let border = if !available {
-            c(Token::Rule)
-        } else if on {
-            gpui::transparent_black()
-        } else {
-            c(Token::Rule2)
-        };
-        let n = Filter::ALL
-            .iter()
-            .position(|x| *x == f)
-            .map_or(0, |i| i + 1);
-        let h = super::page::chip_h(self.gx_touch());
-        let chip = div()
-            .id(SharedString::from(format!("fc-{n}")))
-            .h(px(h))
+        let n = f as usize + 1;
+        let id = SharedString::from(format!("fc-{n}"));
+        super::atoms::kind_chip(id, f, count, on, available, self.gx_touch())
             .debug_selector(|| format!("gx-chip-{n}"))
-            .pl(px(7.))
-            .pr(px(8.))
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(px(6.))
-            .rounded_full()
-            .border_1()
-            .border_color(border)
-            .bg(bg)
-            .text_color(fg)
-            .text_size(px(12.))
-            .font_weight(FontWeight(550.))
-            .whitespace_nowrap()
-            .when(available, |d| d.cursor_pointer())
-            .child(
-                div()
-                    .opacity(if on && available { 1. } else { 0.55 })
-                    .child(sample(f, 28., bg)),
-            )
-            .child(f.chip())
-            .when_some(count, |d, n| {
-                d.child(
-                    div()
-                        .flex_none()
-                        .font_family(mono())
-                        .text_size(px(11.))
-                        .text_color(c(Token::Ink3))
-                        .child(n.to_string()),
-                )
-            })
             .when(available, |d| {
                 d.on_click(cx.listener(move |w, _, _, cx| {
                     w.gx.toggle(f);
                     cx.notify();
                 }))
-            });
-        focusable(chip, h / 2.).disabled(!available)
+            })
     }
 
     pub(super) fn gx_top_bar(
