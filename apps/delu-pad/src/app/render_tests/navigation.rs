@@ -3787,3 +3787,73 @@ fn return_on_a_folder_keeps_the_keys_on_the_tree(cx: &mut TestAppContext) {
     );
     assert!(on_tree(cx, &ws));
 }
+
+/// The note on screen always has its row in the tree, also a new one in a folder that says "Show n
+/// more"; the number counts the others.
+#[gpui::test]
+fn the_open_note_is_never_under_show_more(cx: &mut TestAppContext) {
+    let (ws, cx) = open_files(
+        cx,
+        &[
+            ("Essays/A".to_owned(), "# A\n\nOne.\n".to_owned()),
+            ("Essays/B".to_owned(), "# B\n\nTwo.\n".to_owned()),
+            (
+                ".delu/folder-order".to_owned(),
+                "Essays\nEssays/*\nEssays/A.md\n".to_owned(),
+            ),
+        ],
+    );
+    let essays = ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| e.meta.folder.is_some() && e.title == "Essays")
+            .map(|e| e.key())
+            .expect("the folder")
+    });
+    cx.update(|window, app| {
+        ws.update(app, |w, cx| {
+            w.sidebar_open = true;
+            let place = crate::fresh_note::FreshPlace::In(Some(essays));
+            w.open_fresh(place, window, cx);
+        })
+    });
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    cx.simulate_input("H");
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    ws.read_with(cx, |w, _| {
+        let rows = &w.sidebar_model.rows;
+        let open = w.current.as_deref().expect("the note is made");
+        assert!(rows.iter().any(|r| r.id == open), "its row is there");
+        let more = rows.iter().find(|r| r.hidden.is_some());
+        assert_eq!(more.map(|r| r.title.as_ref()), Some("Show 1 more"));
+    });
+}
+
+/// The way out of Settings says "note" only when it leads to one.
+#[gpui::test]
+fn settings_says_back_to_note_only_from_a_note(cx: &mut TestAppContext) {
+    let (ws, cx) = open_files(cx, &[("Essays/A".to_owned(), "# A\n\nOne.\n".to_owned())]);
+    draw(cx, &ws, (1280., 800.));
+    let label = |cx: &mut VisualTestContext| {
+        ws.update(cx, |w, cx| {
+            w.open_settings(crate::settings::Page::General, cx)
+        });
+        cx.run_until_parked();
+        draw(cx, &ws, (1280., 800.));
+        ws.read_with(cx, |w, _| w.settings_back_label())
+    };
+    assert_eq!(label(cx), "Back to note");
+    cx.update(|window, app| {
+        ws.update(app, |w, cx| {
+            w.close_surface(window, cx);
+            let folder = w.entries.iter().find(|e| e.title == "Essays");
+            let folder = folder.map(|e| e.key()).expect("the folder");
+            w.open_folder(&folder, window, cx);
+        })
+    });
+    cx.run_until_parked();
+    draw(cx, &ws, (1280., 800.));
+    assert_eq!(label(cx), "Back");
+}

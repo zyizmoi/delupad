@@ -446,3 +446,46 @@ fn a_new_note_that_cannot_be_recorded_is_one_file_with_every_word(cx: &mut TestA
     assert_eq!(on_disk(&dir), want);
     assert_eq!(ws.read_with(cx, |w, _| w.entries.len()), rows + 1);
 }
+
+/// The empty page is laid out and named as the note it will be: the first letter moves neither the
+/// text nor what is under the title, and the folder stands in the top bar from the start.
+#[gpui::test]
+fn the_first_letter_moves_nothing(cx: &mut TestAppContext) {
+    let (ws, cx, _dir) = open_in_subfolder(cx);
+    let wide = (1352., 900.);
+    draw(cx, &ws, wide);
+    let essays = ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| e.meta.folder.is_some() && e.title == "Essays")
+            .map(|e| e.key())
+            .expect("the folder")
+    });
+    cx.update(|window, app| {
+        ws.update(app, |w, cx| {
+            let place = crate::fresh_note::FreshPlace::In(Some(essays));
+            w.open_fresh(place, window, cx);
+        })
+    });
+    let look = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        for _ in 0..3 {
+            draw(cx, &ws, wide);
+        }
+        let column = ws.read_with(cx, |w, cx| {
+            let page = w.editor.as_ref().expect("a page").read(cx);
+            page.margin.column.get()
+        });
+        let line = cx.debug_bounds("note-props").expect("the line's room");
+        let crumb = cx.debug_bounds("top-bar-crumb").expect("the folder");
+        (column, line.top(), line.size.height, crumb.left())
+    };
+    let empty = look(cx);
+    assert!(ws.read_with(cx, |w, _| w.fresh_note().is_some()));
+    assert_eq!(ws.read_with(cx, |w, _| w.crumb_folder().0), "Essays");
+    cx.simulate_input("H");
+    let made = look(cx);
+    assert!(ws.read_with(cx, |w, _| w.fresh_note().is_none()
+        && w.reader.path.is_some()));
+    assert_eq!(empty, made);
+}

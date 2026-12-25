@@ -1182,6 +1182,15 @@ impl Workspace {
             .unwrap_or_else(|| "Notes".into())
     }
 
+    /// The words on the way out of Settings: a note is named as one, any other page is "Back" (its
+    /// tip has the name).
+    pub(crate) fn settings_back_label(&self) -> &'static str {
+        match self.nav_dest(Dir::Back) {
+            Some(Place::Note(_) | Place::New) => "Back to note",
+            _ => "Back",
+        }
+    }
+
     /// The phone Back chevron's label (owner, 12 Dec 2026): `Some` only when history
     /// holds a real Back entry to step to, unlike [`Self::back_name`], whose
     /// no-history fallback names the default page. The phone draws no control at
@@ -1668,6 +1677,8 @@ pub fn settings_page_from_hash(hash: &str) -> Option<Option<crate::settings::Pag
         Some("appearance") => Page::Appearance,
         // The Connections and graph page is part of Delu AI now: its old address lands there.
         Some("delu" | "graph") => Page::Reader,
+        // the web has no Sync page: its address lands on General
+        Some("sync") if cfg!(target_family = "wasm") => Page::General,
         Some("sync") => Page::Sync,
         #[cfg(feature = "voice")]
         Some("voice") => Page::Voice,

@@ -1661,6 +1661,8 @@ pub(crate) const NAV: &[Option<Page>] = &[
     Some(Page::General),
     Some(Page::Appearance),
     Some(Page::Reader),
+    // never offered on the web
+    #[cfg(not(target_family = "wasm"))]
     Some(Page::Sync),
     #[cfg(not(target_family = "wasm"))]
     Some(Page::Sharing),

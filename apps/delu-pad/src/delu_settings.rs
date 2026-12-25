@@ -5214,7 +5214,7 @@ impl Workspace {
     }
 
     /// The one way out of Settings (owner, 14 Dec 2026): a labelled
-    /// "Back to note" at the top left of the page bar. No Done button, no
+    /// "Back to note" ("Back" from any other page) at the top left of the page bar. No Done button, no
     /// title-bar ✕ (that reads as closing the window); Esc does the same.
     /// Keeps the `settings-close` debug id the render tests drive.
     pub(crate) fn settings_back_button(
@@ -5224,6 +5224,7 @@ impl Workspace {
     ) -> AnyElement {
         let t = td();
         let name = self.back_name();
+        let label = self.settings_back_label();
         let back = div()
             .id("settings-close")
             .debug_selector(|| "settings-close".into())
@@ -5243,12 +5244,12 @@ impl Workspace {
             // at a large system text size the label would push the page's name off the bar: the
             // chevron stands alone (its tip and aria label still say where it goes)
             .when(crate::themes::system_text_scale() < 1.5, |d| {
-                d.aria_label("Back to note").child(
+                d.aria_label(label).child(
                     div()
                         .whitespace_nowrap()
                         .text_size(px(if t { 15. } else { 13. }))
                         .font_weight(FontWeight(600.))
-                        .child("Back to note"),
+                        .child(label),
                 )
             })
             .tip(&format!("Back to {name}"), Some("Esc"))

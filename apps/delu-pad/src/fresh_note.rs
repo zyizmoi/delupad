@@ -117,7 +117,11 @@ impl Workspace {
             markdown: true,
             ..Default::default()
         };
+        let reserve = self.reader.reserve.clone();
         editor.update(cx, |e, cx| {
+            // Laid out as the note it will be, so that the first letter moves nothing.
+            e.margin.reserve = reserve;
+            e.delu_props.unmade = true;
             e.set_library(std::rc::Rc::new(move || store.library_of(&at)));
             e.apply_row(&row, false, cx);
         });

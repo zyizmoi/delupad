@@ -618,6 +618,14 @@ impl Workspace {
             crate::delu_mobile::metrics::set_inflow(None);
         }
         // cached: the blink and the keys that change nothing the margin shows do not render it
+        // A new note has no comments yet, but its text stands where the made note's will: the first
+        // letter moves nothing.
+        if self.fresh_note().is_some()
+            && shape == crate::delu_mobile::metrics::MarginShape::Column
+            && !self.reader.calm
+        {
+            self.reader.reserve.set(super::state::RESERVE);
+        }
         let m = gpui::AnyView::from(self.reader.margin.clone()?)
             .cached(gpui::StyleRefinement::default().size_full());
         self.reader.path.as_ref()?;

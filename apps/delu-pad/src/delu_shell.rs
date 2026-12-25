@@ -548,11 +548,13 @@ pub(crate) fn named_by_order(
 
 /// The tree's rows with every folder's children in the order the library lists (unlisted ones after, as they were).
 /// `show_all`: folders whose "Show n more" was pressed, whose `Folder/*` line then hides nothing.
+/// `open`: the note on screen, which no line hides.
 pub(crate) fn reorder<'a>(
     rows: Vec<(&'a Entry, usize)>,
     order: &[String],
     listed: &std::collections::HashMap<String, usize>,
     show_all: &std::collections::HashSet<EntryKey>,
+    open: Option<&EntryKey>,
 ) -> Vec<(&'a Entry, usize)> {
     let Some(base) = rows.iter().map(|r| r.1).min() else {
         return rows;
@@ -587,6 +589,7 @@ pub(crate) fn reorder<'a>(
                         .as_deref()
                         .is_some_and(|p| show_all.contains(&EntryKey::new(&e.top, p)))
             })
+            && open.is_none_or(|k| *k != e.key())
     };
     groups.retain(|g| g.first().is_none_or(|(e, _)| !only(e)));
     groups.sort_by_key(|g| g.first().map_or(usize::MAX, |(e, _)| rank(e)));
@@ -595,7 +598,7 @@ pub(crate) fn reorder<'a>(
         .flat_map(|mut g| {
             let head = g.remove(0);
             let mut out = vec![head];
-            out.extend(reorder(g, order, listed, show_all));
+            out.extend(reorder(g, order, listed, show_all, open));
             out
         })
         .collect()
@@ -2847,7 +2850,8 @@ impl Workspace {
             bar_text_w(window, &title, size, FontWeight(600.)).clamp(TITLE_MIN, TITLE_MAX);
         // The design's fold order (design/design-notes.md §11.3): below 1000 the folder leaves
         // the crumb, so it takes no room there.
-        let folder_can_show = !medium && self.current.is_some() && !folder.is_empty();
+        let note = self.current.is_some() || self.fresh_note().is_some();
+        let folder_can_show = !medium && note && !folder.is_empty();
         let crumb_w = if folder_can_show {
             // the folder, its 4 px padding, the 8 px gaps around the chevron and the chevron itself
             bar_text_w(window, &folder, size, FontWeight::NORMAL) + FOLDER_CHROME
@@ -3875,6 +3879,8 @@ pub(crate) struct Props {
     pub(crate) chips: Vec<String>,
     /// Last edit, unix seconds.
     pub(crate) edited: Option<u64>,
+    /// A new note without a file: the line keeps its room, with nothing in it.
+    pub(crate) unmade: bool,
 }
 
 /// The status and tags of a Markdown front matter block, as chips ("draft", "#cities").
@@ -3917,6 +3923,7 @@ impl Workspace {
                 .and_then(|i| self.entries.get(i))
                 .map(|e| e.meta.modified)
                 .filter(|m| *m > 0),
+            unmade: false,
         };
         ed.update(cx, |e, cx| {
             if e.delu_props != props {
@@ -3941,10 +3948,11 @@ impl crate::editor::view::Editor {
             )
         });
         let property = self.clash_info.property.clone();
-        if p.chips.is_empty() && edited.is_none() && property.is_none() {
+        if p.chips.is_empty() && edited.is_none() && property.is_none() && !p.unmade {
             return None;
         }
         let chips = div()
+            .debug_selector(|| "note-props".into())
             .flex()
             .flex_wrap()
             .items_center()
@@ -3966,7 +3974,8 @@ impl crate::editor::view::Editor {
                     .text_color(c(Token::Ink2))
                     .child(t.clone())
             }))
-            .children(edited.map(|e| div().child(e)));
+            .children(edited.map(|e| div().child(e)))
+            .children(p.unmade.then(|| div().h(px(16.))));
         let mut col = div().flex().flex_col().w_full().child(chips);
         if let Some(prop) = &property {
             let block = self.property_clash().map(|(id, _)| id);
@@ -4134,7 +4143,7 @@ mod tests {
             .filter(|e| e.meta.folder.is_none())
             .map(|e| (e, 1))
             .collect();
-        let shown = super::reorder(rows, &order, &Default::default(), &Default::default());
+        let shown = super::reorder(rows, &order, &Default::default(), &Default::default(), None);
         let names: Vec<&str> = shown.iter().map(|r| r.0.meta.rel.as_str()).collect();
         assert!(shown.iter().any(|r| r.0.id == id), "{names:?}");
         assert_eq!(names, ["Essays/Alpha.md", "Essays/Gamma.md"]);
@@ -4179,7 +4188,7 @@ mod tests {
             .map(|e| (e, e.meta.rel.matches('/').count() + 1))
             .collect();
         rows.sort_by_key(|(e, d)| (*d, e.meta.rel.clone()));
-        let shown = super::reorder(rows, &order, &Default::default(), &Default::default());
+        let shown = super::reorder(rows, &order, &Default::default(), &Default::default(), None);
         let names: Vec<&str> = shown.iter().map(|r| r.0.meta.rel.as_str()).collect();
         assert!(names.contains(&"Essays/Sub"), "{names:?}");
         assert!(names.contains(&"Essays/Alpha.md"), "{names:?}");

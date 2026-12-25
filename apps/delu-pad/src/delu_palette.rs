@@ -1560,6 +1560,7 @@ impl Workspace {
                 }
                 list = list.child(section(match g {
                     0 => "Tags",
+                    1 if matches!(row, Row::Folder(_)) => "Folders and notes",
                     1 => "Notes",
                     _ => "Commands",
                 }));

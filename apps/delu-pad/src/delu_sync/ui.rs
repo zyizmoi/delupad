@@ -612,16 +612,6 @@ impl Workspace {
     /// Settings › Sync: Delu Sync, then git sync as the last group.
     pub(crate) fn sync_page(&self, cx: &mut Context<Self>) -> AnyElement {
         ensure_ui(cx);
-        // A reload that lands on Settings never opens a document, so the
-        // library-open kick may not have fired: try it here too (guarded
-        // inside by the started-for root, so renders do not re-run it).
-        #[cfg(target_family = "wasm")]
-        if self.sync.native.delu_started_for.is_none() && self.dsync_effective_root().is_some() {
-            cx.spawn(async move |this, cx| {
-                let _ = this.update(cx, |w, cx| w.web_dsync_kick(cx));
-            })
-            .detach();
-        }
         div()
             .w_full()
             .flex()

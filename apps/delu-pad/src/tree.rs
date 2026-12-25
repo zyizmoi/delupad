@@ -685,9 +685,13 @@ impl Workspace {
     ) -> Vec<(&'a Entry, usize)> {
         let rows = tree.rows(|e| expanded.contains(&e.key()));
         match self.shell.order() {
-            Some(order) if !order.is_empty() => {
-                crate::delu_shell::reorder(rows, order, self.shell.listed(), &self.show_all_folders)
-            }
+            Some(order) if !order.is_empty() => crate::delu_shell::reorder(
+                rows,
+                order,
+                self.shell.listed(),
+                &self.show_all_folders,
+                None,
+            ),
             _ => rows,
         }
     }

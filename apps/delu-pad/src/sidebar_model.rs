@@ -76,6 +76,8 @@ struct RowsKey {
     single: bool,
     /// The folders whose "Show n more" was pressed (B2-23).
     show_all: (usize, u64),
+    /// The open note, when only that keeps its row in the tree ([`Workspace::kept_open`]).
+    kept_open: (usize, u64),
 }
 
 /// The sidebar's lists, built from the Workspace's entries when their key moves.
@@ -281,6 +283,7 @@ impl Workspace {
                 .map(|o| o.len() + self.shell.listed().len()),
             single,
             show_all: open_key(&self.show_all_folders),
+            kept_open: open_key(&self.kept_open().into_iter().collect()),
         };
         if self.sidebar_model.rows_key == Some(key) && !rebuilt {
             return;
@@ -342,6 +345,17 @@ impl Workspace {
         }
     }
 
+    /// The open note, when its folder's `Folder/*` line would hide its row: what is on screen is
+    /// always in the tree, marked.
+    fn kept_open(&self) -> Option<EntryKey> {
+        let order = self.shell.order()?;
+        let e = self.current_entry()?;
+        let (dir, _) = e.meta.rel.rsplit_once('/')?;
+        (crate::delu_shell::wildcard_covers(order, dir)
+            && !crate::delu_shell::named_by_order(order, self.shell.listed(), e))
+        .then(|| e.key())
+    }
+
     fn build_tree_rows(&self, single: bool, counts: &HashMap<EntryKey, usize>) -> Vec<TreeRow> {
         // one main folder has no row here, so nothing could unfold it again
         let is_open = |e: &crate::store::Entry| {
@@ -357,10 +371,15 @@ impl Workspace {
             .filter(|(e, _)| !(single && crate::shared_store::top_of_row(&e.id).is_some()))
             .map(|(e, d)| (e, if single { d.saturating_sub(1) } else { d }))
             .collect();
+        let kept_open = self.kept_open();
         let rows = match self.shell.order() {
-            Some(order) if !order.is_empty() => {
-                crate::delu_shell::reorder(rows, order, self.shell.listed(), &self.show_all_folders)
-            }
+            Some(order) if !order.is_empty() => crate::delu_shell::reorder(
+                rows,
+                order,
+                self.shell.listed(),
+                &self.show_all_folders,
+                kept_open.as_ref(),
+            ),
             _ => rows,
         };
         let row = |e: &crate::store::Entry, depth: usize| {
@@ -392,7 +411,7 @@ impl Workspace {
         while let Some((e, depth)) = rows.get(i).copied() {
             let folder = e.meta.folder.is_some() && e.note.is_none();
             let hidden = if folder && is_open(e) {
-                self.hidden_children(e)
+                self.hidden_children(e, kept_open.as_ref())
             } else {
                 0
             };
@@ -425,7 +444,7 @@ impl Workspace {
 
     /// The notes directly under `folder` that its `Folder/*` line hides (B2-23): what "Show n more"
     /// counts. 0 when no wildcard covers the folder, or the folder is already shown in full.
-    fn hidden_children(&self, folder: &crate::store::Entry) -> usize {
+    fn hidden_children(&self, folder: &crate::store::Entry, open: Option<&EntryKey>) -> usize {
         let Some(order) = self.shell.order() else {
             return 0;
         };
@@ -442,6 +461,7 @@ impl Workspace {
             .filter(|e| e.top == folder.top && e.meta.parent.as_deref() == Some(folder.id.as_str()))
             .filter(|e| e.note.is_none() && !e.meta.attachment())
             .filter(|e| !crate::delu_shell::named_by_order(order, listed, e))
+            .filter(|e| open.is_none_or(|k| *k != e.key()))
             .count()
     }
 }
