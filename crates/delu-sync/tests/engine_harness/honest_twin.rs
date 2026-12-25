@@ -179,7 +179,9 @@ impl Case {
                 }
                 gone
             }
-            // A note moved.
+            // A note moved, never onto one that is there: that would be the
+            // person writing over it.
+            7 if self.there(d, &format!("moved/{n}.md")) => false,
             7 => text.is_some_and(|text| {
                 remove(&self.w.devices[d].vault, &path);
                 self.w.write(d, &format!("moved/{n}.md"), &text);
@@ -374,7 +376,8 @@ fn a_new_history_ends_as_stopping_the_device_would() {
     let first = read("TWIN_FIRST").unwrap_or(0);
     let cases = read("TWIN_CASES").unwrap_or(24);
     let mut reached = Reached::default();
-    for seed in first..first + cases {
+    // In the last one a removed note came back, to be moved a second time.
+    for seed in (first..first + cases).chain([4_493]) {
         let removed = run(seed, false, &mut reached);
         let stopped = run(seed, true, &mut Reached::default());
         let log = removed.log.join("\n");

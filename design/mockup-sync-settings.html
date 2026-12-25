@@ -90,6 +90,9 @@ th,td{padding:8px 16px 8px 0;border-bottom:1px solid var(--rule-2);vertical-alig
 .row .c{flex:none;display:flex;align-items:center;gap:12px}
 .row.stop{align-items:flex-start}
 .row.stop .t{font-weight:650}
+/* phone: the words take the width, the buttons go under them, the switch ends the title's line */
+.phone .row.stop{position:relative;flex-direction:column;align-items:stretch}
+.phone .row.stop .c .sw{position:absolute;right:0;top:11px}
 .row .code{font-family:var(--mono);font-size:12px;color:var(--ink-2);margin-top:2px}
 
 /* controls: the app's own */

@@ -47,6 +47,7 @@ use crate::planner::{
     FileState, FileStates, PlannedAction, PlannedConflict, PlannerError, PlannerNames, Side,
     TextLoader, plan_paths, plan_some_paths,
 };
+use crate::resolve::CLASH_OPEN;
 use crate::rotation::{Follow, Keys, entry_fingerprint, signed_its_wrap_key};
 
 mod own_words;
@@ -249,6 +250,33 @@ pub trait HistoryHook {
         _other_device: &str,
     ) {
     }
+
+    /// Called after a write that replaced `path` with text holding a clash
+    /// pair, on the device that merged it and on every device that pulls it:
+    /// what the note read before, what it reads now, and who else is in the
+    /// library. The app works out from the two texts which version was this
+    /// device's. The default does nothing.
+    fn after_clash_write(
+        &mut self,
+        _path: &str,
+        _old_bytes: &[u8],
+        _new_bytes: &[u8],
+        _devices: &LibraryDevices,
+    ) {
+    }
+}
+
+/// Who else is in the library, as far as it names the other version of a clash.
+///
+/// ```
+/// assert_eq!(delu_sync::engine::LibraryDevices::default().other, None);
+/// ```
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LibraryDevices {
+    /// The other device's name, where the library has exactly two devices.
+    pub other: Option<String>,
+    /// Two devices, and never a third: none was ever removed.
+    pub never_a_third: bool,
 }
 
 /// A history hook that does nothing (tests and headless runs).
@@ -957,6 +985,8 @@ pub struct SyncEngine<'a, V: Vault + Sync, R: RandomSource + Send, H: HistoryHoo
     /// The [`FolderMark::id`] of the saved record, once it is known to be
     /// this folder's.
     folder: Option<String>,
+    /// The device list the round's merged heads name.
+    listed: Vec<RosterEntry>,
 }
 
 impl<'a, V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'a, V, R, H> {
@@ -993,6 +1023,7 @@ impl<'a, V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'a,
             scan_rehashed: false,
             allow_mass_delete: false,
             folder: None,
+            listed: Vec::new(),
         }
     }
 
@@ -1497,6 +1528,37 @@ impl<'a, V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'a,
             Ok(())
         } else {
             Err(EngineError::Rollback)
+        }
+    }
+
+    /// Whether the server has `waiting`, a manifest whose PUT was not
+    /// acknowledged: the change feed is read from `cursor` to its end, and
+    /// every row up to there was compared with it when it was read. `None` is
+    /// not known, after any reply that is not a whole feed.
+    async fn feed_has(&mut self, waiting: &str, cursor: &str) -> Option<bool> {
+        let mut since = cursor.parse::<u64>().ok()?;
+        loop {
+            let path = format!(
+                "/v1/vaults/{}/changes?since={since}&limit=500",
+                self.session.vault_id
+            );
+            let body = self.signed_get(&path).await.ok()?;
+            let page: serde_json::Value = serde_json::from_slice(&body).ok()?;
+            let rows = page["changes"].as_array()?;
+            if rows
+                .iter()
+                .any(|row| row["blob_id"].as_str() == Some(waiting))
+            {
+                return Some(true);
+            }
+            if !page["has_more"].as_bool()? {
+                return Some(false);
+            }
+            let next = page["next_cursor"].as_str()?.parse::<u64>().ok()?;
+            if next <= since {
+                return None;
+            }
+            since = next;
         }
     }
 
@@ -2879,6 +2941,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         let Ok(vault_path) = VaultPath::new(path) else {
             return Ok(Err(SkipReason::UnwritablePath));
         };
+        let mut replaced = None;
         if had_old {
             let old_bytes = match self.vault.read(&vault_path).await {
                 Ok(bytes) if content_hash(&bytes).to_string() == expected_hash => bytes,
@@ -2890,15 +2953,58 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             if self.history.before_overwrite(path, &old_bytes).is_err() {
                 return Ok(Err(SkipReason::HistoryRefused));
             }
+            replaced = Some(old_bytes);
         }
         match self
             .vault
             .write_if_unchanged(&vault_path, expected_hash, new_bytes)
             .await
         {
-            Ok(()) => Ok(Ok(())),
+            Ok(()) => {
+                let mark = CLASH_OPEN.as_bytes();
+                if let Some(old_bytes) = replaced
+                    && new_bytes.windows(mark.len()).any(|w| w == mark)
+                {
+                    let devices = self.library_devices().await;
+                    self.history
+                        .after_clash_write(path, &old_bytes, new_bytes, &devices);
+                }
+                Ok(Ok(()))
+            }
             Err(PortError::Changed(_)) => Ok(Err(SkipReason::ChangedDuringRound)),
             Err(_) => Ok(Err(SkipReason::UnwritablePath)),
+        }
+    }
+
+    /// Who else is in the library, to name the other version of a clash by.
+    /// Whatever cannot be read leaves it unnamed.
+    async fn library_devices(&mut self) -> LibraryDevices {
+        let listed = self.listed.clone();
+        let Ok(present) = self.list_to_publish(&listed).await else {
+            return LibraryDevices::default();
+        };
+        let own = device_fingerprint_text(&self.session.identity.ed_pub());
+        let mut others = present.iter().filter(|d| d.fingerprint != own);
+        let (Some(other), None) = (others.next(), others.next()) else {
+            return LibraryDevices::default();
+        };
+        let vault_id = self.session.vault_id;
+        let removed = match self.client() {
+            Ok(client) => client.removed_devices(vault_id).await.ok(),
+            Err(_) => None,
+        };
+        LibraryDevices {
+            // By what it last called itself, not what it was called when added.
+            other: Some(
+                listed
+                    .iter()
+                    .find(|d| d.fingerprint == other.fingerprint)
+                    .unwrap_or(other)
+                    .name
+                    .clone(),
+            ),
+            never_a_third: self.session.trust.removed.is_empty()
+                && removed.is_some_and(|gone| gone.is_empty()),
         }
     }
 
@@ -3356,9 +3462,10 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
     /// chosen so that it can neither delete nor replace newer text.
     ///
     /// A path on both sides starts from what this device last synced when
-    /// the server still holds exactly that, else from the newest state both
-    /// have held, else from nothing, as when joining (both versions are
-    /// kept). A path on one side only is copied to the other.
+    /// the server still holds exactly that, or got it again from another
+    /// device since the newest state both have held, else from that state,
+    /// else from nothing, as when joining (both versions are kept). A path on
+    /// one side only is copied to the other.
     ///
     /// Stopping it at any point is safe: until the last write the device
     /// still reports the older server, and running it again gives the same
@@ -3492,6 +3599,14 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         }
         self.forget_copies(&behind).await?;
         let shared = crate::graph::entry_merge_snapshot(&graph, &common)?;
+        // What was written on the server after that state. Without one, a
+        // version there may be older than what this device had synced.
+        let held_before = reachable_from(&graph, &common);
+        let since: Vec<&DeltaManifest> = reachable_from(&graph, &heads)
+            .difference(&held_before)
+            .filter(|_| !common.is_empty())
+            .filter_map(|id| graph.get(id)?.delta.as_ref())
+            .collect();
         let (local, ..) = self
             .scan_local(&state.local_index, state.last_scan_ms)
             .await?;
@@ -3500,12 +3615,14 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             let Some(their) = theirs.get(path) else {
                 continue;
             };
-            let synced = state.snapshot.get(path).is_some_and(|e| e.h == their.h);
-            if let Some(entry) = if synced {
-                Some(their)
-            } else {
-                shared.get(path)
-            } {
+            // What this device last synced, where the server has it now or got
+            // it again from another device: theirs was made from it.
+            let synced = state.snapshot.get(path).and_then(|mine| {
+                std::iter::once(their)
+                    .chain(since.iter().filter_map(|delta| delta.upserts.get(path)))
+                    .find(|entry| entry.h == mine.h)
+            });
+            if let Some(entry) = synced.or_else(|| shared.get(path)) {
                 base.insert(path.clone(), entry.clone());
             }
         }
@@ -4273,8 +4390,21 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                 !parse_header(bytes).is_ok_and(|header| header.epoch < state.history)
             });
             if let Some((bytes, blob_id)) = sealed {
-                if let Ok(node) = self.decode_manifest(blob_id, &bytes) {
-                    let mut resend_graph = self.load_graph(&state).await?.unwrap_or_default();
+                let mut resend_graph = self.load_graph(&state).await?.unwrap_or_default();
+                let node = self.decode_manifest(blob_id, &bytes).ok();
+                // Since it was refused, this device may have taken in changes
+                // it does not build on. Sent now, it would put the base back
+                // to before them, and a later merge would add them again. So
+                // one the server never took is dropped. Its changes were never
+                // recorded as synced: this round sends them from the files, on
+                // top of what was taken in, under a new id.
+                let outdated = node.as_ref().is_some_and(|node| {
+                    let behind = reachable_from(&resend_graph, &node.parents);
+                    !state.synced.iter().all(|(id, _)| behind.contains(id))
+                });
+                let drop_it =
+                    outdated && self.feed_has(&existing, &state.cursor).await == Some(false);
+                if let Some(node) = node.filter(|_| !drop_it) {
                     resend_graph.insert(existing.clone(), node.clone());
                     // Refetch loop (design A, P4): parents fetched by id
                     // recompute the delta and fold; a 404 keeps the
@@ -4590,6 +4720,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         let remote = self.resolve_remote(&mut state, &mut graph, &folded).await?;
         report.conflicts.extend(remote.conflicts.iter().cloned());
         report.clashes.extend(remote.clashes.iter().cloned());
+        self.listed.clone_from(&remote.roster);
         let remote_files: BTreeMap<String, ManifestEntry> = remote
             .files
             .iter()
@@ -5607,6 +5738,18 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         self.take_notes(&mut state, &mut report, again);
         self.save_state_and_compact(&state, &mut journal).await?;
         report.head = state.head.as_ref().and_then(|h| h.parse().ok());
+        if self.session.head_manifest_id.is_none()
+            && let Some(head) = report.head
+        {
+            let mut client = Client::try_new(
+                self.http,
+                self.secrets,
+                self.clock,
+                self.config.clone(),
+                self.rng,
+            )?;
+            client.keep_anchor(&mut self.session, head).await?;
+        }
         self.blob_cache.clear();
         Ok(report)
     }

@@ -133,6 +133,8 @@ pub(crate) enum Reveal {
     Find(Pos),
     /// A block, put 24px below the top.
     Block(BlockId),
+    /// A clash, scrolled up until its foot clears the phone's sheet, never past its head.
+    Above(BlockId),
     /// The caret's line back at this many px below the page's top (a zoom
     /// keeps the line being read where it was).
     At(f32),
@@ -3244,7 +3246,14 @@ impl Editor {
         } else {
             200.
         };
-        base.max(crate::delu_mobile::metrics::tail_room())
+        // Under the phone's sheet the last lines need room to scroll up.
+        let sheet = match (&self.menu, self.clash_sheet.get()) {
+            (Some(super::view::Menu::Clash { .. }), Some((_, top))) if self.phone => {
+                f32::from(self.page.viewport_bounds().bottom() - top).max(0.)
+            }
+            _ => 0.,
+        };
+        base.max(crate::delu_mobile::metrics::tail_room()) + sheet
     }
 
     /// Where the caret at `p` was painted: its line, or a picture's box.
@@ -3278,7 +3287,9 @@ impl Editor {
                 }
             },
             Reveal::Find(p) => (p.block, self.caret_rect(p)),
-            Reveal::Block(id) => (id, self.block_bounds.borrow().get(&id).copied()),
+            Reveal::Block(id) | Reveal::Above(id) => {
+                (id, self.block_bounds.borrow().get(&id).copied())
+            }
         };
         let Some(t) = target else {
             if tries < 3
@@ -3329,6 +3340,14 @@ impl Editor {
             }
             Reveal::Find(_) => t.top() - (view.top() + view.size.height / 2.),
             Reveal::Block(_) => t.top() - view.top() - px(24.),
+            Reveal::Above(_) => {
+                let Some((_, sheet)) = self.clash_sheet.get() else {
+                    return;
+                };
+                let gap = px(super::clash::RING_OUT + 6.);
+                let under = t.bottom() + gap - sheet;
+                under.max(px(0.)).min(t.top() - view.top() - gap)
+            }
         };
         // Paper mode's paged scrolling: a caret that leaves the page steps the view so its
         // line is the second line of the page (never a one-line creep, never the typewriter
@@ -3337,7 +3356,7 @@ impl Editor {
         // glide does: `paged_refine` re-aims the step for a few frames instead, because the
         // first step is taken from last frame's layout, whose rows above were unmeasured.
         let mut paged_refine = false;
-        let d = if crate::design::paper::paged() {
+        let d = if crate::design::paper::paged() && !matches!(req, Reveal::Above(_)) {
             let line = match req {
                 Reveal::Block(_) => px(crate::editor_theme::body_line()),
                 _ => t.size.height,
@@ -3410,7 +3429,7 @@ impl Editor {
             window.request_animation_frame();
         }
         // Unwrapped code scrolls sideways to keep the caret (or find hit) in view.
-        if !matches!(req, Reveal::Block(_))
+        if !matches!(req, Reveal::Block(_) | Reveal::Above(_))
             && let Some((scroll, _)) = self.code_hscroll.borrow().get(&block)
         {
             let (b, off, max) = (scroll.bounds(), scroll.offset(), scroll.max_offset().x);
@@ -4024,6 +4043,7 @@ impl Render for Editor {
         self.phone = f32::from(crate::window_frame::content(window).size.width)
             < crate::delu_mobile::size_class::PHONE_MAX;
         self.refresh_clashes();
+        self.make_way_for_clash_sheet();
         let el = self.render_editor(window, cx).into_any_element();
         // Label bounds are rebuilt during this frame's paint (below); clear
         // last frame's after the overlays read them for anchoring, so a
