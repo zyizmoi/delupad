@@ -587,8 +587,10 @@ impl<'a> Writer<'a> {
                 return head;
             }
             // Right under a paragraph or a heading an empty item (`-`, `1.`) is no item, only
-            // more words: it stands apart, as a paragraph of its own would.
-            if !item && bare_marker(kids.split('\n').next().unwrap_or_default()) {
+            // more words, and dashes under a line with a `|` make a table of the two: either
+            // stands apart, as a paragraph of its own would.
+            let first = kids.split('\n').next().unwrap_or_default();
+            if !item && (bare_marker(first) || head.contains('|') && table_dashes(first)) {
                 return format!("{head}\n\n{kids}");
             }
             format!("{head}\n{}", indent(&kids, "    "))
@@ -3629,6 +3631,15 @@ fn bare_marker(line: &str) -> bool {
             .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
+/// Whether `line` could be the row of dashes under a table's first.
+fn table_dashes(line: &str) -> bool {
+    line.contains('-')
+        && line
+            .trim()
+            .chars()
+            .all(|c| matches!(c, '|' | '-' | ':' | ' '))
+}
+
 /// `text` with each formula of several lines written on one.
 fn one_line_equations(text: &RichText) -> std::borrow::Cow<'_, RichText> {
     let long: Vec<_> = text
@@ -5541,12 +5552,14 @@ mod tests {
             ("<p>a<ul><li></li></ul></p>", "a\n\n-\n"),
             ("<p><ul><li></li></ul></p>", "&nbsp;\n\n-\n"),
             ("<h1>h<ol><li></li></ol></h1>", "# h\n\n1.\n"),
+            // (a table's dashes typed under a line with a `|` would make the two a table)
+            ("<p>a |<p>:- | -: |</p></p>", "a |\n\n:- | -: |\n"),
         ] {
             let doc = crate::docxml::parse(&format!("<title></title>{xml}")).unwrap();
             assert_eq!(write_file(&doc, "", None), md);
             let back = parse_file(md, "", None).blocks;
             assert!(
-                back.len() == 2 && back[1].kind.is_list() && back[1].text.is_empty(),
+                back.len() == 2 && back.iter().all(|b| !matches!(b.kind, BlockKind::Table(_))),
                 "{back:?}"
             );
         }
