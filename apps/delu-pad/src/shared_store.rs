@@ -1058,6 +1058,18 @@ impl SharedStore {
         self.on(key, |s| s.may_carry_note_id(id, note))
             .unwrap_or(false)
     }
+    /// The listed notes of top-level folder `top` with their note ids
+    /// ([`delu_doc::store::Store::listed_note_ids`]).
+    pub(crate) fn listed_note_ids(&self, top: &str) -> HashMap<String, Option<String>> {
+        let mut sh = self.0.borrow_mut();
+        let Some(store) = sh.tops.store(top) else {
+            return HashMap::new();
+        };
+        store
+            .listed_note_ids()
+            .map(|(id, line)| (id.to_owned(), line.map(str::to_owned)))
+            .collect()
+    }
     /// The library id of top-level folder `key`, read once: it goes with the folder when it is
     /// moved, and a copy of the folder gets its own.
     #[cfg(not(target_family = "wasm"))]

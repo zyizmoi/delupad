@@ -844,6 +844,13 @@ impl ParsedMap {
         (now == Some((*modified, *len))).then_some(parsed)
     }
 
+    /// Every entry whatever its file says now (`Store::listed_note_ids`).
+    fn iter(&self) -> impl Iterator<Item = (&str, &Parsed)> {
+        self.0
+            .iter()
+            .map(|(id, (_, _, parsed))| (id.as_str(), parsed))
+    }
+
     /// `id`'s entry whatever its file says now: for picking candidates only
     /// (`Store::may_carry_note_id`).
     fn listed(&self, id: &str) -> Option<&Parsed> {
@@ -8216,6 +8223,12 @@ impl Store {
             .is_none_or(|p| p.delu_id.as_deref() == Some(note))
     }
 
+    /// Every note `list` has read, with the note id its file had then (`None`: no id line), with no
+    /// look at the disk. A note missing here has not been read.
+    pub fn listed_note_ids(&self) -> impl Iterator<Item = (&str, Option<&str>)> {
+        self.parsed.iter().map(|(id, p)| (id, p.delu_id.as_deref()))
+    }
+
     /// The note's `delu-id:` from the parsed cache: `None` (outer) when
     /// the note was not parsed yet (its identity is unknown without a
     /// read), otherwise its id as the index holds it.
@@ -12347,6 +12360,8 @@ mod tests {
         let (read, doc) = s.load_with_text(&id).unwrap();
         assert_eq!(read, text);
         assert!(!doc.blocks.is_empty());
+        let listed: Vec<_> = s.listed_note_ids().collect();
+        assert_eq!(listed, [(id.as_str(), Some(note))]);
         assert!(!s.note_in_trash(note), "still in the library");
         s.delete(&id, None).unwrap();
         assert!(s.note_in_trash(note));

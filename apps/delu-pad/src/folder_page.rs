@@ -46,6 +46,41 @@ pub(crate) fn tight_card(w: f32) -> bool {
     w < 200.
 }
 
+/// What a screen reader calls a note's card.
+fn card_name(e: &Entry, comments: usize) -> String {
+    let titled = !crate::store::is_untitled(&e.title);
+    let name = display_title(if titled { &e.title } else { "" });
+    match comments {
+        0 => name,
+        n => format!("{name}, {} from Delu", crate::plural::counted(n, "comment")),
+    }
+}
+
+/// Delu's face and how many of its comments are open, in a foot `line` high: the pill is taller than
+/// the date beside it and takes no room of its own, so nothing moves when it comes.
+fn comment_count(id: &str, n: usize, line: f32) -> Div {
+    const PILL: f32 = 22.;
+    let ink = delu::color(Token::Ink);
+    div()
+        .debug_selector(|| format!("note-comments-{id}"))
+        .flex_none()
+        .h(px(PILL))
+        .my(px((line - PILL) / 2.))
+        .pl(px(7.))
+        .pr(px(8.))
+        .flex()
+        .items_center()
+        .gap(px(4.))
+        .rounded_full()
+        .bg(delu::color(Token::Paper3))
+        .font_family(theme::ui_family())
+        .font_weight(FontWeight(650.))
+        .text_size(px(12.))
+        .text_color(ink)
+        .child(icon(crate::delu_face::mark(false), 13., ink))
+        .child(n.to_string())
+}
+
 /// The buttons of a card, `top` down its face: 8 from the top and the right on a folder's card and
 /// a note's alike. Under the pointer they stand on a ground of their own, over what the card shows.
 pub(crate) fn card_tools(top: f32) -> Div {
@@ -93,6 +128,9 @@ struct Kept {
     /// For a note that lists the notes beside it: their names, and the entries' generation they were
     /// last looked up at.
     beside: Option<(u64, Vec<String>)>,
+    /// For a note with a picture that was not there: the entries' generation it was last looked for at.
+    /// A picture may come after its note (a sync, another app).
+    lacking: Option<u64>,
     shown: Rc<Shown>,
     used: web_time::Instant,
 }
@@ -206,6 +244,8 @@ pub struct FolderPage {
     /// Entry indices by parent folder for the notes a card lists, built once per
     /// entries generation instead of a whole-vault `Tree` per miss (A13-04).
     thumb_kids: RefCell<(u64, HashMap<String, Vec<usize>>)>,
+    /// The numbers at the foot of the notes' cards.
+    pub(crate) comments: crate::comment_counts::CommentCounts,
     /// Last-frame bounds of the controls the popovers hang from.
     anchors: Rc<RefCell<HashMap<&'static str, Bounds<Pixels>>>>,
     /// Folder cards and dragging into them (`folder_card.rs`).
@@ -249,6 +289,7 @@ impl Default for FolderPage {
             view_menu: false,
             thumbs: Default::default(),
             thumb_kids: Default::default(),
+            comments: Default::default(),
             anchors: Default::default(),
             folders: Default::default(),
             level: Default::default(),
@@ -681,7 +722,7 @@ impl Workspace {
                     same
                 }
             };
-            if same {
+            if same && kept.lacking.is_none_or(|at| at == generation) {
                 kept.used = crate::clock::now();
                 return kept.shown.clone();
             }
@@ -723,6 +764,7 @@ impl Workspace {
                 beside: shown
                     .lists_notes
                     .then(|| (generation, self.names_beside(e))),
+                lacking: shown.lacks_picture.then_some(generation),
                 shown: shown.clone(),
                 used: crate::clock::now(),
             },
@@ -1231,6 +1273,9 @@ impl Workspace {
         let card_h = card_height(col_w);
         let rows = entries.len().div_ceil(n);
         self.page_nav.cols.set(n);
+        if let Some(e) = entries.iter().find(|e| e.meta.folder.is_none()) {
+            self.want_comment_counts(&e.top, cx);
+        }
         let grid = uniform_list(
             "page-grid-area",
             rows,
@@ -1324,6 +1369,8 @@ impl Workspace {
             (18., 8., 14.)
         };
         let room = card_h - pad - over - DATE - under;
+        let note = e.note.as_deref().unwrap_or(&e.id);
+        let comments = self.folder_page.comments.of(&e.top, note);
         let foot = div()
             .debug_selector(|| format!("note-edited-{}", e.id))
             .flex_none()
@@ -1334,7 +1381,18 @@ impl Workspace {
             .text_size(px(11.))
             .line_height(px(DATE))
             .text_color(delu::color(Token::Ink3))
-            .child(crate::ui::when(e.meta.modified));
+            .flex()
+            .items_center()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .child(crate::ui::when(e.meta.modified)),
+            )
+            .when(comments > 0, |d| {
+                d.child(comment_count(&e.id, comments, DATE))
+            });
         let page = div()
             .size_full()
             .flex()
@@ -1382,6 +1440,7 @@ impl Workspace {
                     w.arm_card_drag(&arm, ev.position, cx)
                 }),
             )
+            .aria_label(card_name(e, comments))
             .child(self.record_card(&e.id))
             .children(crate::devtools::anchor_probe(format!(
                 "card:{}",

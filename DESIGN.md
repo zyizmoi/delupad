@@ -19,7 +19,7 @@ Sources, in the order to trust them for detail:
 
 ## 1. Principles
 
-**Playful, never pushy.** Delu has character: small, earned moments of whimsy in motion and copy ([design/motion.md](design/motion.md)). Paper and ink still do the work, and nothing loops at rest, counts up or asks for attention. Reader notes arrive closed and silent: no badge, sound or toast. "Nothing to add" is a normal result and shows nothing. There are no scores, streaks or "issues found" totals. The bars state facts.
+**Playful, never pushy.** Delu has character: small, earned moments of whimsy in motion and copy ([design/motion.md](design/motion.md)). Paper and ink still do the work, and nothing loops at rest, counts up or asks for attention. Reader notes arrive closed and silent: no badge, sound or toast. "Nothing to add" is a normal result and shows nothing. There are no scores, streaks or "issues found" totals, with one exception (owner, 25 Dec 2026): a note's card on a folder's page says how many of Delu's comments are open (§7). The bars state facts.
 
 **The page is the user's.** The text column is the product. The measure (620 px) never shrinks to make room for chrome. Notes are plain `.md` files in a folder the user owns. Annotations live in sidecar files and never touch the Markdown. Serif belongs to the writer and to nothing else.
 
@@ -566,7 +566,7 @@ A note's card shows words that can be read, not a small picture of the page:
 - The note's first picture stands at the foot, 72 high across the card, radius 6, without its caption. A folder's card does not show it.
 - The air at the edges is 18, and 14 on a card under 200 wide.
 
-A note's card has when it last changed at its foot, in the same mono 11 `--ink-3`. With no words it says "Empty" in `--ink-3` where they would be. The card in your hand during a drag shows its name.
+A note's card has when it last changed at its foot, in the same mono 11 `--ink-3`. At its right stands how many of Delu's comments on the note are open: the Delu mark (13) and the number, 12/650 `--ink`, in a `--paper-3` pill 22 high that adds no height to the foot. Your own comments, and those you answered or dismissed, do not count; at zero, or before they are counted, there is nothing. Pressing it opens the note, as the rest of the card does. A folder's card has no number. With no words it says "Empty" in `--ink-3` where they would be. The card in your hand during a drag shows its name.
 
 Every card has its "…" at the top right, 8 from the edges on a note's card, 8 under the tab's line on a folder's. It is always drawn, `--ink-4` at rest and `--ink` under the pointer. Only the folder's "+" waits for the pointer; on touch it is not there. On touch the "…" takes 48 and long press opens the same menu.
 

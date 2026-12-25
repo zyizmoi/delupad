@@ -5441,6 +5441,7 @@ impl Workspace {
     /// Rebuilds the cards from the stored annotations and puts the marks into the editor.
     pub(crate) fn reader_refresh(&mut self, cx: &mut Context<Self>) {
         self.reader_drain_id_writes();
+        self.comment_counts_follow(cx);
         self.mobile_check_sync(cx);
         // The panel belongs to `doc`. A refresh arriving for any other note
         // (a late result, the editor just swapped out) must not rebuild it

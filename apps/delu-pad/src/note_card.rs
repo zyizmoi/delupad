@@ -75,6 +75,8 @@ pub(super) struct Shown {
     picture: Option<Picture>,
     /// The note was read, and there is nothing in it.
     empty: bool,
+    /// A picture before the one it shows, or its only one, is not there.
+    pub(super) lacks_picture: bool,
     /// Some of its lines are the names of the notes beside it (a child-page list).
     pub(super) lists_notes: bool,
 }
@@ -211,9 +213,12 @@ pub(super) fn read(library: &Path, blocks: &[Block], beside: &dyn Fn() -> Vec<St
         lists_notes: false,
     };
     reader.walk(blocks, 0, 0);
+    let mut lacks_picture = false;
+    let picture = first_picture(library, blocks, 0, &mut lacks_picture);
     Shown {
         items: reader.items,
-        picture: first_picture(library, blocks, 0),
+        picture,
+        lacks_picture,
         empty: says_nothing(blocks),
         lists_notes: reader.lists_notes,
     }
@@ -226,21 +231,29 @@ fn says_nothing(blocks: &[Block]) -> bool {
 }
 
 /// The first picture that is a file here. Its place and shape are found once, with the note: a
-/// frame must not wait on the disk.
-fn first_picture(library: &Path, blocks: &[Block], deep: usize) -> Option<Picture> {
+/// frame must not wait on the disk. `lacks`: one on the way to it is not there.
+fn first_picture(
+    library: &Path,
+    blocks: &[Block],
+    deep: usize,
+    lacks: &mut bool,
+) -> Option<Picture> {
     if deep > DEEP {
         return None;
     }
     blocks.iter().find_map(|b| {
         let BlockKind::Image { src, .. } = &b.kind else {
-            return first_picture(library, &b.children, deep + 1);
+            return first_picture(library, &b.children, deep + 1, lacks);
         };
         let path = crate::store::image_path_in(library, src)?;
         let ratio = match shown_dims(&path) {
             Some((w, h)) => w.max(1) as f32 / h.max(1) as f32,
             // the web fetches a picture on first use
             None if delu_doc::vfs::pending(&path) => 1.5,
-            None => return None,
+            None => {
+                *lacks = true;
+                return None;
+            }
         };
         Some(Picture { path, ratio })
     })
@@ -639,6 +652,8 @@ impl Placed<'_> {
                             .flex_1()
                             .min_w_0()
                             .line_clamp(self.rows)
+                            // GPUI turns only a wrapped line by itself
+                            .when(rtl, |d| d.text_right())
                             .child(self.text),
                     )
             }
