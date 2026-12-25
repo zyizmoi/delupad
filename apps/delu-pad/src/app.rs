@@ -7348,8 +7348,7 @@ impl Workspace {
                 } else if compact {
                     // The drawer is a layer over this page: the dock stays out of it, and out of
                     // the frame that follows the keyboard away.
-                    if !self.focus_mode.on() && keyboard < 100. && !mobile_env.short() && !drawer_up
-                    {
+                    if !self.focus_mode.on() && mobile_env.dock_fits() && !drawer_up {
                         self.phone_dock(window, cx).into_any_element()
                     } else {
                         div().into_any_element()
