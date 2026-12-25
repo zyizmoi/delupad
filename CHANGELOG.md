@@ -2,7 +2,7 @@
 
 What changed in Delupad for the people who write in it, newest first. The git history has every change to the code. The form of a section is written down in [changes/README.md](changes/README.md).
 
-## 0.3.0-beta.1 - 2026-12-27
+## 0.3.0-beta.1 - 2026-12-26
 
 Delu can now use AI on your own computer, you can see which words connect two notes and share a note with a link, and moving, renaming and saving notes is much safer.
 
