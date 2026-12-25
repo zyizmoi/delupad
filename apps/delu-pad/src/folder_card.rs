@@ -188,6 +188,8 @@ struct Pose {
     yl: f32,
     yr: f32,
     papers: Vec<Paper>,
+    /// Chosen in 批量管理.
+    chosen: bool,
 }
 
 fn seed(id: &str) -> u64 {
@@ -317,16 +319,25 @@ impl Paper {
 }
 
 /// The folder's corners (DESIGN.md §7, "Folder and note cards").
-const CORNER: f32 = crate::design::radius::LG;
+const CORNER: f32 = crate::folder_page::CARD_R;
 
 /// The line round a folder and round a note's card: one family.
 pub(crate) const EDGE: f32 = 0.5;
 
-/// One flat shape of the folder: a fill and its edge.
-fn flat(shape: impl Fn(&mut PathBuilder), fill: Hsla, window: &mut Window) {
+/// One flat shape of the folder: a fill and its edge; chosen in 批量管理, a chosen card's of both.
+fn flat(shape: impl Fn(&mut PathBuilder), fill: Hsla, chosen: bool, window: &mut Window) {
+    let (fill, edge, line) = if chosen {
+        (
+            delu::color(Token::Paper3),
+            crate::folder_page::CHOSEN,
+            delu::color(Token::Ink),
+        )
+    } else {
+        (fill, EDGE, Theme::line_sheet())
+    };
     for (mut pb, color) in [
         (PathBuilder::fill(), fill),
-        (PathBuilder::stroke(px(EDGE)), Theme::line_sheet()),
+        (PathBuilder::stroke(px(edge)), line),
     ] {
         shape(&mut pb);
         if let Ok(path) = pb.build() {
@@ -355,7 +366,7 @@ fn back_plate(o: Point<Pixels>, p: &Pose, window: &mut Window) {
         pb.curve_to(pt(l, b - r), pt(l, b));
         pb.close();
     };
-    flat(shape, delu::color(Token::Paper2), window);
+    flat(shape, delu::color(Token::Paper2), p.chosen, window);
 }
 
 /// The front: an opaque sheet whose top steps down from a raised left part.
@@ -377,7 +388,7 @@ fn front_plate(o: Point<Pixels>, p: &Pose, window: &mut Window) {
         pb.curve_to(pt(l, b - r), pt(l, b));
         pb.close();
     };
-    flat(shape, delu::color(Token::Raised), window);
+    flat(shape, delu::color(Token::Raised), p.chosen, window);
 }
 
 /// The order shown while dragging: the others as they were, the carried one at its gap.
@@ -529,7 +540,9 @@ impl Workspace {
                 .justify_end()
                 .child(self.record_card(&id))
                 .child(
-                    crate::ui::squircle_surface(32., Theme::fill_hover())
+                    div()
+                        .rounded(px(CORNER))
+                        .bg(Theme::fill_hover())
                         .w_full()
                         .h(px(h * (1. - TAB))),
                 )
@@ -553,6 +566,8 @@ impl Workspace {
             .get(&e.key())
             .copied()
             .unwrap_or(0);
+
+        let chosen = self.is_chosen(e);
 
         // ---- Springs.
         let fx = self
@@ -614,6 +629,7 @@ impl Workspace {
             yl: 0.49 * h + lean,
             yr: 0.54 * h + lean,
             papers: paper.into_iter().collect(),
+            chosen,
         };
 
         // ---- Elements: the back, the paper's first page, the front, the name.
@@ -737,12 +753,12 @@ impl Workspace {
                 )
                 .child(self.card_more(e, format!("page-fmore-{id}"), cx))
         });
-        // 批量管理: checked like a document card, its box where a card's is (12 into the folder's body).
+        // 批量管理: checked like a document card, its box in the same corner, under the tab.
         let check = self.card_check(e).map(|c| {
             div()
                 .absolute()
-                .left(px(12.))
-                .top(px(TAB * h + 12. + lift))
+                .left(px(crate::folder_page::CHECK_AT))
+                .top(px(TAB * h + crate::folder_page::CHECK_AT + lift))
                 .child(c)
         });
         div()
@@ -1558,8 +1574,6 @@ pub(crate) struct FileDrop {
     over: Option<String>,
     /// The pane's bounds last frame: anywhere in it takes the drop.
     zone: Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
-    /// Where it was let go, which the ripple spreads from.
-    drop_at: Point<Pixels>,
     inside: bool,
     show: Fade,
     veil: Fade,
@@ -1612,7 +1626,6 @@ impl FileDrop {
             over: None,
             zone: Default::default(),
             inside: false,
-            drop_at: point(px(0.), px(0.)),
             show: Fade::new(0., 240., 21.),
             veil: Fade::new(0., 160., 25.),
             arm: Fade::new(0., 300., 23.),
@@ -1838,7 +1851,6 @@ impl Workspace {
         }
         let target = d.over.clone().or(page);
         d.landed = Some(target.clone());
-        d.drop_at = d.at;
         d.land.to = 1.;
         d.dip.v += 5.5;
         if let Some(f) = d
@@ -1957,6 +1969,7 @@ impl Workspace {
             ],
             None => [0., 0.],
         };
+        let mut moving = d.tilt.step(dt);
         for f in [
             &mut d.show,
             &mut d.veil,
@@ -1964,12 +1977,11 @@ impl Workspace {
             &mut d.dip,
             &mut d.land,
             &mut d.shake,
-        ] {
-            f.step(dt);
-        }
-        d.tilt.step(dt);
-        for r in &mut d.rise {
-            r.step(dt);
+        ]
+        .into_iter()
+        .chain(&mut d.rise)
+        {
+            moving |= f.step(dt);
         }
         // Landed and settled: the tray goes.
         if d.landed.is_some() && d.land.p > 0.97 && !d.leaving {
@@ -1980,16 +1992,16 @@ impl Workspace {
             cx.notify();
             return None;
         }
-        // The tray breathes while it waits, so it draws every frame while shown.
-        window.request_animation_frame();
+        if moving || d.leaving {
+            window.request_animation_frame();
+        }
 
         // ---- The illustration's pose.
-        // `lit`: the pane's glow, full while the pointer is over it. The folder
-        // opens only a little with it, so it keeps its shape.
+        // `lit`: full while the pointer is over the page. The folder opens only a little with
+        // it, so it keeps its shape.
         let (show, lit, land, dip) = (d.show.unit(), d.arm.p, d.land.p, d.dip.p);
         let arm = 0.3 * lit;
         let t = crate::clock::since(d.born).as_secs_f32();
-        let breath = 0.5 + 0.5 * (t * std::f32::consts::TAU / 1.8).sin();
         let shake = d.shake.p * (t * 46.).sin() * 0.35;
         let n = d.importable().clamp(1, PAPERS);
         let (w, h) = (ART_W, ART_H);
@@ -2030,6 +2042,7 @@ impl Workspace {
             yl: 0.49 * h + lean,
             yr: 0.54 * h + lean,
             papers,
+            chosen: false,
         };
         let tag = d.tag();
         // The front paper's name: the first file of the kind it shows.
@@ -2050,8 +2063,7 @@ impl Workspace {
             .unwrap_or_default();
         let summary = d.summary();
         let record = d.zone.clone();
-        let (at, drop_at, landed, veil_p, shake_x) =
-            (d.at, d.drop_at, d.landed.is_some(), d.veil.p, shake * 18.);
+        let (veil_p, shake_x) = (d.veil.p, shake * 18.);
 
         // ---- Elements.
         let accent = Theme::primary();
@@ -2159,7 +2171,7 @@ impl Workspace {
             .child(back)
             .children(chip)
             .child(front);
-        // The middle: the folder on a halo of the accent, the line under it. No box:
+        // The middle: the folder, the line under it. No box:
         // the whole pane is the place to drop.
         let middle = div()
             .relative()
@@ -2177,25 +2189,6 @@ impl Workspace {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .child(
-                        div()
-                            .absolute()
-                            .left(px(w * grow / 2. - 40.))
-                            .top(px(h * grow / 2. - 30.))
-                            .size(px(80.))
-                            .rounded_full()
-                            .shadow(vec![BoxShadow {
-                                color: if reject {
-                                    ca(craft::N1000, 0.06)
-                                } else {
-                                    accent.opacity(0.10 + 0.10 * lit + 0.06 * breath)
-                                },
-                                offset: point(px(0.), px(0.)),
-                                blur_radius: px(90.),
-                                spread_radius: px(40. + 24. * lit),
-                                inset: false,
-                            }]),
-                    )
                     .child(art),
             )
             .child(
@@ -2218,148 +2211,32 @@ impl Workspace {
                     .text_color(Theme::text_caption())
                     .child(ui_text(sub)),
             );
-        // The pane's edge: a glow breathing in from every side, a dashed line settling
-        // onto it, a halo under the pointer, and on a drop a
-        // ripple from where it landed while the edge flares.
-        let flare = if landed {
-            (land * std::f32::consts::PI).sin().max(0.)
+        // The pane's edge: one flat dashed line, the place to let go. It settles from further
+        // inside onto its place as it shows, and is stronger while the pointer is over the page.
+        let line = if reject {
+            delu::color(Token::Ink3)
         } else {
-            0.
+            accent.opacity(0.45 + 0.35 * lit.clamp(0., 1.))
         };
-        let edge = canvas(
-            move |b, _, _| record.set(Some(b)),
-            move |b, _, window, _| {
-                window.with_content_mask(Some(ContentMask { bounds: b }), |window| {
-                    let tint = if reject { ca(craft::N1000, 1.) } else { accent };
-                    let clear = tint.opacity(0.);
-                    let (x0, y0, wd, ht) = (
-                        f32::from(b.origin.x),
-                        f32::from(b.origin.y),
-                        f32::from(b.size.width),
-                        f32::from(b.size.height),
-                    );
-                    let rect = |x: f32, y: f32, w: f32, h: f32| {
-                        Bounds::new(point(px(x), px(y)), size(px(w.max(0.)), px(h.max(0.))))
-                    };
-                    // A dashed edge, set in from the pane: the place to let go. It settles
-                    // from further inside onto its place as it shows.
-                    let inset = 22. + 30. * (1. - show);
-                    let r: f32 = 88.;
-                    let ring = rect(
-                        x0 + inset + shake_x * 0.4,
-                        y0 + inset,
-                        wd - 2. * inset,
-                        ht - 2. * inset,
-                    );
-                    // The glow starts at the dashed line and fades inward: the blurred shadow of a
-                    // frame just outside it, seen only inside. Blur keeps the falloff continuous
-                    // and rounds the corners.
-                    let depth = (46. + 34. * lit + 30. * flare) * show;
-                    let a = if reject {
-                        0.10
-                    } else {
-                        (0.16 + 0.06 * breath + 0.16 * lit + 0.2 * flare) * show
-                    };
-                    let (l, t, rw, rh, big) = (
-                        f32::from(ring.left()),
-                        f32::from(ring.top()),
-                        f32::from(ring.size.width),
-                        f32::from(ring.size.height),
-                        400.,
-                    );
-                    let glow = [BoxShadow {
-                        color: tint.opacity(a),
-                        offset: point(px(0.), px(0.)),
-                        blur_radius: px(depth),
-                        spread_radius: px(0.),
-                        inset: false,
-                    }];
-                    // Masks are only rectangles, so the ring's squircle inside (see `ui::squircle_path`)
-                    // is cut in 1px rows through the corner bands (the dashed line covers the steps);
-                    // one rect between.
-                    let rr = r.min(rw / 2.).min(rh / 2.).max(0.);
-                    let n = rr.ceil() as usize;
-                    let rows = (0..n)
-                        .flat_map(|i| {
-                            let (y, hh) = (i as f32, (rr - i as f32).min(1.));
-                            let dx =
-                                rr - (rr.powi(4) - (rr - y - hh / 2.).powi(4)).max(0.).powf(0.25);
-                            [
-                                rect(l + dx, t + y, rw - 2. * dx, hh),
-                                rect(l + dx, t + rh - y - hh, rw - 2. * dx, hh),
-                            ]
-                        })
-                        .chain([rect(l, t + rr, rw, rh - 2. * rr)]);
-                    for clip in rows {
-                        window.with_content_mask(Some(ContentMask { bounds: clip }), |window| {
-                            // Each strip reaches a point inside, or GPUI culls a shadow wholly outside the clip.
-                            for side in [
-                                rect(l - big, t - big, rw + 2. * big, big + 1.),
-                                rect(l - big, t + rh - 1., rw + 2. * big, big + 1.),
-                                rect(l - big, t, big + 1., rh),
-                                rect(l + rw - 1., t, big + 1., rh),
-                            ] {
-                                window.paint_drop_shadows(side, px(0.).into(), &glow);
-                            }
-                        });
-                    }
-                    // The halo under the pointer.
-                    if !reject && !landed {
-                        let c = point(
-                            at.x.max(b.left()).min(b.right()),
-                            at.y.max(b.top()).min(b.bottom()),
-                        );
-                        window.paint_drop_shadows(
-                            Bounds::centered_at(c, size(px(40.), px(40.))),
-                            px(20.).into(),
-                            &[BoxShadow {
-                                color: accent.opacity(0.12 * lit * show),
-                                offset: point(px(0.), px(0.)),
-                                blur_radius: px(120.),
-                                spread_radius: px(70.),
-                                inset: false,
-                            }],
-                        );
-                    }
-                    let ring_a = if reject {
-                        0.22
-                    } else {
-                        (0.40 + 0.12 * breath + 0.35 * lit + 0.2 * flare).min(1.)
-                    } * show;
-                    if let Some(p) = crate::ui::squircle_path(
-                        ring,
-                        r,
-                        1.,
-                        PathBuilder::stroke(px(2.)).dash_array(&[px(6.), px(5.)]),
-                    ) {
-                        window.paint_path(p, tint.opacity(ring_a));
-                    }
-                    // The ripple from the drop.
-                    if landed {
-                        let far = wd.hypot(ht);
-                        for (k, delay) in [(0, 0.), (1, 0.18)] {
-                            let q = ((land - delay) / (1. - delay)).clamp(0., 1.);
-                            if q <= 0. {
-                                continue;
-                            }
-                            let e = 1. - (1. - q).powi(3);
-                            let rad = 30. + e * far * 0.8;
-                            let c = point(drop_at.x, drop_at.y);
-                            window.paint_quad(quad(
-                                Bounds::centered_at(c, size(px(2. * rad), px(2. * rad))),
-                                px(rad),
-                                clear,
-                                px(3. - k as f32),
-                                accent.opacity(0.5 * (1. - q)),
-                                BorderStyle::Solid,
-                            ));
-                        }
-                    }
-                })
-            },
-        )
-        .absolute()
-        .inset_0();
+        let inset = 22. + 30. * (1. - show);
+        let edge = div()
+            .absolute()
+            .inset_0()
+            .child(
+                canvas(move |b, _, _| record.set(Some(b)), |_, _, _, _| {})
+                    .absolute()
+                    .inset_0(),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .inset(px(inset))
+                    .ml(px(shake_x * 0.4))
+                    .rounded(px(CORNER))
+                    .border_2()
+                    .border_dashed()
+                    .border_color(line.opacity(show)),
+            );
         let veil = theme::raised(Theme::bg_body()).opacity(0.86 * d.veil.p.clamp(0., 1.));
         Some(
             div()

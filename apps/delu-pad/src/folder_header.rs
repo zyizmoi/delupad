@@ -94,7 +94,8 @@ pub(crate) fn palette_trigger(cx: &mut Context<Workspace>, field_w: f32) -> AnyE
 }
 
 impl Workspace {
-    fn main_w(&self, window: &Window) -> f32 {
+    /// The page's width: the window less the sidebar where one stands beside the page.
+    pub(super) fn main_w(&self, window: &Window) -> f32 {
         crate::delu_mobile::pane_width(
             self.layout_seen,
             f32::from(crate::window_frame::content(window).size.width),
@@ -380,7 +381,7 @@ impl Workspace {
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(Theme::text())
                     .whitespace_nowrap()
-                    .child(crate::localized_format!("已选 {n} 项", "Selected: {n}")),
+                    .child(crate::sidebar::chosen_words(n)),
             );
         let act = |id: &'static str, ic: &'static str, label: &'static str| {
             Button::ghost(id)

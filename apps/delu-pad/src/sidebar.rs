@@ -29,6 +29,14 @@ pub(crate) fn checkbox(state: Check, disabled: bool) -> crate::design::Checkbox 
         .disabled(disabled)
 }
 
+/// How many are chosen in 批量管理, or what to do while none is.
+pub(crate) fn chosen_words(n: usize) -> String {
+    if n == 0 {
+        return crate::settings::tr("选择笔记", "Choose notes").to_string();
+    }
+    crate::localized_format!("已选 {n} 项", "{n} selected")
+}
+
 /// A pane-edge resize strip: `hit` wide at `left`, straddling the edge, with a 2px
 /// line at `line_at` inside it that lights while dragging, `lit`, or hovered. The
 /// one handle the sidebar and the Connections panel share; `on_down` hears the
@@ -326,10 +334,7 @@ impl Workspace {
                         w.row_menu = None;
                         cx.notify();
                     }))
-                    .child(MenuLabel::new(crate::localized_format!(
-                        "已选 {n} 项",
-                        "Selected: {n}"
-                    )))
+                    .child(MenuLabel::new(chosen_words(n)))
                     .child(
                         Act::Duplicate
                             .item("bm-copy")

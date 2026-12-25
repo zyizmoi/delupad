@@ -14,7 +14,6 @@ use crate::design::Popover;
 use crate::editor::image::picture;
 use crate::model::BlockKind;
 use crate::note_name::Named;
-use crate::search::doc_icon;
 use crate::settings::display_title;
 use crate::store::{Entry, EntryKey};
 use crate::theme::{self, Theme};
@@ -25,7 +24,13 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-/// A card's title steps this far right in 批量管理, past its checkbox (`geo.checkbox` and a gap).
+/// The corners of a note's card and of a folder's (DESIGN.md §7, "Folder and note cards").
+pub(crate) const CARD_R: f32 = crate::design::radius::LG;
+/// The line round a card chosen in 批量管理.
+pub(crate) const CHOSEN: f32 = 2.;
+/// A card's checkbox stands this far from the top left corner of its face.
+pub(crate) const CHECK_AT: f32 = 12.;
+/// A card's title steps this far right in 批量管理, past its checkbox.
 const CHECK_ROOM: f32 = 24.;
 /// A note card's title stops this far short of its margin, clear of the "…".
 const CARD_TOOLS_ROOM: f32 = 24.;
@@ -45,34 +50,33 @@ pub(crate) fn card_tools(top: f32) -> Div {
         .group_hover(CARD_GROUP, |s| s.bg(delu::color(Token::Raised)))
 }
 
-/// The optional list columns (标题 is always shown).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Col {
-    Modified,
-    Created,
-    Visited,
-}
-
-impl Col {
-    fn label(self) -> &'static str {
-        match self {
-            Col::Modified => crate::settings::tr("修改时间", "Date modified"),
-            Col::Created => crate::settings::tr("创建时间", "Date created"),
-            Col::Visited => crate::settings::tr("最近访问", "Recently visited"),
-        }
-    }
-    /// The order this column sorts by.
-    fn sort(self) -> Option<PageSort> {
-        match self {
-            Col::Modified => Some(PageSort::Modified),
-            Col::Created => Some(PageSort::Created),
-            Col::Visited => Some(PageSort::Visited),
-        }
+/// The list's one date: the one the page is sorted by, else when a note was last edited.
+fn date_col(sort: PageSort) -> (&'static str, PageSort) {
+    match sort {
+        PageSort::Created => (crate::settings::tr("创建时间", "Created"), sort),
+        PageSort::Visited => (crate::settings::tr("最近访问", "Opened"), sort),
+        _ => (
+            crate::settings::tr("修改时间", "Edited"),
+            PageSort::Modified,
+        ),
     }
 }
 
-/// The list's columns beside 标题.
-const COLS: [Col; 3] = [Col::Modified, Col::Created, Col::Visited];
+/// The list's widths: the whole of it and the date's, as in Today and Inbox, and the "…"'s.
+const LIST_W: f32 = 880.;
+const DATE_W: f32 = 110.;
+const MORE_W: f32 = 28.;
+
+/// A row's height in the list: a row of Today's and Inbox's.
+fn list_row_h() -> f32 {
+    if !crate::delu_mobile::touch_targets() {
+        40.
+    } else if crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact {
+        48.
+    } else {
+        44.
+    }
+}
 
 /// Bounded document trees retain formatting without retaining a whole long document.
 type EquationNumbers = HashMap<crate::model::BlockId, u32>;
@@ -1127,7 +1131,7 @@ pub struct FolderPage {
     /// copying and sorting a folder of 3,000 notes took most of a frame.
     level: RefCell<Option<Level>>,
     /// The list row under the pointer (its element id), so the hairlines on
-    /// both sides of it hide (`ui::row_line`); the trash list shares it.
+    /// both sides of it hide (`ui::row_line`).
     pub(crate) list_hover: Option<SharedString>,
 }
 
@@ -1206,16 +1210,6 @@ impl FolderPage {
         )
         .absolute()
         .inset_0()
-    }
-
-    /// The column drawn as sorted; 标题 and 手动排序 mark their own header.
-    fn sort_col(&self) -> Option<Col> {
-        match self.sort {
-            PageSort::Visited => Some(Col::Visited),
-            PageSort::Modified => Some(Col::Modified),
-            PageSort::Created => Some(Col::Created),
-            PageSort::Title | PageSort::Kind | PageSort::Manual => None,
-        }
     }
 }
 
@@ -1369,44 +1363,31 @@ pub(crate) fn release_visits(parent: Option<&str>) {
     });
 }
 
-fn cell_text(e: &Entry, c: Col) -> String {
-    match c {
-        Col::Modified => crate::ui::when(e.meta.modified),
-        Col::Created => crate::ui::when(e.meta.created),
-        Col::Visited => crate::ui::when(visited(e)),
-    }
+/// What the list's date column says of a row.
+fn date_of(e: &Entry, field: PageSort) -> String {
+    crate::ui::when(match field {
+        PageSort::Created => e.meta.created,
+        PageSort::Visited => visited(e),
+        _ => e.meta.modified,
+    })
 }
 
-/// The title column grows three times as fast as the others.
-fn weight3(mut d: Div) -> Div {
-    d.style().flex_grow = Some(3.);
-    d
-}
-
-/// A document's icon: its emoji, or the monochrome page glyph.
-fn entry_icon(e: &Entry) -> AnyElement {
+/// A document's icon: its emoji, or the page glyph; the same 24 slot and gap for each.
+fn entry_icon(e: &Entry) -> Div {
     if e.meta.folder.is_some() && e.note.is_none() {
-        return icon("folder", 22., Theme::icon())
-            .mr(px(13.))
-            .into_any_element();
+        return crate::search::doc_icon_named("folder");
     }
     match &e.icon {
-        _ if e.meta.named_by_file() => {
-            crate::search::doc_icon_named(crate::search::file_glyph(&e.meta))
-                .mr(px(12.))
-                .into_any_element()
-        }
-        Some(em) => div()
+        Some(em) if !e.meta.named_by_file() => div()
             .size(px(24.))
-            .mr(px(12.))
+            .mr(px(10.))
             .flex_none()
             .flex()
             .items_center()
             .justify_center()
-            .text_size(px(18.))
-            .child(em.clone())
-            .into_any_element(),
-        None => doc_icon().mr(px(12.)).into_any_element(),
+            .text_size(px(16.))
+            .child(em.clone()),
+        _ => crate::search::doc_icon_named(crate::search::file_glyph(&e.meta)),
     }
 }
 
@@ -1449,6 +1430,11 @@ impl Workspace {
             if on { Check::On } else { Check::Off },
             !on && sel.len() >= BATCH_LIMIT,
         ))
+    }
+
+    /// Chosen in 批量管理.
+    pub(crate) fn is_chosen(&self, e: &Entry) -> bool {
+        self.batch.as_ref().is_some_and(|s| s.contains(&e.key()))
     }
 
     /// One level of the tree as a folder's page shows it.
@@ -1535,37 +1521,33 @@ impl Workspace {
     /// one flips the direction. Headers without an order are not clickable.
     fn sort_head(
         &self,
-        id: SharedString,
+        id: &'static str,
         label: &'static str,
-        sorted: bool,
-        on: Option<PageSort>,
+        field: PageSort,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let dir = self.folder_page.sort_dir;
+        let sorted = self.folder_page.sort == field;
         div()
             .id(id)
-            .relative()
+            .debug_selector(move || id.into())
+            // its hover fill reaches past the words, which stand over their column
+            .mx(px(-4.))
             .px(px(4.))
             .flex()
             .items_center()
             .gap(px(4.))
             .rounded(px(ROW_RADIUS))
-            .text_size(px(13.))
+            .text_size(px(12.5))
             .line_height(px(24.))
-            .text_color(if sorted {
-                Theme::text()
-            } else {
-                Theme::text_caption()
-            })
-            .when(sorted, |d| d.font_weight(FontWeight::SEMIBOLD))
-            .when(on.is_some(), |d| {
-                d.cursor_default().hover(|s| s.bg(Theme::fill_hover()))
-            })
+            .font_weight(FontWeight(650.))
+            .text_color(delu::color(if sorted { Token::Ink } else { Token::Ink3 }))
+            .cursor_default()
+            .hover(|s| s.bg(Theme::fill_hover()))
             .child(crate::settings::label(label))
-            .when(sorted, |d| d.child(sort_glyph(dir, 12.)))
-            .when_some(on, |d, field| {
-                d.on_click(cx.listener(move |w, _, _, cx| w.sort_by(field, cx)))
+            .when(sorted, |d| {
+                d.child(sort_glyph(self.folder_page.sort_dir, 12.))
             })
+            .on_click(cx.listener(move |w, _, _, cx| w.sort_by(field, cx)))
     }
 
     /// Pick a sort field. Picking the current one flips 升序 / 降序; picking
@@ -1945,56 +1927,35 @@ impl Workspace {
     ) -> AnyElement {
         let list_scroll = &self.folder_page.folder_list_scroll;
         self.page_nav.cols.set(1);
-        let cols = COLS.to_vec();
-        let sort = self.folder_page.sort_col();
-        // The title is sized at about three times a column.
-        let title_cell = || {
-            div()
-                .flex_grow_1()
-                .flex_shrink_1()
-                .flex_basis(relative(0.))
-                .min_w(px(200.))
-        };
-        let col_cell = || {
-            div()
-                .flex_grow_1()
-                .flex_shrink_1()
-                .flex_basis(relative(0.))
-                .max_w(px(240.))
-                .min_w(px(120.))
-        };
-        // The list: 13pt tertiary headers over a hairline; the
-        // sorted column in the text colour, semibold, with its arrow.
-        // A row is lit while hovered or holding its menu; the lines touching it hide.
-        // its top where the grid's first row starts, 64pt down the window
-        let mut header = div()
+        let (date, by) = date_col(self.folder_page.sort);
+        // The table of Today and Inbox (delu_shell::render_quick_page): its widths, its 40 px rows.
+        // The line under the labels hides while the first row is lit, as the lines between rows do.
+        let header = div()
+            .max_w(px(LIST_W))
             .h(px(33.))
             .mt(px(8.))
             .flex_none()
             .flex()
             .items_center()
+            .gap(px(16.))
+            .px(px(8.))
             .border_b_1()
             .border_color(row_line(
                 entries.first().is_some_and(|e| self.page_row_lit(e)),
             ))
-            .child(weight3(title_cell()).pl(px(20.)).child(self.sort_head(
-                SharedString::from("page-col-title"),
-                crate::settings::tr("标题", "Title"),
-                self.folder_page.sort == PageSort::Title,
-                Some(PageSort::Title),
+            .child(div().flex_1().min_w_0().flex().child(self.sort_head(
+                "page-col-title",
+                crate::settings::tr("标题", "Note"),
+                PageSort::Title,
                 cx,
-            )));
-        for c in &cols {
-            let sorted = sort == Some(*c);
-            header = header.child(col_cell().pl(px(20.)).child(self.sort_head(
-                SharedString::from(format!("page-col-{}", c.label())),
-                c.label(),
-                sorted,
-                c.sort(),
+            )))
+            .child(div().w(px(DATE_W)).flex_none().flex().child(self.sort_head(
+                "page-col-date",
+                date,
+                by,
                 cx,
-            )));
-        }
-        header = header.child(div().w(px(60.)).flex_none());
+            )))
+            .child(div().w(px(MORE_W)).flex_none());
         let entries = entries.clone();
         // Nothing here: the shared empty-folder block in the rows' place
         // (`render_folder` intercepts the empty
@@ -2033,7 +1994,8 @@ impl Workspace {
                                 let slot = div()
                                     .id(key)
                                     .relative()
-                                    .h(px(56.))
+                                    .max_w(px(LIST_W))
+                                    .h(px(list_row_h()))
                                     .child(ws.record_card(&e.id))
                                     .child(
                                         div()
@@ -2048,7 +2010,7 @@ impl Workspace {
                                     .into_any_element();
                             }
                             let over = ws.card_drop_over(&e.id);
-                            let mut row = div()
+                            let row = div()
                                 .id(key.clone())
                                 .group(CARD_GROUP)
                                 .relative()
@@ -2066,9 +2028,15 @@ impl Workspace {
                                 .when(over, |d| {
                                     d.bg(Theme::sidebar_drop()).rounded(px(ROW_RADIUS))
                                 })
-                                .h(px(56.))
+                                .max_w(px(LIST_W))
+                                .h(px(list_row_h()))
+                                .px(px(8.))
                                 .flex()
                                 .items_center()
+                                .gap(px(16.))
+                                .when(ws.is_chosen(e), |d| {
+                                    d.bg(delu::color(Token::Paper3)).rounded(px(ROW_RADIUS))
+                                })
                                 .when(i > 0, |d| {
                                     d.border_t_1().border_color(row_line(
                                         ws.page_row_lit(&entries[i - 1]) || ws.page_row_lit(e),
@@ -2107,18 +2075,17 @@ impl Workspace {
                                     )
                                 })
                                 .child(
-                                    weight3(title_cell())
-                                        .pl(px(24.))
-                                        .pr(px(16.))
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
                                         .flex()
                                         .items_center()
-                                        .when_some(check, |d, c| d.child(c.mr(px(12.))))
+                                        .when_some(check, |d, c| d.child(c.mr(px(10.))))
                                         .child(entry_icon(e))
                                         .child(
                                             div()
                                                 .min_w_0()
-                                                .text_size(px(15.))
-                                                .line_height(px(22.))
+                                                .text_size(px(13.5))
                                                 .overflow_hidden()
                                                 .whitespace_nowrap()
                                                 .text_ellipsis()
@@ -2132,29 +2099,30 @@ impl Workspace {
                                                 icon("pin-filled", 14., Theme::pinned()).ml(px(6.)),
                                             )
                                         }),
-                                );
-                            for c in &cols {
-                                row = row.child(
-                                    col_cell()
-                                        .pl(px(24.))
-                                        .text_size(px(13.))
-                                        .text_color(Theme::text_caption())
+                                )
+                                .child(
+                                    div()
+                                        .w(px(DATE_W))
+                                        .flex_none()
+                                        .font_family(theme::MONO_FONT)
+                                        .text_size(px(11.))
+                                        .text_color(delu::color(Token::Ink3))
                                         .whitespace_nowrap()
                                         .overflow_hidden()
-                                        .child(cell_text(e, *c)),
+                                        .child(date_of(e, by)),
+                                )
+                                .child(
+                                    div().w(px(MORE_W)).flex_none().flex().justify_end().when(
+                                        ws.batch.is_none(),
+                                        |d| {
+                                            d.child(ws.card_more(
+                                                e,
+                                                format!("page-more-{}", e.id),
+                                                cx,
+                                            ))
+                                        },
+                                    ),
                                 );
-                            }
-                            row = row.child(
-                                div()
-                                    .w(px(60.))
-                                    .flex_none()
-                                    .flex()
-                                    .justify_end()
-                                    .pr(px(12.))
-                                    .when(ws.batch.is_none(), |d| {
-                                        d.child(ws.card_more(e, format!("page-more-{}", e.id), cx))
-                                    }),
-                            );
                             div()
                                 .px(px(24.))
                                 .child(ws.card_motion(&e.id, row.into_any_element()))
@@ -2199,13 +2167,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let grid_scroll = &self.folder_page.folder_grid_scroll;
-        let main_w = f32::from(crate::window_frame::content(window).size.width)
-            - if self.sidebar_open {
-                self.sidebar_w(window)
-            } else {
-                0.
-            };
-        let avail = (main_w - 48.).max(1.);
+        let avail = (self.main_w(window) - 48.).max(1.);
         let entries = entries.clone();
         let mixed = entries
             .iter()
@@ -2364,13 +2326,13 @@ impl Workspace {
         let id2 = e.id.clone();
         let top2 = e.top.clone();
         let thumb = self.thumb(e);
-        let radius = 32.;
+        let on = self.is_chosen(e);
         let menu_on = self
             .row_menu
             .as_ref()
             .is_some_and(|m| m.id == e.id && m.top == e.top);
         let check = self.card_check(e);
-        // 批量管理: the title steps aside for the checkbox, which sits on its first line.
+        // 批量管理: the title steps aside for the checkbox.
         let (before, after) = match check {
             Some(_) => (CHECK_ROOM, 0.),
             None => (0., CARD_TOOLS_ROOM),
@@ -2410,7 +2372,12 @@ impl Workspace {
                 .h(px(card_h))
                 .relative()
                 .child(self.record_card(&e.id))
-                .child(crate::ui::squircle_surface(radius, Theme::fill_hover()).size_full())
+                .child(
+                    div()
+                        .size_full()
+                        .rounded(px(CARD_R))
+                        .bg(Theme::fill_hover()),
+                )
                 .into_any_element();
         }
         div()
@@ -2432,8 +2399,8 @@ impl Workspace {
             .relative()
             .group(CARD_GROUP)
             .flex_none()
-            // A loose sheet on a folder page: squircle corners, a 0.5pt
-            // hairline and the faintest lift; hover darkens the hairline.
+            // A loose sheet on a folder page: a 0.5pt hairline and the faintest lift; hover
+            // darkens the hairline.
             .cursor_default()
             // Inset as the folder card's shadow box is (6 a side, 10 from the top).
             .child(
@@ -2443,7 +2410,7 @@ impl Workspace {
                     .right(px(6.))
                     .top(px(10.))
                     .bottom_0()
-                    .rounded(px(radius * 0.6))
+                    .rounded(px(CARD_R))
                     .shadow(crate::design::shadow::sheet()),
             )
             .on_click(cx.listener({
@@ -2469,16 +2436,30 @@ impl Workspace {
                 )
             })
             .child(
-                crate::ui::squircle_surface(radius, Theme::bg_body())
+                div()
                     .size_full()
                     .overflow_hidden()
-                    .child(page.relative()),
+                    .rounded(px(CARD_R))
+                    .bg(if on {
+                        delu::color(Token::Paper3)
+                    } else {
+                        Theme::bg_body()
+                    })
+                    .child(page),
             )
-            .child(crate::ui::squircle_outline(
-                radius,
-                crate::folder_card::EDGE,
-                Theme::line_sheet(),
-            ))
+            // its line; chosen in 批量管理, the ink one
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .rounded(px(CARD_R))
+                    .border(px(if on { CHOSEN } else { crate::folder_card::EDGE }))
+                    .border_color(if on {
+                        delu::color(Token::Ink)
+                    } else {
+                        Theme::line_sheet()
+                    }),
+            )
             // Hovered, or its menu open: a soft grey ring around the card.
             .child(
                 div()
@@ -2490,21 +2471,16 @@ impl Workspace {
                     .when(!menu_on, |d| {
                         d.opacity(0.).group_hover(CARD_GROUP, |s| s.opacity(1.))
                     })
-                    .child(crate::ui::squircle_outline(
-                        radius + RING,
-                        RING,
-                        Theme::ring_sheet(),
-                    )),
+                    .rounded(px(CARD_R + RING))
+                    .border(px(RING))
+                    .border_color(Theme::ring_sheet()),
             )
             .when_some(check, |d, c| {
                 d.child(
                     div()
                         .absolute()
-                        .top(px(18.))
-                        .left(px(18.))
-                        .h(px(20.))
-                        .flex()
-                        .items_center()
+                        .top(px(CHECK_AT))
+                        .left(px(CHECK_AT))
                         .child(c),
                 )
             })
@@ -2560,8 +2536,25 @@ impl Workspace {
 #[cfg(test)]
 mod sort_tests {
     // Not `use super::*`: it would bring in gpui's `test` attribute macro.
-    use super::{Order, PageSort, SortDir, held_generation, hold, release_visits, sort_entries};
+    use super::{
+        Order, PageSort, SortDir, date_col, held_generation, hold, release_visits, sort_entries,
+    };
     use crate::store::Entry;
+
+    /// The list has one date: the one it is sorted by, and otherwise the last edit.
+    #[test]
+    fn the_lists_date_is_the_one_it_is_sorted_by() {
+        assert_eq!(date_col(PageSort::Created), ("Created", PageSort::Created));
+        assert_eq!(date_col(PageSort::Visited), ("Opened", PageSort::Visited));
+        for sort in [
+            PageSort::Modified,
+            PageSort::Title,
+            PageSort::Manual,
+            PageSort::Kind,
+        ] {
+            assert_eq!(date_col(sort), ("Edited", PageSort::Modified));
+        }
+    }
 
     fn page(id: &str, title: &str, modified: u64, created: u64, order: u64, folder: bool) -> Entry {
         Entry {

@@ -148,3 +148,39 @@ fn a_folder_card_shows_its_name_and_counts_like_the_sidebar(cx: &mut TestAppCont
     assert_eq!(name.size.height, px(40.), "two lines of 20");
     drawn(cx, count);
 }
+
+/// In a window with no room for the sidebar a folder's card and a note's are as wide as each other
+/// and stay inside the page: the sidebar's width was taken off a page it does not stand beside.
+#[gpui::test]
+fn cards_have_one_width_in_a_narrow_window(cx: &mut TestAppContext) {
+    let (ws, cx, [_, note, folder]) = project(cx);
+    for size in [(700., 900.), DESK] {
+        draw(cx, &ws, size);
+        draw(cx, &ws, size);
+        let [a, b] = [&note, &folder].map(|k| {
+            ws.read_with(cx, |w, _| w.folder_page.folders.card_bounds(k.id()))
+                .expect("the card")
+        });
+        assert!(
+            (f32::from(a.size.width) - f32::from(b.size.width)).abs() < 1.,
+            "{size:?}: {a:?} {b:?}"
+        );
+        assert!(
+            a.right() <= px(size.0) && b.right() <= px(size.0),
+            "{size:?}"
+        );
+    }
+}
+
+/// The list has two columns, the note and one date, and a head for each.
+#[gpui::test]
+fn the_list_has_a_name_and_one_date(cx: &mut TestAppContext) {
+    let (ws, cx, _) = project(cx);
+    ws.update(cx, |w, cx| {
+        w.folder_page.grid = false;
+        cx.notify();
+    });
+    draw(cx, &ws, DESK);
+    let (name, date) = (drawn(cx, "page-col-title"), drawn(cx, "page-col-date"));
+    assert!(date.left() > name.right() - px(1.), "{name:?} {date:?}");
+}
