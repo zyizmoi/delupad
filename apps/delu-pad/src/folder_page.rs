@@ -2015,14 +2015,12 @@ impl Workspace {
                                     "list:{}",
                                     display_title(&e.title)
                                 )))
-                                .when(check.is_none(), |d| {
-                                    d.on_mouse_down(
-                                        MouseButton::Left,
-                                        cx.listener(move |w, ev: &MouseDownEvent, _, cx| {
-                                            w.arm_card_drag(&arm, ev.position, cx)
-                                        }),
-                                    )
-                                })
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |w, ev: &MouseDownEvent, _, cx| {
+                                        w.arm_card_drag(&arm, ev.position, cx)
+                                    }),
+                                )
                                 .when(over, |d| {
                                     d.bg(Theme::sidebar_drop()).rounded(px(ROW_RADIUS))
                                 })
@@ -2138,9 +2136,6 @@ impl Workspace {
                     .min_h_0()
                     .flex()
                     .flex_col()
-                    .on_mouse_move(
-                        cx.listener(|w, ev: &MouseMoveEvent, _, cx| w.track_card_press(ev, cx)),
-                    )
                     .child(rows)
                     .child(
                         self.folder_page
@@ -2240,7 +2235,6 @@ impl Workspace {
             .min_h_0()
             .flex()
             .flex_col()
-            .on_mouse_move(cx.listener(|w, ev: &MouseMoveEvent, _, cx| w.track_card_press(ev, cx)))
             .child(grid)
             .child(self.folder_page.grid_scrollbar.render(&scroll))
             .into_any_element()
@@ -2356,14 +2350,12 @@ impl Workspace {
         }
         div()
             .id(SharedString::from(format!("page-card-{}", e.id)))
-            .when(check.is_none(), |d| {
-                d.on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |w, ev: &MouseDownEvent, _, cx| {
-                        w.arm_card_drag(&arm, ev.position, cx)
-                    }),
-                )
-            })
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |w, ev: &MouseDownEvent, _, cx| {
+                    w.arm_card_drag(&arm, ev.position, cx)
+                }),
+            )
             .child(self.record_card(&e.id))
             .children(crate::devtools::anchor_probe(format!(
                 "card:{}",

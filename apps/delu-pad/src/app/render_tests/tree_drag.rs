@@ -1,0 +1,563 @@
+//! Dragging notes and folders onto folders: the sidebar's rows and a folder page's cards, with
+//! real mouse events.
+
+use super::{draw, open_files};
+use crate::app::Workspace;
+use crate::sidebar_drag::TreeLit;
+use crate::store::EntryKey;
+use gpui::{
+    Entity, Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext, point, px,
+};
+use std::path::PathBuf;
+
+const DESK: (f32, f32) = (1360., 900.);
+
+/// A window over one library of these notes, the sidebar shown and every folder unfolded.
+fn library<'a>(
+    cx: &'a mut TestAppContext,
+    names: &[&str],
+) -> (Entity<Workspace>, &'a mut VisualTestContext) {
+    let files: Vec<(String, String)> = names
+        .iter()
+        .map(|n| ((*n).to_owned(), "Words.\n".to_owned()))
+        .collect();
+    let (ws, cx) = open_files(cx, &files);
+    unfold_all(&ws, cx);
+    (ws, cx)
+}
+
+/// A window over main folders "a" and "b", each with a "Note.md" saying which it is, and "a" with
+/// a subfolder "Sub".
+fn two_mains(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext, [PathBuf; 2]) {
+    crate::test_state::fresh(cx);
+    let root = delu_doc::test_dir::test_dir("delu-tree-drag");
+    let dirs = [root.join("a"), root.join("b")];
+    for (dir, text) in dirs.iter().zip(["from a\n", "from b\n"]) {
+        std::fs::create_dir_all(dir).expect("temp library");
+        std::fs::write(dir.join("Note.md"), text).expect("note");
+    }
+    std::fs::create_dir_all(dirs[0].join("Sub")).expect("folder");
+    std::fs::write(dirs[0].join("Sub/Keep.md"), "kept\n").expect("note");
+    cx.update(|cx| {
+        crate::input::bind_keys(cx);
+        crate::editor::keymap::bind_keys(cx);
+        crate::app::bind_keys(cx);
+        crate::themes::load(&crate::settings::prefs().theme_id(), false, Vec::new);
+        let store = crate::shared_store::SharedStore::with_top_folders(
+            delu_doc::top_folders::TopFolders::transient(),
+        );
+        for dir in &dirs {
+            store.add_folder(dir).expect("added");
+        }
+        cx.set_global(store);
+    });
+    let (ws, cx) = cx.add_window_view(Workspace::new);
+    cx.run_until_parked();
+    unfold_all(&ws, cx);
+    (ws, cx, dirs)
+}
+
+fn unfold_all(ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
+    ws.update(cx, |w, cx| {
+        w.sidebar_open = true;
+        let folders: Vec<EntryKey> = w
+            .entries
+            .iter()
+            .filter(|e| e.meta.folder.is_some())
+            .map(|e| e.key())
+            .collect();
+        w.expanded.extend(folders);
+        cx.notify();
+    });
+    draw(cx, ws, DESK);
+}
+
+/// The entry at `rel` of the one library.
+fn key(ws: &Entity<Workspace>, cx: &mut VisualTestContext, rel: &str) -> EntryKey {
+    ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| e.meta.rel == rel)
+            .unwrap_or_else(|| panic!("{rel} is listed"))
+            .key()
+    })
+}
+
+/// The entry at `rel` of main folder "a" or "b"; "" is the main folder's own row.
+fn key_in(ws: &Entity<Workspace>, cx: &mut VisualTestContext, main: &str, rel: &str) -> EntryKey {
+    ws.read_with(cx, |w, _| {
+        let top = w
+            .store
+            .shown_tops()
+            .into_iter()
+            .find(|t| t.2.ends_with(main))
+            .expect("the main folder")
+            .0;
+        if rel.is_empty() {
+            return EntryKey::new(&top, &crate::shared_store::top_row(&top));
+        }
+        w.entries
+            .iter()
+            .find(|e| e.top == top && e.meta.rel == rel)
+            .unwrap_or_else(|| panic!("{rel} is listed"))
+            .key()
+    })
+}
+
+/// The one library's folder on disk.
+fn dir(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> PathBuf {
+    ws.read_with(cx, |w, _| w.store.shown_tops()[0].2.clone())
+}
+
+fn row_index(w: &Workspace, key: &EntryKey) -> usize {
+    w.sidebar_model
+        .rows
+        .iter()
+        .position(|r| r.id == key.id() && r.top == key.folder())
+        .expect("a row of the tree")
+}
+
+/// The middle of `key`'s row in the sidebar.
+fn at_row(ws: &Entity<Workspace>, cx: &mut VisualTestContext, key: &EntryKey) -> Point<Pixels> {
+    ws.read_with(cx, |w, _| {
+        w.tree_row_at(row_index(w, key))
+            .expect("the list is drawn")
+            .center()
+    })
+}
+
+/// The middle of the card or list row of `key` on the folder page.
+fn at_card(ws: &Entity<Workspace>, cx: &mut VisualTestContext, key: &EntryKey) -> Point<Pixels> {
+    ws.read_with(cx, |w, _| {
+        w.folder_page
+            .folders
+            .card_bounds(key.id())
+            .expect("the card is drawn")
+            .center()
+    })
+}
+
+/// The rows lit for a drop, as keys.
+fn lit(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<EntryKey> {
+    ws.read_with(cx, |w, _| match w.tree_lit() {
+        Some(TreeLit::Rows(rows)) => w.sidebar_model.rows[rows]
+            .iter()
+            .map(|r| EntryKey::new(&r.top, &r.id))
+            .collect(),
+        _ => vec![],
+    })
+}
+
+fn down(ws: &Entity<Workspace>, cx: &mut VisualTestContext, at: Point<Pixels>) {
+    cx.simulate_mouse_move(at, None, Modifiers::none());
+    cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+    draw(cx, ws, DESK);
+}
+
+fn carry(ws: &Entity<Workspace>, cx: &mut VisualTestContext, at: Point<Pixels>) {
+    cx.simulate_mouse_move(at, MouseButton::Left, Modifiers::none());
+    draw(cx, ws, DESK);
+}
+
+fn up(ws: &Entity<Workspace>, cx: &mut VisualTestContext, at: Point<Pixels>) {
+    cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+    draw(cx, ws, DESK);
+}
+
+/// Picks up what is at `from` and holds it over `to`.
+fn hold(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    from: Point<Pixels>,
+    to: Point<Pixels>,
+) {
+    down(ws, cx, from);
+    carry(ws, cx, from + point(px(0.), px(8.)));
+    carry(ws, cx, to);
+}
+
+/// Picks up what is at `from` and lets it go at `to`.
+fn drag(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    from: Point<Pixels>,
+    to: Point<Pixels>,
+) {
+    hold(ws, cx, from, to);
+    up(ws, cx, to);
+}
+
+fn undo_name(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<&'static str> {
+    ws.read_with(cx, |w, _| w.file_history.next_undo())
+}
+
+fn toasts(cx: &mut VisualTestContext) -> Vec<String> {
+    cx.update(|_, cx| crate::design::toast::titles(cx))
+}
+
+/// One toast is up, and it says `start` (a namesake's refusal goes on to name the file).
+fn assert_one_toast(cx: &mut VisualTestContext, start: &str) {
+    let said = toasts(cx);
+    assert!(
+        said.len() == 1 && said[0].starts_with(start),
+        "one toast saying {start:?}: {said:?}"
+    );
+}
+
+fn carrying(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> bool {
+    ws.read_with(cx, |w, _| w.live_drag().is_some())
+}
+
+#[gpui::test]
+fn a_note_row_dragged_onto_a_folder_row_moves_there_and_undo_takes_it_back(
+    cx: &mut TestAppContext,
+) {
+    let (ws, cx) = library(cx, &["Alpha", "Dest/Keep"]);
+    let (alpha, dest, keep) = (
+        key(&ws, cx, "Alpha.md"),
+        key(&ws, cx, "Dest"),
+        key(&ws, cx, "Dest/Keep.md"),
+    );
+    let root = dir(&ws, cx);
+    let (from, to) = (at_row(&ws, cx, &alpha), at_row(&ws, cx, &dest));
+
+    hold(&ws, cx, from, to);
+    assert_eq!(
+        lit(&ws, cx),
+        [dest.clone(), keep],
+        "the folder and all in it"
+    );
+    let first = ws.read_with(cx, |w, _| row_index(w, &dest));
+    let selector: &'static str = format!("drop-lit-{first}").leak();
+    assert!(cx.debug_bounds(selector).is_some(), "drawn lit");
+    up(&ws, cx, to);
+
+    assert!(root.join("Dest/Alpha.md").exists());
+    assert!(!root.join("Alpha.md").exists());
+    assert!(!carrying(&ws, cx));
+    assert!(lit(&ws, cx).is_empty());
+    assert_eq!(undo_name(&ws, cx), Some("Move"), "as Move to names it");
+
+    cx.simulate_keystrokes("cmd-z");
+    cx.run_until_parked();
+    assert!(root.join("Alpha.md").exists(), "⌘Z right after the drop");
+    assert!(!root.join("Dest/Alpha.md").exists());
+}
+
+#[gpui::test]
+fn a_folder_row_moves_with_what_it_holds_but_never_into_itself(cx: &mut TestAppContext) {
+    let (ws, cx) = library(cx, &["Top", "Dest/Keep", "Box/Inner/Deep"]);
+    let root = dir(&ws, cx);
+    let (dest, kept, boxed, inner, deep) = (
+        key(&ws, cx, "Dest"),
+        key(&ws, cx, "Dest/Keep.md"),
+        key(&ws, cx, "Box"),
+        key(&ws, cx, "Box/Inner"),
+        key(&ws, cx, "Box/Inner/Deep.md"),
+    );
+    for (from, to, why) in [
+        (&boxed, &boxed, "onto itself"),
+        (&boxed, &inner, "into its own subfolder"),
+        (&boxed, &deep, "onto a note inside it"),
+        (&kept, &dest, "into the folder it is in"),
+    ] {
+        let (from, to) = (at_row(&ws, cx, from), at_row(&ws, cx, to));
+        hold(&ws, cx, from, to);
+        assert!(carrying(&ws, cx), "{why}: it is carried");
+        assert!(lit(&ws, cx).is_empty(), "{why}: nothing lights");
+        up(&ws, cx, to);
+        assert!(root.join("Box/Inner/Deep.md").exists(), "{why}");
+        assert!(root.join("Dest/Keep.md").exists(), "{why}");
+        assert_eq!(undo_name(&ws, cx), None, "{why}: nothing to undo");
+        assert!(toasts(cx).is_empty(), "{why}: nothing said");
+    }
+
+    let (from, to) = (at_row(&ws, cx, &boxed), at_row(&ws, cx, &dest));
+    drag(&ws, cx, from, to);
+    assert!(root.join("Dest/Box/Inner/Deep.md").exists());
+    assert!(!root.join("Box").exists());
+}
+
+#[gpui::test]
+fn a_note_row_stands_for_its_folder_and_the_room_below_for_the_top_level(cx: &mut TestAppContext) {
+    let (ws, cx) = library(cx, &["Alpha", "Dest/Keep"]);
+    let root = dir(&ws, cx);
+    let (alpha, dest, keep) = (
+        key(&ws, cx, "Alpha.md"),
+        key(&ws, cx, "Dest"),
+        key(&ws, cx, "Dest/Keep.md"),
+    );
+    let (from, to) = (at_row(&ws, cx, &alpha), at_row(&ws, cx, &keep));
+    hold(&ws, cx, from, to);
+    assert_eq!(
+        lit(&ws, cx),
+        [dest, keep],
+        "the folder lights, not the note"
+    );
+    up(&ws, cx, to);
+    assert!(root.join("Dest/Alpha.md").exists());
+
+    let moved = key(&ws, cx, "Dest/Alpha.md");
+    let from = at_row(&ws, cx, &moved);
+    let below = ws.read_with(cx, |w, _| {
+        let rows = w.sidebar_model.rows.len();
+        w.tree_row_at(rows + 2).expect("the list is drawn").center()
+    });
+    hold(&ws, cx, from, below);
+    assert!(
+        cx.debug_bounds("drop-lit-all").is_some(),
+        "the whole list lights"
+    );
+    up(&ws, cx, below);
+    assert!(root.join("Alpha.md").exists(), "back at the top level");
+
+    // what is at the top level already finds no target there
+    let alpha = key(&ws, cx, "Alpha.md");
+    let from = at_row(&ws, cx, &alpha);
+    hold(&ws, cx, from, below);
+    assert!(cx.debug_bounds("drop-lit-all").is_none());
+    up(&ws, cx, below);
+    assert!(root.join("Alpha.md").exists());
+}
+
+#[gpui::test]
+fn between_two_main_folders_a_namesake_is_refused_and_each_keeps_its_note(cx: &mut TestAppContext) {
+    let (ws, cx, [a, b]) = two_mains(cx);
+    let (note_a, main_b, main_a) = (
+        key_in(&ws, cx, "a", "Note.md"),
+        key_in(&ws, cx, "b", ""),
+        key_in(&ws, cx, "a", ""),
+    );
+    let (from, to) = (at_row(&ws, cx, &note_a), at_row(&ws, cx, &main_b));
+    drag(&ws, cx, from, to);
+    assert_one_toast(
+        cx,
+        "Couldn't move this note. A file with this name is already there",
+    );
+    assert_eq!(
+        std::fs::read_to_string(a.join("Note.md")).unwrap(),
+        "from a\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(b.join("Note.md")).unwrap(),
+        "from b\n"
+    );
+
+    // a main folder's own row stays put
+    let (from, to) = (at_row(&ws, cx, &main_a), at_row(&ws, cx, &main_b));
+    hold(&ws, cx, from, to);
+    assert!(!carrying(&ws, cx));
+    up(&ws, cx, to);
+
+    // a's note into a's subfolder: b's namesake is left alone
+    let (note_a, sub) = (key_in(&ws, cx, "a", "Note.md"), key_in(&ws, cx, "a", "Sub"));
+    let (from, to) = (at_row(&ws, cx, &note_a), at_row(&ws, cx, &sub));
+    drag(&ws, cx, from, to);
+    assert!(a.join("Sub/Note.md").exists());
+    assert!(!a.join("Note.md").exists());
+    assert_eq!(
+        std::fs::read_to_string(b.join("Note.md")).unwrap(),
+        "from b\n"
+    );
+
+    // and b's, dragged out of b, lands at a's top level
+    let note_b = key_in(&ws, cx, "b", "Note.md");
+    let (from, to) = (at_row(&ws, cx, &note_b), at_row(&ws, cx, &main_a));
+    drag(&ws, cx, from, to);
+    assert_eq!(
+        std::fs::read_to_string(a.join("Note.md")).unwrap(),
+        "from b\n"
+    );
+    assert!(!b.join("Note.md").exists());
+}
+
+#[gpui::test]
+fn a_closed_folder_opens_after_a_hold(cx: &mut TestAppContext) {
+    let (ws, cx) = library(cx, &["Alpha", "Dest/Keep"]);
+    let (alpha, dest) = (key(&ws, cx, "Alpha.md"), key(&ws, cx, "Dest"));
+    ws.update(cx, |w, cx| {
+        w.expanded.remove(&dest);
+        cx.notify();
+    });
+    draw(cx, &ws, DESK);
+    let (from, to) = (at_row(&ws, cx, &alpha), at_row(&ws, cx, &dest));
+    let open = |cx: &mut VisualTestContext| ws.read_with(cx, |w, _| w.expanded.contains(&dest));
+    hold(&ws, cx, from, to);
+    assert!(!open(cx), "not at once");
+    for _ in 0..3 {
+        draw(cx, &ws, DESK);
+    }
+    assert!(open(cx));
+    assert_eq!(lit(&ws, cx).len(), 2, "lit with what it shows now");
+    up(&ws, cx, to);
+}
+
+#[gpui::test]
+fn the_list_scrolls_while_a_row_is_held_at_its_edge(cx: &mut TestAppContext) {
+    let names: Vec<String> = (0..60).map(|i| format!("N{i:02}")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let (ws, cx) = library(cx, &names);
+    let first = key(&ws, cx, "N00.md");
+    let list = |cx: &mut VisualTestContext| {
+        ws.read_with(cx, |w, _| {
+            let l = w.tree_list().expect("shown");
+            (l.bounds(), l.offset().y)
+        })
+    };
+    let (bounds, top) = list(cx);
+    let from = at_row(&ws, cx, &first);
+    let edge = point(from.x, bounds.bottom() - px(6.));
+    hold(&ws, cx, from, edge);
+    let (_, scrolled) = list(cx);
+    assert!(scrolled < top, "scrolled down: {scrolled:?}");
+    cx.simulate_keystrokes("escape");
+    draw(cx, &ws, DESK);
+    let (_, still) = list(cx);
+    draw(cx, &ws, DESK);
+    assert_eq!(list(cx).1, still, "nothing moves once the drag is over");
+    up(&ws, cx, edge);
+}
+
+#[gpui::test]
+fn esc_or_letting_go_elsewhere_cancels_and_a_click_opens(cx: &mut TestAppContext) {
+    let (ws, cx) = library(cx, &["Alpha", "Beta", "Dest/Keep"]);
+    let root = dir(&ws, cx);
+    let (beta, dest) = (key(&ws, cx, "Beta.md"), key(&ws, cx, "Dest"));
+
+    let (from, to) = (at_row(&ws, cx, &beta), at_row(&ws, cx, &dest));
+    hold(&ws, cx, from, to);
+    cx.simulate_keystrokes("escape");
+    draw(cx, &ws, DESK);
+    assert!(!carrying(&ws, cx));
+    assert!(lit(&ws, cx).is_empty());
+    up(&ws, cx, to);
+    assert!(root.join("Beta.md").exists(), "Esc");
+
+    drag(&ws, cx, from, point(px(900.), px(500.)));
+    assert!(root.join("Beta.md").exists(), "let go over the note");
+    assert_eq!(undo_name(&ws, cx), None);
+
+    let at = at_row(&ws, cx, &beta);
+    down(&ws, cx, at);
+    up(&ws, cx, at);
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.current.as_deref(), Some(beta.id()), "a click opens");
+        assert!(!w.has_card_drag(), "nothing left armed");
+    });
+}
+
+#[gpui::test]
+fn a_card_drops_on_a_sidebar_folder_and_a_row_on_a_folder_card(cx: &mut TestAppContext) {
+    let (ws, cx) = library(
+        cx,
+        &["Project/Alpha", "Project/Sub/Gamma", "Other/Delta", "Loose"],
+    );
+    let root = dir(&ws, cx);
+    let (project, alpha, sub, other, loose) = (
+        key(&ws, cx, "Project"),
+        key(&ws, cx, "Project/Alpha.md"),
+        key(&ws, cx, "Project/Sub"),
+        key(&ws, cx, "Other"),
+        key(&ws, cx, "Loose.md"),
+    );
+    cx.update(|window, cx| ws.update(cx, |w, cx| w.open(project.id(), window, cx)));
+    draw(cx, &ws, DESK);
+
+    let (from, to) = (at_card(&ws, cx, &alpha), at_row(&ws, cx, &other));
+    drag(&ws, cx, from, to);
+    assert!(
+        root.join("Other/Alpha.md").exists(),
+        "card onto the sidebar"
+    );
+    assert_eq!(undo_name(&ws, cx), Some("Move"));
+
+    let (from, to) = (at_row(&ws, cx, &loose), at_card(&ws, cx, &sub));
+    hold(&ws, cx, from, to);
+    ws.read_with(cx, |w, _| assert!(w.card_drop_over(sub.id())));
+    up(&ws, cx, to);
+    assert!(
+        root.join("Project/Sub/Loose.md").exists(),
+        "row onto a card"
+    );
+}
+
+#[gpui::test]
+fn ticked_cards_move_together_with_one_undo_and_one_message(cx: &mut TestAppContext) {
+    let (ws, cx) = library(
+        cx,
+        &[
+            "Project/Alpha",
+            "Project/Beta",
+            "Project/Gamma",
+            "Project/Sub/Gamma",
+        ],
+    );
+    let root = dir(&ws, cx);
+    let (project, alpha, beta, gamma, sub) = (
+        key(&ws, cx, "Project"),
+        key(&ws, cx, "Project/Alpha.md"),
+        key(&ws, cx, "Project/Beta.md"),
+        key(&ws, cx, "Project/Gamma.md"),
+        key(&ws, cx, "Project/Sub"),
+    );
+    cx.update(|window, cx| ws.update(cx, |w, cx| w.open(project.id(), window, cx)));
+    ws.update(cx, |w, cx| {
+        assert!(w.toggle_check(&alpha));
+        assert!(w.toggle_check(&gamma));
+        cx.notify();
+    });
+    draw(cx, &ws, DESK);
+
+    // an unticked card is not picked up
+    let (from, to) = (at_card(&ws, cx, &beta), at_card(&ws, cx, &sub));
+    hold(&ws, cx, from, to);
+    assert!(!carrying(&ws, cx));
+    up(&ws, cx, to);
+    ws.read_with(cx, |w, _| {
+        assert_eq!(
+            w.batch.as_ref().map(Vec::len),
+            Some(2),
+            "ticks as they were"
+        );
+    });
+
+    // Gamma has a namesake in Sub: Alpha goes, Gamma stays, one line says so
+    let (from, to) = (at_card(&ws, cx, &alpha), at_card(&ws, cx, &sub));
+    hold(&ws, cx, from, to);
+    assert!(cx.debug_bounds("drag-count").is_some(), "how many");
+    up(&ws, cx, to);
+    assert!(root.join("Project/Sub/Alpha.md").exists());
+    assert!(root.join("Project/Gamma.md").exists());
+    assert_one_toast(cx, "Moved 1 of 2. A file with this name is already there");
+    ws.read_with(cx, |w, _| assert!(w.batch.is_none()));
+}
+
+#[gpui::test]
+fn one_undo_takes_back_every_ticked_card(cx: &mut TestAppContext) {
+    let (ws, cx) = library(cx, &["Project/Alpha", "Project/Beta", "Project/Sub/Keep"]);
+    let root = dir(&ws, cx);
+    let (project, alpha, beta, sub) = (
+        key(&ws, cx, "Project"),
+        key(&ws, cx, "Project/Alpha.md"),
+        key(&ws, cx, "Project/Beta.md"),
+        key(&ws, cx, "Project/Sub"),
+    );
+    cx.update(|window, cx| ws.update(cx, |w, cx| w.open(project.id(), window, cx)));
+    ws.update(cx, |w, cx| {
+        assert!(w.toggle_check(&alpha));
+        assert!(w.toggle_check(&beta));
+        cx.notify();
+    });
+    draw(cx, &ws, DESK);
+    let (from, to) = (at_card(&ws, cx, &alpha), at_card(&ws, cx, &sub));
+    drag(&ws, cx, from, to);
+    assert!(root.join("Project/Sub/Alpha.md").exists());
+    assert!(root.join("Project/Sub/Beta.md").exists());
+    assert!(toasts(cx).is_empty(), "nothing to say");
+
+    cx.simulate_keystrokes("cmd-z");
+    cx.run_until_parked();
+    assert!(root.join("Project/Alpha.md").exists());
+    assert!(root.join("Project/Beta.md").exists());
+}

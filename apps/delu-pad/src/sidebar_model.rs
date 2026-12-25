@@ -74,6 +74,8 @@ pub(crate) struct SidebarModel {
     pub twice: std::collections::HashSet<String>,
     /// The list's scroll position, kept across rebuilds.
     pub scroll: UniformListScrollHandle,
+    /// The list is on screen as the docked sidebar's, so a carried card or row can drop in it.
+    pub takes_drops: bool,
     /// Times the tree's rows were built (tests, devtools).
     pub rebuilds: u32,
     /// Rows the list built in its last frame (tests, devtools).
@@ -91,6 +93,7 @@ impl Default for SidebarModel {
             rows: Rc::new(vec![]),
             twice: Default::default(),
             scroll: UniformListScrollHandle::new(),
+            takes_drops: false,
             rebuilds: 0,
             built: Default::default(),
         }

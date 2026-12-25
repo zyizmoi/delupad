@@ -11,14 +11,18 @@
 //! glass while the folder dips.
 use crate::app::{RowMenu, Workspace};
 use crate::settings::display_title;
-use crate::sidebar_drag::{Fade, Spring};
-use crate::store::Entry;
+use crate::sidebar_drag::{Fade, Over, Spring};
+use crate::store::{Entry, EntryKey};
 use crate::theme::{self, Theme, ca, craft};
 use crate::ui::{TipExt, icon, ui_text};
 use delu_doc::vfs::PathExt as _;
 use gpui::{prelude::FluentBuilder, *};
-use std::{cell::RefCell, collections::HashMap, rc::Rc};
-use web_time::Instant;
+use std::{
+    cell::RefCell,
+    collections::{HashMap, HashSet},
+    rc::Rc,
+};
+use web_time::{Duration, Instant};
 
 /// The tab's share of a folder card's height: the card is a document card's
 /// size, tab included (`folder_page.rs`), the body below the tab.
@@ -100,19 +104,31 @@ impl FolderFx {
     }
 }
 
+/// A card, list row or sidebar row carried by the pointer: the one drag state of the window.
 pub(crate) struct CardDrag {
-    id: String,
+    /// The card or row picked up.
+    picked: EntryKey,
+    /// What moves with it: itself, or with a ticked card every ticked one.
+    carried: Rc<[EntryKey]>,
+    /// The carried rows and all in them: none of these takes the drop.
+    within: Rc<HashSet<EntryKey>>,
+    /// Picked up in the sidebar's tree, not on the page.
+    from_tree: bool,
+    /// The pointer is over the sidebar.
+    at_tree: bool,
+    /// The closed folder's row under the pointer, and since when (it opens after `DWELL`).
+    hold: Option<(EntryKey, Instant)>,
     start: Point<Pixels>,
     at: Point<Pixels>,
     started: bool,
     /// Where on the card it was picked up (0–1), kept on the carried paper.
     grab: (f32, f32),
-    /// The card's bounds when picked up; a cancelled drag flies back there.
+    /// The card's or row's bounds when picked up; a cancelled drag flies back there.
     origin: Bounds<Pixels>,
     /// The carried paper in window coordinates (x, y, w, h).
     rect: Spring<4>,
-    /// The folder under the pointer: a drop puts the document inside.
-    over: Option<String>,
+    /// The folder under the pointer: a drop puts what is carried inside.
+    over: Option<Over>,
     returning: bool,
     last: Option<Instant>,
     /// 手动排序: the page's cards / rows as laid out when it was picked up, in their order.
@@ -123,6 +139,24 @@ pub(crate) struct CardDrag {
     /// Carried as a row's face rather than a paper: a folder card, or any row of the list.
     chip: bool,
     list: bool,
+}
+
+/// How long the pointer rests on a closed folder's row before it opens.
+pub(crate) const DWELL: Duration = Duration::from_millis(450);
+
+#[cfg(test)]
+impl FolderCards {
+    /// Where `id`'s card or list row was last drawn (tests).
+    pub(crate) fn card_bounds(&self, id: &str) -> Option<Bounds<Pixels>> {
+        self.bounds.borrow().get(id).copied()
+    }
+}
+
+impl CardDrag {
+    /// Where a drop would go.
+    pub(crate) fn over(&self) -> Option<&Over> {
+        self.over.as_ref()
+    }
 }
 
 /// The carried row face (a folder card's, a list row's).
@@ -430,9 +464,9 @@ fn drag_order(d: &CardDrag) -> Vec<&str> {
         .slots
         .iter()
         .map(|(id, _)| id.as_str())
-        .filter(|id| *id != d.id)
+        .filter(|id| *id != d.picked.id())
         .collect();
-    order.insert(d.target.min(order.len()), &d.id);
+    order.insert(d.target.min(order.len()), d.picked.id());
     order
 }
 
@@ -464,7 +498,7 @@ fn aim_reorder(
     else {
         return (None, None);
     };
-    let Some(&occupant) = order.get(k).filter(|o| **o != d.id) else {
+    let Some(&occupant) = order.get(k).filter(|o| **o != d.picked.id()) else {
         return (None, None);
     };
     let (x, y) = (
@@ -477,7 +511,7 @@ fn aim_reorder(
     }
     let Some(j) = order
         .iter()
-        .filter(|o| **o != d.id)
+        .filter(|o| **o != d.picked.id())
         .position(|o| *o == occupant)
     else {
         return (None, None);
@@ -585,13 +619,7 @@ impl Workspace {
         }
         let hot = self.folder_page.folders.hovered.as_ref() == Some(&id)
             && self.folder_page.folders.drag.is_none();
-        let over = self
-            .folder_page
-            .folders
-            .drag
-            .as_ref()
-            .is_some_and(|d| d.started && !d.returning && d.over.as_ref() == Some(&id))
-            || self.file_drop_over(&id);
+        let over = self.card_drop_over(&id) || self.file_drop_over(&id);
         let front = self
             .folder_page
             .folders
@@ -889,10 +917,8 @@ impl Workspace {
                         if let Some(f) = w.folder_page.folders.fx.get_mut(&id) {
                             f.dip.v += 2.2;
                         }
-                        // Picked up like a document card (not in 批量管理, where a press checks it).
-                        if w.batch.is_none() {
-                            w.arm_card_drag(&id, ev.position, cx);
-                        }
+                        // Picked up like a document card.
+                        w.arm_card_drag(&id, ev.position, cx);
                         cx.notify();
                     }
                 }),
@@ -945,13 +971,58 @@ impl Workspace {
 
     /// A card or list row picked up on a folder page. A document card is
     /// carried as a small page skeleton, a folder card or a row as its row's
-    /// face. Dropped on a folder's middle it goes inside; under 手动排序, put
-    /// anywhere else it takes the gap the others opened for it (Finder's icon
-    /// view: the half of a card the pointer is on says before or after it).
-    pub(crate) fn arm_card_drag(&mut self, id: &str, at: Point<Pixels>, _cx: &mut Context<Self>) {
+    /// face. Dropped on a folder's middle, or on a folder in the sidebar, it goes
+    /// inside; under 手动排序, put anywhere else on the page it takes the gap the
+    /// others opened for it (Finder's icon view: the half of a card the pointer is
+    /// on says before or after it). In 批量管理 a ticked card takes every ticked
+    /// one with it, and another press only ticks.
+    pub(crate) fn arm_card_drag(&mut self, id: &str, at: Point<Pixels>, cx: &mut Context<Self>) {
         let Some(origin) = self.folder_page.folders.bounds.borrow().get(id).copied() else {
             return;
         };
+        let picked = self.shown_key(id);
+        let carried = match &self.batch {
+            None => vec![picked.clone()],
+            Some(ticked) if ticked.contains(&picked) => self.checked(),
+            Some(_) => return,
+        };
+        let list = !self.folder_page.grid;
+        let chip = list
+            || self
+                .entries
+                .iter()
+                .any(|e| e.id == id && e.meta.folder.is_some() && e.note.is_none());
+        let slots: Vec<_> = if self.batch.is_none() && self.manual_page_sort() {
+            let placed = self.folder_page.folders.slots.borrow();
+            self.level_entries(self.folder_current.as_deref())
+                .iter()
+                .map(|e| (e.id.clone(), placed.get(&e.id).copied()))
+                .collect()
+        } else {
+            vec![]
+        };
+        let mut drag = self.new_drag(picked, carried, origin, at, cx);
+        drag.target = slots.iter().position(|(k, _)| k == id).unwrap_or(0);
+        drag.slots = slots;
+        drag.chip = chip;
+        self.folder_page.folders.drag = Some(drag);
+    }
+
+    /// A drag armed at `at` on `origin`: it starts once the pointer has moved (`track_card_press`).
+    pub(crate) fn new_drag(
+        &self,
+        picked: EntryKey,
+        carried: Vec<EntryKey>,
+        origin: Bounds<Pixels>,
+        at: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) -> CardDrag {
+        let carried: Vec<EntryKey> = carried.iter().map(|k| self.row_of_key(k)).collect();
+        let within = self
+            .subtrees(&carried)
+            .into_iter()
+            .map(|(k, _)| k)
+            .collect();
         let grab = (
             ((at.x - origin.left()) / origin.size.width).clamp(0., 1.),
             ((at.y - origin.top()) / origin.size.height).clamp(0., 1.),
@@ -962,24 +1033,15 @@ impl Workspace {
             f32::from(origin.size.width),
             f32::from(origin.size.height),
         ];
-        let list = !self.folder_page.grid;
-        let chip = list
-            || self
-                .entries
-                .iter()
-                .any(|e| e.id == id && e.meta.folder.is_some() && e.note.is_none());
-        let slots: Vec<_> = if self.manual_page_sort() {
-            let placed = self.folder_page.folders.slots.borrow();
-            self.level_entries(self.folder_current.as_deref())
-                .iter()
-                .map(|e| (e.id.clone(), placed.get(&e.id).copied()))
-                .collect()
-        } else {
-            vec![]
-        };
-        let target = slots.iter().position(|(k, _)| k == id).unwrap_or(0);
-        self.folder_page.folders.drag = Some(CardDrag {
-            id: id.to_string(),
+        // the frame that watches the press is drawn (`watch_press`)
+        cx.notify();
+        CardDrag {
+            picked,
+            carried: carried.into(),
+            within: Rc::new(within),
+            from_tree: false,
+            at_tree: false,
+            hold: None,
             start: at,
             at,
             started: false,
@@ -989,11 +1051,11 @@ impl Workspace {
             over: None,
             returning: false,
             last: None,
-            slots,
-            target,
-            chip,
-            list,
-        });
+            slots: vec![],
+            target: 0,
+            chip: true,
+            list: !self.folder_page.grid,
+        }
     }
 
     /// How far `id` stands from its own place in the drag's order (0 when nothing is reordered).
@@ -1090,8 +1152,8 @@ impl Workspace {
         }
     }
 
-    /// Before the drag starts the pointer is tracked by the folder page's body.
-    pub(crate) fn track_card_press(&mut self, ev: &MouseMoveEvent, cx: &mut Context<Self>) {
+    /// Before the drag starts the pointer is followed over the whole window (`watch_press`).
+    fn track_card_press(&mut self, ev: &MouseMoveEvent, cx: &mut Context<Self>) {
         let Some(d) = self
             .folder_page
             .folders
@@ -1113,82 +1175,161 @@ impl Workspace {
         }
     }
 
-    /// A folder that would take what is carried (its card or list row lights up).
-    pub(crate) fn card_drop_over(&self, id: &str) -> bool {
+    /// A press on a row of the tree picks it up, once the pointer moves. A main folder's row stays
+    /// put (its menu has no 移动到 either), and a finger keeps its long press.
+    pub(crate) fn arm_row_drag(
+        &mut self,
+        row: &EntryKey,
+        at: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        if crate::delu_mobile::touch_targets()
+            || crate::shared_store::top_of_row(row.id()).is_some()
+            || self.entry_at(row).is_none()
+        {
+            return;
+        }
+        let Some(origin) = self.tree_row_under(at).and_then(|i| self.tree_row_at(i)) else {
+            return;
+        };
+        let mut drag = self.new_drag(row.clone(), vec![row.clone()], origin, at, cx);
+        drag.from_tree = true;
+        self.folder_page.folders.drag = Some(drag);
+    }
+
+    /// Each frame of a drag: a closed folder rested on long enough opens, and the tree scrolls
+    /// while the pointer is near its top or bottom. Nothing runs once the drag is over.
+    fn drag_tick(&mut self, dt: f32, cx: &mut Context<Self>) {
+        let Some(d) = self
+            .folder_page
+            .folders
+            .drag
+            .as_mut()
+            .filter(|d| d.started && !d.returning)
+        else {
+            return;
+        };
+        let at = d.at;
+        if d.hold
+            .as_ref()
+            .is_some_and(|(_, since)| crate::clock::since(*since) >= DWELL)
+            && let Some((folder, _)) = d.hold.take()
+        {
+            self.expanded.insert(folder);
+        }
+        let Some(list) = self
+            .tree_list()
+            .filter(|_| self.tree_row_under(at).is_some())
+        else {
+            return;
+        };
+        let b = list.bounds();
+        let (dir, speed) = crate::editor::view::edge_autoscroll(
+            f32::from(at.y),
+            f32::from(b.top()),
+            f32::from(b.bottom()),
+        );
+        let offset = list.offset();
+        let y = (offset.y - px(dir as f32 * speed * dt))
+            .max(-list.max_offset().y)
+            .min(px(0.));
+        if y != offset.y {
+            list.set_offset(point(offset.x, y));
+            self.move_card_drag(at, cx);
+        }
+    }
+
+    /// The button came up before the pointer moved: a click, not a drag.
+    fn drop_press(&mut self) {
+        if self
+            .folder_page
+            .folders
+            .drag
+            .as_ref()
+            .is_some_and(|d| !d.started)
+        {
+            self.folder_page.folders.drag = None;
+        }
+    }
+
+    /// The drag under way, not yet let go.
+    pub(crate) fn live_drag(&self) -> Option<&CardDrag> {
         self.folder_page
             .folders
             .drag
             .as_ref()
-            .is_some_and(|d| d.started && !d.returning && d.over.as_deref() == Some(id))
+            .filter(|d| d.started && !d.returning)
     }
 
+    /// A folder that would take what is carried (its card or list row lights up).
+    pub(crate) fn card_drop_over(&self, id: &str) -> bool {
+        self.live_drag()
+            .is_some_and(|d| matches!(&d.over, Some(Over::Card(f)) if f == id))
+    }
+
+    /// Whether `id`'s card is the one carried away from the page.
     pub(crate) fn card_dragging(&self, id: &str) -> bool {
         self.folder_page
             .folders
             .drag
             .as_ref()
-            .is_some_and(|d| d.started && d.id == id)
+            .is_some_and(|d| d.started && !d.from_tree && d.picked.id() == id)
     }
 
     fn move_card_drag(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
-        if !self
-            .folder_page
-            .folders
-            .drag
-            .as_ref()
-            .is_some_and(|d| d.started && !d.returning)
-        {
+        let Some(d) = self.live_drag() else {
             return;
+        };
+        let (carried, within) = (d.carried.clone(), d.within.clone());
+        let takes = |into: &EntryKey| !self.drop_moves(&carried, &within, into).is_empty();
+        let at_tree = self.beside_tree(at);
+        let (mut over, mut target, mut hold) = (None, None, None);
+        if at_tree {
+            // Over the sidebar the page's folders and gaps are out of reach.
+            let (into, closed) = self
+                .tree_row_under(at)
+                .map_or((None, None), |i| self.tree_aim(i));
+            over = into.filter(|t| takes(t)).map(Over::Tree);
+            hold = closed.filter(|k| !within.contains(k));
+            target = d.slots.iter().position(|(k, _)| k == d.picked.id());
+        } else if matches!(
+            self.view,
+            crate::app::View::Default | crate::app::View::Folder
+        ) {
+            // Only folders on the page now: bounds linger for cards of pages left behind.
+            let shown = self.level_entries(self.folder_current.as_deref());
+            let card = |id: &str| {
+                shown.iter().any(|e| {
+                    e.id == id && e.meta.folder.is_some() && e.note.is_none() && takes(&e.key())
+                })
+            };
+            let (folder, gap) = if d.slots.is_empty() {
+                let bounds = self.folder_page.folders.bounds.borrow();
+                let hit = shown
+                    .iter()
+                    .filter(|e| bounds.get(&e.id).is_some_and(|b| b.contains(&at)))
+                    .find(|e| card(&e.id));
+                (hit.map(|e| e.id.clone()), None)
+            } else {
+                aim_reorder(d, at, &card)
+            };
+            (over, target) = (folder.map(Over::Card), gap);
         }
-        // Only folders on the page now: bounds linger for cards of pages left behind.
-        let shown = self.level_entries(self.folder_current.as_deref());
-        let takes = |id: &str| {
-            id != self
-                .folder_page
-                .folders
-                .drag
-                .as_ref()
-                .map_or("", |d| d.id.as_str())
-                && shown
-                    .iter()
-                    .any(|e| e.id == id && e.meta.folder.is_some() && e.note.is_none())
-        };
-        let (over, target) = match self
-            .folder_page
-            .folders
-            .drag
-            .as_ref()
-            .filter(|d| !d.slots.is_empty())
-        {
-            Some(d) => aim_reorder(d, at, &takes),
-            None => (
-                shown
-                    .iter()
-                    .filter(|e| takes(&e.id))
-                    .find(|e| {
-                        self.folder_page
-                            .folders
-                            .bounds
-                            .borrow()
-                            .get(&e.id)
-                            .is_some_and(|b| b.contains(&at))
-                    })
-                    .map(|e| e.id.clone()),
-                None,
-            ),
-        };
         let Some(d) = self.folder_page.folders.drag.as_mut() else {
             return;
         };
         d.at = at;
+        d.at_tree = at_tree;
         if let Some(t) = target {
             d.target = t;
         }
+        if d.hold.as_ref().map(|h| &h.0) != hold.as_ref() {
+            d.hold = hold.map(|k| (k, crate::clock::now()));
+        }
         if over != d.over {
             // The folder notices: a small dip as its mouth opens.
-            if let Some(f) = over
-                .as_ref()
-                .and_then(|k| self.folder_page.folders.fx.get_mut(k))
+            if let Some(Over::Card(f)) = &over
+                && let Some(f) = self.folder_page.folders.fx.get_mut(f)
             {
                 f.dip.v -= 1.6;
             }
@@ -1232,7 +1373,7 @@ impl Workspace {
         cx.notify();
     }
 
-    fn end_card_drag(&mut self, cx: &mut Context<Self>) {
+    fn end_card_drag(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(d) = self
             .folder_page
             .folders
@@ -1243,21 +1384,12 @@ impl Workspace {
             self.folder_page.folders.drag = None;
             return;
         };
-        let target = d.over.clone().and_then(|f| {
-            self.folder_page
-                .folders
-                .bounds
-                .borrow()
-                .get(&f)
-                .copied()
-                .map(|b| (f, b))
-        });
-        let source = d.slots.iter().position(|(k, _)| *k == d.id);
-        if target.is_none() && source.is_some_and(|s| s != d.target) {
+        let source = d.slots.iter().position(|(k, _)| k == d.picked.id());
+        if d.over.is_none() && source.is_some_and(|s| s != d.target) {
             // 手动排序: into the gap. The others stay where they are drawn; the card
             // comes down from where the carried one was let go.
             let (id, order) = (
-                d.id.clone(),
+                d.picked.id().to_string(),
                 drag_order(d)
                     .into_iter()
                     .map(str::to_string)
@@ -1281,7 +1413,7 @@ impl Workspace {
             self.reorder_page_item(&id, before, cx);
             return;
         }
-        let Some((folder, b)) = target else {
+        let Some(over) = d.over.clone() else {
             // Not over a folder, nor moved: the carried one flies back and becomes the card again.
             let Some(d) = self.folder_page.folders.drag.as_mut() else {
                 return;
@@ -1291,29 +1423,55 @@ impl Workspace {
             cx.notify();
             return;
         };
-        let id = d.id.clone();
+        let (into, card) = match over {
+            Over::Card(f) => {
+                let b = self.folder_page.folders.bounds.borrow().get(&f).copied();
+                (self.shown_key(&f), b.map(|b| (f, b)))
+            }
+            Over::Tree(into) => (into, None),
+        };
+        let (carried, within, from_tree) = (d.carried.clone(), d.within.clone(), d.from_tree);
+        let id = d.picked.id().to_string();
         // Hand the paper to the folder where it is; it slides in behind the glass.
         let [x, y, w, h] = d.rect.p;
-        let local = [x - f32::from(b.left()), y - f32::from(b.top()), w, h];
-        // The others close the gap it leaves, from where they are drawn.
-        let rest: Vec<&str> = d
-            .slots
-            .iter()
-            .map(|(k, _)| k.as_str())
-            .filter(|k| *k != id)
-            .collect();
-        self.settle_card_motion(&rest);
+        if !from_tree {
+            // The others close the gap it leaves, from where they are drawn.
+            let rest: Vec<&str> = d
+                .slots
+                .iter()
+                .map(|(k, _)| k.as_str())
+                .filter(|k| *k != id)
+                .collect();
+            self.settle_card_motion(&rest);
+        }
         self.folder_page.folders.drag = None;
-        let fx = self
-            .folder_page
-            .folders
-            .fx
-            .entry(folder.clone())
-            .or_insert_with(FolderFx::new);
-        fx.arrival = Some((id.clone(), Spring::new(local)));
-        fx.front = Some(id.clone());
-        fx.dip.v += 5.5;
-        self.move_into_folder(&id, &folder, cx);
+        if let Some((folder, b)) = card {
+            let fx = self
+                .folder_page
+                .folders
+                .fx
+                .entry(folder)
+                .or_insert_with(FolderFx::new);
+            if !from_tree {
+                let local = [x - f32::from(b.left()), y - f32::from(b.top()), w, h];
+                fx.arrival = Some((id.clone(), Spring::new(local)));
+                fx.front = Some(id);
+            }
+            fx.dip.v += 5.5;
+        }
+        let rows = self.drop_moves(&carried, &within, &into);
+        if rows.is_empty() {
+            cx.notify();
+            return;
+        }
+        // Ticked cards leave 批量管理 with the move, as the Move dialog's do.
+        if !from_tree {
+            self.batch = None;
+        }
+        // The one move: the same checks, undo and refusals as 移动到. The keys go back to the
+        // window as they do from its dialog, so ⌘Z right away takes the move back.
+        self.move_keys(&rows, Some(into), cx);
+        window.focus(&self.focus, cx);
     }
 
     pub(crate) fn render_card_drag_overlay(
@@ -1321,33 +1479,33 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if !matches!(
+        let d = self.folder_page.folders.drag.as_ref()?;
+        let on_page = matches!(
             self.view,
             crate::app::View::Default | crate::app::View::Folder
-        ) {
+        );
+        // A card's drag ends with its page; a row's follows the pointer anywhere. Either ends if
+        // what it carries is gone (another program, sync).
+        let carried = self.entry_at(&d.picked).cloned();
+        let Some(e) = carried.filter(|_| d.from_tree || on_page) else {
             self.folder_page.folders.drag = None;
             return None;
+        };
+        if !d.started {
+            return Some(watch_press(cx));
         }
-        let folder_bounds = self
-            .folder_page
-            .folders
-            .drag
-            .as_ref()
-            .and_then(|d| d.over.clone())
-            .and_then(|f| self.folder_page.folders.bounds.borrow().get(&f).copied());
-        // The carried row, found before the drag is borrowed out of the page.
-        let carried = self.folder_page.folders.drag.as_ref();
-        let carried = carried.map(|d| self.shown_key(&d.id))?;
-        let d = self
-            .folder_page
-            .folders
-            .drag
-            .as_mut()
-            .filter(|d| d.started)?;
+        let folder_bounds = match &d.over {
+            Some(Over::Card(f)) => self.folder_page.folders.bounds.borrow().get(f).copied(),
+            _ => None,
+        };
+        let count = d.carried.len();
         let now = crate::clock::now();
-        let dt = d.last.replace(now).map_or(1. / 120., |t| {
+        let dt = d.last.map_or(1. / 120., |t| {
             now.duration_since(t).as_secs_f32().min(0.032)
         });
+        self.drag_tick(dt, cx);
+        let d = self.folder_page.folders.drag.as_mut()?;
+        d.last = Some(now);
         if !d.returning {
             // The size a paper has inside a folder, from pickup to drop; a row's face, a chip's.
             let (w, h) = if d.chip {
@@ -1367,6 +1525,10 @@ impl Workspace {
                 f32::from(d.at.x) - grab_x * w,
                 f32::from(d.at.y) - if d.chip { 0.5 } else { d.grab.1 } * h,
             );
+            if d.at_tree {
+                // Below and right of the pointer, so the row it is on can be read.
+                (x, y) = (f32::from(d.at.x) + 12., f32::from(d.at.y) + 8.);
+            }
             if let Some(b) = folder_bounds {
                 // Drawn toward the folder's mouth, held just above the glass (a list row: toward its row).
                 let (fx, fy) = if d.list {
@@ -1390,8 +1552,6 @@ impl Workspace {
         }
         window.request_animation_frame();
         let [x, y, w, h] = d.rect.p;
-        // By field: the drag is borrowed out of the page.
-        let e = self.entries.iter().find(|e| e.key() == carried)?.clone();
         let chip = d.chip;
         // The carried card is a page's skeleton (a heading bar and lines of text),
         // painted straight onto the GPU: nothing is laid out while it moves.
@@ -1442,7 +1602,7 @@ impl Workspace {
                         return;
                     }
                     w.move_card_drag(p, cx);
-                    w.end_card_drag(cx);
+                    w.end_card_drag(window, cx);
                 }),
             )
             .child(
@@ -1457,10 +1617,54 @@ impl Workspace {
                     .map(|d| match face {
                         Some(f) => d.child(f),
                         None => d.child(lines),
-                    }),
+                    })
+                    // several ticked ones move together: how many
+                    .children((count > 1).then(|| {
+                        div()
+                            .debug_selector(|| "drag-count".into())
+                            .absolute()
+                            .top(px(-8.))
+                            .right(px(-8.))
+                            .min_w(px(20.))
+                            .h(px(20.))
+                            .px(px(6.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded_full()
+                            .bg(Theme::primary())
+                            .text_color(gpui::white())
+                            .text_size(px(11.))
+                            .font_weight(FontWeight(650.))
+                            .child(count.to_string())
+                    })),
             );
         Some(deferred(layer).with_priority(5).into_any_element())
     }
+}
+
+/// Watches the window while a press may still become a drag: the pointer may leave the card or
+/// row before it has moved far enough, and the button may come up anywhere.
+fn watch_press(cx: &mut Context<Workspace>) -> AnyElement {
+    let ws = cx.weak_entity();
+    canvas(
+        |_, _, _| {},
+        move |_, _, window, _| {
+            let moved = ws.clone();
+            window.on_mouse_event(move |ev: &MouseMoveEvent, phase, _, cx| {
+                if phase.capture() {
+                    let _ = moved.update(cx, |w, cx| w.track_card_press(ev, cx));
+                }
+            });
+            window.on_mouse_event(move |ev: &MouseUpEvent, phase, _, cx| {
+                if phase.capture() && ev.button == MouseButton::Left {
+                    let _ = ws.update(cx, |w, _| w.drop_press());
+                }
+            });
+        },
+    )
+    .absolute()
+    .into_any_element()
 }
 
 // ---- Files dragged in from the Finder
@@ -2308,6 +2512,7 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::{CardDrag, Spring, aim_reorder, drag_order};
+    use crate::store::EntryKey;
     use gpui::{Bounds, point, px, size};
 
     /// Four cards in a row, 100 wide with 20 between; C is a folder; A is carried.
@@ -2323,8 +2528,14 @@ mod tests {
             .enumerate()
             .map(|(i, k)| (k.to_string(), slot(i)))
             .collect();
+        let a = EntryKey::new("top", "A");
         CardDrag {
-            id: "A".into(),
+            picked: a.clone(),
+            carried: vec![a].into(),
+            within: Default::default(),
+            from_tree: false,
+            at_tree: false,
+            hold: None,
             start: point(px(50.), px(60.)),
             at: point(px(50.), px(60.)),
             started: true,

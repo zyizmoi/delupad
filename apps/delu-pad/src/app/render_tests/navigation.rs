@@ -164,7 +164,9 @@ fn the_header_crumb_follows_a_note_moved_to_another_top_folder(cx: &mut TestAppC
                 .map(|e| e.id.clone())
         })
         .expect("the Two folder");
-    ws.update(cx, |w, cx| w.move_into_folder(&note_id, &two_id, cx));
+    ws.update(cx, |w, cx| {
+        w.move_docs(std::slice::from_ref(&note_id), Some(two_id.clone()), cx)
+    });
     cx.run_until_parked();
     draw(cx, &ws, (1360., 900.));
     cx.run_until_parked();
