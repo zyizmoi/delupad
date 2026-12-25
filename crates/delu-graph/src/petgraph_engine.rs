@@ -17,7 +17,7 @@ use petgraph::visit::{EdgeFiltered, EdgeRef};
 use std::collections::{BTreeMap, HashSet};
 
 /// Longest quote taken from a passage, in characters.
-const PASSAGE_CHARS: usize = 240;
+pub(crate) const PASSAGE_CHARS: usize = 240;
 
 /// The parts of a [`PetGraphEngine`], for changing a graph in place.
 #[derive(Debug, Clone, Default)]
