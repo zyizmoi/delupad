@@ -3957,6 +3957,9 @@ fn inline(t: &RichText, br: &str, files: &mut impl FnMut(&InlineKind) -> Option<
                         && (body.starts_with("https://") || body.starts_with("http://"))
                         || body.starts_with("www.") && url == format!("https://{body}"))
             });
+        // (where the address would be read short, at a letter of another script or a closing
+        // mark, it is written as a link)
+        let bare = bare && crate::paste::bare_url(body) == Some(body.len());
         // (an address in it written as a link: no words of one after for the next run to look at)
         let mut wrapped = false;
         let mut x = if bare {
@@ -5600,6 +5603,26 @@ mod tests {
             assert!(kids.iter().all(|k| !k.text.text.contains('^')), "{kids:?}");
             assert_eq!(write_file(&back, "", None), md);
         }
+    }
+
+    /// A bare address reads as a link only as far as it goes unbroken and in ASCII: a link it
+    /// would cut short is written with its address.
+    #[test]
+    fn a_link_to_an_address_with_chinese_in_it_stays_whole() {
+        for url in ["http://a.cn/路", "http://例.中国", "http://a.cn/x."] {
+            let xml = format!("<title></title><p>see <a href=\"{url}\">{url}</a> now</p>");
+            let md = write_file(&crate::docxml::parse(&xml).unwrap(), "", None);
+            let text = &parse_file(&md, "", None).blocks[0].text;
+            assert_eq!(text.text, format!("see {url} now"), "{md:?}");
+            let links: Vec<_> = text
+                .spans()
+                .filter_map(|(r, m)| Some((&text.text[r], m.link.as_deref()?)))
+                .collect();
+            assert_eq!(links, [(url, url)], "{md:?}");
+        }
+        let plain = "<title></title><p><a href=\"http://a.cn/x\">http://a.cn/x</a></p>";
+        let doc = crate::docxml::parse(plain).unwrap();
+        assert_eq!(write_file(&doc, "", None), "http://a.cn/x\n");
     }
 
     /// A picture in a cell reads back as the picture it was, with its width, and turns no other
