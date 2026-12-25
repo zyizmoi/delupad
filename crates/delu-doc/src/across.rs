@@ -2948,6 +2948,101 @@ mod tests {
         assert!(record.get("files").is_none(), "{record}");
     }
 
+    /// Every move and rename record `lib` holds, beta 5's included.
+    fn records(lib: &Lib) -> Vec<PathBuf> {
+        let mut found: Vec<PathBuf> = ["moves", "renames"]
+            .iter()
+            .flat_map(|d| {
+                crate::vfs::read_dir(lib.0.join(".delu").join(d))
+                    .into_iter()
+                    .flatten()
+            })
+            .flatten()
+            .map(|e| e.path())
+            .collect();
+        found.extend(Some(lib.0.join(".delu/move-journal.json")).filter(|p| p.fs_exists()));
+        found
+    }
+
+    #[test]
+    fn a_record_that_waits_is_never_written_over() {
+        for other in [true, false] {
+            let (la, lb, lc) = (
+                Lib::new("waits-a"),
+                Lib::new("waits-b"),
+                Lib::new("waits-c"),
+            );
+            put_file(&la, "甲.md", "mine\n");
+            put_file(&la, "乙.md", "also mine\n");
+            let (mut a, mut b) = (la.open(), lb.open());
+            let (p, q) = (entry_at(&mut a, "甲.md"), entry_at(&mut a, "乙.md"));
+            a.keep_version(&p, "earlier words\n", true, true);
+            a.set_pinned(&p, true).unwrap();
+            let _ = b.list();
+            // Stopped part way: on another disk with the originals set aside and not yet sorted.
+            stopped_at(if other { "compare" } else { "history" }, || {
+                let _ = over(&mut a, &mut b, &p, other);
+            });
+            OTHER_DISK.with(|o| o.set(false));
+            drop((a, b));
+            if other {
+                // Another program had written to the original after it was copied.
+                let aside = crate::vfs::read_dir(la.0.join(".delu/library/leaving"))
+                    .unwrap()
+                    .flatten()
+                    .next()
+                    .unwrap()
+                    .path()
+                    .join("甲.md");
+                crate::vfs::write(&aside, "mine\nadded\n").unwrap();
+            }
+            // The disk goes, and a second note is moved meanwhile.
+            let gone = lb.0.with_extension("gone");
+            crate::vfs::rename(&lb.0, &gone).unwrap();
+            let (mut a, mut c) = (la.open(), lc.open());
+            over(&mut a, &mut c, &q, other).unwrap();
+            drop((a, c));
+            crate::vfs::rename(&gone, &lb.0).unwrap();
+            let a = la.open();
+            let mut b = lb.open();
+            assert_eq!(lb.read("甲.md"), "mine\n", "{other}");
+            let there = entry_at(&mut b, "甲.md");
+            assert!(entry(&mut b, &there).unwrap().meta.pinned, "{other}");
+            if other {
+                // Changed after the copy: the words are back, with the note's id and History.
+                assert_eq!(la.read("甲.md"), "mine\nadded\n");
+                assert_eq!(a.versions(&p).len(), 1);
+            } else {
+                assert_eq!(there, p);
+                assert_eq!(b.versions(&p).len(), 1);
+                assert!(!la.0.join("甲.md").fs_exists());
+            }
+            assert_eq!(lc.read("乙.md"), "also mine\n");
+            assert_eq!(records(&la), Vec::<PathBuf>::new(), "{other}");
+        }
+    }
+
+    #[test]
+    fn the_next_rename_does_not_write_over_one_that_was_stopped() {
+        let la = Lib::new("two-renames");
+        put_file(&la, "甲.md", "one\n");
+        put_file(&la, "乙.md", "two\n");
+        put_file(&la, "页.md", "[甲](甲.md) [乙](乙.md)\n");
+        // Two windows; the one renaming dies before the links have followed.
+        let (mut a, mut b) = (la.open(), la.open());
+        let q = entry_at(&mut a, "乙.md");
+        let p = entry_at(&mut b, "甲.md");
+        stopped_at("relink", || {
+            let _ = b.rename(&p, "丙");
+        });
+        drop(b);
+        a.list();
+        a.rename(&q, "丁").unwrap();
+        drop(a);
+        let _a = la.open();
+        assert_eq!(dead_links(&la.0), Vec::<String>::new());
+    }
+
     /// Runs `run` with the process dying before the step `at`.
     fn stopped_at(at: &'static str, run: impl FnOnce()) {
         let _stop = Meanwhile::at(at, || panic!("stopped"));
