@@ -154,6 +154,9 @@ const FLOWS = {
     const title = newTitle();
     await newNote(title, broken === 'typed' ? 'maple ston' : 'maple stone');
     await check('typed', holds(title, 'maple stone'));
+    // The bar offers Paste only with something on the clipboard.
+    await phone.setClipboard('From another app.');
+    await previewGone();
     const text = await line('maple stone');
     const before = phone.capture().toString('base64');
     const word = { x: text.x1 + 80, y: text.y };
@@ -200,7 +203,8 @@ const FLOWS = {
     await check('keyboard', holds(first, 'maple stone'), 4000);
     const goBack = (check) => broken !== check && phone.back();
 
-    await phone.press('Comments');
+    // Without the keyboard the comments open from the bar at the bottom.
+    await phone.press('Delu');
     await phone.wait('Close');
     goBack('card');
     await check('card', lacks('Close'), 4000);
