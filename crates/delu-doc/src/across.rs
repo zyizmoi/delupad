@@ -263,7 +263,7 @@ fn sort_out(
         from.join(rel)
     };
     match put_back(at, &to) {
-        Ok(()) => back.push(rel.to_path_buf()),
+        Ok(_) => back.push(rel.to_path_buf()),
         Err(e) => warnings.push(format!(
             "Moved to the other folder, but a changed file could not be put back and is in {}: {e}",
             at.display()
@@ -271,8 +271,19 @@ fn sort_out(
     }
 }
 
+/// Removes the folder `p` and those in it, as far as they hold no file.
+fn remove_emptied(p: &Path) {
+    for e in crate::vfs::read_dir(p).into_iter().flatten().flatten() {
+        if e.file_type().is_ok_and(|t| t.is_dir()) {
+            remove_emptied(&e.path());
+        }
+    }
+    let _ = crate::vfs::remove_dir(p);
+}
+
 /// `at` to `to`, or to a numbered name beside it when another program has made a file there since.
-fn put_back(at: &Path, to: &Path) -> std::io::Result<()> {
+/// Returns where it went.
+fn put_back(at: &Path, to: &Path) -> std::io::Result<PathBuf> {
     if let Some(dir) = to.parent() {
         crate::vfs::create_dir_all(dir)?;
     }
@@ -289,7 +300,7 @@ fn put_back(at: &Path, to: &Path) -> std::io::Result<()> {
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && n < 100 => {
                 dest = to.with_file_name(format!("{}{ext}", layout::numbered(&stem, n)));
             }
-            r => return r,
+            r => return r.map(|()| dest),
         }
     }
 }
@@ -1942,16 +1953,17 @@ impl Store {
         let Some(target) = self.read_journal(path).map(|j| j.target) else {
             return;
         };
-        // Its folder is not reachable: wait.
-        if !target.fs_is_dir() {
-            return;
-        }
-        let Ok(mut to) = Self::open_with(
-            target.clone(),
-            &library_key(&target),
-            self.me.clone(),
-            false,
-        ) else {
+        // Its folder is not reachable: the record waits, and nothing is left set aside.
+        let to = target.fs_is_dir().then(|| {
+            Self::open_with(
+                target.clone(),
+                &library_key(&target),
+                self.me.clone(),
+                false,
+            )
+        });
+        let Some(Ok(mut to)) = to else {
+            self.bring_back(path);
             return;
         };
         let Ok(_locks) = self.begin_write_both(&mut to) else {
@@ -2109,6 +2121,59 @@ impl Store {
         }
         self.warnings
             .push("Finished a move to another folder that was interrupted".into());
+    }
+
+    /// The other folder of the move recorded at `path` cannot be reached: what was set aside to be
+    /// let go goes back where it was, numbered beside a file made there since.
+    fn bring_back(&mut self, path: &Path) {
+        // (a move still running holds this: its record is gone by the time it lets go)
+        let Ok(_write) = self.begin_write() else {
+            return;
+        };
+        let Some(j) = self.read_journal(path) else {
+            return;
+        };
+        let src_rel = &j.moves[0].1;
+        let out = self.internal().join("leaving").join(&j.token);
+        let aside = out.join(base_name(src_rel));
+        let from = self.abs(src_rel);
+        let mut files = vec![];
+        files_under(&aside, Path::new(""), &mut files);
+        let mut back = None;
+        for rel in &files {
+            match put_back(&under(&aside, rel), &under(&from, rel)) {
+                Ok(at) => {
+                    back.get_or_insert(at);
+                }
+                Err(e) => self.warnings.push(format!(
+                    "A file set aside by a move could not be put back ({src_rel}): {e}"
+                )),
+            }
+        }
+        remove_emptied(&out);
+        let Some(at) = back else {
+            return;
+        };
+        // A note by the name it has now, a folder by its own.
+        let note = files.iter().any(|rel| rel.as_os_str().is_empty());
+        let name = if note {
+            at.file_stem()
+        } else {
+            from.file_name()
+        };
+        let name = name.unwrap_or_default().to_string_lossy();
+        let here = self
+            .top_dir
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy();
+        let said = crate::localized_format!(
+            "要移到的文件夹现在打不开，“{}”已放回“{}”。",
+            "“{}” is back in {}: the folder it was moving to cannot be opened.",
+            name,
+            here
+        );
+        self.warnings.push(said);
     }
 
     /// `recover_move` for a rename or move inside this folder, whose links were still to follow.

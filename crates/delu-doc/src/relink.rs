@@ -1240,8 +1240,11 @@ impl Store {
         let _turn = (!locked).then(|| gate.turn());
         for _ in 0..REWRITE_TRIES {
             let path = self.path(k);
-            let Ok(text) = crate::vfs::read_to_string(&path) else {
-                return;
+            let text = match crate::vfs::read_to_string(&path) {
+                Ok(text) => text,
+                // (deleted meanwhile: there is nothing to follow)
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
+                Err(e) => return self.warn_links(k, &e),
             };
             let mut assets = std::mem::take(&mut job.prog.assets);
             let plan = self.relinked_text(job, c, &text, &mut assets);
