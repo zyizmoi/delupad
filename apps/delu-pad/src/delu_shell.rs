@@ -3760,7 +3760,6 @@ impl crate::editor::view::Editor {
         let mut col = div().flex().flex_col().w_full().child(chips);
         if let Some(prop) = &property {
             let block = self.property_clash().map(|(id, _)| id);
-            let ids: Vec<_> = block.into_iter().collect();
             let ringed = block.is_some_and(|id| self.clash_ringed(id));
             // A property pair draws here, in the properties area, not at the fence: this
             // device's value on its row, the other one hung under it (mockup-sync-clash
@@ -3777,7 +3776,14 @@ impl crate::editor::view::Editor {
                     .line_height(px(25.))
                     .child(value.to_string())
             };
-            let proven = self.clash_info.is_proven(prop.ordinal);
+            // Whose value comes first is not known: one label over both, as in the body.
+            let known = self.clash_info.pair(prop.ordinal).known();
+            let label = self.clash_label_el(prop.ordinal, ringed, cx);
+            let (top, over) = if known {
+                (None, Some(label))
+            } else {
+                (Some(label), None)
+            };
             let other = div()
                 .relative()
                 .mt(px(10.))
@@ -3787,17 +3793,7 @@ impl crate::editor::view::Editor {
                 .flex()
                 .flex_col()
                 .children(ringed.then(|| crate::editor::clash_ring("clash-ring", 7., 9.)))
-                .child(self.clash_label_el(
-                    prop.ordinal,
-                    &ids,
-                    if proven {
-                        crate::editor::view::LabelWhich::Other
-                    } else {
-                        crate::editor::view::LabelWhich::VersionB
-                    },
-                    ringed,
-                    cx,
-                ))
+                .children(over)
                 .child(
                     said("clash-property-other", ", the other version", &prop.value)
                         .text_color(c(Token::Ink2)),
@@ -3815,10 +3811,11 @@ impl crate::editor::view::Editor {
                 .flex_col()
                 .flex_1()
                 .min_w_0()
+                .children(top)
                 .child(
                     said(
                         "clash-property-own",
-                        if proven { ", yours" } else { "" },
+                        if known { ", yours" } else { "" },
                         &prop.own,
                     )
                     .debug_selector(|| "clash-property-own".into())

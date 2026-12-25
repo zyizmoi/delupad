@@ -14,6 +14,7 @@ use crate::design::{
 };
 use crate::editor::core::Core;
 use crate::input::{TextField, TextFieldEvent};
+use crate::store::EntryKey;
 use crate::theme::{self, Theme};
 use crate::ui::{format_date, format_time};
 use delu_doc::changes::Change;
@@ -513,22 +514,34 @@ fn scrub_union(
 pub(crate) fn note_has_clash(text: &str) -> bool {
     !delu_sync::find_clashes(text).is_empty() || !delu_sync::find_conflicts(text).is_empty()
 }
-/// The newest recorded clash pair for `id`: (local snapshot name, other
-/// snapshot name, other device name) from the sidecar under `history/<id>/`.
-pub(crate) fn clash_pair_names(
-    internal: &std::path::Path,
-    id: &str,
-) -> Option<(String, String, String)> {
-    let text =
+/// One sidecar line saying which of a pair's two versions was this device's, by their hashes
+/// (sync-clash-and-caret §2.4).
+pub(crate) struct ClashFinding {
+    pub mine: String,
+    pub theirs: String,
+    /// The other device's name, empty where none is known.
+    pub device: String,
+    pub ts: u64,
+}
+
+/// Every finding recorded for `id`, in file order.
+pub(crate) fn clash_findings(internal: &std::path::Path, id: &str) -> Vec<ClashFinding> {
+    let Ok(text) =
         delu_doc::vfs::read_to_string(internal.join("history").join(id).join("clash-pairs.jsonl"))
-            .ok()?;
-    let last = text.lines().rev().find(|l| !l.trim().is_empty())?;
-    let v: serde_json::Value = serde_json::from_str(last).ok()?;
-    Some((
-        v.get("local")?.as_str()?.to_string(),
-        v.get("other")?.as_str()?.to_string(),
-        v.get("other_device")?.as_str()?.to_string(),
-    ))
+    else {
+        return Vec::new();
+    };
+    text.lines()
+        .filter_map(|line| {
+            let v: serde_json::Value = serde_json::from_str(line).ok()?;
+            Some(ClashFinding {
+                mine: v.get("mine")?.as_str()?.to_string(),
+                theirs: v.get("theirs")?.as_str()?.to_string(),
+                device: v.get("device")?.as_str()?.to_string(),
+                ts: v.get("ts")?.as_u64()?,
+            })
+        })
+        .collect()
 }
 
 /// One sidecar entry: a clash pair's two snapshots and devices, recorded at
@@ -539,7 +552,6 @@ pub(crate) struct ClashEntry {
     pub local_device: String,
     pub other: String,
     pub other_device: String,
-    pub ts: u64,
 }
 
 /// Every recorded clash-pair sidecar entry for `id`, in file order.
@@ -557,7 +569,6 @@ pub(crate) fn clash_pair_entries(internal: &std::path::Path, id: &str) -> Vec<Cl
                 local_device: v.get("local_device")?.as_str()?.to_string(),
                 other: v.get("other")?.as_str()?.to_string(),
                 other_device: v.get("other_device")?.as_str()?.to_string(),
-                ts: v.get("ts")?.as_u64()?,
             })
         })
         .collect()
@@ -581,34 +592,8 @@ pub(crate) fn clash_captions(entries: &[ClashEntry]) -> HashMap<String, String> 
     out
 }
 
-/// The frontmatter head entry line for `key` in `text` (with its byte range,
-/// excluding the terminator), when the key sits in the head.
-pub(crate) fn head_entry_line(text: &str, key: &str) -> Option<(String, std::ops::Range<usize>)> {
-    let mut at = 0usize;
-    let mut seen_open = false;
-    for line in text.split_inclusive('\n') {
-        let body = line.trim_end_matches(['\r', '\n']);
-        if !seen_open {
-            seen_open = body.trim_end() == "---";
-            at += line.len();
-            continue;
-        }
-        if body.trim_end() == "---" || body.trim_end() == "..." {
-            break;
-        }
-        if body
-            .split_once(':')
-            .is_some_and(|(k, _)| k.trim_end() == key)
-        {
-            return Some((body.to_string(), at..at + body.len()));
-        }
-        at += line.len();
-    }
-    None
-}
-
 /// The spoken form of a relative time ("2 min ago" → "2 minutes ago").
-fn spoken_rel(rel: &str) -> String {
+pub(crate) fn spoken_rel(rel: &str) -> String {
     rel.replace(
         " min ago",
         if rel.starts_with("1 ") {
@@ -630,7 +615,7 @@ fn spoken_rel(rel: &str) -> String {
 /// The other side's snapshot name from the newest clash-pair sidecar entry
 /// for `id` under `internal` (the versions root), if one was recorded.
 pub(crate) fn clash_other_snapshot(internal: &std::path::Path, id: &str) -> Option<String> {
-    clash_pair_names(internal, id).map(|(_, other, _)| other)
+    clash_pair_entries(internal, id).pop().map(|e| e.other)
 }
 
 impl Workspace {
@@ -1112,6 +1097,10 @@ impl Workspace {
         let Some(pick) = self.history.as_mut().and_then(|h| h.pick.take()) else {
             return;
         };
+        // A clash pick was opened from the note: back to it.
+        if pick.clash.is_some() {
+            return self.close_history(cx);
+        }
         if let Some(h) = self.history.as_mut() {
             h.drawer_open = true;
         }
@@ -1265,6 +1254,17 @@ impl Workspace {
                 return;
             }
         };
+        // A note with no saved version has no page held yet, to come back to.
+        if self.preview.is_none()
+            && let Some(ed) = &self.editor
+        {
+            let e = ed.read(cx);
+            self.preview = Some(Preview {
+                core: e.core.clone(),
+                reading: e.read_only,
+                name: String::new(),
+            });
+        }
         let title = self
             .preview
             .as_ref()
@@ -1301,100 +1301,45 @@ impl Workspace {
         self.store.top_path(&top)
     }
 
-    /// Review for one clash pair: the History pick view over the two
-    /// snapshots taken at sync time; saving splices the composed span into
-    /// the live note (snapshot first, through the normal pick save).
-    pub fn open_clash_pick(
-        &mut self,
-        pair: delu_sync::ClashConflict,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    /// Review for one clash pair: the History pick view over two readings of the note, the pair
+    /// settled one way in each. It needs no snapshot.
+    pub fn open_clash_pick(&mut self, ordinal: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(id) = self.current.clone() else {
-            return;
-        };
-        let Some(root) = self.sync_library_root() else {
-            return;
-        };
-        let internal = root.join(delu_doc::store::INTERNAL);
-        let Some((local_name, other_name, other_device)) = clash_pair_names(&internal, &id) else {
-            self.show_toast(
-                "No snapshots to review this merge from yet; both versions are in the note text.",
-                cx,
-            );
-            return;
-        };
-        let read = |name: &str| {
-            delu_doc::versions::read_bytes(&internal, &id, name, false)
-                .ok()
-                .map(|b| String::from_utf8_lossy(&b).into_owned())
-        };
-        let (Some(a_raw), Some(b_local)) = (read(&other_name), read(&local_name)) else {
-            self.show_toast(
-                "No snapshots to review this merge from yet; both versions are in the note text.",
-                cx,
-            );
             return;
         };
         let Ok(live) = self.store.current_text(&self.store.key(&id)) else {
             return;
         };
-        self.open_history(&id, window, cx);
-        let when = self
-            .history
-            .as_ref()
-            .and_then(|h| h.versions.iter().find(|v| v.name == other_name))
-            .map_or_else(String::new, |v| {
-                format!("{}, {}", format_date(v.ms / 1000), hhmm(v.ms / 1000))
-            });
-        let clash_segs = {
-            let prop = delu_sync::is_property_pair(&live, &pair);
-            if prop {
-                let key = pair
-                    .first
-                    .lines()
-                    .next()
-                    .and_then(|line| line.split_once(':'))
-                    .map_or("", |(k, _)| k.trim_end());
-                head_entry_line(&b_local, key)
-                    .map(|(line, range)| (pair.first.clone(), line, range))
-            } else if b_local.contains(&pair.first) && !b_local.contains(&pair.second) {
-                b_local.find(&pair.first).map(|i| {
-                    (
-                        pair.second.clone(),
-                        pair.first.clone(),
-                        i..i + pair.first.len(),
-                    )
-                })
-            } else if b_local.contains(&pair.second) && !b_local.contains(&pair.first) {
-                b_local.find(&pair.second).map(|i| {
-                    (
-                        pair.first.clone(),
-                        pair.second.clone(),
-                        i..i + pair.second.len(),
-                    )
-                })
-            } else {
-                b_local.find(&pair.first).map(|i| {
-                    (
-                        pair.second.clone(),
-                        pair.first.clone(),
-                        i..i + pair.first.len(),
-                    )
-                })
-            }
+        let Some(pair) = delu_sync::find_whole_clashes(&live)
+            .into_iter()
+            .nth(ordinal)
+        else {
+            return self.refresh_clash_info(cx);
         };
-        let mut pick = crate::pick_view::PickState::new(
-            other_name.clone(),
-            format!("This device · {other_device} · {when}"),
-            a_raw,
-            b_local,
+        let info = self.editor.as_ref().map_or_else(Default::default, |e| {
+            e.read(cx).clash_info.pair(ordinal).clone()
+        });
+        // Nothing to pick from where one version is empty.
+        if info.one_empty() {
+            return;
+        }
+        let settled =
+            |action| delu_sync::apply_clash_action(&live, &pair, action, info.acts_first());
+        let (mine, other) = (
+            settled(delu_sync::ClashAction::KeepMine),
+            settled(delu_sync::ClashAction::UseOther),
         );
+        let label = if info.known() {
+            info.label()
+        } else {
+            "The second version".to_owned()
+        };
+        self.open_history(&id, window, cx);
+        let mut pick = crate::pick_view::PickState::new(String::new(), label, other, mine);
         pick.title = crate::settings::tr("复查此次合并", "Review this merge").to_string();
         pick.clash = Some(crate::pick_view::ClashPick {
             live_text: live,
-            span: pair.range.clone(),
-            segs: clash_segs,
+            ordinal,
         });
         if let Some(h) = self.history.as_mut() {
             h.pick = Some(pick);
@@ -1430,9 +1375,8 @@ impl Workspace {
         clash_other_snapshot(&root.join(delu_doc::store::INTERNAL), id)
     }
 
-    /// Review entry (§7): open the clash pick view over the two snapshots
-    /// taken at sync time; without snapshots (a clash from another path),
-    /// fall back to History previewing the other side's snapshot.
+    /// Review entry (§7): open the pick view on the note's first clash with two versions to pick
+    /// from; else (a legacy callout, or a deletion) History on the other side's snapshot.
     pub(crate) fn sync_review_merge(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(id) = self.current.clone() else {
             return;
@@ -1444,12 +1388,16 @@ impl Workspace {
             self.show_toast("No clash to review in this note.", cx);
             return;
         }
-        if self.clash_other_snapshot_for(&id).is_some()
-            && let Ok(live) = self.store.current_text(&self.store.key(&id))
-            && let Some(pair) = delu_sync::find_whole_clashes(&live).into_iter().next()
-        {
-            self.open_clash_pick(pair, window, cx);
-            return;
+        self.refresh_clash_info(cx);
+        let pick = self.editor.as_ref().and_then(|e| {
+            e.read(cx)
+                .clash_info
+                .pairs
+                .iter()
+                .position(|p| !p.one_empty())
+        });
+        if let Some(ordinal) = pick {
+            return self.open_clash_pick(ordinal, window, cx);
         }
         self.open_history(&id, window, cx);
         if let Some(name) = self.clash_other_snapshot_for(&id) {
@@ -1533,12 +1481,9 @@ impl Workspace {
         true
     }
 
-    /// Hands the editor its clash label data (mockup-sync-clash frames 1/7),
-    /// per pair (round-1 review B1/M6): orientation and device/time come
-    /// from the sidecar entry whose local snapshot holds this pair's local
-    /// version, falling back to the newest entry and name order. Cached on
-    /// the live-text hash + sidecar stat so autosaves do not re-read
-    /// snapshots (round-1 review M9).
+    /// Hands the editor its clash label data (mockup-sync-clash frames 1/7), per pair: the two
+    /// versions from the note, and whose they are from what its syncs recorded. Cached on the
+    /// live-text hash and the sidecar's stat, so autosaves do not read it again.
     pub(crate) fn refresh_clash_info(&mut self, cx: &mut Context<Self>) {
         let (Some(id), Some(ed)) = (self.current.clone(), self.editor.clone()) else {
             return;
@@ -1574,11 +1519,10 @@ impl Workspace {
             return;
         }
         let pairs = delu_sync::find_whole_clashes(&live);
-        let entries: Vec<ClashEntry> = internal
+        let findings = internal
             .as_ref()
-            .map_or_else(Vec::new, |root| clash_pair_entries(root, &id));
-        let mut snap_cache: std::collections::HashMap<String, String> =
-            std::collections::HashMap::new();
+            .filter(|_| !pairs.is_empty())
+            .map_or_else(Vec::new, |root| clash_findings(root, &id));
         let mut info = crate::editor::view::ClashInfo {
             src_key,
             dir: self
@@ -1588,133 +1532,41 @@ impl Workspace {
             ..Default::default()
         };
         for (i, pair) in pairs.iter().enumerate() {
-            let prop = delu_sync::is_property_pair(&live, pair);
-            fn snap_contains_plain(snap: &str, seg: &str) -> bool {
-                if seg.is_empty() {
-                    return false;
-                }
-                let snap_pairs = delu_sync::find_clashes(snap);
-                let mut from = 0;
-                while let Some(rel) = snap[from..].find(seg) {
-                    let at = from + rel;
-                    if !snap_pairs
-                        .iter()
-                        .any(|p| at >= p.range.start && at < p.range.end)
-                    {
-                        return true;
-                    }
-                    from = at + 1;
-                }
-                false
-            }
-            let key = pair
-                .first
-                .lines()
-                .next()
-                .and_then(|line| line.split_once(':'))
-                .map_or("", |(k, _)| k.trim_end())
-                .to_string();
-            let head_line = if prop {
-                head_entry_line(&live, &key).map(|(line, _)| line)
-            } else {
-                None
-            };
-            let (first_seg, second_seg) = if prop {
-                (head_line.clone().unwrap_or_default(), pair.first.clone())
-            } else {
-                (pair.first.clone(), pair.second.clone())
-            };
-            let mut chosen: Option<(usize, bool)> = None;
-            if let Some(root) = &internal {
-                // Newest entry first; a segment counts only where it stands
-                // as plain text in the snapshot, not inside a carried pair.
-                for (ei, entry) in entries.iter().enumerate().rev() {
-                    let snap = snap_cache.entry(entry.local.clone()).or_insert_with(|| {
-                        delu_doc::versions::read_bytes(root, &id, &entry.local, false)
-                            .map(|b| String::from_utf8_lossy(&b).into_owned())
-                            .unwrap_or_default()
-                    });
-                    let has_first = !first_seg.is_empty() && snap_contains_plain(snap, &first_seg);
-                    let has_second =
-                        !second_seg.is_empty() && snap_contains_plain(snap, &second_seg);
-                    if has_first ^ has_second {
-                        chosen = Some((ei, has_first));
-                        break;
-                    }
-                }
-            }
-            let proven = chosen.is_some();
-            let (device, rel, mine_first) = match chosen {
-                Some((ei, mf)) => {
-                    let e = &entries[ei];
-                    (e.other_device.clone(), crate::ui::when(e.ts), mf)
-                }
-                None => match entries.last() {
-                    Some(e) => (e.other_device.clone(), String::new(), true),
-                    None => ("another device".to_string(), String::new(), true),
-                },
-            };
-            let neutral_pair = match chosen
-                .map(|(ei, _)| &entries[ei])
-                .or_else(|| entries.last())
-            {
-                Some(e) => {
-                    if e.local_device.as_bytes() <= e.other_device.as_bytes() {
-                        (e.local_device.clone(), e.other_device.clone())
-                    } else {
-                        (e.other_device.clone(), e.local_device.clone())
-                    }
-                }
-                None => ("another device".to_string(), "another device".to_string()),
-            };
-            let spoken = if rel.is_empty() {
-                format!("Also from {device}. Choose what to keep.")
-            } else {
-                format!(
-                    "Also from {device}, {}. Choose what to keep.",
-                    spoken_rel(&rel)
-                )
-            };
-            info.devices.push(device);
-            info.rels.push(rel);
-            info.spokents.push(spoken);
-            info.mine_first.push(mine_first);
-            info.proven.push(proven);
-            let (mine, theirs) = if mine_first {
-                (&first_seg, &second_seg)
-            } else {
-                (&second_seg, &first_seg)
-            };
-            info.deleted
-                .push(match (proven, mine.trim(), theirs.trim()) {
-                    (true, "", _) => Some(crate::editor::view::Deleted::Here),
-                    (true, _, "") => Some(crate::editor::view::Deleted::There),
-                    _ => None,
-                });
-            info.neutral_devices.push(neutral_pair);
-            info.other_texts.push(if mine_first {
-                second_seg.clone()
-            } else {
-                first_seg.clone()
+            let versions = delu_sync::clash_versions(&live, pair);
+            let (first, second) = (
+                delu_crypt::sha256_hex(versions.0.as_bytes()),
+                delu_crypt::sha256_hex(versions.1.as_bytes()),
+            );
+            // The newest finding for these two versions, whichever stands first now.
+            let found = findings.iter().rev().find_map(|f| {
+                let mine_first = f.mine == first && f.theirs == second;
+                (mine_first || (f.mine == second && f.theirs == first)).then_some((f, mine_first))
             });
-            if prop && info.property.is_none() {
-                let other_entry = if mine_first {
-                    pair.first.clone()
-                } else {
-                    head_line.clone().unwrap_or_default()
-                };
-                let own_entry = if mine_first {
-                    head_line.clone().unwrap_or_default()
-                } else {
-                    pair.first.clone()
+            if delu_sync::is_property_pair(&live, pair) && info.property.is_none() {
+                let key = pair
+                    .first
+                    .lines()
+                    .next()
+                    .and_then(|line| line.split_once(':'))
+                    .map_or("", |(k, _)| k.trim_end())
+                    .to_string();
+                let (own, value) = match found {
+                    Some((_, false)) => (versions.1.clone(), versions.0.clone()),
+                    _ => (versions.0.clone(), versions.1.clone()),
                 };
                 info.property = Some(crate::editor::view::ClashProperty {
                     ordinal: i,
-                    key: key.clone(),
-                    value: other_entry,
-                    own: own_entry,
+                    key,
+                    value,
+                    own,
                 });
             }
+            info.pairs.push(crate::editor::view::PairInfo {
+                mine_first: found.map(|(_, mine_first)| mine_first),
+                device: found.map_or_else(String::new, |(f, _)| f.device.clone()),
+                rel: found.map_or_else(String::new, |(f, _)| crate::ui::when(f.ts)),
+                versions,
+            });
         }
         ed.update(cx, |e, cx| {
             if e.clash_info != info {
@@ -1725,25 +1577,15 @@ impl Workspace {
         });
     }
 
-    /// Review… for pair `ordinal`: the History pick view (existing flow).
+    /// Review… for pair `ordinal`: the History pick view.
     pub(crate) fn open_clash_review(
         &mut self,
         ordinal: usize,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.flush(cx) {
-            return;
-        }
-        let Some(id) = self.current.clone() else {
-            return;
-        };
-        let Ok(live) = self.store.current_text(&self.store.key(&id)) else {
-            return;
-        };
-        match delu_sync::find_whole_clashes(&live).get(ordinal).cloned() {
-            Some(pair) => self.open_clash_pick(pair, window, cx),
-            None => self.refresh_clash_info(cx),
+        if self.flush(cx) {
+            self.open_clash_pick(ordinal, window, cx);
         }
     }
 
@@ -1754,7 +1596,6 @@ impl Workspace {
         &mut self,
         ordinal: usize,
         choice: crate::editor::view::ClashChoice,
-        first: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -1762,12 +1603,12 @@ impl Workspace {
             return;
         }
         use crate::editor::view::{ClashChoice, Deleted};
+        use delu_sync::ClashAction;
         if matches!(choice, ClashChoice::Review) {
             return self.open_clash_review(ordinal, window, cx);
         }
-        let (mine_first, deleted) = self.editor.as_ref().map_or((true, None), |e| {
-            let info = &e.read(cx).clash_info;
-            (info.mine_first_at(ordinal), info.deleted_at(ordinal))
+        let info = self.editor.as_ref().map_or_else(Default::default, |e| {
+            e.read(cx).clash_info.pair(ordinal).clone()
         });
         if !self.flush(cx) {
             return;
@@ -1783,9 +1624,10 @@ impl Workspace {
             self.refresh_clash_info(cx);
             return;
         };
+        let (mine_first, deleted) = (info.acts_first(), info.deleted());
         let (action, toast_msg, mine_first) = match choice {
             ClashChoice::KeepMine => (
-                delu_sync::ClashAction::KeepMine,
+                ClashAction::KeepMine,
                 if deleted == Some(Deleted::Here) {
                     "Left it out · the other is in History"
                 } else {
@@ -1794,7 +1636,7 @@ impl Workspace {
                 mine_first,
             ),
             ClashChoice::UseThisOne => (
-                delu_sync::ClashAction::UseOther,
+                ClashAction::UseOther,
                 match deleted {
                     Some(Deleted::Here) => "Brought it back",
                     Some(Deleted::There) => "Deleted · yours is in History",
@@ -1802,18 +1644,19 @@ impl Workspace {
                 },
                 mine_first,
             ),
-            ClashChoice::KeepBoth => (
-                delu_sync::ClashAction::KeepBoth,
-                "Kept both versions",
-                mine_first,
-            ),
-            ClashChoice::KeepThisOne => {
-                (delu_sync::ClashAction::KeepMine, "Kept this version", first)
+            // By the file's order, so two devices that keep both write the same bytes.
+            ClashChoice::KeepBoth | ClashChoice::Review => {
+                (ClashAction::KeepBoth, "Kept both versions", true)
             }
-            ClashChoice::Review => (
-                delu_sync::ClashAction::KeepBoth,
-                "Kept both versions",
-                mine_first,
+            ClashChoice::KeepFirst => (
+                ClashAction::KeepMine,
+                "Kept the first · the other is in History",
+                true,
+            ),
+            ClashChoice::KeepSecond => (
+                ClashAction::UseOther,
+                "Kept the second · the other is in History",
+                true,
             ),
         };
         let new_text = delu_sync::apply_clash_action(&live, pair, action, mine_first);
@@ -1827,19 +1670,18 @@ impl Workspace {
         {
             Ok(doc) => {
                 if let Some(ed) = &self.editor {
-                    ed.update(cx, |e, cx| e.replace_document_undoable(doc, cx));
+                    ed.update(cx, |e, cx| e.settle_clash(ordinal, doc, cx));
                 }
-                self.unsaved = false;
-                self.status = crate::app::SaveStatus::Saved;
-                self.refresh_clash_info(cx);
+                self.after_clash_write(cx);
                 let ws = cx.entity().downgrade();
-                let undo_id = id.clone();
+                // The toast outlives the note on screen, and its namesake may be there by then.
+                let settled = self.store.key(&id);
                 let undo_text = live;
                 self.show_toast_with(
                     crate::design::Toast::new(crate::editor_ui::ToastKind::Success, toast_msg)
                         .action("Undo", move |window, cx| {
                             let _ = ws.update(cx, |w, cx| {
-                                w.undo_clash_text(&undo_id, &undo_text, window, cx)
+                                w.undo_clash_text(&settled, &undo_text, window, cx)
                             });
                         }),
                     cx,
@@ -1856,11 +1698,21 @@ impl Workspace {
         cx.notify();
     }
 
+    /// What follows a write that settled or unsettled a clash: the labels, and the list the
+    /// status bar counts the note's words from.
+    fn after_clash_write(&mut self, cx: &mut Context<Self>) {
+        self.unsaved = false;
+        self.status = crate::app::SaveStatus::Saved;
+        self.refresh_clash_info(cx);
+        self.entries.set(self.store.list());
+        self.sort();
+    }
+
     /// The clash toast's Undo: put the pre-action bytes back (snapshotting
     /// the action's result first, like every write).
     pub(crate) fn undo_clash_text(
         &mut self,
-        id: &str,
+        note: &EntryKey,
         text: &str,
         _window: &mut Window,
         cx: &mut Context<Self>,
@@ -1868,16 +1720,16 @@ impl Workspace {
         if !self.flush(cx) {
             return;
         }
-        let Ok(current) = self.store.current_text(&self.store.key(id)) else {
+        let Ok(current) = self.store.current_text(note) else {
             return;
         };
-        if let Ok(doc) = self.store.replace_text(&self.store.key(id), text, &current) {
-            if self.current.as_deref() == Some(id)
+        if let Ok(doc) = self.store.replace_text(note, text, &current) {
+            if self.is_open_key(note)
                 && let Some(ed) = &self.editor
             {
                 ed.update(cx, |e, cx| e.replace_document_undoable(doc, cx));
             }
-            self.refresh_clash_info(cx);
+            self.after_clash_write(cx);
             cx.notify();
         }
     }
@@ -1914,84 +1766,56 @@ impl Workspace {
                 return;
             }
         };
-        // Clash picks splice the composed span into the live note instead of
-        // replacing it wholesale with the snapshot compose. The span composes
-        // only the two clash versions (round-1 review H3): hunks outside the
-        // clash never leak into it.
-        let (result, expect) = if let Some(clash) = &pick.clash {
-            let span_text: String = match &clash.segs {
-                Some((other_seg, local_seg, b_range)) => {
-                    let seg_hunks = delu_sync::hunks(other_seg, local_seg);
-                    let mut take: std::collections::BTreeSet<delu_sync::HunkId> =
-                        Default::default();
-                    for h in seg_hunks.as_slice() {
-                        let lo = b_range.start + h.b.start;
-                        let hi = b_range.start + h.b.end;
-                        let hit = pick.hunks.as_slice().iter().any(|wh| {
-                            pick.take_a.contains(&wh.id)
-                                && crate::pick_view::ranges_overlap(&wh.b, &(lo..hi))
-                        });
-                        if hit {
-                            take.insert(h.id);
-                        }
-                    }
-                    let pieces = delu_sync::compose(&seg_hunks, &take);
-                    delu_sync::render(other_seg, local_seg, &pieces)
-                        .unwrap_or_else(|_| local_seg.clone())
-                }
-                None => crate::pick_view::splice_region(&result, &pick.b_text).to_string(),
-            };
-            let live = &clash.live_text;
-            (
-                format!(
-                    "{}{}{}",
-                    &live[..clash.span.start],
-                    span_text,
-                    &live[clash.span.end..]
-                ),
-                clash.live_text.clone(),
-            )
-        } else {
-            (result, pick.b_text.clone())
-        };
+        // A clash pick's two texts are readings of the note, so the note it replaces is the
+        // one they were read from.
+        let expect = pick.clash.as_ref().map_or(&pick.b_text, |c| &c.live_text);
         match self
             .store
-            .replace_text(&self.store.key(&id), &result, &expect)
+            .replace_text(&self.store.key(&id), &result, expect)
         {
             Ok(doc) => {
                 let taken = pick.take_a.len();
-                let when = self
+                let from = self
                     .history
                     .as_ref()
                     .and_then(|h| h.versions.iter().find(|v| v.name == pick.version_name))
+                    .filter(|_| pick.clash.is_none())
                     .map_or_else(String::new, |v| {
-                        format!("{}, {}", format_date(v.ms / 1000), hhmm(v.ms / 1000))
+                        format!(" from {}, {}", format_date(v.ms / 1000), hhmm(v.ms / 1000))
                     });
                 self.exit_preview(cx);
                 if let Some(ed) = &self.editor {
-                    ed.update(cx, |e, cx| e.replace_document_undoable(doc, cx));
+                    ed.update(cx, |e, cx| match &pick.clash {
+                        Some(clash) => e.settle_clash(clash.ordinal, doc, cx),
+                        None => e.replace_document_undoable(doc, cx),
+                    });
                 }
                 self.history = None;
                 self.mark_history_drawer(false, cx);
-                self.unsaved = false;
-                self.status = crate::app::SaveStatus::Saved;
                 self.sync_document(window, cx);
-                self.refresh_clash_info(cx);
-                self.entries.set(self.store.list());
-                self.sort();
+                self.after_clash_write(cx);
                 self.show_toast_with(
                     crate::design::Toast::new(
                         crate::editor_ui::ToastKind::Success,
                         crate::settings::tr("已保存一个新版本", "Saved a new version"),
                     )
                     .description(if taken == 1 {
-                        format!("1 change taken from {when}. The text before is in History.")
+                        format!("1 change taken{from}. The text before is in History.")
                     } else {
-                        format!("{taken} changes taken from {when}. The text before is in History.")
+                        format!("{taken} changes taken{from}. The text before is in History.")
                     }),
                     cx,
                 );
                 cx.notify();
+            }
+            // A clash's readings are of a note that is gone: back to the new one.
+            Err(e)
+                if pick.clash.is_some()
+                    && e.downcast_ref::<delu_doc::store::ChangedOnDisk>().is_some() =>
+            {
+                self.close_history(cx);
+                self.refresh_clash_info(cx);
+                self.show_toast("This note changed on disk. Nothing was saved.", cx);
             }
             Err(e) if e.downcast_ref::<delu_doc::store::ChangedOnDisk>().is_some() => {
                 match self.store.current_text(&self.store.key(&id)) {

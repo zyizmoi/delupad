@@ -786,7 +786,13 @@ impl Workspace {
                         } else {
                             (&a.to, &a.from)
                         };
-                        w.moved_open_document(&a.id, from, to, cx);
+                        let went = result
+                            .as_ref()
+                            .err()
+                            .and_then(|e| e.downcast_ref::<crate::store::MovedExcept>())
+                            .filter(|p| p.id() == a.id)
+                            .map(|p| p.went());
+                        w.moved_open_document(&a.id, from, to, went, cx);
                     }
                 }
                 w.file_history.busy = false;

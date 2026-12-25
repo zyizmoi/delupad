@@ -1248,3 +1248,54 @@ fn a_namesake_that_is_not_text_never_stops_a_check_on_save(cx: &mut TestAppConte
     crate::delu_reader::env::set_power_for_test(None);
     assert!(!log.calls().is_empty(), "read on save");
 }
+
+/// Undo on "Kept the first" puts back the note it was said of, though its namesake is on screen by
+/// then.
+#[gpui::test]
+fn undoing_a_choice_of_versions_never_writes_the_namesake(cx: &mut TestAppContext) {
+    let pair = "<!-- delu-clash -->\nOne here.\n<!-- delu-clash-also -->\nOne there.\n<!-- /delu-clash -->\n";
+    let (ws, cx, dirs) = two_folders(cx, |dir| {
+        if dir.ends_with("a") {
+            std::fs::write(dir.join("Note 00.md"), pair).expect("note");
+        }
+    });
+    let a = row(&ws, cx, 0, "Note 00.md");
+    let b = row(&ws, cx, 1, "Note 00.md");
+    click(&ws, cx, &a);
+    ws.update_in(cx, |w, window, cx| {
+        w.resolve_clash(0, crate::editor::view::ClashChoice::KeepFirst, window, cx);
+    });
+    assert_eq!(file(&dirs[0]), "One here.\n");
+    click(&ws, cx, &b);
+    // As the toast's button calls it.
+    ws.update_in(cx, |w, window, cx| w.undo_clash_text(&a, pair, window, cx));
+    cx.run_until_parked();
+    assert_eq!(file(&dirs[0]), pair);
+    assert_eq!(file(&dirs[1]), "from b\n");
+    assert!(shown(&ws, cx).contains("from b"), "{}", shown(&ws, cx));
+}
+
+/// Undo on "Merged changes made outside Delupad", the same way.
+#[gpui::test]
+fn undoing_a_merge_never_reaches_the_namesake(cx: &mut TestAppContext) {
+    let (ws, cx, dirs) = two_folders(cx, |_| {});
+    let a = row(&ws, cx, 0, "Note 00.md");
+    let b = row(&ws, cx, 1, "Note 00.md");
+    click(&ws, cx, &a);
+    type_at_end(&ws, cx, " typed");
+    std::fs::write(dirs[0].join("Note 00.md"), "from a\n\noutside\n").expect("written");
+    ws.update(cx, |w, cx| assert!(w.merge_refused_save(a.id(), cx)));
+    let merged = file(&dirs[0]);
+    assert!(
+        merged.contains("typed") && merged.contains("outside"),
+        "{merged}"
+    );
+    click(&ws, cx, &b);
+    ws.update(cx, |w, cx| {
+        w.undo_merge(&a, "from a typed\n".into(), merged, cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(file(&dirs[0]), "from a typed\n");
+    assert_eq!(file(&dirs[1]), "from b\n");
+    assert!(shown(&ws, cx).contains("from b"), "{}", shown(&ws, cx));
+}

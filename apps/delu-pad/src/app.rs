@@ -3500,11 +3500,9 @@ impl Workspace {
                 EditorEvent::OpenRelative(url) => this.open_relative(url, window, cx),
                 EditorEvent::OpenFile(path) => this.open_in_own_window(path, window, cx),
                 EditorEvent::OpenDoc(id) => this.open_linked(id, window, cx),
-                EditorEvent::ClashAction {
-                    ordinal,
-                    choice,
-                    first,
-                } => this.resolve_clash(*ordinal, *choice, *first, window, cx),
+                EditorEvent::ClashAction { ordinal, choice } => {
+                    this.resolve_clash(*ordinal, *choice, window, cx)
+                }
                 // from inside the editor's own update: leave once that finishes
                 EditorEvent::FocusEscape => {
                     cx.defer_in(window, |w, window, cx| w.leave_focus(window, cx))
@@ -5034,7 +5032,7 @@ impl Workspace {
             .with(Some(&self.store.key(&id)), |s| s.refresh_external(&id))
         {
             Ok(Some(doc)) => {
-                self.adopt_external(&id, doc, cx);
+                self.adopt_external(&self.store.key(&id), doc, cx);
                 true
             }
             Ok(None) => {
@@ -5090,10 +5088,11 @@ impl Workspace {
     /// revision in each of them before a sibling's pending autosave can run.
     pub(crate) fn adopt_external(
         &mut self,
-        id: &str,
+        key: &EntryKey,
         doc: crate::model::Document,
         cx: &mut Context<Self>,
     ) {
+        let id = key.id();
         let core = crate::editor::core::Core::new(doc);
         let install = |w: &mut Self, cx: &mut Context<Self>| {
             if let Some(p) = &mut w.preview {
@@ -5128,8 +5127,7 @@ impl Workspace {
         // Self-install only when this window shows the file (a voice filing
         // into a note open only in a peer window reaches here too, L1): the
         // peer loop below still installs in every window that does show it.
-        let key = self.store.key(id);
-        if self.is_open_key(&key) {
+        if self.is_open_key(key) {
             install(self, cx);
         }
         for peer in Self::other_workspaces(cx) {
@@ -5140,13 +5138,13 @@ impl Workspace {
             // write over the merge. Mirrored windows hold the same text the
             // merge was made from; anything divergent in a typing peer is
             // kept as a version first, so nothing typed is lost either way.
-            if peer.read(cx).is_open_key(&key) {
+            if peer.read(cx).is_open_key(key) {
                 peer.update(cx, |w, cx| {
                     if w.unsaved
                         && let Some(ed) = w.editor.clone()
                     {
                         let doc = ed.read(cx).core.doc.clone();
-                        w.store.keep_unsaved(&w.store.key(id), &doc);
+                        w.store.keep_unsaved(key, &doc);
                     }
                     install(w, cx);
                 });
@@ -5311,10 +5309,10 @@ impl Workspace {
         let Ok(adopted) = loaded else {
             return false;
         };
-        self.adopt_external(id, adopted, cx);
+        let note = self.store.key(id);
+        self.adopt_external(&note, adopted, cx);
         if merged != disk {
             let me = cx.entity();
-            let id_owned = id.to_string();
             let t = crate::design::Toast::new(
                 ToastKind::Success,
                 crate::settings::tr(
@@ -5324,7 +5322,7 @@ impl Workspace {
             )
             .action(crate::settings::tr("撤销", "Undo"), move |_window, cx| {
                 me.update(cx, |w, cx| {
-                    w.undo_merge(id_owned.clone(), ours.clone(), written.clone(), cx)
+                    w.undo_merge(&note, ours.clone(), written.clone(), cx)
                 });
             });
             self.show_toast_with(t, cx);
@@ -5333,20 +5331,21 @@ impl Workspace {
     }
 
     /// The merge toast's Undo: the editor's pre-merge text back on disk (the
-    /// merged text is kept in History by that write), adopted in every window.
+    /// merged text is kept in History by that write), adopted in every window. The toast outlives
+    /// the note on screen, and its namesake may be there by then.
     fn undo_merge(
         &mut self,
-        id: String,
+        note: &EntryKey,
         ours: String,
         expected_written: String,
         cx: &mut Context<Self>,
     ) {
-        let done = self.store.with(Some(&self.store.key(&id)), |s| {
-            let _ = s.adopt_merged(&id, &ours, &expected_written)?;
-            s.load_for_edit(&id, false)
+        let done = self.store.with(Some(note), |s| {
+            let _ = s.adopt_merged(note.id(), &ours, &expected_written)?;
+            s.load_for_edit(note.id(), false)
         });
         if let Ok(doc) = done {
-            self.adopt_external(&id, doc, cx);
+            self.adopt_external(note, doc, cx);
         } else {
             // F4 (H1 review): a refused Undo (the note changed since the
             // merge) says so instead of doing nothing.
@@ -5811,7 +5810,7 @@ impl Workspace {
             match self.store.load_for_edit(&self.store.key(&id), false) {
                 Ok(doc) => {
                     if self.store.is_markdown(&self.store.key(&id)) {
-                        self.adopt_external(&id, doc, cx);
+                        self.adopt_external(&self.store.key(&id), doc, cx);
                     } else {
                         if let Some(ed) = &self.editor {
                             ed.update(cx, |e, cx| {

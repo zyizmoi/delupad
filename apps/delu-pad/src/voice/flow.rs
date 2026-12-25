@@ -792,7 +792,7 @@ impl Workspace {
         // replace_text made it the shared baseline, so a window left on
         // its pre-filing text would pass the H1 check on its next save
         // and write over the filing.
-        self.adopt_external(id, doc, cx);
+        self.adopt_external(&self.store.key(id), doc, cx);
     }
 
     /// Files the words into the note `rel` at the taken spot. The note is read from and written to

@@ -703,27 +703,54 @@ impl Workspace {
             Ok(()) => {
                 self.graph_paths_changed(cx);
                 self.cross_tree_history(m.history, from, to, &m.id, changes);
-                self.moved_open_document(&m.id, from, to, cx);
+                self.moved_open_document(&m.id, from, to, None, cx);
             }
             Err(e) => {
-                self.forget_file_change(m.history);
-                self.reapply_pending_tree_writes();
-                let dest = top_label(to);
-                self.show_toast_kind(ToastKind::Error, &move_failed(&e, Some(&dest)), cx);
+                if !self.partly_moved(m.history, from, to, &e, cx) {
+                    self.forget_file_change(m.history);
+                    self.reapply_pending_tree_writes();
+                    let dest = top_label(to);
+                    self.show_toast_kind(ToastKind::Error, &move_failed(&e, Some(&dest)), cx);
+                }
             }
         }
         self.sort();
         self.sync_sub_pages(cx);
     }
 
+    /// A folder that moved but for what changed while it was going (`MovedExcept`): it is in both
+    /// folders now, so its open notes are handed on, there is no Undo, and the toast says just
+    /// that. False: `e` is another failure.
+    fn partly_moved(
+        &mut self,
+        history: u64,
+        from: &str,
+        to: &str,
+        e: &anyhow::Error,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(part) = e.downcast_ref::<crate::store::MovedExcept>() else {
+            return false;
+        };
+        crate::logging::write(&format!("Moving a folder left some of it behind: {e}"));
+        self.forget_file_change(history);
+        self.reapply_pending_tree_writes();
+        self.graph_paths_changed(cx);
+        self.moved_open_document(part.id(), from, to, Some(part.went()), cx);
+        self.show_toast_kind(ToastKind::Error, &part.to_string(), cx);
+        true
+    }
+
     /// The open document went to another top-level folder with `id` (itself, or a folder
     /// it is in): its editor's baseline goes along, and the next look at the file
-    /// (`refresh_external`) takes in what the move rewrote in it.
+    /// (`refresh_external`) takes in what the move rewrote in it. `went`: of a folder that moved
+    /// in part, the ids that left.
     pub(crate) fn moved_open_document(
         &mut self,
         id: &str,
         from: &str,
         to: &str,
+        went: Option<&[String]>,
         cx: &mut Context<Self>,
     ) {
         // Every window's note, not only this one's: without its text in `to`, another window's save
@@ -747,10 +774,16 @@ impl Workspace {
             if open.folder() != from && open.folder() != to {
                 continue;
             }
-            let row = self.row_of_key(&EntryKey::new(to, open.id()));
-            if moved.iter().any(|m| m == row.id()) {
-                let open = open.id().to_string();
-                self.store.hand_loaded(from, to, &open, unsaved);
+            let open = open.id();
+            let gone = match went {
+                Some(went) => went.iter().any(|id| id == open),
+                None => {
+                    let row = self.row_of_key(&EntryKey::new(to, open));
+                    moved.iter().any(|m| m == row.id())
+                }
+            };
+            if gone {
+                self.store.hand_loaded(from, to, open, unsaved);
             }
         }
     }
@@ -929,12 +962,18 @@ impl Workspace {
                         if !changes.is_empty() {
                             self.cross_tree_history(m.history, &from, &to, &m.id, changes);
                         }
-                        self.moved_open_document(&m.id, &from, &to, cx);
+                        self.moved_open_document(&m.id, &from, &to, None, cx);
                     }
                     Err(e) => {
-                        self.forget_file_change(m.history);
-                        let dest = top_label(&to);
-                        self.show_toast_kind(ToastKind::Error, &move_failed(&e, Some(&dest)), cx);
+                        if !self.partly_moved(m.history, &from, &to, &e, cx) {
+                            self.forget_file_change(m.history);
+                            let dest = top_label(&to);
+                            self.show_toast_kind(
+                                ToastKind::Error,
+                                &move_failed(&e, Some(&dest)),
+                                cx,
+                            );
+                        }
                     }
                 }
                 continue;

@@ -107,7 +107,7 @@ fn a_refused_background_save_merges_and_undoes(cx: &mut TestAppContext) {
     ws.read_with(cx, |w, _| assert!(!w.unsaved, "the merge was adopted"));
     // Undo, as the toast's action calls it: expects the written bytes.
     ws.update(cx, |w, cx| {
-        w.undo_merge(id.clone(), ours, merged.clone(), cx)
+        w.undo_merge(&w.store.key(&id), ours, merged.clone(), cx)
     });
     cx.run_until_parked();
     let back = std::fs::read_to_string(&path).expect("read");
