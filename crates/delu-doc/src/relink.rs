@@ -953,7 +953,12 @@ fn written_as_paths(
     back: Option<&LineEdits>,
 ) -> Option<(String, HashMap<String, String>)> {
     let from = crate::paths::portable_in(was, &cross.top)?;
-    let vault = vault_of(was, &cross.top, |d| d.join(".obsidian").fs_is_dir()).0;
+    let (vault, vault_dir) = vault_of(was, &cross.top, |d| d.join(".obsidian").fs_is_dir());
+    // An Obsidian vault set not to update links keeps them, as for a rename inside one folder.
+    let set = crate::markdown::obsidian_setting(&vault_dir, "alwaysUpdateLinks");
+    if set.and_then(|x| x.as_bool()) == Some(false) {
+        return None;
+    }
     let vault_now = crate::markdown::wiki_vault(now, None, &[top.to_path_buf()]);
     let here = was != now;
     let mut edits = vec![];

@@ -171,9 +171,15 @@ Inside one folder a mention (old-format pages) is a path. Between two it is an i
 namesake. **A mention that crosses is written as a path as well**, and `open_linked` opens a path as a relative
 link. The note-identity rule for bare ids stays for old files.
 
-**`[[Plan]]` has the same fault, and it is the link Delupad itself writes.** A name is looked up in its own folder
-only (local_files.rs:285), and a move between folders leaves it alone. So afterwards `[[Plan]]` opens nothing, or
-the other folder's Plan (by reading). See the question at the end.
+**`[[Plan]]` has the same fault, and it is the link Delupad itself writes.** A name is looked up in one folder
+only, so a link that opened a note before the move is written as a path when the note is then out of its reach:
+`[[Plan]]` becomes `[Plan](../Work/Plan.md)`, in the pages that stay and in the moved pages' own links to what
+stayed. Only the link's own bytes change, and Undo brings `[[Plan]]` back.
+
+- `[[Plan|my words]]` keeps "my words" as the text; `[[Plan#Heading]]` keeps the heading as the address's anchor.
+- A link that led nowhere, or to a namesake that stays, is left. A move inside one folder changes nothing.
+- A vault set not to update links (`alwaysUpdateLinks`) is left alone.
+- Embeds (`![[Plan]]`) and links in front matter have no plain form that does the same: they stay as written.
 
 ## Two copies with one `delu-id`
 
@@ -251,9 +257,3 @@ Slice 2 needs slice 1. Slice 3 is small and needs neither, so it can go earlier.
 - Records are in `.delu/`, which iCloud or Dropbox carry, but the locks that show their owner lives are each
   computer's own. Delu Sync does not carry them.
 - A rename made while another process holds the rename lock has no record, so a stop leaves its links as they were.
-
-## For the owner
-
-After a move between folders, should `[[Plan]]` become `[Plan](../Work/Plan.md)`?
-**Recommended: yes.** The link keeps opening the same note, and Undo brings `[[Plan]]` back; it looks like a
-plain link, not a note link. A vault set not to update links is left alone.

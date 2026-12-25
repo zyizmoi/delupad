@@ -4459,6 +4459,20 @@ mod tests {
         assert_eq!(la.read("Plan.md"), moved_page);
     }
 
+    /// A vault set not to update links keeps its `[[…]]` links when a note leaves the folder.
+    #[test]
+    fn a_vault_set_not_to_update_links_keeps_its_wiki_links() {
+        let (la, lb) = (Lib::new("kept-a"), Lib::new("kept-b"));
+        put_file(&la, ".obsidian/app.json", r#"{"alwaysUpdateLinks": false}"#);
+        put_file(&la, "Plan.md", "words\n");
+        put_file(&la, "Notes.md", "[[Plan]]\n");
+        let (mut a, mut b) = (la.open(), lb.open());
+        let was = entry_at(&mut a, "Plan.md");
+        let _ = b.list();
+        over(&mut a, &mut b, &was, false).unwrap();
+        assert_eq!(la.read("Notes.md"), "[[Plan]]\n");
+    }
+
     /// Links of a page that moves, as a person or another program writes them.
     const MOVED_LINKS: &[&str] = &[
         "see [f](./f.pdf)",
@@ -4470,6 +4484,8 @@ mod tests {
         "[留](留.md \"titled\")",
         "[here](甲.md)",
         "[r][ref]\n\n[ref]: 留.md",
+        "[[留]]",
+        "[[留|that one]] and [[留#Part]]",
     ];
 
     /// Links of a page that stays.
@@ -4479,6 +4495,8 @@ mod tests {
         "[甲](%E7%94%B2.md)",
         "[甲](<甲.md>)",
         "[a][n]\n\n[n]: 甲.md",
+        "[[甲]]",
+        "[[甲|that one]] and [[甲#Part]]",
     ];
 
     proptest::proptest! {
