@@ -367,7 +367,7 @@ fn leaving_for_any_page_makes_a_deletion_final(cx: &mut TestAppContext) {
             ws.update(cx, |w, cx| {
                 if page == View::Folder {
                     let folder = w.default_folder().expect("the folder's page");
-                    assert!(w.open_folder(&folder, window, cx));
+                    assert!(w.open_folder(&w.store.key(&folder), window, cx));
                 } else {
                     w.show_view(page, cx);
                 }

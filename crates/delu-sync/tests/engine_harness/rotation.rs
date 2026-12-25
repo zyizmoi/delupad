@@ -11,6 +11,7 @@ use delu_crypt::{
 use delu_ports::{SecretStore, SecretValue};
 use delu_sync::client::{ClientError, RemovedDevice};
 use delu_sync::engine::EngineError;
+use delu_sync::manifest::RosterEntry;
 use delu_sync::{CLASH_ALSO, CLASH_CLOSE, CLASH_OPEN};
 use proptest::prelude::*;
 
@@ -28,6 +29,8 @@ mod deletions;
 mod history;
 #[path = "left_out.rs"]
 mod left_out;
+#[path = "recover_attacks.rs"]
+mod recover_attacks;
 #[path = "restored_twice.rs"]
 mod restored;
 #[path = "review4.rs"]
@@ -277,10 +280,13 @@ impl World {
 
     /// Recovers onto new storage with the recovery key.
     fn recover(&mut self) -> Result<usize, ClientError> {
+        self.recover_staying(&[])
+    }
+
+    /// Recovers, keeping the named devices.
+    fn recover_staying(&mut self, stay: &[usize]) -> Result<usize, ClientError> {
         let kept = Kept::new();
-        let mut rng = self.rng();
-        let mut client = self.h.client(&kept.secrets, &mut rng, "Recovered");
-        futures::executor::block_on(client.recover(self.vault_id, &self.recovery))?;
+        recover_onto(self, &kept, stay)?;
         self.devices.push(kept);
         Ok(self.devices.len() - 1)
     }
@@ -395,7 +401,11 @@ struct LostText {
 impl LostText {
     fn round_ended(&mut self, w: &World, device: usize) {
         let text = w.read(device, "shared.md");
-        let lines = text.lines().filter(|line| !line.is_empty());
+        // A pair's marks are no text: without them its two versions would read
+        // as one.
+        let lines = text
+            .lines()
+            .filter(|line| !line.is_empty() && !line.contains("delu-clash"));
         self.synced
             .insert(device, lines.map(str::to_owned).collect());
     }
@@ -428,6 +438,32 @@ impl LostText {
         }
         out
     }
+}
+
+/// The lines a restore may double are lines, never the marks of a pair that was
+/// lost with them: the check would then read the pair's versions as one text.
+#[test]
+fn the_marks_of_a_lost_pair_are_not_lost_text() {
+    let mut w = World::new(2);
+    let backup = w.h.backup();
+    for d in 0..2 {
+        w.write(d, "shared.md", &format!("only from{d}\n"));
+        w.round(d).expect("sent");
+    }
+    assert!(w.read(1, "shared.md").contains(CLASH_OPEN));
+    let mut lost = LostText::default();
+    lost.backed_up();
+    lost.round_ended(&w, 1);
+    w.h.restore(&backup);
+    lost.restored();
+    w.write(
+        1,
+        "shared.md",
+        &format!("{}\nnew from1\n", w.read(1, "shared.md")),
+    );
+    let lines = lost.may_double(&w, &[1]);
+    let expected = ["only from0", "only from1"].map(str::to_owned);
+    assert_eq!(lines, BTreeSet::from(expected));
 }
 
 #[test]
@@ -662,7 +698,10 @@ fn recovery_refuses_a_key_record_the_server_made_up() {
     let mut rng = w.rng();
     let guess = VaultKey::generate(&mut rng).expect("key");
     w.forge(&server_key, &guess, 2);
-    assert!(matches!(w.recover(), Err(ClientError::Crypto(_))));
+    // The recovery takes nothing from it.
+    let recovered = w.recover().expect("recovered");
+    assert_eq!(w.session(recovered).epoch, 1);
+    assert!(w.session(recovered).newer_missing);
     let before = w.changes();
     w.write(0, "a.md", "not under that key\n");
     assert!(w.round(0).is_err());
@@ -678,9 +717,157 @@ fn a_removed_device_cannot_help_the_server_make_up_a_later_record() {
     w.write(0, "a.md", "after\n");
     w.round(0).expect("sends");
     w.forge(&held.identity.signing, &held.vault_key, 3);
-    assert!(matches!(w.recover(), Err(ClientError::Crypto(_))));
+    let recovered = w.recover().expect("recovered");
+    assert_eq!(w.session(recovered).epoch, 2);
+    assert!(w.session(recovered).newer_missing);
     assert!(w.round(0).is_err());
     assert_eq!(w.session(0).epoch, 2);
+}
+
+/// Recovers onto `kept` as the person does: looks, then ticks the devices
+/// `stay`.
+fn recover_onto(w: &mut World, kept: &Kept, stay: &[usize]) -> Result<VaultSession, ClientError> {
+    let ticks: Vec<String> = stay.iter().map(|device| w.fingerprint(*device)).collect();
+    let mut rng = w.rng();
+    let mut client = w.h.client(&kept.secrets, &mut rng, "Recovered");
+    let found = futures::executor::block_on(client.look(w.vault_id, &w.recovery))?;
+    let stays: Vec<RosterEntry> = found
+        .devices
+        .into_iter()
+        .flatten()
+        .filter(|device| ticks.contains(&device.fingerprint))
+        .filter_map(|device| device.entry)
+        .collect();
+    futures::executor::block_on(client.recover(w.vault_id, &w.recovery, &stays))
+}
+
+/// Recovers onto `kept`, keeping the devices `stay`.
+fn recover_keeping(w: &mut World, kept: &Kept, stay: &[usize]) -> VaultSession {
+    recover_onto(w, kept, stay).expect("recovers")
+}
+
+/// Makes the key change a Recover owes, as a round or a first-sync check does
+/// first.
+fn change_key(w: &mut World, device: usize) -> Result<(), EngineError> {
+    w.with(device, |e| {
+        futures::executor::block_on(e.change_key_after_recover()).map(drop)
+    })
+}
+
+#[test]
+fn recover_keeps_only_the_devices_named() {
+    let mut w = World::new(3);
+    w.write(0, "one.md", "before\n");
+    w.round(0).expect("sends");
+    w.round(1).expect("takes");
+    let dropped = w.keys_of(2);
+    let stays = w.fingerprint(1);
+
+    let kept = Kept::new();
+    let mut rng = w.rng();
+    let mut client = w.h.client(&kept.secrets, &mut rng, "Recovered");
+    let found = futures::executor::block_on(client.look(w.vault_id, &w.recovery)).expect("looks");
+    let devices = found.devices.expect("listed");
+    assert_eq!(found.deleting, None);
+    assert_eq!(devices.len(), 3);
+    assert!(
+        devices.iter().all(|d| d.can_stay() && d.name.is_some()),
+        "{devices:?}"
+    );
+    assert!(devices.is_sorted_by_key(|d| d.added_ms), "{devices:?}");
+
+    recover_keeping(&mut w, &kept, &[1]);
+    w.devices.push(kept);
+    let new = w.devices.len() - 1;
+    // The others are signed out at once, and the key changes before anything
+    // is sent.
+    assert!(is_revoked(&w.round(0)));
+    assert!(is_revoked(&w.round(2)));
+    assert_eq!(w.server_epoch(), 1);
+    w.round(new).expect("changes the key and reads");
+    assert_eq!(w.server_epoch(), 2);
+    assert_eq!(w.read(new, "one.md"), "before\n");
+    let since = w.last_seq();
+    w.write(new, "two.md", "after\n");
+    w.round(new).expect("sends");
+    w.round(1).expect("the kept one follows");
+    assert_eq!(w.read(1, "two.md"), "after\n");
+    assert_eq!(w.session(1).epoch, 2);
+    w.assert_closed_to(&dropped, since);
+    assert_ne!(stays, w.fingerprint(new));
+}
+
+#[test]
+fn recover_then_starts_a_new_key() {
+    let mut w = World::new(2);
+    let held = w.keys_of(1);
+    let new = w.recover().expect("recovered");
+    w.round(new).expect("changes the key and reads");
+    assert_eq!(w.server_epoch(), 2);
+    // Made once.
+    change_key(&mut w, new).expect("nothing to do");
+    assert_eq!(w.server_epoch(), 2);
+    let since = w.last_seq();
+    w.write(new, "a.md", "after\n");
+    w.round(new).expect("sends");
+    w.assert_closed_to(&held, since);
+}
+
+/// The reply to the recovery is lost and the server no longer lists the
+/// devices it signed out: they are still remembered, and get no new key.
+#[test]
+fn a_recovery_asked_twice_still_changes_the_key() {
+    let mut w = World::new(2);
+    let held = w.keys_of(1);
+    let kept = Kept::new();
+    let first = recover_keeping(&mut w, &kept, &[]);
+    let lost = format!("delu-sync/{}/vault-key", w.vault_id);
+    futures::executor::block_on(kept.secrets.delete(&lost)).expect("forgets");
+    w.h.wait_a_minute();
+    let again = recover_keeping(&mut w, &kept, &[]);
+    assert_eq!(first.identity.ed_pub(), again.identity.ed_pub());
+    w.devices.push(kept);
+    let new = w.devices.len() - 1;
+    w.round(new).expect("changes the key and reads");
+    assert_eq!(w.server_epoch(), 2);
+    let since = w.last_seq();
+    w.write(new, "a.md", "after\n");
+    w.round(new).expect("sends");
+    w.assert_closed_to(&held, since);
+}
+
+/// A record that does not open, or more records than a device reads: the
+/// library comes back as far as the last good one, and only for reading.
+#[test]
+fn recover_opens_the_library_up_to_the_last_good_record() {
+    for huge in [false, true] {
+        let mut w = World::new(2);
+        w.write(0, "one.md", "kept\n");
+        w.round(0).expect("sends");
+        if huge {
+            let record = vec![0; 33 * 1024 * 1024];
+            w.h.server
+                .lock()
+                .unwrap()
+                .store
+                .add_key_record(&w.vault_id, 2, record)
+                .expect("added");
+        } else {
+            let server_key = ed25519_dalek::SigningKey::from_bytes(&[9; 32]);
+            let mut rng = w.rng();
+            let guess = VaultKey::generate(&mut rng).expect("key");
+            w.forge(&server_key, &guess, 2);
+        }
+        let new = w.recover().expect("recovered");
+        assert!(w.session(new).newer_missing, "huge {huge}");
+        let changes = w.changes();
+        w.write(new, "mine.md", "stays here\n");
+        w.round(new).expect("reads");
+        assert_eq!(w.read(new, "one.md"), "kept\n", "huge {huge}");
+        change_key(&mut w, new).expect("nothing to do");
+        assert_eq!(w.changes(), changes, "nothing is sent");
+        assert_eq!(w.server_epoch(), 2, "huge {huge}");
+    }
 }
 
 #[test]
@@ -963,7 +1150,7 @@ impl World {
         } else {
             let mut rng = self.rng();
             let mut client = self.h.client(&secrets, &mut rng, "Recovered");
-            futures::executor::block_on(client.recover(self.vault_id, &self.recovery))
+            futures::executor::block_on(client.recover(self.vault_id, &self.recovery, &[]))
                 .expect("recovered");
         }
         self.devices[device].secrets = secrets;

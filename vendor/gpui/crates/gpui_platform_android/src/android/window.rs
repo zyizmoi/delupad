@@ -12,7 +12,7 @@ use android_activity::input::{ImeOptions, KeyMapChar, Keycode, MetaState};
 use anyhow::{Context as _, Result};
 use gpui::{
     AnyWindowHandle, AtlasKey, AtlasTextureId, AtlasTile, Bounds, Capslock, DevicePixels,
-    DispatchEventResult, FocusId, ImeOp, ImeOutcome, ImeSession,
+    DispatchEventResult, ImeOp, ImeOutcome, ImeSession,
     GpuSpecs, Modifiers, Pixels, PlatformAtlas, PlatformDisplay, PlatformInput,
     PlatformInputHandler, PlatformWindow, Point, PromptButton, PromptLevel, RequestFrameOptions,
     Scene, Size, TextInputConfiguration, TouchEvent, TouchPhase, WindowAppearance,
@@ -95,13 +95,10 @@ struct WindowCallbacks {
 /// What the window knows of its keyboard (delu 0189).
 #[derive(Default)]
 struct KeyboardLink {
-    /// The composing region the keyboard's calls left.
+    /// The composing region the keyboard's calls left, and the number of the text it is in.
     session: ImeSession,
     /// The number of the last call applied, which a report is answered to.
     seq: i64,
-    /// The focused field and the number the keyboard knows it by.
-    focus: Option<FocusId>,
-    field: i32,
     /// What the keyboard was last told; `None` while it has been told nothing since it hid.
     shown: Option<ShownField>,
 }
@@ -640,8 +637,19 @@ impl AndroidWindow {
 
     fn apply_keyboard_call(&self, queued: QueuedImeCall) {
         self.state.borrow_mut().keyboard.seq = queued.seq;
-        match queued.call {
-            ImeCall::Edit(op) => self.apply_edit(queued.field, op),
+        // What the app did since the last call; what this one does is the keyboard's.
+        self.look_at_text(false);
+        self.make_keyboard_call(queued.field, queued.call);
+        self.look_at_text(true);
+    }
+
+    fn make_keyboard_call(&self, made_for: i32, call: ImeCall) {
+        let meant_for_here = {
+            let state = self.state.borrow();
+            state.input_handler.is_none() || state.keyboard.session.takes(made_for, false)
+        };
+        match call {
+            ImeCall::Edit(op) => self.apply_edit(made_for, op),
             ImeCall::Key { code, down, repeat, meta, typed } => {
                 let press = KeyPress {
                     code: Keycode::from(code),
@@ -649,9 +657,12 @@ impl AndroidWindow {
                     meta: MetaState(meta),
                     repeat,
                 };
-                super::input::observe_modifier(press.code, down, &mut self.state.borrow_mut().modifiers);
-                self.press_key(&press, typed);
+                super::input::observe_modifier(&press, &mut self.state.borrow_mut().modifiers);
+                if meant_for_here {
+                    self.press_key(&press, typed);
+                }
             }
+            ImeCall::Action if !meant_for_here => {}
             ImeCall::Action => {
                 self.forget_composing();
                 for event in super::input::enter_press() {
@@ -662,24 +673,22 @@ impl AndroidWindow {
         }
     }
 
-    /// One change of text or selection, `made_on` the field the keyboard knew by that number.
-    fn apply_edit(&self, made_on: i32, op: ImeOp) {
+    /// One change of text or selection, made for the text the keyboard knew by that number.
+    fn apply_edit(&self, made_for: i32, op: ImeOp) {
         let handler = self.state.borrow_mut().input_handler.take();
         let Some(mut handler) = handler else {
             log::warn!("android keyboard: no field has the keys; call dropped");
             return;
         };
-        let field = self.field_number(handler.focus_id());
         let mut session = std::mem::take(&mut self.state.borrow_mut().keyboard.session);
-        // A call made on a field that no longer has the keys would write into the next one.
-        // 0: made before the keyboard was told of any field.
-        let outcome = (made_on == 0 || made_on == field)
-            .then(|| handler.apply_ime_op(&mut session, op))
-            .flatten();
+        let outcome = handler.apply_ime_op(&mut session, made_for, op);
         {
             let mut state = self.state.borrow_mut();
             state.keyboard.session = session;
             state.input_handler.get_or_insert(handler);
+        }
+        if outcome == Some(ImeOutcome::Refused) {
+            log::info!("android keyboard: its undo would have written over another line; refused");
         }
         if outcome == Some(ImeOutcome::Backspace) {
             let backspace = KeyPress {
@@ -711,30 +720,30 @@ impl AndroidWindow {
         }
     }
 
-    /// The number the keyboard knows the focused field by; it goes up when the focus moves.
-    fn field_number(&self, focus: Option<FocusId>) -> i32 {
-        let mut state = self.state.borrow_mut();
-        let keyboard = &mut state.keyboard;
-        if focus.is_some() && keyboard.focus != focus {
-            keyboard.focus = focus;
-            keyboard.field += 1;
-            keyboard.session.reset();
+    /// Sees whether the caret has gone to another text, which gives that text a new number.
+    fn look_at_text(&self, by_keyboard: bool) {
+        let handler = self.state.borrow_mut().input_handler.take();
+        if let Some(mut handler) = handler {
+            let mut session = std::mem::take(&mut self.state.borrow_mut().keyboard.session);
+            handler.look_at_text(&mut session, by_keyboard);
+            let mut state = self.state.borrow_mut();
+            state.keyboard.session = session;
+            state.input_handler.get_or_insert(handler);
         }
-        keyboard.field
     }
 
     /// The focused field as the keyboard is to see it, read from the input handler.
     fn read_field(&self) -> Option<ShownField> {
+        self.look_at_text(false);
         // Move the handler out while asking it: its foreground-executor re-entry can borrow
         // `state`.
         let mut handler = self.state.borrow_mut().input_handler.take()?;
         let selection = handler.selected_text_range(true);
         let mut adjusted: Option<Range<usize>> = None;
         let text = handler.text_for_range(0..usize::MAX, &mut adjusted).unwrap_or_default();
-        let focus = handler.focus_id();
         self.state.borrow_mut().input_handler.get_or_insert(handler);
         let selection = selection?;
-        let field = self.field_number(focus);
+        let field = self.state.borrow().keyboard.session.number();
         let (start, end) = (selection.range.start, selection.range.end);
         let (anchor, head) = if selection.reversed { (end, start) } else { (start, end) };
         let composing = self.state.borrow().keyboard.session.composing();
@@ -752,7 +761,9 @@ impl AndroidWindow {
             (state.keyboard.seq, state.secret_input)
         };
         super::ime_queue::report(&shown, seq, secret);
-        self.state.borrow_mut().keyboard.shown = Some(shown);
+        let mut state = self.state.borrow_mut();
+        state.keyboard.session.told(&shown.text, shown.anchor..shown.head);
+        state.keyboard.shown = Some(shown);
     }
 
     /// The system Back action no longer arrives as a key event: the host
@@ -1038,7 +1049,7 @@ impl AndroidWindow {
             let stale = state
                 .ime_resynced_at
                 .is_none_or(|at| now.duration_since(at) >= Duration::from_millis(500));
-            let moved = focus.is_some() && state.keyboard.focus != focus;
+            let moved = focus.is_some() && state.keyboard.session.focus() != focus;
             if !std::mem::take(&mut state.ime_recheck) && !stale && !moved {
                 return;
             }

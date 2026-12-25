@@ -23,13 +23,14 @@ use std::collections::BTreeMap;
 
 use delu_crypt::{
     ApproverHello, BlobId, HistoryRoot, JoinPayload, KeyChainLink, Kind, ManualPake, PairContext,
-    PairingId, RecoveryKey, SealedSlot, Spake2Pake, Spake2Responder, VaultId, VaultKey,
-    WrapPayload, b64_decode as crypt_b64_decode, b64_encode, canonical_request, device_fingerprint,
-    device_fingerprint_text, generate_pairing_secret, generate_signing_key, generate_wrap_secret,
-    nonce_text, normalize_manual_code, open_join, open_slot, open_vault_key_at_epoch, open_wrap,
-    open_wrap_manual, pair_key, recovery_wrap_secret, seal_join, seal_wrap, seal_wrap_manual,
-    sign_change, sign_enrolment, sign_request, signing_public_bytes, unwrap_vault_key_self,
-    wrap_public_bytes, wrap_vault_key_self,
+    PairingId, RecoveryKey, RecoveryWrappingKey, SealedSlot, Spake2Pake, Spake2Responder, VaultId,
+    VaultKey, WrapPayload, b64_decode as crypt_b64_decode, b64_encode, canonical_request,
+    device_fingerprint, device_fingerprint_text, enrol_signing_key, generate_pairing_secret,
+    generate_signing_key, generate_wrap_secret, nonce_text, normalize_manual_code, open_join,
+    open_slot, open_vault_key_at_epoch, open_wrap, open_wrap_manual, pair_key,
+    recovery_wrap_secret, seal_join, seal_wrap, seal_wrap_manual, sign_change, sign_recover,
+    sign_recovery_cancel, sign_recovery_delete, sign_request, signing_public_bytes,
+    unwrap_vault_key_self, wrap_public_bytes, wrap_vault_key_self,
 };
 use delu_ports::{
     Clock, HttpClient, HttpMethod, HttpRequest, HttpResponse, PortError, RandomSource, SecretStore,
@@ -41,7 +42,7 @@ use zeroize::Zeroizing;
 use crate::graph::{HistoryStart, KeyTrust};
 use crate::manifest::{ManifestError, SnapshotManifest};
 use crate::qr::{PairingInvite, QrError};
-use crate::rotation::{Follow, Keys};
+use crate::rotation::{Follow, Keys, entry_fingerprint, signed_its_wrap_key};
 
 /// Why a ceremony failed. Server error codes pass through in `Rejected` so
 /// the UI can show the server's sentence for the codes it knows.
@@ -59,6 +60,11 @@ pub enum ClientError {
     /// under a new name. Nothing is taken either way.
     #[error("the new key comes from a device this one has never seen")]
     UnfamiliarSigner,
+    /// While the key change a Recover owes waited, a new key arrived that no
+    /// kept device signed: the recovery key was used on another device, or
+    /// somebody else made it. It is not taken.
+    #[error("Your recovery key was used on another device. Use it here to sync again.")]
+    RecoveredElsewhere,
     /// The HTTP or secret-store transport failed.
     #[error(transparent)]
     Transport(#[from] PortError),
@@ -81,6 +87,9 @@ pub enum ClientError {
         /// `Retry-After` seconds when the server sent one (429s).
         retry_after_secs: Option<u64>,
     },
+    /// The library on the server is being deleted (410 `vault_deleting`).
+    #[error("the synced copy is being deleted")]
+    Deleting(Deleting),
     /// The server answered outside the protocol (bad JSON, wrong shape).
     #[error("unexpected server response")]
     BadResponse,
@@ -97,10 +106,78 @@ pub enum ClientError {
     /// The session is not in the state this step needs.
     #[error("unexpected session state: {0}")]
     WrongState(&'static str),
+    /// A request the recovery key signed reached the server, or may have, and
+    /// this did not finish: it may have taken effect. The same request again
+    /// is safe, and finishes it.
+    #[error("sent, and not finished: {0}")]
+    Unfinished(Box<ClientError>),
     /// The server holds an older key than this device, or another one for
     /// the same epoch: it went back (§7.6).
     #[error("the server's keys are older than this device's")]
     Rollback,
+}
+
+/// How long a deleted library stays on the server (§7.2).
+const DELETE_GRACE_MS: i64 = 7 * 24 * 60 * 60 * 1000;
+
+/// What the server answers the recovery key about the devices.
+struct DevicesForKey {
+    rows: Vec<serde_json::Value>,
+    deleting: Option<Deleting>,
+    now_ms: Option<i64>,
+}
+
+/// The devices a Recover leaves out: every one a row or a list names that is
+/// not kept and is not the new identity, rows first, as many as one removal
+/// names.
+fn left_out_of(
+    rows: &[serde_json::Value],
+    listed: &[crate::manifest::RosterEntry],
+    kept: &[String],
+    identity: &DeviceIdentity,
+) -> Result<Vec<String>, ClientError> {
+    let own = device_fingerprint_text(&identity.ed_pub());
+    let rows = rows
+        .iter()
+        .map(|row| {
+            row["fingerprint"]
+                .as_str()
+                .map(str::to_owned)
+                .ok_or(ClientError::BadResponse)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let listed = listed
+        .iter()
+        .filter_map(entry_fingerprint)
+        .map(|(fingerprint, _)| b64_encode(&fingerprint));
+    let mut out: Vec<String> = Vec::new();
+    for device in rows.into_iter().chain(listed) {
+        if out.len() == MAX_REMOVED_AT_ONCE {
+            break;
+        }
+        // The server takes nothing but a fingerprint.
+        if device != own
+            && !kept.contains(&device)
+            && !out.contains(&device)
+            && decode_array::<16>(&device).is_ok()
+        {
+            out.push(device);
+        }
+    }
+    Ok(out)
+}
+
+/// Whether the server turned a request down, so that it changed nothing.
+fn refused(error: &ClientError) -> bool {
+    matches!(error, ClientError::Deleting(_))
+        || matches!(error, ClientError::Rejected { status, .. } if *status < 500)
+}
+
+fn unfinished(error: ClientError) -> ClientError {
+    match error {
+        ClientError::Unfinished(_) => error,
+        error => ClientError::Unfinished(Box::new(error)),
+    }
 }
 
 /// The oldest server this app syncs with (`sync-protocol.md` §7.5). Raise it
@@ -123,6 +200,75 @@ pub struct ListedDevice {
     /// Display name, empty where the server knows none.
     pub name: String,
 }
+
+/// A delete running on the library.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Deleting {
+    /// When the server purges the copy, Unix milliseconds.
+    pub purge_after_ms: i64,
+    /// Whether the recovery key asked for it: then only the key cancels it.
+    pub by_key: bool,
+}
+
+impl Deleting {
+    fn read(value: &serde_json::Value) -> Option<Self> {
+        Some(Self {
+            purge_after_ms: value["purge_after_ms"].as_i64()?,
+            by_key: value["by_key"].as_bool()?,
+        })
+    }
+}
+
+/// What a recovery key finds on the server, before anything changes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Recoverable {
+    /// The other devices the server lets in, the first added first. `None`
+    /// when their lists cannot be read: then all of them go.
+    pub devices: Option<Vec<RecoverableDevice>>,
+    /// The delete running, which Recover cancels.
+    pub deleting: Option<Deleting>,
+}
+
+/// One device a person may keep through Recover.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecoverableDevice {
+    /// Fingerprint text, to pass to [`Client::recover`].
+    pub fingerprint: String,
+    /// Its name, its own list's first; `None` when no list names it.
+    pub name: Option<String>,
+    /// When the server added it, Unix milliseconds.
+    pub added_ms: i64,
+    /// Its entry, signed by itself over the key the new library key would be
+    /// wrapped to, to pass to [`Client::recover`] when the person keeps it.
+    /// `None` when no list the recovery key opened holds one: it is then
+    /// signed out even when kept, and has to be added again.
+    pub entry: Option<crate::manifest::RosterEntry>,
+}
+
+impl RecoverableDevice {
+    /// Whether the person can keep it.
+    #[must_use]
+    pub const fn can_stay(&self) -> bool {
+        self.entry.is_some()
+    }
+}
+
+/// What was chosen at a Recover whose key change is not made yet (§7.2). It is
+/// saved in one entry with this device's keys, and the write that saves the
+/// next key ends it.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct RecoverChoice {
+    /// The key number at Recover.
+    pub from: u16,
+    /// The devices the person kept, each as it signed itself: the new key is
+    /// wrapped to these and to this device, and to no other.
+    pub stays: Vec<crate::manifest::RosterEntry>,
+    /// The devices to name as removed. It only says who left.
+    pub out: Vec<String>,
+}
+
+/// The most devices one removal names (§7.2).
+const MAX_REMOVED_AT_ONCE: usize = 64;
 
 /// Why an invite was ended. It chooses a sentence and nothing else: the
 /// server could answer any of them.
@@ -230,7 +376,17 @@ impl DeviceIdentity {
         rng: &mut (dyn RandomSource + Send),
         vault_id: VaultId,
     ) -> Result<Self, ClientError> {
-        if let Some(stored) = secrets.get(&secret_key(vault_id, "identity")).await? {
+        Self::load_or_create_at(secrets, rng, vault_id, "identity").await
+    }
+
+    /// [`Self::load_or_create`] under the name `part`.
+    async fn load_or_create_at(
+        secrets: &(dyn SecretStore + Send + Sync),
+        rng: &mut (dyn RandomSource + Send),
+        vault_id: VaultId,
+        part: &str,
+    ) -> Result<Self, ClientError> {
+        if let Some(stored) = secrets.get(&secret_key(vault_id, part)).await? {
             let text = stored.expose();
             let (ed_text, x_text) = text.split_once('.').ok_or(ClientError::BadResponse)?;
             return Ok(Self::from_seeds(
@@ -239,7 +395,7 @@ impl DeviceIdentity {
             ));
         }
         let identity = Self::generate(rng)?;
-        identity.save_seeds(secrets, vault_id).await?;
+        identity.save_seeds(secrets, vault_id, part).await?;
         Ok(identity)
     }
 
@@ -254,6 +410,7 @@ impl DeviceIdentity {
         &self,
         secrets: &(dyn SecretStore + Send + Sync),
         vault_id: VaultId,
+        part: &str,
     ) -> Result<(), ClientError> {
         let joined = format!(
             "{}.{}",
@@ -261,7 +418,7 @@ impl DeviceIdentity {
             b64_encode(&self.x_secret.to_bytes())
         );
         secrets
-            .set(&secret_key(vault_id, "identity"), SecretValue::new(joined))
+            .set(&secret_key(vault_id, part), SecretValue::new(joined))
             .await?;
         Ok(())
     }
@@ -366,6 +523,12 @@ pub struct VaultSession {
     pub record: Option<String>,
     /// What the key records say: who was removed and where the history starts.
     pub trust: KeyTrust,
+    /// Recover stopped before the server's newest key, at a record that does
+    /// not open: newer changes may be missing, so this device only reads.
+    pub newer_missing: bool,
+    /// The key change a Recover leaves to be made. While it is here this
+    /// device only reads, and takes a next key only from a kept device.
+    pub recover: Option<RecoverChoice>,
 }
 
 impl VaultSession {
@@ -380,6 +543,8 @@ impl VaultSession {
             removed: Vec::new(),
             listed: Vec::new(),
             retracted: Vec::new(),
+            self_named: Vec::new(),
+            newer_missing: self.newer_missing,
         }
     }
 
@@ -411,6 +576,10 @@ struct StoredKeys {
     record: Option<String>,
     #[serde(default)]
     trust: StoredTrust,
+    #[serde(default)]
+    newer_missing: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    recover: Option<RecoverChoice>,
 }
 
 /// [`KeyTrust`] as saved, with base64url fingerprints and hashes.
@@ -584,6 +753,10 @@ fn decode32_zeroizing(text: &str) -> Result<Zeroizing<[u8; 32]>, ClientError> {
     Ok(out)
 }
 
+/// What the recovery key signs over a challenge, for one route.
+type SignByKey =
+    fn(&RecoveryWrappingKey, VaultId, &[u8; 32]) -> Result<[u8; 64], delu_crypt::Error>;
+
 /// The ceremony client: one device's view of one server, over ports. The
 /// RNG is generic (not a trait object) because `delu-crypt`'s generators
 /// are generic over `R: RandomSource`; concrete adapters pass directly.
@@ -677,6 +850,12 @@ impl<'a, R: RandomSource + Send> Client<'a, R> {
             };
         }
         let code = refusal_code(response.status, &response.body).ok_or(ClientError::BadResponse)?;
+        if code == "vault_deleting"
+            && let Ok(body) = serde_json::from_slice::<serde_json::Value>(&response.body)
+            && let Some(deleting) = Deleting::read(&body["error"])
+        {
+            return Err(ClientError::Deleting(deleting));
+        }
         let retry_after_secs = response
             .headers
             .iter()
@@ -717,7 +896,26 @@ impl<'a, R: RandomSource + Send> Client<'a, R> {
             .collect())
     }
 
+    /// The date a delete made by this device would have now, Unix
+    /// milliseconds: a week from the server's time. Changes nothing.
+    ///
+    /// # Errors
+    /// [`ClientError::Deleting`] with the date of a delete already running;
+    /// [`ClientError::OldServer`] from a server that tells no time.
+    pub async fn delete_date(
+        &mut self,
+        identity: &DeviceIdentity,
+        vault_id: VaultId,
+    ) -> Result<i64, ClientError> {
+        let found = self.devices_for_key(vault_id, identity).await?;
+        found
+            .now_ms
+            .map(|now_ms| now_ms.saturating_add(DELETE_GRACE_MS))
+            .ok_or(ClientError::OldServer)
+    }
+
     /// Deletes the vault on the server, which purges it after the grace (§7.5).
+    /// Returns when it is purged, Unix milliseconds.
     ///
     /// # Errors
     /// [`ClientError`] as for any signed call.
@@ -725,11 +923,14 @@ impl<'a, R: RandomSource + Send> Client<'a, R> {
         &mut self,
         identity: &DeviceIdentity,
         vault_id: VaultId,
-    ) -> Result<(), ClientError> {
+    ) -> Result<i64, ClientError> {
         let path = format!("/v1/vaults/{vault_id}");
-        self.call(HttpMethod::Delete, &path, b"", Some(identity), false)
-            .await
-            .map(drop)
+        let reply = self
+            .call_json(HttpMethod::Delete, &path, b"", Some(identity), false)
+            .await?;
+        reply["purge_after_ms"]
+            .as_i64()
+            .ok_or(ClientError::BadResponse)
     }
 
     /// Takes back a delete still within its grace.
@@ -780,7 +981,14 @@ impl<'a, R: RandomSource + Send> Client<'a, R> {
         anchor: Option<BlobId>,
     ) -> Result<(), ClientError> {
         let vault_id = session.vault_id;
-        session.identity.save_seeds(self.secrets, vault_id).await?;
+        session
+            .identity
+            .save_seeds(self.secrets, vault_id, "identity")
+            .await?;
+        // Nothing left from a recovery applies to this enrolment.
+        self.secrets
+            .delete(&secret_key(vault_id, "recovering"))
+            .await?;
         self.save_keys(
             vault_id,
             &session.identity,
@@ -791,6 +999,8 @@ impl<'a, R: RandomSource + Send> Client<'a, R> {
             &session.links,
             session.record.as_deref(),
             &session.trust,
+            session.newer_missing,
+            session.recover.as_ref(),
         )
         .await?;
         self.secrets.delete(&secret_key(vault_id, "roster")).await?;
@@ -828,6 +1038,8 @@ impl<'a, R: RandomSource + Send> Client<'a, R> {
         links: &[KeyChainLink],
         record: Option<&str>,
         trust: &KeyTrust,
+        newer_missing: bool,
+        recover: Option<&RecoverChoice>,
     ) -> Result<(), ClientError> {
         let wrapped = wrap_vault_key_self(self.rng, vault_id, epoch, vault_key, &identity.x_pub())?;
         let stored = StoredKeys {
@@ -837,6 +1049,8 @@ impl<'a, R: RandomSource + Send> Client<'a, R> {
             links: links.iter().map(|l| b64_encode(l.as_bytes())).collect(),
             record: record.map(str::to_owned),
             trust: trust.into(),
+            newer_missing,
+            recover: recover.cloned(),
         };
         let text = serde_json::to_string(&stored).map_err(|_| ClientError::BadResponse)?;
         self.secrets
@@ -856,6 +1070,10 @@ impl<'a, R: RandomSource + Send> Client<'a, R> {
         since: &str,
         known: &[crate::manifest::RosterEntry],
     ) -> Result<(), ClientError> {
+        // The record that stopped the recovery is still there.
+        if session.newer_missing {
+            return Ok(());
+        }
         let keys = self
             .follow_keys(
                 session,
@@ -1052,6 +1270,11 @@ impl<'a, R: RandomSource + Send> Client<'a, R> {
                 Ok(KeyChainLink::parse(b64_decode(text)?)?)
             })
             .collect::<Result<Vec<_>, _>>()?;
+        let trust = keys.trust.open()?;
+        // A recovered device has no anchor of its own: the root that came with
+        // its key is one, for a device it adds.
+        let head_manifest_id =
+            head_manifest_id.or_else(|| trust.history.map(|start| start.root.blob_id));
         Ok(Some(VaultSession {
             vault_id,
             epoch,
@@ -1063,7 +1286,9 @@ impl<'a, R: RandomSource + Send> Client<'a, R> {
             recovery_from: keys.recovery_from,
             links,
             record: keys.record,
-            trust: keys.trust.open()?,
+            trust,
+            newer_missing: keys.newer_missing,
+            recover: keys.recover,
         }))
     }
 
@@ -1079,9 +1304,10 @@ impl<'a, R: RandomSource + Send> Client<'a, R> {
     }
 
     /// Finishes or discards a pending vault after restart (N1): asks the
-    /// server once — the slot exists only if creation committed, in which
-    /// case the stored session loads; otherwise the prepared records are
-    /// discarded and no session is returned.
+    /// server whether the vault and its first snapshot are there. With both,
+    /// the stored session loads; otherwise the prepared records are discarded
+    /// and no session is returned. A vault without the snapshot counts as not
+    /// made: this device's records pin it, so nothing could ever sync there.
     ///
     /// # Errors
     /// [`ClientError`] on transport failure or a malformed stored record.
@@ -1102,17 +1328,35 @@ impl<'a, R: RandomSource + Send> Client<'a, R> {
             .call_json(HttpMethod::Get, &slot_path, b"", None, false)
             .await
         {
-            Ok(_) => {
+            Ok(_) if self.holds_first_snapshot(vault_id).await? => {
                 self.secrets
                     .delete(&secret_key(vault_id, "pending"))
                     .await?;
                 self.load_session(vault_id).await
             }
-            Err(ClientError::Rejected { status: 404, .. }) => {
+            Ok(_) | Err(ClientError::Rejected { status: 404, .. }) => {
                 self.discard_prepared(vault_id).await?;
                 Ok(None)
             }
             Err(e) => Err(e),
+        }
+    }
+
+    /// Whether the server holds the first snapshot of a vault this device
+    /// prepared, which its saved head names.
+    async fn holds_first_snapshot(&mut self, vault_id: VaultId) -> Result<bool, ClientError> {
+        let Some(head) = self.secrets.get(&secret_key(vault_id, "head")).await? else {
+            return Ok(false);
+        };
+        let identity = DeviceIdentity::load_or_create(self.secrets, self.rng, vault_id).await?;
+        let path = format!("/v1/vaults/{vault_id}/blobs/{}", head.expose());
+        match self
+            .call(HttpMethod::Get, &path, b"", Some(&identity), false)
+            .await
+        {
+            Ok(_) => Ok(true),
+            Err(ClientError::Rejected { status: 404, .. }) => Ok(false),
+            Err(error) => Err(error),
         }
     }
 
@@ -1156,6 +1400,8 @@ impl<'a, R: RandomSource + Send> Client<'a, R> {
             links: Vec::new(),
             record: None,
             trust: KeyTrust::default(),
+            newer_missing: false,
+            recover: None,
         };
         self.save_device(&session, Some(snapshot_blob_id)).await?;
         self.save_roster(vault_id, &session.roster).await?;
@@ -1259,129 +1505,524 @@ impl<'a, R: RandomSource + Send> Client<'a, R> {
         Ok(prepared.snapshot_blob_id)
     }
 
-    /// Recovers into a vault with no enrolled device left: fetches the slot,
-    /// unwraps the vault key with the recovery key the person enters (a
-    /// wrong key fails here, before any enrolment), answers the server
-    /// challenge with the enrolment signature, and enrols this device.
-    /// Does not publish a manifest; the caller syncs/pulls first (slice 4).
-    ///
-    /// # Errors
-    /// [`ClientError::Crypto`] ([`delu_crypt::Error::Authentication`]) when the
-    /// recovery key is wrong; other variants as [`Client::prepare_vault`].
-    pub async fn recover(
+    /// Opens the slot with the recovery key: the first vault key and the key
+    /// that answers for recovery. A wrong recovery key fails here.
+    async fn open_recovery(
         &mut self,
         vault_id: VaultId,
         recovery_key: &RecoveryKey,
-    ) -> Result<VaultSession, ClientError> {
+    ) -> Result<(u16, VaultKey, RecoveryWrappingKey), ClientError> {
         let slot_path = format!("/v1/vaults/{vault_id}/slot");
         let slot_json = self
             .call_json(HttpMethod::Get, &slot_path, b"", None, false)
             .await?;
         let slot_text = slot_json["slot"].as_str().ok_or(ClientError::BadResponse)?;
         let slot = b64_decode(slot_text)?;
-        let (epoch, vault_key, wrapping) = open_slot(vault_id, recovery_key, &slot)?;
-        // The recovery key opened the slot. A device that was enrolled before
-        // comes back with new keys: once removed, its old ones stay out for
-        // good. Without stored vault keys this is the retry of a lost
-        // enrolment reply, which keeps the identity.
-        let stored = secret_key(vault_id, "vault-key");
-        if self.secrets.get(&stored).await?.is_some() {
-            self.secrets.delete(&stored).await?;
-            self.secrets
-                .delete(&secret_key(vault_id, "identity"))
-                .await?;
-        }
-        let identity = DeviceIdentity::load_or_create(self.secrets, self.rng, vault_id).await?;
-        let challenge_path = format!("/v1/vaults/{vault_id}/recovery-challenge");
-        let challenge_json = self
-            .call_json(HttpMethod::Get, &challenge_path, b"", None, false)
+        Ok(open_slot(vault_id, recovery_key, &slot)?)
+    }
+
+    /// The server's one-time challenge for a signature of the recovery key.
+    async fn recovery_challenge(
+        &mut self,
+        vault_id: VaultId,
+    ) -> Result<([u8; 32], i64), ClientError> {
+        let path = format!("/v1/vaults/{vault_id}/recovery-challenge");
+        let json = self
+            .call_json(HttpMethod::Get, &path, b"", None, false)
             .await?;
-        let challenge_text = challenge_json["challenge"]
-            .as_str()
-            .ok_or(ClientError::BadResponse)?;
-        let expires_at_ms = challenge_json["expires_at_ms"]
+        let text = json["challenge"].as_str().ok_or(ClientError::BadResponse)?;
+        let expires_at_ms = json["expires_at_ms"]
             .as_i64()
             .ok_or(ClientError::BadResponse)?;
-        let challenge_bytes = b64_decode(challenge_text)?;
-        let mut challenge = [0u8; 32];
-        if challenge_bytes.len() != 32 {
-            return Err(ClientError::BadResponse);
-        }
-        challenge.copy_from_slice(&challenge_bytes);
-        let signature = sign_enrolment(
-            &wrapping,
-            vault_id,
-            &challenge,
-            &identity.ed_pub(),
-            &identity.x_pub(),
-        )?;
-        let recovery_path = format!("/v1/vaults/{vault_id}/devices/recovery");
-        let body = serde_json::json!({
-            "ed_pub": b64_encode(&identity.ed_pub()),
-            "x25519_pub": b64_encode(&identity.x_pub()),
-            "signature": b64_encode(&signature),
-            "expires_at_ms": expires_at_ms,
-            "scope": "admin",
+        Ok((decode_array(text)?, expires_at_ms))
+    }
+
+    /// The recovery key as a signer: on no device list, it signs no change,
+    /// and reads what the key may read.
+    fn key_reader(
+        wrapping: &RecoveryWrappingKey,
+        vault_id: VaultId,
+    ) -> Result<DeviceIdentity, ClientError> {
+        Ok(DeviceIdentity {
+            signing: enrol_signing_key(wrapping, vault_id)?,
+            x_secret: recovery_wrap_secret(wrapping, vault_id)?,
         })
-        .to_string()
-        .into_bytes();
-        // A lost enrolment response strands a retry at 409 device_exists
-        // (review I3): the server answers that only after verifying this
-        // device's enrolment signature, so for this key it means enrolled —
-        // finish by storing the vault key.
-        match self
-            .call(HttpMethod::Post, &recovery_path, &body, None, false)
-            .await
-        {
-            Ok(_) => {}
-            Err(ClientError::Rejected {
-                status: 409, code, ..
-            }) if code == "device_exists" => {}
-            Err(error) => {
-                // Removed before its enrolment reply arrived: these keys stay
-                // out, so the next try makes new ones.
-                if matches!(&error, ClientError::Rejected { code, .. } if code == "device_removed")
-                {
-                    self.secrets
-                        .delete(&secret_key(vault_id, "identity"))
-                        .await?;
-                }
-                return Err(error);
-            }
+    }
+
+    /// What the server answers the recovery key about the devices.
+    async fn devices_for_key(
+        &mut self,
+        vault_id: VaultId,
+        reader: &DeviceIdentity,
+    ) -> Result<DevicesForKey, ClientError> {
+        let path = format!("/v1/vaults/{vault_id}/devices");
+        let reply = self
+            .call_json(HttpMethod::Get, &path, b"", Some(reader), false)
+            .await?;
+        let rows = reply["devices"]
+            .as_array()
+            .ok_or(ClientError::BadResponse)?;
+        Ok(DevicesForKey {
+            rows: rows.clone(),
+            deleting: Deleting::read(&reply["deleting"]),
+            now_ms: reply["now_ms"].as_i64(),
+        })
+    }
+
+    /// The server's key epoch and the record that started it: whether the
+    /// records moved.
+    async fn key_head(
+        &mut self,
+        vault_id: VaultId,
+        signer: &DeviceIdentity,
+    ) -> Result<(u64, Option<String>), ClientError> {
+        let path = format!("/v1/vaults/{vault_id}/changes?since=0&limit=1");
+        let reply = self
+            .call_json(HttpMethod::Get, &path, b"", Some(signer), false)
+            .await?;
+        let epoch = reply["epoch"].as_u64().ok_or(ClientError::BadResponse)?;
+        Ok((epoch, reply["record"].as_str().map(str::to_owned)))
+    }
+
+    /// The date a delete made with the recovery key would have now, Unix
+    /// milliseconds: the running one's, or a week from the server's time.
+    /// Changes nothing, and reads no list.
+    ///
+    /// # Errors
+    /// [`ClientError::Crypto`] when the recovery key is wrong; transport errors
+    /// and server refusals.
+    pub async fn recovery_delete_date(
+        &mut self,
+        vault_id: VaultId,
+        recovery_key: &RecoveryKey,
+    ) -> Result<i64, ClientError> {
+        let (_, _, wrapping) = self.open_recovery(vault_id, recovery_key).await?;
+        let reader = Self::key_reader(&wrapping, vault_id)?;
+        let found = self.devices_for_key(vault_id, &reader).await?;
+        match (found.deleting, found.now_ms) {
+            (Some(deleting), _) => Ok(deleting.purge_after_ms),
+            (None, Some(now_ms)) => Ok(now_ms.saturating_add(DELETE_GRACE_MS)),
+            (None, None) => Err(ClientError::OldServer),
         }
-        // The slot holds the first key. Every key since is in the records,
-        // wrapped to the recovery key too.
-        let recovery_secret = recovery_wrap_secret(&wrapping, vault_id)?;
-        let mut session = VaultSession {
+    }
+
+    /// Reads, with the recovery key alone, what Recover would act on: the
+    /// devices to choose from and a delete running. Changes nothing.
+    ///
+    /// # Errors
+    /// [`ClientError::Crypto`] when the recovery key is wrong; transport errors
+    /// and server refusals.
+    pub async fn look(
+        &mut self,
+        vault_id: VaultId,
+        recovery_key: &RecoveryKey,
+    ) -> Result<Recoverable, ClientError> {
+        let (epoch, vault_key, wrapping) = self.open_recovery(vault_id, recovery_key).await?;
+        let secret = recovery_wrap_secret(&wrapping, vault_id)?;
+        let reader = Self::key_reader(&wrapping, vault_id)?;
+        let DevicesForKey { rows, deleting, .. } = self.devices_for_key(vault_id, &reader).await?;
+        let own = match self.secrets.get(&secret_key(vault_id, "identity")).await? {
+            Some(_) => Some(device_fingerprint_text(
+                &DeviceIdentity::load_or_create(self.secrets, self.rng, vault_id)
+                    .await?
+                    .ed_pub(),
+            )),
+            None => None,
+        };
+        // So is the spare one of a try that stopped before it was saved.
+        let spare = match self
+            .secrets
+            .get(&secret_key(vault_id, "recovering"))
+            .await?
+        {
+            Some(_) => Some(device_fingerprint_text(
+                &DeviceIdentity::load_or_create_at(self.secrets, self.rng, vault_id, "recovering")
+                    .await?
+                    .ed_pub(),
+            )),
+            None => None,
+        };
+        let session = VaultSession {
             vault_id,
             epoch,
             head_manifest_id: None,
-            roster: vec![self.new_own_entry(&identity)],
-            identity,
+            roster: Vec::new(),
+            identity: reader,
             vault_key,
-            recovery_public: wrap_public_bytes(&recovery_secret),
+            recovery_public: wrap_public_bytes(&secret),
             recovery_from: None,
             links: Vec::new(),
             record: None,
             trust: KeyTrust::default(),
+            newer_missing: false,
+            recover: None,
         };
-        let keys = self
-            .follow_keys(
-                &session,
-                Follow {
-                    since: "0",
-                    known: &[],
-                    rewind: false,
-                    recovery: Some(&recovery_secret),
-                },
-            )
-            .await?;
-        // Nothing from an earlier enrolment: no anchor (recovery has none)
-        // and no device list but this device. The keys are written last.
-        self.secrets.delete(&secret_key(vault_id, "head")).await?;
-        self.save_roster(vault_id, &session.roster).await?;
-        self.adopt_keys(&mut session, keys).await?;
+        let keys = match self.follow_from_first(&session, &secret).await {
+            Ok(keys) => keys,
+            Err(ClientError::Crypto(_) | ClientError::Manifest(_) | ClientError::BadResponse) => {
+                return Ok(Recoverable {
+                    devices: None,
+                    deleting,
+                });
+            }
+            Err(error) => return Err(error),
+        };
+        let mut devices = Vec::new();
+        for row in &rows {
+            let fingerprint = row["fingerprint"]
+                .as_str()
+                .ok_or(ClientError::BadResponse)?;
+            if own.as_deref() == Some(fingerprint) || spare.as_deref() == Some(fingerprint) {
+                continue;
+            }
+            let entries = || {
+                keys.listed
+                    .iter()
+                    .filter(|entry| entry.fingerprint == fingerprint)
+            };
+            let name = keys
+                .self_named
+                .iter()
+                .rev()
+                .find(|(of, _)| of == fingerprint)
+                .map(|(_, name)| name.clone())
+                .or_else(|| entries().map(|entry| entry.name.clone()).next_back())
+                .filter(|name| !name.is_empty());
+            // The newest entry the device signed itself, under the name shown.
+            let entry = entries()
+                .rfind(|entry| signed_its_wrap_key(entry) && entry_fingerprint(entry).is_some())
+                .map(|entry| {
+                    let mut entry = entry.clone();
+                    if let Some(name) = &name {
+                        entry.name.clone_from(name);
+                    }
+                    entry
+                });
+            devices.push(RecoverableDevice {
+                fingerprint: fingerprint.to_owned(),
+                name,
+                added_ms: row["added_ms"].as_i64().ok_or(ClientError::BadResponse)?,
+                entry,
+            });
+        }
+        devices.sort_by(|a, b| (a.added_ms, &a.fingerprint).cmp(&(b.added_ms, &b.fingerprint)));
+        Ok(Recoverable {
+            devices: Some(devices),
+            deleting,
+        })
+    }
+
+    /// Recovers with the recovery key the person enters (a wrong key fails
+    /// before any enrolment): enrols this device, signs out every device but
+    /// it and those in `stays`, and cancels a delete that is running. Does not
+    /// publish a manifest or change the key: the session says in `recover` that
+    /// the change is owed, and
+    /// [`SyncEngine::change_key_after_recover`](crate::engine::SyncEngine::change_key_after_recover)
+    /// makes it, as every round and first-sync check does first.
+    ///
+    /// `stays` are the entries [`Client::look`] returned for the devices the
+    /// person kept. They are what the new key is wrapped to, so nothing read
+    /// afterwards adds a device or drops one.
+    ///
+    /// Everything that can be checked is read before anyone is signed out. The
+    /// new identity is saved before the keys, so a stop between the two leaves
+    /// a state the same call finishes.
+    ///
+    /// The session says `newer_missing` when a record after the first key
+    /// does not open: the library is read up to the one before it, and no key
+    /// change is owed, as none can be made.
+    ///
+    /// # Errors
+    /// [`ClientError::Crypto`] ([`delu_crypt::Error::Authentication`]) when the
+    /// recovery key is wrong; [`ClientError::Unfinished`] when the server may
+    /// have taken it and the rest failed (the same call again finishes it);
+    /// other variants as [`Client::prepare_vault`], with nothing changed.
+    pub async fn recover(
+        &mut self,
+        vault_id: VaultId,
+        recovery_key: &RecoveryKey,
+        stays: &[crate::manifest::RosterEntry],
+    ) -> Result<VaultSession, ClientError> {
+        let (epoch, vault_key, wrapping) = self.open_recovery(vault_id, recovery_key).await?;
+        let secret = recovery_wrap_secret(&wrapping, vault_id)?;
+        let kept = stays
+            .iter()
+            .map(|entry| {
+                entry_fingerprint(entry)
+                    .filter(|_| signed_its_wrap_key(entry))
+                    .map(|(fingerprint, _)| fingerprint)
+                    .ok_or(ClientError::WrongState("that device cannot be kept"))
+            })
+            .collect::<Result<Vec<[u8; 16]>, _>>()?;
+        // A device that was enrolled before comes back with new keys: once
+        // removed, its old ones stay out for good. They are made beside the
+        // old ones, and used again after a lost reply, as is the identity of
+        // a first try on a device that had none.
+        let enrolled = self
+            .secrets
+            .get(&secret_key(vault_id, "vault-key"))
+            .await?
+            .is_some();
+        let part = if enrolled { "recovering" } else { "identity" };
+        let identity =
+            DeviceIdentity::load_or_create_at(self.secrets, self.rng, vault_id, part).await?;
+        // The slot holds the first key. Every key since is in the records,
+        // wrapped to the recovery key too.
+        let mut session = VaultSession {
+            vault_id,
+            epoch,
+            head_manifest_id: None,
+            roster: Vec::new(),
+            identity: Self::key_reader(&wrapping, vault_id)?,
+            vault_key,
+            recovery_public: wrap_public_bytes(&secret),
+            recovery_from: None,
+            links: Vec::new(),
+            record: None,
+            trust: KeyTrust::default(),
+            newer_missing: false,
+            recover: None,
+        };
+        let rows = self
+            .devices_for_key(vault_id, &session.identity)
+            .await?
+            .rows;
+        let head = self.key_head(vault_id, &session.identity).await?;
+        let keys = self.follow_from_first(&session, &secret).await?;
+        let kept_text: Vec<String> = kept.iter().map(|fp| b64_encode(fp)).collect();
+        let out = left_out_of(&rows, &keys.listed, &kept_text, &identity)?;
+
+        // A library that opens only in part cannot have its key changed: the
+        // server is told not to hold the others for a change.
+        let owes_change = !keys.newer_missing;
+        self.ask_to_recover(
+            vault_id,
+            &wrapping,
+            &identity,
+            (&kept_text, &kept, owes_change),
+            part,
+        )
+        .await?;
+
+        session.roster = vec![self.new_own_entry(&identity)];
+        session.identity = identity;
+        let choice = RecoverChoice {
+            from: 0,
+            stays: stays.to_vec(),
+            out,
+        };
+        self.settle_recovery(&mut session, &secret, (head, keys), choice, enrolled)
+            .await
+            .map_err(unfinished)?;
         Ok(session)
+    }
+
+    /// The keys the records lead to from the first one, read as the recovery
+    /// key reads them.
+    async fn follow_from_first(
+        &mut self,
+        session: &VaultSession,
+        secret: &StaticSecret,
+    ) -> Result<Keys, ClientError> {
+        let follow = Follow {
+            since: "0",
+            known: &[],
+            rewind: false,
+            recovery: Some(secret),
+        };
+        self.follow_keys(session, follow).await
+    }
+
+    /// Sends the request that recovers, and once more when its reply is lost.
+    async fn ask_to_recover(
+        &mut self,
+        vault_id: VaultId,
+        wrapping: &RecoveryWrappingKey,
+        identity: &DeviceIdentity,
+        (keep, kept, owes_change): (&[String], &[[u8; 16]], bool),
+        part: &str,
+    ) -> Result<(), ClientError> {
+        let path = format!("/v1/vaults/{vault_id}/devices/recovery");
+        let mut sent = false;
+        loop {
+            // Nothing has been sent yet, or the first try may have been taken.
+            let after = |error: ClientError| if sent { unfinished(error) } else { error };
+            let (challenge, expires_at_ms) =
+                self.recovery_challenge(vault_id).await.map_err(after)?;
+            let signature = sign_recover(
+                wrapping,
+                vault_id,
+                &challenge,
+                &identity.ed_pub(),
+                &identity.x_pub(),
+                kept,
+            )?;
+            let body = serde_json::json!({
+                "ed_pub": b64_encode(&identity.ed_pub()),
+                "x25519_pub": b64_encode(&identity.x_pub()),
+                "keep": keep,
+                "owes_change": owes_change,
+                "signature": b64_encode(&signature),
+                "expires_at_ms": expires_at_ms,
+                "scope": "admin",
+            })
+            .to_string()
+            .into_bytes();
+            let Err(error) = self
+                .call_json(HttpMethod::Post, &path, &body, None, false)
+                .await
+            else {
+                return Ok(());
+            };
+            // Removed before its enrolment reply arrived: these keys stay
+            // out, so the next try makes new ones.
+            if matches!(&error, ClientError::Rejected { code, .. } if code == "device_removed") {
+                self.secrets.delete(&secret_key(vault_id, part)).await?;
+            }
+            // The reply may be what was lost: the same request again.
+            if !sent && matches!(error, ClientError::Transport(_)) {
+                sent = true;
+                continue;
+            }
+            return Err(if refused(&error) {
+                after(error)
+            } else {
+                unfinished(error)
+            });
+        }
+    }
+
+    /// Saves this device's place after the server took a Recover: the new
+    /// identity, then the keys with the choice in one entry, then drops the
+    /// spare identity. A stop anywhere leaves either the old state or one that
+    /// the same Recover finishes.
+    async fn settle_recovery(
+        &mut self,
+        session: &mut VaultSession,
+        secret: &StaticSecret,
+        (head, mut keys): ((u64, Option<String>), Keys),
+        mut choice: RecoverChoice,
+        enrolled: bool,
+    ) -> Result<(), ClientError> {
+        let vault_id = session.vault_id;
+        // The records may have moved since they were read: only then are the
+        // lists read again.
+        if self.key_head(vault_id, &session.identity).await? != head {
+            keys = self.follow_from_first(session, secret).await?;
+        }
+        // A library opened only in part cannot have its key changed.
+        choice.from = keys.epoch;
+        session.recover = (!keys.newer_missing).then_some(choice);
+        // Nothing from an earlier enrolment: no anchor (recovery has none)
+        // and no device list but this device.
+        self.secrets.delete(&secret_key(vault_id, "head")).await?;
+        if enrolled {
+            session
+                .identity
+                .save_seeds(self.secrets, vault_id, "identity")
+                .await?;
+        }
+        self.save_roster(vault_id, &session.roster).await?;
+        self.adopt_keys(session, keys).await?;
+        if enrolled {
+            self.secrets
+                .delete(&secret_key(vault_id, "recovering"))
+                .await?;
+        }
+        Ok(())
+    }
+
+    /// Deletes the library with the recovery key: gone after the grace, and
+    /// only the key takes that back, by [`Client::keep_with_recovery_key`] or
+    /// [`Client::recover`]. Returns when the server purges it, Unix
+    /// milliseconds. Needs no enrolled device.
+    ///
+    /// # Errors
+    /// [`ClientError::Unfinished`] when the server may have taken it; otherwise
+    /// as [`Client::look`], with nothing changed.
+    pub async fn delete_with_recovery_key(
+        &mut self,
+        vault_id: VaultId,
+        recovery_key: &RecoveryKey,
+    ) -> Result<i64, ClientError> {
+        let (_, _, wrapping) = self.open_recovery(vault_id, recovery_key).await?;
+        self.key_delete(vault_id, &wrapping).await
+    }
+
+    /// Takes back a delete that is running, with the recovery key, and does
+    /// nothing else: no device is signed out and none is added.
+    ///
+    /// # Errors
+    /// As [`Client::delete_with_recovery_key`].
+    pub async fn keep_with_recovery_key(
+        &mut self,
+        vault_id: VaultId,
+        recovery_key: &RecoveryKey,
+    ) -> Result<(), ClientError> {
+        let (_, _, wrapping) = self.open_recovery(vault_id, recovery_key).await?;
+        self.signed_by_key(vault_id, &wrapping, "recovery-cancel", sign_recovery_cancel)
+            .await
+            .map(drop)
+    }
+
+    async fn key_delete(
+        &mut self,
+        vault_id: VaultId,
+        wrapping: &RecoveryWrappingKey,
+    ) -> Result<i64, ClientError> {
+        let reply = self
+            .signed_by_key(vault_id, wrapping, "recovery-delete", sign_recovery_delete)
+            .await?;
+        reply["purge_after_ms"]
+            .as_i64()
+            .ok_or_else(|| unfinished(ClientError::BadResponse))
+    }
+
+    /// Posts the recovery key's signature over a fresh challenge to `route`.
+    async fn signed_by_key(
+        &mut self,
+        vault_id: VaultId,
+        wrapping: &RecoveryWrappingKey,
+        route: &str,
+        sign: SignByKey,
+    ) -> Result<serde_json::Value, ClientError> {
+        let (challenge, expires_at_ms) = self.recovery_challenge(vault_id).await?;
+        let signature = sign(wrapping, vault_id, &challenge)?;
+        let body = serde_json::json!({
+            "signature": b64_encode(&signature),
+            "expires_at_ms": expires_at_ms,
+        })
+        .to_string()
+        .into_bytes();
+        let path = format!("/v1/vaults/{vault_id}/{route}");
+        self.call_json(HttpMethod::Post, &path, &body, None, false)
+            .await
+            .map_err(|error| {
+                if refused(&error) {
+                    error
+                } else {
+                    unfinished(error)
+                }
+            })
+    }
+
+    /// Start over when this device cannot sign the other one out: makes the
+    /// new library `prepared`, and then deletes `old` with its recovery key,
+    /// so that a failure in between leaves both and never none. Returns when
+    /// the old copy is purged.
+    ///
+    /// # Errors
+    /// [`ClientError::Crypto`] when `old_key` is wrong, before anything is made;
+    /// otherwise as [`Client::commit_create`]. Safe to run again.
+    pub async fn start_over_with_key(
+        &mut self,
+        prepared: &mut PreparedVault,
+        old: VaultId,
+        old_key: &RecoveryKey,
+    ) -> Result<i64, ClientError> {
+        let (_, _, wrapping) = self.open_recovery(old, old_key).await?;
+        self.commit_create(prepared).await?;
+        self.key_delete(old, &wrapping).await
     }
 
     /// Opens a pairing session on the server and returns everything the QR
@@ -1553,6 +2194,8 @@ impl<'a, R: RandomSource + Send> Client<'a, R> {
             links: Vec::new(),
             record: None,
             trust: KeyTrust::default(),
+            newer_missing: false,
+            recover: None,
         }
     }
 
@@ -2193,7 +2836,7 @@ mod tests {
             device_name: "Laptop".into(),
             creation_secret: None,
         };
-        let list = r#"{"devices":[{"fingerprint":"abc","name":"Phone"}]}"#;
+        let list = r#"{"devices":[{"fingerprint":"abc","name":"Phone"}],"purge_after_ms":1}"#;
         for (page, used) in [
             (Page(200, list, None), false),
             (Page(200, "<html></html>", None), false),

@@ -459,7 +459,7 @@ fn folder_target(s: &Session, spec: &str) -> R<(Target, String)> {
         .locate(Some(spec))?
         .ok_or_else(|| fail("usage", "Home itself has no page to open: name a folder"))?;
     let shown = match &folder {
-        Some(id) => s.entry_by_id(id).map(|e| s.label(e)).unwrap_or_default(),
+        Some(id) => s.path_of(&delu_doc::store::EntryKey::new(&key, id)),
         None => s.top_name(&key),
     };
     Ok((

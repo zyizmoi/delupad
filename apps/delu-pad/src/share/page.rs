@@ -192,8 +192,8 @@ impl Workspace {
     pub(crate) fn share_lines(&self, s: &Sharing) -> Vec<Line> {
         let now = now_ms();
         let server = s.book.server.as_deref();
-        let title_here = |entry: &str| {
-            self.share_entry(entry)
+        let title_here = |kept: &delu_share::Kept| {
+            self.share_home(kept)
                 .map(|e| crate::settings::display_title(&e.title))
         };
         let ends = |at: Option<i64>| match at {
@@ -229,7 +229,7 @@ impl Workspace {
                 continue;
             }
             let on_server = listed.iter().find(|row| row.link == kept.shared.link);
-            let title = title_here(&kept.file)
+            let title = title_here(kept)
                 .or_else(|| on_server.and_then(|row| row.title.clone()))
                 .unwrap_or_else(|| "A note that is not here".to_owned());
             let said = if kept.stopping && server == Some(kept.server.as_str()) {

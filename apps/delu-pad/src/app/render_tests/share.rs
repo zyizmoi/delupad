@@ -24,6 +24,7 @@ use super::{draw, open_files};
 mod extras;
 use crate::app::{Confirm, Workspace};
 use crate::share::sharing;
+use crate::store::EntryKey;
 
 const PASSWORD: &str = "the-publish-password";
 const NOTE: &str = "# Parking\n\nCities copy the same parking quota.\n";
@@ -226,7 +227,7 @@ fn rig<'a>(cx: &'a mut TestAppContext, files: &[(&str, &str)]) -> (Rig, &'a mut 
         let (id, file) = w
             .entries
             .iter()
-            .filter_map(|e| Some((e.id.clone(), w.store.file_path(&e.id)?)))
+            .filter_map(|e| Some((e.id.clone(), w.store.file_path(&w.store.key(&e.id))?)))
             .find(|(_, file)| file.ends_with(&first))
             .expect("listed");
         w.open(&id, window, cx);
@@ -355,6 +356,32 @@ impl Rig {
         self.library.join(name)
     }
 
+    /// Opens a second folder with its own "Parking.md" saying `text`: both notes have one id
+    /// (docs/spec/note-identity.md). The second file, and the rows of the two, the library's first.
+    fn second_folder(&self, cx: &mut VisualTestContext, text: &str) -> (PathBuf, [EntryKey; 2]) {
+        let dir = delu_doc::test_dir::test_dir("delu-share-second").join("second");
+        std::fs::create_dir_all(&dir).expect("temp library");
+        let file = dir.join("Parking.md");
+        std::fs::write(&file, text).expect("note");
+        self.ws.update(cx, |w, _| {
+            w.store.add_folder(&dir).expect("added");
+        });
+        self.changed_outside(cx);
+        let rows = self.ws.read_with(cx, |w, _| {
+            let row = |second: bool| {
+                let at = |e: &&crate::store::Entry| {
+                    let top = w.store.top_path(&e.top);
+                    e.meta.rel == "Parking.md"
+                        && top.is_some_and(|p| p.ends_with("second")) == second
+                };
+                w.entries.iter().find(at).expect("listed").key()
+            };
+            [row(false), row(true)]
+        });
+        assert_eq!(rows[0].id(), rows[1].id(), "one id in both");
+        (file, rows)
+    }
+
     fn text(&self, name: &str) -> String {
         std::fs::read_to_string(self.file(name)).expect("the note")
     }
@@ -364,7 +391,7 @@ impl Rig {
         self.ws.read_with(cx, |w, _| {
             w.entries
                 .iter()
-                .find(|e| w.store.file_path(&e.id).as_deref() == Some(path.as_path()))
+                .find(|e| w.store.file_path(&w.store.key(&e.id)).as_deref() == Some(path.as_path()))
                 .map(|e| e.id.clone())
                 .expect("listed")
         })
@@ -648,6 +675,70 @@ fn deleting_a_linked_note_asks_first_and_stops_the_link(cx: &mut TestAppContext)
     assert_eq!(link(cx), None);
 }
 
+/// The note with the link is deleted from its row while its namesake in another folder is open:
+/// it still asks first, and the link stops.
+#[gpui::test]
+fn deleting_a_linked_note_asks_though_its_namesake_is_open(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["the-publish-password"]);
+    let (rig, cx) = rig(cx, &[("Parking", NOTE)]);
+    let url = rig.make(cx);
+    let (_, [linked, namesake]) = rig.second_folder(cx, "Other words.\n");
+    rig.ws
+        .update_in(cx, |w, window, cx| w.open_entry(&namesake, window, cx));
+    cx.run_until_parked();
+    rig.ws.update(cx, |w, cx| w.ask_delete_row(&linked, cx));
+    assert!(
+        rig.ws
+            .read_with(cx, |w, _| matches!(w.confirm, Some(Confirm::Delete { .. }))),
+        "the note has a link and nothing asked"
+    );
+    rig.ws
+        .update_in(cx, |w, window, cx| w.confirm_ok(window, cx));
+    wait(cx, 3);
+    assert!(!rig.file("Parking.md").exists());
+    assert_eq!(read(&url), None);
+    assert_eq!(link(cx), None);
+}
+
+/// The folder was copied, id line and all, and the copy is opened beside it: words typed into
+/// the copy do not go out on the original's link.
+#[gpui::test]
+fn a_copy_of_the_folder_never_reaches_the_link(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["the-publish-password"]);
+    let (rig, cx) = rig(cx, &[("Parking", NOTE)]);
+    let url = rig.make(cx);
+    let (copy_file, [_, copy]) = rig.second_folder(cx, &rig.text("Parking.md"));
+    rig.ws
+        .update_in(cx, |w, window, cx| w.open_entry(&copy, window, cx));
+    cx.run_until_parked();
+    rig.write(cx, "PRIVATE ");
+    wait(cx, 40);
+    let typed = std::fs::read_to_string(copy_file).expect("the copy");
+    assert!(typed.contains("PRIVATE"), "typed into the copy: {typed}");
+    assert!(!rig.text("Parking.md").contains("PRIVATE"));
+    assert!(
+        !shows(&url, "PRIVATE"),
+        "the copy's words went out on the link"
+    );
+}
+
+/// A note that was never shared shows no link, though a note of the same id in another folder
+/// has one.
+#[gpui::test]
+fn a_namesake_never_shows_the_other_notes_link(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["the-publish-password"]);
+    let (rig, cx) = rig(cx, &[("Parking", NOTE)]);
+    rig.make(cx);
+    let (_, [_, namesake]) = rig.second_folder(cx, "Other words.\n");
+    rig.ws
+        .update_in(cx, |w, window, cx| w.open_entry(&namesake, window, cx));
+    cx.run_until_parked();
+    assert!(
+        !rig.ws.update(cx, |w, cx| w.share_marked(namesake.id(), cx)),
+        "the other folder's link shows on this note"
+    );
+}
+
 #[gpui::test]
 fn deleting_a_copy_of_a_linked_note_keeps_its_link(cx: &mut TestAppContext) {
     let _leaks = crate::leak_check::watch(&["the-publish-password"]);
@@ -799,8 +890,9 @@ fn a_linked_note_trashed_by_sync_stops_though_a_copy_remains(cx: &mut TestAppCon
     rig.private_copy(cx);
     let original = rig.id_of(cx, "Parking.md");
     // As a sync round applies another device's delete: no dialog here.
-    rig.ws
-        .update(cx, |w, _| w.store.delete(&original).expect("trashed"));
+    rig.ws.update(cx, |w, _| {
+        w.store.delete(&w.store.key(&original)).expect("trashed")
+    });
     rig.changed_outside(cx);
     wait(cx, 40);
     assert_eq!(read(&url), None, "the copy went out instead");

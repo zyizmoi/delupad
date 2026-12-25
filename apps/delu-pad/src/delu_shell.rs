@@ -21,11 +21,11 @@ pub(crate) const GRAPH_HINT_PROBE_TAG: u64 = 0x474b_4559_4849_4e54;
 #[derive(Default)]
 pub(crate) struct Shell {
     /// The note whose folders were last opened in the sidebar.
-    revealed: Option<String>,
+    revealed: Option<EntryKey>,
     /// Tries made to open the latest note on the empty page (guards a note that will not open).
     home_tries: u8,
     /// Notes that link to the open one (`[[…]]`), found once when the note changes: (id, title).
-    pub(crate) linked: Vec<(String, String)>,
+    pub(crate) linked: Vec<(EntryKey, String)>,
     /// Notes saved since the library last listed, with their `[[…]]` links and the modified time
     /// they were saved at: a save drops the note from the listing's parse (`Store::parsed`) until
     /// the next list, so its links would otherwise leave `linked` until then. Bounded, and a note
@@ -545,7 +545,7 @@ pub(crate) fn reorder<'a>(
     rows: Vec<(&'a Entry, usize)>,
     order: &[String],
     listed: &std::collections::HashMap<String, usize>,
-    show_all: &std::collections::HashSet<String>,
+    show_all: &std::collections::HashSet<EntryKey>,
 ) -> Vec<(&'a Entry, usize)> {
     let Some(base) = rows.iter().map(|r| r.1).min() else {
         return rows;
@@ -578,7 +578,7 @@ pub(crate) fn reorder<'a>(
                         .meta
                         .parent
                         .as_deref()
-                        .is_some_and(|p| show_all.contains(p))
+                        .is_some_and(|p| show_all.contains(&EntryKey::new(&e.top, p)))
             })
     };
     groups.retain(|g| g.first().is_none_or(|(e, _)| !only(e)));
@@ -656,7 +656,7 @@ impl Workspace {
     }
 
     /// The most recently edited note: what the window opens on.
-    pub(crate) fn shell_latest(&self) -> Option<String> {
+    pub(crate) fn shell_latest(&self) -> Option<crate::store::EntryKey> {
         let start = self.start_filter();
         // a library can name its first note (`.web/home`, a path in the library); used until something has been opened
         if !self.entries.iter().any(|e| e.meta.opened > 0)
@@ -670,13 +670,13 @@ impl Workspace {
                 .iter()
                 .find(|e| start(e) && e.meta.rel == rel.trim())
         {
-            return Some(e.id.clone());
+            return Some(e.key());
         }
         self.entries
             .iter()
             .filter(|e| start(e) && self.shell_is_note(e))
             .max_by_key(|e| (e.meta.opened.max(e.meta.modified), e.id.clone()))
-            .map(|e| e.id.clone())
+            .map(crate::store::Entry::key)
     }
 
     /// The notes the start may land on: the library in front's and loose files; every note while
@@ -690,12 +690,8 @@ impl Workspace {
     /// Notes that link to the open one with `[[its name]]`, newest first. From what the library's
     /// listings parsed (`SharedStore::wiki_backlinks`), so no file is read: it runs when the open
     /// note changes, and reading every note here cost 75-100 ms an open at 5,000 notes.
-    fn shell_backlinks(&self) -> Vec<(String, String)> {
-        let Some(cur) = self
-            .current
-            .as_ref()
-            .and_then(|id| self.entries.iter().find(|e| &e.id == id))
-        else {
+    fn shell_backlinks(&self) -> Vec<(EntryKey, String)> {
+        let Some(cur) = self.current_entry() else {
             return vec![];
         };
         let Some(stem) = std::path::Path::new(&cur.meta.rel)
@@ -722,24 +718,24 @@ impl Workspace {
             .collect();
         out.sort_by_key(|e| std::cmp::Reverse(e.meta.modified));
         out.into_iter()
-            .map(|e| (e.id.clone(), crate::settings::display_title(&e.title)))
+            .map(|e| (e.key(), crate::settings::display_title(&e.title)))
             .collect()
     }
 
     /// Docs under each folder, counted through the parent chain in one pass.
-    pub(crate) fn shell_counts(&self) -> HashMap<String, usize> {
-        let parent: HashMap<&str, &str> = self
+    pub(crate) fn shell_counts(&self) -> HashMap<EntryKey, usize> {
+        let parent: HashMap<(&str, &str), &str> = self
             .entries
             .iter()
-            .filter_map(|e| Some((e.id.as_str(), e.meta.parent.as_deref()?)))
+            .filter_map(|e| Some(((e.top.as_str(), e.id.as_str()), e.meta.parent.as_deref()?)))
             .collect();
-        let mut out: HashMap<String, usize> = HashMap::new();
+        let mut out: HashMap<EntryKey, usize> = HashMap::new();
         for e in self.entries.iter().filter(|e| self.shell_is_note(e)) {
             let mut at = e.meta.parent.as_deref();
             let mut hops = 0;
             while let Some(p) = at {
-                *out.entry(p.to_string()).or_default() += 1;
-                at = parent.get(p).copied();
+                *out.entry(EntryKey::new(&e.top, p)).or_default() += 1;
+                at = parent.get(&(e.top.as_str(), p)).copied();
                 hops += 1;
                 if hops > 64 {
                     break;
@@ -772,7 +768,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let (open_id, menu_id) = (id.to_string(), id.to_string());
-        let open_key = EntryKey::new(top, id);
+        let (open_key, menu_key) = (EntryKey::new(top, id), EntryKey::new(top, id));
         let refused_path = refused.map(|f| f.path.clone());
         let is_refused = refused.is_some();
         // Today / Inbox / Pinned and Graph are not notes: their own handler (below) answers the click
@@ -783,18 +779,18 @@ impl Workspace {
             .then(|| {
                 self.rename
                     .as_ref()
-                    .filter(|r| r.id == id)
+                    .filter(|r| r.row.id() == id && r.row.folder() == top)
                     .map(|r| r.field.clone())
             })
             .flatten();
         // a library row (not Today, Graph or a Linked-here link) has the hover buttons
-        let group = SharedString::from(format!("dl-row-{key}-{id}"));
+        let group = SharedString::from(format!("dl-row-{key}-{}", self.row_tag(top, id)));
         let count_group = (key == "doc").then(|| group.clone());
         // the row the keys are on while the keyboard moved last (`tree_keys`)
-        let ringed = (key == "doc" || key == "refused") && self.tree_lit.as_deref() == Some(id);
+        let ringed = (key == "doc" || key == "refused") && self.tree_ringed(top, id);
         let is_doc = key == "doc";
         let buttons = (key == "doc" && field.is_none() && self.batch.is_none())
-            .then(|| self.shell_row_buttons(group.clone(), id, key, &label, folder, cx));
+            .then(|| self.shell_row_buttons(group.clone(), &open_key, key, &label, folder, cx));
         // Title travels: this row's label box, recorded at prepaint for the seed.
         let label_box = (!is_refused && !special)
             .then(|| (self.title_labels.clone(), id.to_string(), label.to_string()));
@@ -919,7 +915,7 @@ impl Workspace {
                 d.debug_selector(|| "refused-row".into())
             })
             .on_click(cx.listener(move |w, _: &ClickEvent, window, cx| {
-                if w.rename.as_ref().is_some_and(|r| r.id == open_id) {
+                if w.rename.as_ref().is_some_and(|r| r.row == open_key) {
                     return;
                 }
                 // A file the library cannot read opens its explanation, not a document
@@ -930,15 +926,15 @@ impl Workspace {
                 // the keys start from the row that was clicked; a folder keeps them (a note's
                 // page takes them)
                 if is_doc {
-                    w.tree_cursor = Some(open_id.clone());
+                    w.set_tree_cursor(open_key.folder(), &open_id);
                     if folder {
                         w.focus_tree(window, cx);
                     }
                 }
                 if folder {
                     // A folder's name opens its page and unfolds it; its chevron (above) is the
-                    // fold (sidebar_drag::sidebar_click, navigation spec §14 Q1).
-                    w.sidebar_click(&open_id, window, cx);
+                    // fold (sidebar_drag::sidebar_click_row, navigation spec §14 Q1).
+                    w.sidebar_click_row(&open_key, window, cx);
                 } else if !special {
                     w.seed_title(&open_id, &open_id, window);
                     w.open_entry(&open_key, window, cx);
@@ -954,10 +950,11 @@ impl Workspace {
                     // Rows with no entry behind them (the quick rows, Graph, New
                     // note) have no menu to draw: setting the state would only
                     // steal the keys and draw nothing, as the touch row guards.
-                    if !w.entries.iter().any(|e| e.id == menu_id) {
+                    if w.entry_at(&menu_key).is_none() {
                         return;
                     }
                     w.row_menu = Some(RowMenu {
+                        top: menu_key.folder().to_string(),
                         id: menu_id.clone(),
                         pos: ev.position,
                         corner: Anchor::TopLeft,
@@ -976,20 +973,22 @@ impl Workspace {
     fn shell_row_buttons(
         &self,
         group: SharedString,
-        id: &str,
+        row: &EntryKey,
         key: &str,
         name: &str,
         folder: bool,
         cx: &mut Context<Self>,
     ) -> Div {
         use crate::design::{Button, ButtonSize};
-        let lit = self.tree_lit.as_deref() == Some(id);
-        let from = format!("sidebar:{key}-{id}");
+        let (top, id) = (row.folder(), row.id());
+        let tag = self.row_tag(top, id);
+        let lit = self.tree_ringed(top, id);
+        let from = format!("sidebar:{key}-{tag}");
         let more_open = self
             .row_menu
             .as_ref()
-            .is_some_and(|m| m.id == id && m.from.as_ref() == Some(&from));
-        let add_slot = format!("add-{key}-{id}");
+            .is_some_and(|m| m.id == id && m.top == top && m.from.as_ref() == Some(&from));
+        let add_slot = format!("add-{key}-{tag}");
         let add_open = self
             .create_menu
             .as_ref()
@@ -1017,8 +1016,9 @@ impl Workspace {
         };
         let add = folder.then(|| {
             let (lookup, slot, fid) = (self.more_bounds.clone(), add_slot.clone(), id.to_string());
+            let folder_key = row.clone();
             reveal(
-                Button::ghost(SharedString::from(format!("dl-add-{key}-{id}")))
+                Button::ghost(SharedString::from(format!("dl-add-{key}-{tag}")))
                     .sized(ButtonSize::Xs)
                     .on_wash()
                     .pointer_only()
@@ -1038,6 +1038,8 @@ impl Workspace {
                         };
                         let pos = crate::design::hang(b, crate::design::Align::Start, None).0;
                         let open = w.create_menu.as_ref().is_some_and(|m| *m.2 == *slot);
+                        // what is made there goes into this row's folder, not a namesake
+                        w.store.choose(&folder_key);
                         w.set_create_menu(
                             if open {
                                 None
@@ -1053,12 +1055,13 @@ impl Workspace {
         let more = {
             let (lookup, slot, mid, mfrom) = (
                 self.more_bounds.clone(),
-                format!("{key}-{id}"),
+                format!("{key}-{tag}"),
                 id.to_string(),
                 from.clone(),
             );
+            let row = row.clone();
             reveal(
-                Button::ghost(SharedString::from(format!("dl-more-{key}-{id}")))
+                Button::ghost(SharedString::from(format!("dl-more-{key}-{tag}")))
                     .sized(ButtonSize::Xs)
                     .on_wash()
                     .pointer_only()
@@ -1081,12 +1084,13 @@ impl Workspace {
                             return;
                         };
                         let menu_h = crate::sidebar::row_menu_height(
-                            crate::sidebar::ROW_ITEMS + usize::from(w.takes_children(&mid)),
+                            crate::sidebar::ROW_ITEMS + usize::from(w.takes_children_at(&row)),
                             crate::sidebar::ROW_DIVIDERS,
                         );
                         let (pos, corner) =
                             crate::design::hang(b, crate::design::Align::Start, Some(menu_h));
                         w.row_menu = Some(RowMenu {
+                            top: row.folder().to_string(),
                             id: mid.clone(),
                             pos,
                             corner,
@@ -1167,12 +1171,13 @@ impl Workspace {
         self.tree_lit = None;
         // `more_bounds` is not cleared here: a cached region does not paint again, so it would lose its anchors.
         // open the folders above the note that was just opened
-        if self.shell.revealed != self.current {
+        let open = self.current.as_deref().map(|id| self.store.key(id));
+        if self.shell.revealed != open {
             if let Some(id) = self.current.clone() {
-                let up: Vec<String> = self.ancestors(&id).iter().map(|e| e.id.clone()).collect();
+                let up: Vec<EntryKey> = self.ancestors(&id).iter().map(|e| e.key()).collect();
                 self.expanded.extend(up);
             }
-            self.shell.revealed = self.current.clone();
+            self.shell.revealed = open;
             self.shell.linked = self.shell_backlinks();
         }
         if self.shell.order.is_none() && !self.entries.is_empty() {
@@ -1187,7 +1192,7 @@ impl Workspace {
                 })
                 .unwrap_or_default();
             // a name ending in " +" starts open
-            let open: Vec<String> = self
+            let open: Vec<EntryKey> = self
                 .entries
                 .iter()
                 .filter(|e| {
@@ -1196,7 +1201,7 @@ impl Workspace {
                             .iter()
                             .any(|n| n.strip_suffix(" +").is_some_and(|n| name_is(n, e)))
                 })
-                .map(|e| e.id.clone())
+                .map(Entry::key)
                 .collect();
             self.expanded.extend(open);
             self.shell.order = Some(order);
@@ -1230,17 +1235,20 @@ impl Workspace {
             .unwrap_or_default();
         let Some(seen) = self.shell.open_seen else {
             if !self.entries.is_empty() {
-                let saved = crate::settings::prefs()
-                    .open_folders
-                    .into_iter()
-                    .find(|(k, _)| *k == lib)
-                    .map(|(_, v)| v)
-                    .unwrap_or_default();
-                let ids: Vec<String> = self
+                // Each top-level folder has its own list; a list saved before that was under the
+                // first one's name and held them all.
+                let saved = crate::settings::prefs().open_folders;
+                let of = |key: &str| saved.iter().find(|(k, _)| k == key).map(|(_, v)| v);
+                let ids: Vec<EntryKey> = self
                     .entries
                     .iter()
-                    .filter(|e| e.meta.folder.is_some() && saved.contains(&e.meta.rel))
-                    .map(|e| e.id.clone())
+                    .filter(|e| {
+                        e.meta.folder.is_some()
+                            && of(&e.top)
+                                .or_else(|| of(&lib))
+                                .is_some_and(|v| v.contains(&e.meta.rel))
+                    })
+                    .map(Entry::key)
                     .collect();
                 self.expanded.extend(ids);
                 self.shell.open_seen = Some(crate::sidebar_model::open_key(&self.expanded));
@@ -1252,25 +1260,33 @@ impl Workspace {
             return;
         }
         self.shell.open_seen = Some(now);
-        let mut open: Vec<String> = self
-            .entries
-            .iter()
-            .filter(|e| e.meta.folder.is_some() && self.expanded.contains(&e.id))
-            .map(|e| e.meta.rel.clone())
+        let mut tops: Vec<String> = self.store.shown_tops().into_iter().map(|t| t.0).collect();
+        if tops.is_empty() {
+            tops.push(lib);
+        }
+        let open: Vec<(String, Vec<String>)> = tops
+            .into_iter()
+            .map(|top| {
+                let mut rels: Vec<String> = self
+                    .entries
+                    .iter()
+                    .filter(|e| e.top == top && e.meta.folder.is_some())
+                    .filter(|e| self.expanded.contains(&e.key()))
+                    .map(|e| e.meta.rel.clone())
+                    .collect();
+                rels.sort();
+                (top, rels)
+            })
             .collect();
-        open.sort();
-        if crate::settings::prefs()
-            .open_folders
-            .iter()
-            .find(|(k, _)| *k == lib)
-            .is_some_and(|(_, v)| *v == open)
-        {
+        let saved = crate::settings::prefs().open_folders;
+        if open.iter().all(|list| saved.contains(list)) {
             return;
         }
         let write = |p: &mut crate::settings::Preferences| {
-            p.open_folders.retain(|(k, _)| *k != lib);
-            p.open_folders.insert(0, (lib, open));
-            p.open_folders.truncate(8);
+            p.open_folders
+                .retain(|(k, _)| !open.iter().any(|(top, _)| top == k));
+            p.open_folders.splice(0..0, open);
+            p.open_folders.truncate(16);
         };
         // a test window keeps it in memory: it must not write the owner's settings
         #[cfg(test)]
@@ -1300,9 +1316,7 @@ impl Workspace {
     /// from a note in a folder is never a surprise folder.
     pub(crate) fn new_note_folder(&self) -> Option<String> {
         let parent = self.creation_parent()?;
-        self.entries
-            .iter()
-            .find(|e| e.id == parent)
+        self.entry_at(&parent)
             .map(|e| crate::settings::display_title(&e.title))
     }
 
@@ -1465,7 +1479,7 @@ impl Workspace {
         let single = tops.len() <= 1;
         self.sync_sidebar_model(single);
         // the row the keys are on, while the keyboard moved last: its ring and its buttons
-        self.tree_lit = self.tree_ring(window);
+        self.sync_tree_ring(window);
         if let Some(at) = self.take_reveal(LibraryList::Sidebar) {
             self.sidebar_model
                 .scroll
@@ -1713,11 +1727,14 @@ impl Workspace {
                                         .text_color(ink3)
                                         .hover(|s| s.bg(c(Token::Paper3).opacity(0.6)))
                                         .child(format!("Show all {n}"))
-                                        .when(w.tree_lit.as_deref() == Some(r.id.as_str()), |d| {
+                                        .when(w.tree_ringed(&r.top, &r.id), |d| {
                                             d.relative().child(crate::design::focus::inset_ring(6.))
                                         })
                                         .on_click({
-                                            let fid = r.id.trim_start_matches("more:").to_string();
+                                            let fid = EntryKey::new(
+                                                &r.top,
+                                                r.id.trim_start_matches("more:"),
+                                            );
                                             cx.listener(move |w, _: &ClickEvent, _, cx| {
                                                 w.show_all_folders.insert(fid.clone());
                                                 cx.notify();
@@ -1727,9 +1744,9 @@ impl Workspace {
                                 }
                                 if r.folder {
                                     // The chevron folds and unfolds; the row's name opens the
-                                    // folder page and unfolds it (sidebar_click, navigation spec
+                                    // folder page and unfolds it (sidebar_click_row, navigation spec
                                     // §14 Q1: a click on a folder in the sidebar is a move).
-                                    let fold_id = r.id.clone();
+                                    let (fold_top, fold_id) = (r.top.clone(), r.id.clone());
                                     let lead = div()
                                         .id(SharedString::from(format!("fold-{}", r.id)))
                                         .aria_label(format!(
@@ -1749,10 +1766,11 @@ impl Workspace {
                                         ))
                                         .on_click(cx.listener(move |w, _, window, cx| {
                                             cx.stop_propagation();
-                                            if !w.expanded.remove(&fold_id) {
-                                                w.expanded.insert(fold_id.clone());
+                                            let fold = EntryKey::new(&fold_top, &fold_id);
+                                            if !w.expanded.remove(&fold) {
+                                                w.expanded.insert(fold);
                                             }
-                                            w.tree_cursor = Some(fold_id.clone());
+                                            w.set_tree_cursor(&fold_top, &fold_id);
                                             w.focus_tree(window, cx);
                                             cx.notify();
                                         }))
@@ -2338,7 +2356,8 @@ impl Workspace {
             _ => false,
         };
         if gives_way {
-            self.open_folder(&crate::shared_store::top_row(key), window, cx);
+            let page = EntryKey::new(key, &crate::shared_store::top_row(key));
+            self.open_folder(&page, window, cx);
         }
         self.pick_library(key, cx);
     }
@@ -2474,8 +2493,8 @@ impl Workspace {
             return;
         }
         self.shell.home_tries += 1;
-        if let Some(id) = self.shell_latest() {
-            self.open(&id, window, cx);
+        if let Some(row) = self.shell_latest() {
+            self.open_key(&row, window, cx);
         }
     }
 
@@ -3189,7 +3208,7 @@ impl Workspace {
                                 crate::design::focus::focusable(word, 4.)
                                     .on_click(cx.listener(move |w, _, window, cx| {
                                         w.dismiss_soft_keyboard(window, cx);
-                                        w.open(&page, window, cx)
+                                        w.open_above(&page, window, cx)
                                     }))
                                     .into_any_element()
                             }))
@@ -3422,7 +3441,7 @@ impl Workspace {
 
     /// The file of note `id` when it was opened where it is, outside every library.
     fn outside_file(&self, id: &str) -> Option<&std::path::Path> {
-        let entry = self.entries.iter().find(|e| e.id == id)?;
+        let entry = self.listed(id)?;
         entry.meta.path.as_deref().map(std::path::Path::new)
     }
 
@@ -3682,7 +3701,7 @@ impl Workspace {
             return;
         };
         let props = Props {
-            chips: chips(&self.store.front_matter_of(&id)),
+            chips: chips(&self.store.front_matter_of(&self.store.key(&id))),
             edited: self
                 .row_at(&id)
                 .and_then(|i| self.entries.get(i))

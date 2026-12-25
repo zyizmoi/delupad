@@ -12,9 +12,9 @@ use delu_crypt::{
     device_fingerprint_text, enrol_public_bytes, generate_signing_key, generate_wrap_secret,
     manual_pair_key, nonce_text, open, open_join, open_slot, open_vault_key_at_epoch, open_wrap,
     pair_key, seal, seal_join, seal_key_chain_link, seal_key_record, seal_slot, seal_wrap,
-    sign_change, sign_enrolment, sign_request, sign_wrap_key, signing_public_bytes, verify_change,
-    verify_enrolment, verify_request, verify_wrap_key, verify_wrap_signature, wrap_public_bytes,
-    wrap_vault_key,
+    sign_change, sign_recover, sign_recovery_delete, sign_request, sign_wrap_key,
+    signing_public_bytes, verify_change, verify_recover, verify_recovery_delete, verify_request,
+    verify_wrap_key, verify_wrap_signature, wrap_public_bytes, wrap_vault_key,
 };
 use delu_ports::SequenceRandomSource;
 
@@ -24,7 +24,8 @@ const ENVELOPE_EMPTY_SHA256: &str =
     "09e91451da072381bccb1e37f66bb61682e5b1a003fe7e6bcfb1b777d9932ab8";
 const SLOT_HEX: &str = "0100010000000000030000000110000102030405060708090a0b0c0d0e0f0001101112131415161718191a1b1c1d1e1f2021222324252627cc471c506059543bd0eff92762b48207e799be3c2cd685ddb7473dff812e48d1adb0901b8eb1aaadcc594a0fb1e4597e";
 const ENROL_PUB: &str = "9efc516a3ea27c8bf1a9f6e1ccd6b6590cc68f299e702917588feff002baa86d";
-const ENROL_SIG: &str = "bda93ad46370351c8425bbaa4e27f72237c8fb787b2a677f9a373f190e6cf0dbb31f127359837a74c8fb3da3f6f2df86845921ec76f4aacbef2be4b65a512f03";
+const RECOVER_SIG: &str = "3946b10589436a1ef781a95ec085ff2117c3b45f648ecc577f4f5b769bb485eebd60cd9c92421cccf9e9a683eec48952d24b2324c8c9a714662b46adba41c705";
+const RECOVERY_DELETE_SIG: &str = "242e8f27ca528cb931e4e19b10c166ee8bd75df91ee2f8a36b0cf9f902cb3fc8d1170b7fde24618ea781321baf518eeea5ff4f5c779af050b90e75c0dc060f03";
 const PAIR_KEY: &str = "4b4515942208e5ceb833be52bd44a6ed7fee94bed02df2dbbb4cddc5cc3ddb72";
 const JOIN_HEX: &str = "1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f157948af3209f5fe5fce022c2dab8487bc42eaef26e821114219c01610f0049d37767f64f7b6fb267e82ca7898d5abb91de45a06bfa5bf32a6f8ccfa55f8959c81a0bfc0e54652d6b2c6fe796281949b4227bc6d6bb1b92cd76d500d1c3398b6e00ff81007fce85cca3e45251b071e46d18b2b0da125e894b36e305c901a2efb04a3415648cf848ca6ec5cca36adf1faf618397afa7db2cd7908beeb0280b643f74f6d0f3f585ee52fc80b3ea20ba6a84bb6a2848bdf09ff";
 const APPROVER_PUB: &str = "03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8";
@@ -138,7 +139,7 @@ fn slot_vector_at_creation_params() {
 }
 
 #[test]
-fn enrolment_vector() {
+fn recovery_vectors() {
     // Enrolment authority derives from the recovery key (review slice2 I1),
     // never from the vault key: salt 0..16, cheap Argon2 params for the vector.
     let cheap = delu_crypt::SlotParams {
@@ -153,10 +154,17 @@ fn enrolment_vector() {
     let (challenge, ed, x) = ([9u8; 32], [0xA1u8; 32], [0xB2u8; 32]);
     let public = enrol_public_bytes(&wrapping, vault).unwrap();
     assert_eq!(hex_of(&public), ENROL_PUB);
-    let signature = sign_enrolment(&wrapping, vault, &challenge, &ed, &x).unwrap();
-    assert_eq!(hex_of(&signature), ENROL_SIG);
+    let keep = [[0xC1u8; 16]];
+    let signature = sign_recover(&wrapping, vault, &challenge, &ed, &x, &keep).unwrap();
+    assert_eq!(hex_of(&signature), RECOVER_SIG);
     assert_eq!(
-        verify_enrolment(vault, &public, &challenge, &ed, &x, &signature),
+        verify_recover(vault, &public, &challenge, &ed, &x, &keep, &signature),
+        Ok(())
+    );
+    let delete = sign_recovery_delete(&wrapping, vault, &challenge).unwrap();
+    assert_eq!(hex_of(&delete), RECOVERY_DELETE_SIG);
+    assert_eq!(
+        verify_recovery_delete(vault, &public, &challenge, &delete),
         Ok(())
     );
 }

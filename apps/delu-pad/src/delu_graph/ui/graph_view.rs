@@ -1520,7 +1520,7 @@ impl Workspace {
             })
             .map(|e| e.id.clone())
         {
-            self.nav.set_note_back_pos(&id);
+            self.nav.set_note_back_pos(&self.store.key(&id));
         }
         // Slice 7: an idea landing opens at the idea range (selected, caret at
         // its start) through the preview's quote path; the card's scroll-top

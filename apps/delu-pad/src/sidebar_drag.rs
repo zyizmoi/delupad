@@ -6,7 +6,7 @@
 //! and the Move dialog plus folder-page card drags are the ways pages move.
 
 use crate::app::Workspace;
-use crate::store::Entry;
+use crate::store::{Entry, EntryKey};
 use crate::theme::Theme;
 use crate::tree_writes::{PendingMove, TreeWrite};
 use crate::ui::{icon, ui_text};
@@ -184,8 +184,12 @@ impl Workspace {
     /// Where row `id`'s "..." button sat when it was last drawn: the keyboard's menu hangs from it. The
     /// button is laid out at every row, hidden or not.
     pub(crate) fn tree_row_box(&self, i: usize) -> Option<Bounds<Pixels>> {
-        let id = &self.sidebar_model.rows.get(i)?.id;
-        self.more_bounds.borrow().get(&format!("doc-{id}")).copied()
+        let row = self.sidebar_model.rows.get(i)?;
+        let tag = self.row_tag(&row.top, &row.id);
+        self.more_bounds
+            .borrow()
+            .get(&format!("doc-{tag}"))
+            .copied()
     }
     /// Scrolls the list so row `i` shows (Zed's project panel does the same with
     /// `scroll_to_item`, zed:crates/project_panel/src/project_panel.rs). The refused
@@ -197,14 +201,26 @@ impl Workspace {
             .scroll_to_item(i + label, gpui::ScrollStrategy::Nearest);
     }
 
+    /// Which folder's `id` the folder page shows.
+    pub(crate) fn shown_key(&self, id: &str) -> EntryKey {
+        let shown = self.level_entries(self.folder_current.as_deref());
+        shown
+            .iter()
+            .find(|e| e.id == id)
+            .map_or_else(|| self.store.key(id), Entry::key)
+    }
+
     /// Put `id` last in `folder` (a drop on a folder card), saved like a sidebar drop.
     pub(crate) fn move_into_folder(&mut self, id: &str, folder: &str, cx: &mut Context<Self>) {
         if self.tab_refuses(cx) {
             return;
         }
+        let (row, into) = (self.shown_key(id), self.shown_key(folder));
         let mut movement = PendingMove {
             id: id.to_string(),
+            top: Some(row.folder().to_string()),
             parent: Some(folder.to_string()),
+            into: Some(into.folder().to_string()),
             before: None,
             history: 0,
             joined: false,
@@ -229,13 +245,13 @@ impl Workspace {
         if self.tab_refuses(cx) {
             return;
         }
-        let parent = self
-            .entries
-            .iter()
-            .find(|e| e.id == id)
-            .and_then(|e| e.meta.parent.clone());
+        let row = self.shown_key(id);
+        let parent = self.entry_at(&row).and_then(|e| e.meta.parent.clone());
+        let top = row.folder().to_string();
         let mut movement = PendingMove {
             id: id.to_string(),
+            top: Some(top.clone()),
+            into: parent.is_some().then_some(top),
             parent,
             before,
             history: 0,
@@ -251,45 +267,39 @@ impl Workspace {
     }
 
     /// A click on a row. A folder opens its page and unfolds, like a page does;
-    /// clicking the folder already shown only folds and unfolds it.
-    pub(crate) fn sidebar_click(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        // A document with children opens its 正文.
-        if let Some(note) = self
-            .entries
-            .iter()
-            .find(|e| e.id == id)
-            .and_then(|e| e.note.clone())
-        {
-            self.seed_title(id, &note, window);
-            self.open(&note, window, cx);
-            return;
-        }
-        if self
-            .entries
-            .iter()
-            .any(|e| e.id == id && e.meta.folder.is_some())
-        {
-            let shown =
-                self.view == crate::app::View::Folder && self.folder_current.as_deref() == Some(id);
+    /// clicking the folder already shown only folds and unfolds it. Exactly this row's: a namesake
+    /// in another folder is not it.
+    pub(crate) fn sidebar_click_row(
+        &mut self,
+        row: &EntryKey,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(note) = self.entry_at(row).and_then(|e| e.note.clone()) {
+            self.seed_title(row.id(), &note, window);
+            self.open_entry(&EntryKey::new(row.folder(), &note), window, cx);
+        } else if self.entry_at(row).is_some_and(|e| e.meta.folder.is_some()) {
+            let shown = self.view == crate::app::View::Folder
+                && self.folder_page_key().as_ref() == Some(row);
             if shown {
-                if self.expanded.remove(id) {
+                if self.expanded.remove(row) {
                     // folded: nothing to release
                 } else {
                     // Unfolded again: what was opened in it moves to its latest visit (`HELD`).
-                    crate::folder_page::release_visits(Some(id));
-                    self.expanded.insert(id.to_string());
+                    crate::folder_page::release_visits(Some(row.id()));
+                    self.expanded.insert(row.clone());
                 }
-            } else if !self.open_folder(id, window, cx) {
+            } else if !self.open_folder(row, window, cx) {
                 return;
             }
             // Its own row clicked: opened and unfolded (opening a folder elsewhere leaves the tree, #556).
             else {
-                self.expanded.insert(id.to_string());
+                self.expanded.insert(row.clone());
             }
             cx.notify();
         } else {
-            self.seed_title(id, id, window);
-            self.open(id, window, cx);
+            self.seed_title(row.id(), row.id(), window);
+            self.open_entry(row, window, cx);
         }
     }
 }

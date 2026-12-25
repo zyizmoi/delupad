@@ -18,7 +18,8 @@ impl Workspace {
         }
         let (Some(library), Ok(Some(file))) = (
             self.store.top_of(id),
-            self.store.with(Some(id), |s| Ok(s.baseline_text(id))),
+            self.store
+                .with(Some(&self.store.key(id)), |s| Ok(s.baseline_text(id))),
         ) else {
             return;
         };
@@ -38,14 +39,16 @@ impl Workspace {
         let library = self.store.top_of(id)?;
         let file = self
             .store
-            .with(Some(id), |s| Ok(s.baseline_text(id)))
+            .with(Some(&self.store.key(id)), |s| Ok(s.baseline_text(id)))
             .ok()??;
         let doc = &editor.read(cx).core.doc;
         self.closed_undo
             .take(id, &library, &doc.title.text, &file, |left| {
                 let mut doc = doc.clone();
                 doc.title = RichText::plain(left);
-                self.store.with(Some(id), |s| s.editor_text(id, &doc)).ok()
+                self.store
+                    .with(Some(&self.store.key(id)), |s| s.editor_text(id, &doc))
+                    .ok()
             })
     }
 

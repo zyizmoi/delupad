@@ -253,11 +253,89 @@ pub(crate) fn signed_out_too_sentence(others: usize) -> Option<String> {
 /// The Remove sheet's first line.
 pub(crate) const REMOVE_SENTENCE: &str = "It stops syncing and cannot read anything you save from now on. It keeps the notes it already has.";
 
+/// The Remove sheet's way on when the server will not take the removal.
+pub(crate) const REMOVE_FAILS: &str =
+    "If removing fails (a full server, say), use your recovery key.";
+
+/// How long a deleted copy stays on the server (`sync-protocol.md` §7.5).
+pub(crate) const GRACE_MS: i64 = 7 * 24 * 60 * 60 * 1000;
+
+/// What a library that was recovered only in part says.
+pub(crate) const NEWER_MISSING: &str = "Newer changes may be missing, so nothing is sent from this device. Make a new copy from these notes to send again.";
+
+/// The day a time in Unix milliseconds falls on, `offset` seconds from UTC.
+pub(crate) fn day_of(ms: i64, offset: i64) -> String {
+    civil_date(ms.div_euclid(1000) + offset)
+}
+
+/// Midnight UTC on a clock `offset` seconds from UTC, as `HH:MM`.
+pub(crate) fn utc_midnight_at(offset: i64) -> String {
+    let secs = offset.rem_euclid(86_400);
+    format!("{:02}:{:02}", secs / 3600, secs % 3600 / 60)
+}
+
+/// Who can take a running delete back.
+pub(crate) fn who_can_cancel(by_key: bool) -> &'static str {
+    if by_key {
+        "Only the recovery key can cancel this."
+    } else {
+        "Any added device can cancel this."
+    }
+}
+
+/// Names what a delete is about, so that the wrong library is noticed: the
+/// server, and how the Library ID starts.
+pub(crate) fn which_library(host: &str, library_id: &str) -> String {
+    let start: String = library_id
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .take(4)
+        .collect();
+    format!(
+        "{host} \u{b7} Library ID {}\u{2026}",
+        start.to_ascii_uppercase()
+    )
+}
+
+/// What the Use key sheet says once the key has cancelled a delete.
+pub(crate) const COPY_KEPT: &str =
+    "The synced copy is kept. Choose devices now, or press Done to leave them as they are.";
+
+/// The date and way back, on the sheet that deletes the synced copy from an added device.
+pub(crate) fn delete_sentence(host: &str, date: &str) -> String {
+    format!(
+        "It is gone on {date}. Until then any added device, or your recovery key, can cancel. After that the copy on {host} is gone for good and your recovery key opens nothing."
+    )
+}
+
+/// The sheet that deletes the synced copy with the recovery key.
+pub(crate) fn key_delete_sentence(date: &str) -> String {
+    format!(
+        "It is gone on {date}. Only your recovery key can cancel this. Your other devices stop syncing, and the notes on your devices stay."
+    )
+}
+
+/// What the Use key sheet says while the copy is being deleted.
+pub(crate) fn opening_keeps_it(date: &str) -> String {
+    format!("This synced copy is being deleted, gone on {date}. Opening it with your key keeps it.")
+}
+
+/// The sheet that makes a new copy and deletes the old one with its key.
+pub(crate) fn key_start_over_sentence(date: Option<&str>) -> String {
+    let gone = date.map_or_else(
+        || "gone 7 days later".to_owned(),
+        |date| format!("gone on {date}"),
+    );
+    format!(
+        "Makes a new synced copy from the notes on this device. The copy your other devices use is {gone}, and they must be added again."
+    )
+}
+
 /// The one case where removing is not enough, its question and what to do then: the app
 /// cannot know where the recovery key was saved.
 pub(crate) const RECOVERY_KEY_THERE: [&str; 2] = [
     "Is your recovery key saved on it?",
-    "Then removing is not enough. Delete the synced copy and set up sync again.",
+    "Then removing is not enough. Make a new copy instead.",
 ];
 
 /// The Remove sheet's line about devices this one cannot give the new key to,
@@ -381,7 +459,37 @@ mod tests {
     }
 
     #[test]
+    fn the_daily_limit_names_a_local_time() {
+        assert_eq!(utc_midnight_at(0), "00:00");
+        assert_eq!(utc_midnight_at(8 * 3600), "08:00");
+        assert_eq!(utc_midnight_at(-(3 * 3600 + 1800)), "20:30");
+    }
+
+    #[test]
+    fn every_delete_says_when_and_who() {
+        let date = "2026-12-31";
+        for said in [
+            delete_sentence("sync.example", date),
+            key_delete_sentence(date),
+        ] {
+            assert!(said.contains(date) && said.contains("cancel"), "{said}");
+        }
+        assert!(key_start_over_sentence(Some(date)).contains(date));
+        assert!(key_start_over_sentence(None).contains("7 days"));
+        assert!(opening_keeps_it(date).contains(date));
+        assert!(who_can_cancel(true).contains("recovery key"));
+    }
+
+    #[test]
+    fn a_delete_names_the_server_and_the_library() {
+        let said = which_library("sync.example", "ab3d-ef9h jk");
+        assert_eq!(said, "sync.example \u{b7} Library ID AB3D\u{2026}");
+    }
+
+    #[test]
     fn dates_are_civil_utc() {
+        assert_eq!(day_of(1_796_342_400_000, 0), "2026-12-04");
+        assert_eq!(day_of(1_796_342_400_000, -3600), "2026-12-03");
         assert_eq!(civil_date(0), "1970-01-01");
         assert_eq!(civil_date(1_796_342_400), "2026-12-04");
         assert_eq!(civil_date(1_709_164_800), "2024-02-29");

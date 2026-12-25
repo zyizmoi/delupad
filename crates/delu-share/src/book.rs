@@ -138,9 +138,13 @@ pub struct Kept {
     pub server: String,
     /// The link itself.
     pub shared: Shared,
-    /// Where the note's file was last.
+    /// Where the note's file was last: its id within its folder.
     #[serde(default)]
     pub file: String,
+    /// The library id of the folder that file is in. Another folder's file of the same id, and a
+    /// copy of the folder, are not the note. Empty in a record made before this was kept.
+    #[serde(default)]
+    pub library: String,
     /// The pictures that could not be read when the person made the link.
     #[serde(default)]
     pub agreed_unread: Vec<String>,
@@ -182,12 +186,6 @@ impl Book {
         self.links
             .iter()
             .filter(|kept| !kept.stopping && self.server.as_deref() == Some(kept.server.as_str()))
-    }
-
-    /// The live link of `note`.
-    #[must_use]
-    pub fn of_note(&self, note: &str) -> Option<&Kept> {
-        self.live().find(|kept| kept.shared.note == note)
     }
 
     /// The kept link `link`.

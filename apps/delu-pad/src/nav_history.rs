@@ -21,6 +21,7 @@
 //! This part is pure (no GPUI), so it also builds for the web and is unit-tested.
 
 use crate::app::Workspace;
+use crate::store::EntryKey;
 use gpui::*;
 use std::collections::VecDeque;
 
@@ -37,12 +38,13 @@ pub enum Dir {
     Forward,
 }
 
-/// What the main pane shows. Ids only: titles are looked up live, so a rename shows the new name.
+/// What the main pane shows. Folder and id only: titles are looked up live, so a rename shows the
+/// new name. An empty folder (an address that names none) is the one the window means by the id.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Place {
-    Note(String),
-    Folder(String),
+    Note(EntryKey),
+    Folder(EntryKey),
     /// The default page ("Notes").
     Default,
     Graph,
@@ -256,9 +258,9 @@ impl NavHistory {
     /// scroll and caret the restore will apply whenever the editor's load
     /// lands (which can be after land_reset_editor already ran, the same
     /// race as focus). Panel state is kept.
-    pub fn set_note_back_pos(&mut self, id: &str) {
-        fn fix(e: &mut Entry, id: &str) -> bool {
-            if e.place != Place::Note(id.to_owned()) {
+    pub fn set_note_back_pos(&mut self, key: &EntryKey) {
+        fn fix(e: &mut Entry, key: &EntryKey) -> bool {
+            if !matches!(&e.place, Place::Note(k) if k == key) {
                 return false;
             }
             let panel = match &e.pos {
@@ -273,16 +275,16 @@ impl NavHistory {
             });
             true
         }
-        if self.at.as_mut().is_some_and(|e| fix(e, id)) {
+        if self.at.as_mut().is_some_and(|e| fix(e, key)) {
             return;
         }
         for e in self.back.iter_mut().rev() {
-            if fix(e, id) {
+            if fix(e, key) {
                 return;
             }
         }
         for e in self.forward.iter_mut().rev() {
-            if fix(e, id) {
+            if fix(e, key) {
                 return;
             }
         }
@@ -522,14 +524,14 @@ fn graph_place_mode(place: &Place) -> u8 {
 
 #[cfg(any(target_family = "wasm", test))]
 mod mirror {
-    use super::{Entry, MAX, NavHistory, Place, Pos};
+    use super::{Entry, EntryKey, MAX, NavHistory, Place, Pos};
     use serde_json::{Value, json};
     use std::collections::VecDeque;
 
     fn place_json(p: &Place) -> Value {
         match p {
-            Place::Note(id) => json!(["n", id]),
-            Place::Folder(id) => json!(["f", id]),
+            Place::Note(k) => json!(["n", k.id(), k.folder()]),
+            Place::Folder(k) => json!(["f", k.id(), k.folder()]),
             Place::Default => json!(["d"]),
             Place::Graph => json!(["g"]),
             Place::Tensions => json!(["gt"]),
@@ -542,10 +544,13 @@ mod mirror {
 
     fn place_from(v: &Value) -> Option<Place> {
         let a = v.as_array()?;
-        let id = || a.get(1)?.as_str().map(str::to_string);
+        let key = || {
+            let folder = a.get(2).and_then(Value::as_str).unwrap_or_default();
+            Some(EntryKey::new(folder, a.get(1)?.as_str()?))
+        };
         Some(match a.first()?.as_str()? {
-            "n" => Place::Note(id()?),
-            "f" => Place::Folder(id()?),
+            "n" => Place::Note(key()?),
+            "f" => Place::Folder(key()?),
             "d" => Place::Default,
             "g" => Place::Graph,
             // "gp" was the queue of proposals: an old entry opens Tensions.
@@ -732,12 +737,17 @@ pub fn route_from_hash(hash: &str, known: impl Fn(&str) -> bool) -> Route {
         return Route::None;
     }
     let mut parts = h.trim_start_matches('/').splitn(2, '/');
+    // "id", or "id@folder" where another folder holds the same id
+    let key = |s: &str| {
+        let (id, folder) = s.split_once('@').unwrap_or((s, ""));
+        (!id.is_empty() && known(id)).then(|| EntryKey::new(folder, id))
+    };
     match (parts.next(), parts.next()) {
-        (Some("n"), Some(id)) if !id.is_empty() && known(id) => {
-            Route::Open(Place::Note(id.to_string()))
+        (Some("n"), Some(at)) if key(at).is_some() => {
+            key(at).map_or(Route::Missing, |k| Route::Open(Place::Note(k)))
         }
-        (Some("f"), Some(id)) if !id.is_empty() && known(id) => {
-            Route::Open(Place::Folder(id.to_string()))
+        (Some("f"), Some(at)) if key(at).is_some() => {
+            key(at).map_or(Route::Missing, |k| Route::Open(Place::Folder(k)))
         }
         (Some("n" | "f"), _) => Route::Missing,
         (Some("graph"), Some("tensions")) => Route::Open(Place::Tensions),
@@ -757,12 +767,17 @@ pub fn route_from_hash(hash: &str, known: impl Fn(&str) -> bool) -> Route {
     }
 }
 
-/// The hash for a place: ids only, never a title or a path (spec 8.2; privacy article 6).
+/// The hash for a place: ids and folder keys only, never a title or a path (spec 8.2; privacy
+/// article 6).
 #[cfg(any(target_family = "wasm", test))]
 pub fn hash_for(place: &Place, settings_page: &str) -> String {
+    let at = |k: &EntryKey| match k.folder() {
+        "" => k.id().to_string(),
+        folder => format!("{}@{folder}", k.id()),
+    };
     match place {
-        Place::Note(id) => format!("#/n/{id}"),
-        Place::Folder(id) => format!("#/f/{id}"),
+        Place::Note(k) => format!("#/n/{}", at(k)),
+        Place::Folder(k) => format!("#/f/{}", at(k)),
         Place::Default => "#/".to_string(),
         Place::Graph => "#/graph".to_string(),
         Place::Tensions => "#/graph/tensions".to_string(),
@@ -853,14 +868,19 @@ pub fn menu() -> Menu {
 /// `step` and the arrow tooltips (A13-11).
 fn place_exists(entries: &[crate::store::Entry], p: &Place) -> bool {
     match p {
-        Place::Note(id) => entries
+        Place::Note(k) => entries
             .iter()
-            .any(|e| e.id == *id && e.meta.folder.is_none()),
-        Place::Folder(id) => entries
+            .any(|e| is_at(e, k) && e.meta.folder.is_none()),
+        Place::Folder(k) => entries
             .iter()
-            .any(|e| e.id == *id && e.meta.folder.is_some()),
+            .any(|e| is_at(e, k) && e.meta.folder.is_some()),
         _ => true,
     }
+}
+
+/// Whether `e` is the entry a place's `key` names.
+fn is_at(e: &crate::store::Entry, key: &EntryKey) -> bool {
+    e.id == key.id() && (key.folder().is_empty() || e.top == key.folder())
 }
 
 impl Workspace {
@@ -869,12 +889,22 @@ impl Workspace {
         place_exists(&self.entries, p)
     }
 
+    /// The open note's place.
+    fn current_place(&self) -> Option<Place> {
+        self.current
+            .as_deref()
+            .map(|id| Place::Note(self.store.key(id)))
+    }
+
     /// What the main pane shows now.
     fn nav_place(&self) -> Option<Place> {
         use crate::app::View;
         match self.view {
-            View::Doc => self.current.clone().map(Place::Note),
-            View::Folder => self.folder_current.clone().map(Place::Folder),
+            View::Doc => self.current_place(),
+            View::Folder => self
+                .folder_current
+                .as_deref()
+                .map(|id| Place::Folder(self.store.key(id))),
             View::Default => Some(Place::Default),
             View::Trash => Some(Place::Trash),
             View::Settings => Some(Place::Settings),
@@ -938,8 +968,8 @@ impl Workspace {
                     anchor,
                     panel,
                 }),
-                Place::Note(id),
-            ) if self.current.as_deref() == Some(id) => {
+                Place::Note(key),
+            ) if self.current.as_deref() == Some(key.id()) => {
                 let Some(editor) = self.editor.clone() else {
                     return;
                 };
@@ -1032,7 +1062,7 @@ impl Workspace {
                 let Some(editor) = self.editor.as_ref() else {
                     return;
                 };
-                if self.nav.here() != self.current.clone().map(Place::Note).as_ref() {
+                if self.nav.here() != self.current_place().as_ref() {
                     return;
                 }
                 let e = editor.read(cx);
@@ -1093,10 +1123,10 @@ impl Workspace {
     pub(crate) fn place_title(&self, p: &Place) -> String {
         use crate::settings::display_title;
         match p {
-            Place::Note(id) | Place::Folder(id) => self
+            Place::Note(key) | Place::Folder(key) => self
                 .entries
                 .iter()
-                .find(|e| e.id == *id)
+                .find(|e| is_at(e, key))
                 .map(|e| display_title(&e.title))
                 .unwrap_or_default(),
             Place::Default => "Notes".into(),
@@ -1261,18 +1291,30 @@ impl Workspace {
         self.open_place(place, window, cx);
     }
 
+    /// `key`, with the folder the window means where it names none.
+    fn said(&self, key: EntryKey) -> EntryKey {
+        match key.folder() {
+            "" => self.store.key(key.id()),
+            _ => key,
+        }
+    }
+
     /// Shows `place`.
     fn open_place(&mut self, place: Place, window: &mut Window, cx: &mut Context<Self>) {
         match place {
-            Place::Note(id) => {
-                self.open(&id, window, cx);
+            Place::Note(key) => {
+                let key = self.said(key);
+                self.open_key(&key, window, cx);
                 // A step onto a note hands the caret back, on every platform: returning from
                 // Settings, Trash, the Graph or a folder page is the same one path. On Android
                 // this re-registers the editor's input handler, which brings the IME back when
                 // the writer was typing before (see `focus_editor`).
                 self.focus_editor(window, cx);
             }
-            Place::Folder(id) => self.open(&id, window, cx),
+            Place::Folder(key) => {
+                let key = self.said(key);
+                self.open_key(&key, window, cx);
+            }
             Place::Default => self.show_view(crate::app::View::Default, cx),
             // the Graph's own opening readies the model; a step then restores where it was left
             Place::Graph => self.gx_open(crate::delu_graph::ui::Mode::Graph, cx),
@@ -1614,6 +1656,20 @@ pub(crate) fn layer_entry_want(
 
 #[cfg(target_family = "wasm")]
 impl Workspace {
+    /// `place` as the address says it: the folder only where another holds the same id, so an
+    /// address saved before stays the same.
+    fn address(&self, place: &Place) -> Place {
+        let only = |k: &EntryKey| match self.entries.iter().filter(|e| e.id == k.id()).count() {
+            0 | 1 => EntryKey::new("", k.id()),
+            _ => k.clone(),
+        };
+        match place {
+            Place::Note(k) => Place::Note(only(k)),
+            Place::Folder(k) => Place::Folder(only(k)),
+            other => other.clone(),
+        }
+    }
+
     /// A move is a new browser history entry; the first place of the window, and a place opened
     /// from the address, replace the entry the page loaded with (spec 8.3). The mirror goes to
     /// `sessionStorage` on every change, so a reload keeps the arrows' state (spec 8.4).
@@ -1629,7 +1685,7 @@ impl Workspace {
         } else {
             settings_slug(self.settings_page).to_string()
         };
-        let hash = hash_for(place, &page);
+        let hash = hash_for(&self.address(place), &page);
         let switched = self.nav.take_switched();
         if std::mem::take(&mut self.web_replace) || seq == 1 || switched {
             // This replaces a layer's entry too, if one was on top; a Graph mode switch
@@ -2016,6 +2072,7 @@ mod tests {
         BackStep, Dir, Entry, MAX, NavHistory, Place, Pos, Route, SamePlaceStep, back_step,
         hash_for, route_from_hash, same_place_step, step_place, web_direction,
     };
+    use crate::store::EntryKey;
 
     #[test]
     fn the_same_place_twice_in_a_row_is_one_entry_in_the_list() {
@@ -2046,7 +2103,7 @@ mod tests {
             panel: None,
         }));
         h.visit(Place::Graph);
-        h.set_note_back_pos("a");
+        h.set_note_back_pos(&EntryKey::new("", "a"));
         let pos = h
             .back
             .iter()
@@ -2155,7 +2212,7 @@ mod tests {
         true
     }
     fn n(id: &str) -> Place {
-        Place::Note(id.to_string())
+        Place::Note(EntryKey::new("", id))
     }
     fn visit_all(h: &mut NavHistory, ids: &[&str]) {
         for id in ids {
@@ -2491,7 +2548,7 @@ mod tests {
         h.visit(Place::Graph);
         h.set_pos(Some(graph_pos(None)));
         h.visit(Place::Settings);
-        h.visit(Place::Folder("f".into()));
+        h.visit(Place::Folder(EntryKey::new("", "f")));
         h.visit(Place::Trash);
         h.visit(Place::Default);
         let _ = step(&mut h, Dir::Back, 0, all);

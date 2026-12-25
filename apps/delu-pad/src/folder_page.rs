@@ -1087,7 +1087,7 @@ pub struct FolderPage {
     folders_first: bool,
     /// The header's 显示 menu (view and sort) is open.
     pub view_menu: bool,
-    thumbs: RefCell<HashMap<String, (u64, Thumb, web_time::Instant)>>,
+    thumbs: RefCell<HashMap<EntryKey, (u64, Thumb, web_time::Instant)>>,
     /// Entry indices by parent folder for thumbnails, built once per
     /// entries generation instead of a whole-vault `Tree` per miss (A13-04).
     thumb_kids: RefCell<(u64, HashMap<String, Vec<usize>>)>,
@@ -1106,6 +1106,7 @@ pub struct FolderPage {
 
 struct Level {
     key: (u64, u64),
+    top: Option<String>,
     parent: Option<String>,
     order: Order,
     entries: Rc<Vec<Entry>>,
@@ -1394,17 +1395,10 @@ impl Workspace {
         if self.batch.is_none() {
             return self.open_entry(key, window, cx);
         }
-        self.card_click(key.id(), window, cx);
-    }
-
-    pub(crate) fn card_click(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        if self.batch.is_none() {
-            return self.open(id, window, cx);
-        }
-        if !self.in_batch_scope(id) {
+        if !self.in_batch_scope(key) {
             return;
         }
-        if !self.toggle_check(id) {
+        if !self.toggle_check(key) {
             self.show_toast_kind(
                 crate::ui::ToastKind::Error,
                 &crate::localized_format!(
@@ -1421,8 +1415,9 @@ impl Workspace {
     /// The row's / card's checkbox while 批量管理 is on.
     pub(crate) fn card_check(&self, e: &Entry) -> Option<crate::design::Checkbox> {
         use crate::sidebar::{BATCH_LIMIT, Check, checkbox};
-        let sel = self.batch.as_ref().filter(|_| self.in_batch_scope(&e.id))?;
-        let on = sel.contains(&e.id);
+        let key = e.key();
+        let sel = self.batch.as_ref().filter(|_| self.in_batch_scope(&key))?;
+        let on = sel.contains(&key);
         Some(checkbox(
             if on { Check::On } else { Check::Off },
             !on && sel.len() >= BATCH_LIMIT,
@@ -1433,10 +1428,14 @@ impl Workspace {
     /// Cards show no body, links or reminders: the entries come without them (`tree::face`).
     pub(crate) fn level_entries(&self, parent: Option<&str>) -> Rc<Vec<Entry>> {
         let (key, order) = (self.list_key(), self.folder_page.order());
+        // Two folders can each hold a subfolder of one id: the page shows the one it was opened
+        // from.
+        let top = parent.and_then(|p| self.store.top_of(p));
         let mut level = self.folder_page.level.borrow_mut();
         if let Some(l) = level
             .as_ref()
             .filter(|l| l.key == key && l.order == order && l.parent.as_deref() == parent)
+            .filter(|l| l.top == top)
         {
             return l.entries.clone();
         }
@@ -1446,11 +1445,13 @@ impl Workspace {
         let entries: Rc<Vec<Entry>> = Rc::new(
             level_of(&self.entries, parent, order)
                 .into_iter()
+                .filter(|e| top.as_ref().is_none_or(|t| *t == e.top))
                 .filter(|e| hidden.is_none_or(|o| !crate::delu_shell::hidden_by_order(o, e)))
                 .collect(),
         );
         *level = Some(Level {
             key,
+            top,
             parent: parent.map(str::to_string),
             order,
             entries: entries.clone(),
@@ -1493,12 +1494,12 @@ impl Workspace {
         (self.entries.generation(), held_generation())
     }
 
-    /// Before `store.touch(id)`: under 最近访问时间 the item keeps sorting by its visit until now.
+    /// Before `store.touch(&store.key(id))`: under 最近访问时间 the item keeps sorting by its visit until now.
     pub(crate) fn hold_visit(&self, id: &str) {
         if self.folder_page.sort != PageSort::Visited {
             return;
         }
-        if let Some(e) = self.entries.iter().find(|e| e.id == id) {
+        if let Some(e) = self.listed(id) {
             hold(e)
         }
     }
@@ -1576,7 +1577,9 @@ impl Workspace {
         // If the preview contains no sibling subpages, modified + settings uniquely
         // identifies it without rebuilding the whole tree on every frame.
         let listed = (self.entries.generation(), base_stamp);
-        if let Some((m, t, used)) = self.folder_page.thumbs.borrow_mut().get_mut(&e.id)
+        // Two folders can hold one id: each card shows its own note.
+        let row = e.key();
+        if let Some((m, t, used)) = self.folder_page.thumbs.borrow_mut().get_mut(&row)
             && (if t.has_subpages {
                 t.listed == listed
             } else {
@@ -1637,7 +1640,7 @@ impl Workspace {
         let children: Vec<&Entry> = kid_ix
             .iter()
             .filter_map(|&i| self.entries.get(i))
-            .filter(|p| p.id != e.id)
+            .filter(|p| p.id != e.id && p.top == e.top)
             .collect();
         let mut full_stamp = rustc_hash::FxHasher::default();
         e.meta.modified.hash(&mut full_stamp);
@@ -1646,7 +1649,7 @@ impl Workspace {
             (&child.id, &child.title, &child.icon).hash(&mut full_stamp);
         }
         let full_stamp = full_stamp.finish();
-        if let Some((m, t, used)) = self.folder_page.thumbs.borrow_mut().get_mut(&e.id)
+        if let Some((m, t, used)) = self.folder_page.thumbs.borrow_mut().get_mut(&row)
             && *m == full_stamp
         {
             *used = crate::clock::now();
@@ -1691,13 +1694,17 @@ impl Workspace {
         }
         let mut budget = 32;
         let mut eqnos = HashMap::new();
+        let store = self.store.at(&row);
         let doc = {
             let _s = crate::devtools::span("thumb-load");
-            self.store.load(e.note.as_deref().unwrap_or(&e.id))
+            match e.note.as_deref() {
+                Some(note) => self.store.load(&EntryKey::new(&e.top, note)),
+                None => store.load(&store.key(&e.id)),
+            }
         };
         let loaded = doc.as_ref().map(|doc| {
             let numbers = crate::editor::equation_numbers(doc);
-            let library = self.store.library_of(&e.id);
+            let library = store.library_of(&store.key(&e.id));
             thumb_blocks(&library, &doc.blocks, &mut budget, 0, &numbers, &mut eqnos)
         });
         let read = loaded.is_ok();
@@ -1720,7 +1727,7 @@ impl Workspace {
         }
         let mut thumbs = self.folder_page.thumbs.borrow_mut();
         // Keep recent previews warm without retaining every document ever visited.
-        if thumbs.len() >= 128 && !thumbs.contains_key(&e.id) {
+        if thumbs.len() >= 128 && !thumbs.contains_key(&row) {
             let oldest = thumbs
                 .iter()
                 .min_by_key(|(_, (_, _, used))| *used)
@@ -1729,16 +1736,27 @@ impl Workspace {
                 thumbs.remove(&id);
             }
         }
-        thumbs.insert(e.id.clone(), (stamp, t.clone(), crate::clock::now()));
+        thumbs.insert(row, (stamp, t.clone(), crate::clock::now()));
         t
     }
 
-    fn open_row_menu(&mut self, id: &str, key: &str, cx: &mut Context<Self>) {
+    /// A card's or list row's "…": opens its menu, and on a second press shuts it (the outside-press
+    /// dismissal leaves that press to this click, `Popover::dismiss`).
+    fn toggle_row_menu(&mut self, row: &EntryKey, key: &str, cx: &mut Context<Self>) {
+        let shown = |m: &RowMenu| {
+            m.id == row.id() && m.top == row.folder() && m.from.as_deref() == Some(key)
+        };
+        if self.row_menu.as_ref().is_some_and(shown) {
+            self.row_menu = None;
+            cx.notify();
+            return;
+        }
         let b = self.more_bounds.borrow().get(key).copied();
         let Some(b) = b else { return };
         let (pos, corner) = crate::design::hang(b, crate::design::Align::End, None);
         self.row_menu = Some(RowMenu {
-            id: id.to_string(),
+            top: row.folder().to_string(),
+            id: row.id().to_string(),
             pos,
             corner,
             sub: false,
@@ -1754,12 +1772,11 @@ impl Workspace {
         key: String,
         cx: &mut Context<Self>,
     ) -> crate::design::Button {
-        let id = e.id.clone();
+        let row = e.key();
         let (rec, k2) = (self.more_bounds.clone(), key.clone());
-        let open = self
-            .row_menu
-            .as_ref()
-            .is_some_and(|m| m.id == e.id && m.from.as_deref() == Some(key.as_str()));
+        let open = self.row_menu.as_ref().is_some_and(|m| {
+            m.id == e.id && m.top == e.top && m.from.as_deref() == Some(key.as_str())
+        });
         crate::design::Button::ghost(SharedString::from(key.clone()))
             .sized(crate::design::ButtonSize::Xs)
             .relative()
@@ -1780,7 +1797,7 @@ impl Workspace {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(move |w, _, _, cx| {
                 cx.stop_propagation();
-                w.open_row_menu(&id, &k2, cx);
+                w.toggle_row_menu(&row, &k2, cx);
             }))
     }
 
@@ -1873,7 +1890,10 @@ impl Workspace {
             .list_hover
             .as_ref()
             .is_some_and(|h| *h == format!("page-row-{}", entry.id))
-            || self.row_menu.as_ref().is_some_and(|m| m.id == entry.id)
+            || self
+                .row_menu
+                .as_ref()
+                .is_some_and(|m| m.id == entry.id && m.top == entry.top)
     }
 
     pub(crate) fn render_page_list(
@@ -1960,7 +1980,11 @@ impl Workspace {
                         .map(|i| {
                             let e = &entries[i];
                             let (id2, arm) = (e.id.clone(), e.id.clone());
-                            let menu_on = ws.row_menu.as_ref().is_some_and(|m| m.id == e.id);
+                            let top2 = e.top.clone();
+                            let menu_on = ws
+                                .row_menu
+                                .as_ref()
+                                .is_some_and(|m| m.id == e.id && m.top == e.top);
                             let check = ws.card_check(e);
                             let key = SharedString::from(format!("page-row-{}", e.id));
                             // Carried away: its place an empty row, as a card's is.
@@ -2029,6 +2053,7 @@ impl Workspace {
                                         MouseButton::Right,
                                         cx.listener(move |w, ev: &MouseDownEvent, _, cx| {
                                             w.row_menu = Some(RowMenu {
+                                                top: top2.clone(),
                                                 id: id2.clone(),
                                                 pos: ev.position,
                                                 corner: Anchor::TopLeft,
@@ -2300,9 +2325,13 @@ impl Workspace {
     fn render_doc_card(&self, e: &Entry, card_h: f32, cx: &mut Context<Self>) -> AnyElement {
         const RING: f32 = 3.;
         let id2 = e.id.clone();
+        let top2 = e.top.clone();
         let thumb = self.thumb(e);
         let radius = 32.;
-        let menu_on = self.row_menu.as_ref().is_some_and(|m| m.id == e.id);
+        let menu_on = self
+            .row_menu
+            .as_ref()
+            .is_some_and(|m| m.id == e.id && m.top == e.top);
         let check = self.card_check(e);
         // 批量管理: the title steps aside for the checkbox, which sits on its first line.
         let page = self.thumb_page_with(
@@ -2369,6 +2398,7 @@ impl Workspace {
                     MouseButton::Right,
                     cx.listener(move |w, ev: &MouseDownEvent, _, cx| {
                         w.row_menu = Some(RowMenu {
+                            top: top2.clone(),
                             id: id2.clone(),
                             pos: ev.position,
                             corner: Anchor::TopLeft,
@@ -2467,6 +2497,18 @@ impl Workspace {
             out.push(place(pos, corner, self.view_menu(cx)));
         }
         out
+    }
+}
+
+#[cfg(test)]
+impl Workspace {
+    /// The words on the card of `row`.
+    pub(crate) fn card_words(&self, row: &EntryKey) -> String {
+        let card = self.entry_at(row).map(|e| self.thumb(e));
+        card.iter()
+            .flat_map(|t| &t.blocks)
+            .map(|b| b.text.plain_text())
+            .collect()
     }
 }
 

@@ -1,0 +1,485 @@
+Each text in a focused element is a field of its own to an input method (delu)
+
+diff --git a/crates/gpui/src/ime_ops.rs b/crates/gpui/src/ime_ops.rs
+index 649790902274d788474f81db5705e55e895fd481..ce1042711b6e328e63769d93d792bebfbd072b6a 100644
+--- a/crates/gpui/src/ime_ops.rs
++++ b/crates/gpui/src/ime_ops.rs
+@@ -7,7 +7,7 @@
+ 
+ use std::{fmt, ops::Range};
+ 
+-use crate::{App, InputHandler, Window};
++use crate::{App, FocusId, InputHandler, Window};
+ 
+ /// One call of an input method.
+ ///
+@@ -72,6 +72,17 @@ pub enum ImeOp {
+     },
+ }
+ 
++impl ImeOp {
++    /// Whether the call names places in the text: only right on the text it was made for. The
++    /// others act at the caret.
++    fn names_places(&self) -> bool {
++        matches!(
++            self,
++            Self::SetComposingRegion { .. } | Self::SetSelection { .. } | Self::ReplaceText { .. }
++        )
++    }
++}
++
+ /// Lengths only: what is typed never reaches a log.
+ impl fmt::Debug for ImeOp {
+     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+@@ -115,14 +126,35 @@ pub enum ImeOutcome {
+     /// A delete reached back past the start of the field: send a Backspace key, which joins
+     /// blocks where the field has them.
+     Backspace,
++    /// Nothing: the call was made for a text the caret has left, and changed nothing.
++    Dropped,
++}
++
++/// The text the caret is in: the focused element and, where that holds several (a note's
++/// lines), which of them.
++#[derive(Clone, Copy, Default, PartialEq, Eq)]
++struct Place {
++    focus: Option<FocusId>,
++    text: Option<u64>,
+ }
+ 
+-/// What an input method holds between calls that the field does not: the composing region.
++/// What an input method holds between calls that the field does not: the composing region, and
++/// which text its calls are for.
++///
++/// The keyboard is on the other side of a queue. It knows one text, by a number, and learns only
++/// later that the caret has gone to another. A call names the number it was made for, so an edit
++/// meant for one line never lands in another.
+ #[derive(Default)]
+ pub struct ImeSession {
+     composing: Option<Range<usize>>,
+     /// The field's text after the last call: a composing region says nothing about other text.
+     seen: Option<String>,
++    place: Place,
++    /// The number of `place`; it goes up when the caret comes to another text.
++    number: i32,
++    /// The first number whose calls still count. The keyboard's own Return takes the caret to a
++    /// new line, and what it types before it hears of that belongs there.
++    oldest: i32,
+ }
+ 
+ /// Lengths only, as for [`ImeOp`].
+@@ -130,6 +162,7 @@ impl fmt::Debug for ImeSession {
+     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+         f.debug_struct("ImeSession")
+             .field("composing", &self.composing)
++            .field("number", &self.number)
+             .finish_non_exhaustive()
+     }
+ }
+@@ -142,7 +175,81 @@ impl ImeSession {
+ 
+     /// Forgets the composing region: the keyboard was restarted or another field has the keys.
+     pub fn reset(&mut self) {
+-        *self = Self::default();
++        self.composing = None;
++        self.seen = None;
++    }
++
++    /// The number the keyboard is to know the text at the caret by, as of the last look.
++    pub fn number(&self) -> i32 {
++        self.number
++    }
++
++    /// The focused element, as of the last look.
++    pub fn focus(&self) -> Option<FocusId> {
++        self.place.focus
++    }
++
++    /// Looks where the caret is. `by_keyboard`: what happened since the last look was the
++    /// keyboard's own doing.
++    ///
++    /// A caret in no text (a chosen picture, whole lines chosen) leaves the number as it is.
++    pub fn look(
++        &mut self,
++        handler: &mut dyn InputHandler,
++        focus: Option<FocusId>,
++        by_keyboard: bool,
++        window: &mut Window,
++        cx: &mut App,
++    ) {
++        let text = handler.text_at_caret(window, cx);
++        let refocused = focus.is_some() && self.place.focus != focus;
++        if !refocused && (text.is_none() || text == self.place.text) {
++            return;
++        }
++        self.place = Place {
++            focus: focus.or(self.place.focus),
++            text,
++        };
++        self.number += 1;
++        if by_keyboard && !refocused {
++            return;
++        }
++        self.oldest = self.number;
++        let composing = self.composing.is_some();
++        self.reset();
++        if composing && handler.marked_text_range(window, cx).is_some() {
++            handler.unmark_text(window, cx);
++        }
++    }
++
++    /// Whether a call made for the text numbered `made_for` still counts; `names_places` for one
++    /// that names places in it. 0 is a call from before the keyboard was told of any text, or a
++    /// key of an attached keyboard, which is for whatever has the keys.
++    pub fn takes(&self, made_for: i32, names_places: bool) -> bool {
++        made_for == 0
++            || made_for == self.number
++            || (!names_places && (self.oldest..self.number).contains(&made_for))
++    }
++
++    /// Applies one call made for the text numbered `made_for`, or drops it if the caret has left
++    /// that text. As Chromium does, where another element is another input session
++    /// (<https://chromium.googlesource.com/chromium/src/+/refs/heads/main/content/public/android/java/src/org/chromium/content/browser/input/ImeAdapterImpl.java>).
++    pub fn apply_for(
++        &mut self,
++        handler: &mut dyn InputHandler,
++        focus: Option<FocusId>,
++        made_for: i32,
++        op: ImeOp,
++        window: &mut Window,
++        cx: &mut App,
++    ) -> ImeOutcome {
++        self.look(handler, focus, false, window, cx);
++        if !self.takes(made_for, op.names_places()) {
++            return ImeOutcome::Dropped;
++        }
++        let outcome = self.apply(handler, op, window, cx);
++        self.look(handler, focus, true, window, cx);
++        outcome
+     }
+ 
+     /// Applies one call to the focused field.
+diff --git a/crates/gpui/src/input.rs b/crates/gpui/src/input.rs
+index 1384aab1def24d226456593b3f97d220f2d2e163..8531a04d7d5e4778f9e316938088843a79421b39 100644
+--- a/crates/gpui/src/input.rs
++++ b/crates/gpui/src/input.rs
+@@ -119,6 +119,11 @@ pub trait EntityInputHandler: 'static + Sized {
+         false
+     }
+ 
++    /// See [`InputHandler::text_at_caret`] for details
++    fn text_at_caret(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> Option<u64> {
++        None
++    }
++
+     /// See [`InputHandler::text_length_utf16`] for details
+     fn text_length_utf16(
+         &mut self,
+@@ -290,6 +295,11 @@ impl<V: EntityInputHandler> InputHandler for ElementInputHandler<V> {
+             .update(cx, |view, cx| view.backspace_is_a_command(window, cx))
+     }
+ 
++    fn text_at_caret(&mut self, window: &mut Window, cx: &mut App) -> Option<u64> {
++        self.view
++            .update(cx, |view, cx| view.text_at_caret(window, cx))
++    }
++
+     fn element_bounds(&mut self, _window: &mut Window, _cx: &mut App) -> Option<Bounds<Pixels>> {
+         Some(self.element_bounds)
+     }
+diff --git a/crates/gpui/src/platform.rs b/crates/gpui/src/platform.rs
+index 5febbe8ac8f530a70de4caea8ee0e093dcaeffab..ad6352693fe3670b86c27c6be1fb1de45dbbf6f4 100644
+--- a/crates/gpui/src/platform.rs
++++ b/crates/gpui/src/platform.rs
+@@ -2527,17 +2527,31 @@ impl PlatformInputHandler {
+             .ok();
+     }
+ 
+-    /// Applies one input method call to this handler. See [`crate::ImeSession::apply`].
++    /// Applies one input method call to this handler. See [`crate::ImeSession::apply_for`].
+     pub fn apply_ime_op(
+         &mut self,
+         session: &mut crate::ImeSession,
++        made_for: i32,
+         op: crate::ImeOp,
+     ) -> Option<crate::ImeOutcome> {
++        let focus = self.focus_id;
+         self.cx
+-            .update(|window, cx| session.apply(&mut *self.handler, op, window, cx))
++            .update(|window, cx| {
++                session.apply_for(&mut *self.handler, focus, made_for, op, window, cx)
++            })
+             .ok()
+     }
+ 
++    /// Looks which text the caret is in. See [`crate::ImeSession::look`].
++    pub fn look_at_text(&mut self, session: &mut crate::ImeSession, by_keyboard: bool) {
++        let focus = self.focus_id;
++        self.cx
++            .update(|window, cx| {
++                session.look(&mut *self.handler, focus, by_keyboard, window, cx)
++            })
++            .ok();
++    }
++
+     /// See [`InputHandler::element_bounds`].
+     pub fn element_bounds(&mut self) -> Option<Bounds<Pixels>> {
+         self.cx
+@@ -2763,6 +2777,15 @@ pub trait InputHandler: 'static {
+         false
+     }
+ 
++    /// delu: ime-field-per-text — which text the caret is in, for an element that holds several
++    /// and shows an input method one at a time (a note's lines): any number that is its own. An
++    /// input method is then told of another field when the caret goes to another text, and a call
++    /// it made for the first never lands in the second. `None` for an element with one text, or
++    /// a caret in none. See [`crate::ImeSession`].
++    fn text_at_caret(&mut self, _window: &mut Window, _cx: &mut App) -> Option<u64> {
++        None
++    }
++
+     /// Get the bounds of the focused text element in window coordinates, if known.
+     ///
+     /// This is the pull counterpart to the [`PlatformWindow::update_ime_position`]
+diff --git a/crates/gpui_platform_android/src/android/input.rs b/crates/gpui_platform_android/src/android/input.rs
+index 96fbc7a50ac09a5f4a7249a8966ea32a38b4b606..74a7cde784ed006773939d5185e5a6c0ddf031a3 100644
+--- a/crates/gpui_platform_android/src/android/input.rs
++++ b/crates/gpui_platform_android/src/android/input.rs
+@@ -33,23 +33,34 @@ impl TouchTracker {
+ 
+ /// Folds a physical modifier key's press or release into `held`.
+ ///
+-/// delu: 0106 android-modifiers. An IME in front of the app (Gboard does this) forwards hardware
+-/// keys to the text connection and may drop their meta state: after a bare `KEYCODE_CTRL_LEFT`
+-/// down, `KEYCODE_Z` arrived with `meta_state == 0`, so the platform read Ctrl+Z as the letter
+-/// "z" and the editor typed it. The physical modifier keys' own down and up events still arrive,
+-/// so the window keeps their state and [`key_to_keystroke`] folds it into later keys that do not
+-/// report their own.
++/// delu: 0106 android-modifiers. An IME in front of the app forwards hardware keys to the text
++/// connection and may drop their meta state. The physical modifier keys' own down and up events
++/// still arrive, so the window keeps their state and [`key_to_keystroke`] folds it into later
++/// keys that do not report their own.
+ pub(crate) fn observe_modifiers(event: &KeyEvent, held: &mut Modifiers) {
+-    observe_modifier(event.key_code(), event.action() == KeyAction::Down, held);
++    let press = KeyPress {
++        code: event.key_code(),
++        down: event.action() == KeyAction::Down,
++        meta: event.meta_state(),
++        repeat: false,
++    };
++    observe_modifier(&press, held);
+ }
+ 
+-pub(crate) fn observe_modifier(code: Keycode, down: bool, held: &mut Modifiers) {
+-    match code {
++/// Ctrl and Meta chords come straight from the attached keyboard (`ImeActivity`, delu 0204), so
++/// their meta state is right: a key that carries neither lets go of one whose release was lost.
++/// Shift and Alt still pass through the input method, which may drop them.
++pub(crate) fn observe_modifier(press: &KeyPress, held: &mut Modifiers) {
++    let down = press.down;
++    match press.code {
+         Keycode::CtrlLeft | Keycode::CtrlRight => held.control = down,
+         Keycode::ShiftLeft | Keycode::ShiftRight => held.shift = down,
+         Keycode::AltLeft | Keycode::AltRight => held.alt = down,
+         Keycode::MetaLeft | Keycode::MetaRight => held.platform = down,
+-        _ => {}
++        _ => {
++            held.control &= press.meta.ctrl_on();
++            held.platform &= press.meta.meta_on();
++        }
+     }
+ }
+ 
+@@ -425,23 +436,37 @@ fn printable_char(code: Keycode, shift: bool) -> Option<char> {
+ mod tests {
+     use super::*;
+ 
++    fn press(code: Keycode, down: bool, meta: u32) -> KeyPress {
++        KeyPress {
++            code,
++            down,
++            meta: MetaState(meta),
++            repeat: false,
++        }
++    }
++
++    #[test]
++    fn a_held_shift_key_reaches_the_next_key_even_when_its_meta_state_is_empty() {
++        let mut held = Modifiers::default();
++        observe_modifier(&press(Keycode::ShiftLeft, true, 0), &mut held);
++        observe_modifier(&press(Keycode::DpadLeft, true, 0), &mut held);
++        assert!(merge_modifiers("left", Modifiers::default(), held).shift);
++        // Releasing the key stops the fold.
++        observe_modifier(&press(Keycode::ShiftLeft, false, 0), &mut held);
++        assert!(!merge_modifiers("left", Modifiers::default(), held).shift);
++    }
++
++    /// The release of Ctrl was lost with the keyboard's old connection: Shift+End then read as
++    /// Ctrl+Shift+End, which chooses to the end of the note.
+     #[test]
+-    fn a_held_control_key_reaches_the_next_key_even_when_its_meta_state_is_empty() {
+-        // Gboard forwards KEYCODE_Z after a bare KEYCODE_CTRL_LEFT down with meta_state 0.
++    fn a_key_without_ctrl_lets_go_of_one_whose_release_was_lost() {
++        const CTRL_ON: u32 = 0x1000;
+         let mut held = Modifiers::default();
+-        observe_modifier(Keycode::CtrlLeft, true, &mut held);
+-        let modifiers = merge_modifiers("z", Modifiers::default(), held);
+-        assert!(modifiers.control);
+-        assert!(!modifiers.shift);
+-        // Shift too, for Ctrl+Shift+Z (redo).
+-        observe_modifier(Keycode::ShiftLeft, true, &mut held);
+-        let modifiers = merge_modifiers("z", Modifiers::default(), held);
+-        assert!(modifiers.control && modifiers.shift);
+-        // Releasing the keys stops the fold: the next press is a plain letter again.
+-        observe_modifier(Keycode::CtrlLeft, false, &mut held);
+-        observe_modifier(Keycode::ShiftLeft, false, &mut held);
+-        let modifiers = merge_modifiers("z", Modifiers::default(), held);
+-        assert!(!modifiers.control && !modifiers.shift);
++        observe_modifier(&press(Keycode::CtrlLeft, true, CTRL_ON), &mut held);
++        observe_modifier(&press(Keycode::Z, true, CTRL_ON), &mut held);
++        assert!(held.control, "a chord keeps it");
++        observe_modifier(&press(Keycode::MoveEnd, true, 0), &mut held);
++        assert!(!held.control);
+     }
+ 
+     #[test]
+diff --git a/crates/gpui_platform_android/src/android/window.rs b/crates/gpui_platform_android/src/android/window.rs
+index d673fc50f05de0b912eb9e836573cd173ac9c0d7..278f8db14b12306bedf6be2d67d556dca74fc96b 100644
+--- a/crates/gpui_platform_android/src/android/window.rs
++++ b/crates/gpui_platform_android/src/android/window.rs
+@@ -12,7 +12,7 @@ use android_activity::input::{ImeOptions, KeyMapChar, Keycode, MetaState};
+ use anyhow::{Context as _, Result};
+ use gpui::{
+     AnyWindowHandle, AtlasKey, AtlasTextureId, AtlasTile, Bounds, Capslock, DevicePixels,
+-    DispatchEventResult, FocusId, ImeOp, ImeOutcome, ImeSession,
++    DispatchEventResult, ImeOp, ImeOutcome, ImeSession,
+     GpuSpecs, Modifiers, Pixels, PlatformAtlas, PlatformDisplay, PlatformInput,
+     PlatformInputHandler, PlatformWindow, Point, PromptButton, PromptLevel, RequestFrameOptions,
+     Scene, Size, TextInputConfiguration, TouchEvent, TouchPhase, WindowAppearance,
+@@ -95,13 +95,10 @@ struct WindowCallbacks {
+ /// What the window knows of its keyboard (delu 0189).
+ #[derive(Default)]
+ struct KeyboardLink {
+-    /// The composing region the keyboard's calls left.
++    /// The composing region the keyboard's calls left, and the number of the text it is in.
+     session: ImeSession,
+     /// The number of the last call applied, which a report is answered to.
+     seq: i64,
+-    /// The focused field and the number the keyboard knows it by.
+-    focus: Option<FocusId>,
+-    field: i32,
+     /// What the keyboard was last told; `None` while it has been told nothing since it hid.
+     shown: Option<ShownField>,
+ }
+@@ -640,8 +637,19 @@ impl AndroidWindow {
+ 
+     fn apply_keyboard_call(&self, queued: QueuedImeCall) {
+         self.state.borrow_mut().keyboard.seq = queued.seq;
+-        match queued.call {
+-            ImeCall::Edit(op) => self.apply_edit(queued.field, op),
++        // What the app did since the last call; what this one does is the keyboard's.
++        self.look_at_text(false);
++        self.make_keyboard_call(queued.field, queued.call);
++        self.look_at_text(true);
++    }
++
++    fn make_keyboard_call(&self, made_for: i32, call: ImeCall) {
++        let meant_for_here = {
++            let state = self.state.borrow();
++            state.input_handler.is_none() || state.keyboard.session.takes(made_for, false)
++        };
++        match call {
++            ImeCall::Edit(op) => self.apply_edit(made_for, op),
+             ImeCall::Key { code, down, repeat, meta, typed } => {
+                 let press = KeyPress {
+                     code: Keycode::from(code),
+@@ -649,9 +657,12 @@ impl AndroidWindow {
+                     meta: MetaState(meta),
+                     repeat,
+                 };
+-                super::input::observe_modifier(press.code, down, &mut self.state.borrow_mut().modifiers);
+-                self.press_key(&press, typed);
++                super::input::observe_modifier(&press, &mut self.state.borrow_mut().modifiers);
++                if meant_for_here {
++                    self.press_key(&press, typed);
++                }
+             }
++            ImeCall::Action if !meant_for_here => {}
+             ImeCall::Action => {
+                 self.forget_composing();
+                 for event in super::input::enter_press() {
+@@ -662,20 +673,15 @@ impl AndroidWindow {
+         }
+     }
+ 
+-    /// One change of text or selection, `made_on` the field the keyboard knew by that number.
+-    fn apply_edit(&self, made_on: i32, op: ImeOp) {
++    /// One change of text or selection, made for the text the keyboard knew by that number.
++    fn apply_edit(&self, made_for: i32, op: ImeOp) {
+         let handler = self.state.borrow_mut().input_handler.take();
+         let Some(mut handler) = handler else {
+             log::warn!("android keyboard: no field has the keys; call dropped");
+             return;
+         };
+-        let field = self.field_number(handler.focus_id());
+         let mut session = std::mem::take(&mut self.state.borrow_mut().keyboard.session);
+-        // A call made on a field that no longer has the keys would write into the next one.
+-        // 0: made before the keyboard was told of any field.
+-        let outcome = (made_on == 0 || made_on == field)
+-            .then(|| handler.apply_ime_op(&mut session, op))
+-            .flatten();
++        let outcome = handler.apply_ime_op(&mut session, made_for, op);
+         {
+             let mut state = self.state.borrow_mut();
+             state.keyboard.session = session;
+@@ -711,30 +717,30 @@ impl AndroidWindow {
+         }
+     }
+ 
+-    /// The number the keyboard knows the focused field by; it goes up when the focus moves.
+-    fn field_number(&self, focus: Option<FocusId>) -> i32 {
+-        let mut state = self.state.borrow_mut();
+-        let keyboard = &mut state.keyboard;
+-        if focus.is_some() && keyboard.focus != focus {
+-            keyboard.focus = focus;
+-            keyboard.field += 1;
+-            keyboard.session.reset();
++    /// Sees whether the caret has gone to another text, which gives that text a new number.
++    fn look_at_text(&self, by_keyboard: bool) {
++        let handler = self.state.borrow_mut().input_handler.take();
++        if let Some(mut handler) = handler {
++            let mut session = std::mem::take(&mut self.state.borrow_mut().keyboard.session);
++            handler.look_at_text(&mut session, by_keyboard);
++            let mut state = self.state.borrow_mut();
++            state.keyboard.session = session;
++            state.input_handler.get_or_insert(handler);
+         }
+-        keyboard.field
+     }
+ 
+     /// The focused field as the keyboard is to see it, read from the input handler.
+     fn read_field(&self) -> Option<ShownField> {
++        self.look_at_text(false);
+         // Move the handler out while asking it: its foreground-executor re-entry can borrow
+         // `state`.
+         let mut handler = self.state.borrow_mut().input_handler.take()?;
+         let selection = handler.selected_text_range(true);
+         let mut adjusted: Option<Range<usize>> = None;
+         let text = handler.text_for_range(0..usize::MAX, &mut adjusted).unwrap_or_default();
+-        let focus = handler.focus_id();
+         self.state.borrow_mut().input_handler.get_or_insert(handler);
+         let selection = selection?;
+-        let field = self.field_number(focus);
++        let field = self.state.borrow().keyboard.session.number();
+         let (start, end) = (selection.range.start, selection.range.end);
+         let (anchor, head) = if selection.reversed { (end, start) } else { (start, end) };
+         let composing = self.state.borrow().keyboard.session.composing();
+@@ -1038,7 +1044,7 @@ impl AndroidWindow {
+             let stale = state
+                 .ime_resynced_at
+                 .is_none_or(|at| now.duration_since(at) >= Duration::from_millis(500));
+-            let moved = focus.is_some() && state.keyboard.focus != focus;
++            let moved = focus.is_some() && state.keyboard.session.focus() != focus;
+             if !std::mem::take(&mut state.ime_recheck) && !stale && !moved {
+                 return;
+             }
