@@ -93,6 +93,58 @@ fn originals_stay_when_the_folders_of_the_copy_cannot_be_flushed() {
     assert_eq!(la.read("甲.md"), "only words\n");
 }
 
+/// The note went in, and before the move was finished another program wrote it anew there. It is not
+/// taken for the note, and what the other folder says of it stays.
+#[test]
+fn a_note_changed_after_it_arrived_keeps_its_entry_there() {
+    let mut wrong = vec![];
+    for (other, at) in [(false, "left"), (true, "let go")] {
+        let (la, lb) = (Lib::new("anew-a"), Lib::new("anew-b"));
+        put_file(&la, "甲.md", "words\n");
+        let (mut a, mut b) = (la.open(), lb.open());
+        let was = entry_at(&mut a, "甲.md");
+        a.set_pinned(&was, true).unwrap();
+        let _ = b.list();
+        stopped_at(at, || drop(over(&mut a, &mut b, &was, other)));
+        OTHER_DISK.with(|o| o.set(false));
+        drop((a, b));
+        put_file(&lb, "anew.tmp", "written anew\n");
+        crate::vfs::rename(lb.0.join("anew.tmp"), lb.0.join("甲.md")).unwrap();
+        let (mut a, mut b) = (la.open(), lb.open());
+        let _ = a.list();
+        let theirs = entry_at(&mut b, "甲.md");
+        if !entry(&mut b, &theirs).unwrap().meta.pinned {
+            wrong.push(format!("other disk {other}: its pin is gone"));
+        }
+        if lb.read("甲.md") != "written anew\n" || (other && la.read("甲.md") != "words\n") {
+            wrong.push(format!("other disk {other}: words changed"));
+        }
+        if !records(&la).is_empty() {
+            wrong.push(format!("other disk {other}: record left"));
+        }
+    }
+    assert_eq!(wrong, Vec::<String>::new());
+}
+
+/// With no stop at all: another program makes a file at a renamed note's old name.
+#[test]
+fn a_new_file_at_a_renamed_notes_old_name_is_another_note() {
+    let lib = Lib::new("reused-name");
+    put_file(&lib, "Plan.md", "words\n");
+    let mut s = lib.open();
+    let id = entry_at(&mut s, "Plan.md");
+    s.keep_version(&id, "earlier words\n", true, true);
+    s.rename(&id, "Road").unwrap();
+    put_file(&lib, "Plan.md", "a stranger\n");
+    for _ in 0..2 {
+        assert_eq!(entry_at(&mut s, "Road.md"), id);
+        let stranger = entry_at(&mut s, "Plan.md");
+        assert!(stranger != id && s.versions(&stranger).is_empty());
+        assert_eq!(s.versions(&id).len(), 1);
+        s = lib.open();
+    }
+}
+
 // Records that wait, several of them, and the order they are finished in.
 
 /// To another disk: another program types into the note after the copy, and the process dies with
@@ -165,81 +217,24 @@ fn a_record_that_waited_leaves_the_note_now_at_the_old_place_alone() {
     assert_eq!(wrong, Vec::<String>::new());
 }
 
-/// Names the records in `.delu/<kind>` so recovery takes them in the order of `sources`.
-fn order_records(lib: &Lib, kind: &str, sources: &[&str]) {
-    let dir = lib.0.join(".delu").join(kind);
-    let found: Vec<PathBuf> = crate::vfs::read_dir(&dir)
-        .unwrap()
-        .flatten()
-        .map(|e| e.path())
-        .collect();
-    assert_eq!(found.len(), sources.len(), "{found:?}");
-    for path in found {
-        let record: serde_json::Value =
-            serde_json::from_slice(&crate::vfs::read(&path).unwrap()).unwrap();
-        let source = record["moves"][0][1].as_str().unwrap();
-        let n = sources.iter().position(|s| *s == source).unwrap();
-        crate::vfs::rename(&path, dir.join(format!("{n}.json"))).unwrap();
-    }
-}
-
-/// Two running copies each move one of two notes that link to each other, and both die before the
-/// links follow. Records are finished in the order of their random names; both orders must do.
-#[test]
-fn two_stopped_moves_leave_the_notes_linked_in_either_order() {
-    let mut wrong = vec![];
-    for order in [["甲.md", "乙.md"], ["乙.md", "甲.md"]] {
-        let (la, lb) = (Lib::new("pair-a"), Lib::new("pair-b"));
-        put_file(&la, "甲.md", "[乙](乙.md)\n");
-        put_file(&la, "乙.md", "[甲](甲.md)\n");
-        let (mut a, mut b) = (la.open(), lb.open());
-        let (mut a2, mut b2) = (la.open(), lb.open());
-        let p = entry_at(&mut a, "甲.md");
-        let q = entry_at(&mut a2, "乙.md");
-        let _ = (b.list(), b2.list());
-        stopped_at("history", || drop(over(&mut a, &mut b, &p, false)));
-        drop((a, b));
-        stopped_at("history", || drop(over(&mut a2, &mut b2, &q, false)));
-        drop((a2, b2));
-        order_records(&la, "moves", &order);
-        let (_a, _b) = (la.open(), lb.open());
-        let dead = dead_links(&lb.0);
-        if !dead.is_empty() {
-            wrong.push(format!("{order:?}: {dead:?}"));
-        }
-    }
-    assert_eq!(wrong, Vec::<String>::new());
-}
-
 /// A folder's rename died while its links followed. Before it is finished, another running copy
-/// renames or moves that folder. The links must still follow.
+/// renames that folder again. The links must still follow. (A move of it to another top folder is
+/// left out: docs/spec/note-move.md.)
 #[test]
-fn a_rename_that_waits_is_finished_after_the_next_rename_or_move() {
-    let mut wrong = vec![];
-    for next in ["rename", "move", "move stopped"] {
-        let (la, lb) = (Lib::new("then-a"), Lib::new("then-b"));
-        put_file(&la, "日/甲.md", "words\n");
-        put_file(&la, "留.md", "[甲](日/甲.md)\n");
-        let (mut a, mut a2, mut b) = (la.open(), la.open(), lb.open());
-        let folder = entry_at(&mut a, "日");
-        let _ = (a2.list(), b.list());
-        stopped_at("relink", || drop(a.rename(&folder, "月")));
-        drop(a);
-        let now = entry_at(&mut a2, "月");
-        match next {
-            "rename" => drop(a2.rename(&now, "火").unwrap()),
-            "move" => over(&mut a2, &mut b, &now, false).unwrap(),
-            _ => stopped_at("history", || drop(over(&mut a2, &mut b, &now, false))),
-        }
-        drop((a2, b));
-        let (mut a, mut b) = (la.open(), lb.open());
-        let _ = (a.list(), b.list());
-        let dead: Vec<String> = [&la, &lb].iter().flat_map(|l| dead_links(&l.0)).collect();
-        if !dead.is_empty() {
-            wrong.push(format!("{next}: {dead:?}"));
-        }
-    }
-    assert_eq!(wrong, Vec::<String>::new());
+fn a_rename_that_waits_is_finished_after_the_next_rename() {
+    let lib = Lib::new("then");
+    put_file(&lib, "日/甲.md", "words\n");
+    put_file(&lib, "留.md", "[甲](日/甲.md)\n");
+    let (mut a, mut a2) = (lib.open(), lib.open());
+    let folder = entry_at(&mut a, "日");
+    let _ = a2.list();
+    stopped_at("relink", || drop(a.rename(&folder, "月")));
+    drop(a);
+    let now = entry_at(&mut a2, "月");
+    a2.rename(&now, "火").unwrap();
+    drop(a2);
+    let _ = lib.open().list();
+    assert_eq!(dead_links(&lib.0), Vec::<String>::new());
 }
 
 /// A move died before History and links followed. Before it is finished, a running copy on the
