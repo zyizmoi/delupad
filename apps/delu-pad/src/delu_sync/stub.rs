@@ -158,7 +158,10 @@ impl Workspace {
         super::ui::ensure_ui(cx);
         // A download owed from an earlier visit starts, or says what it waits for.
         cx.spawn(async move |this, cx| {
-            let _ = this.update(cx, |w, cx| w.similar_drive(false, cx));
+            let _ = this.update(cx, |w, cx| {
+                w.similar_drive(false, cx);
+                w.dsync_change_owed_key(cx);
+            });
         })
         .detach();
         super::web::note_workspace(cx.weak_entity(), cx.to_async());

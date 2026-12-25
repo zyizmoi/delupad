@@ -69,6 +69,8 @@ struct FakeServer {
     config: ServerConfig,
     now: Arc<Mutex<i64>>,
     rng: SequenceRandomSource,
+    /// No upload arrives.
+    drop_puts: bool,
 }
 
 struct FakeHttp {
@@ -101,7 +103,15 @@ impl HttpClient for FakeHttp {
                 config,
                 now,
                 rng,
+                drop_puts,
             } = &mut *guard;
+            if *drop_puts && method == "PUT" {
+                return Ok(HttpResponse {
+                    status: 503,
+                    headers: vec![],
+                    body: vec![],
+                });
+            }
             let now = *now.lock().unwrap();
             let response = handle(
                 store,
@@ -135,6 +145,7 @@ impl Harness {
         let now = Arc::new(Mutex::new(NOW));
         let server = Arc::new(Mutex::new(FakeServer {
             store: MemoryStore::new(),
+            drop_puts: false,
             config: ServerConfig {
                 origin: ORIGIN.into(),
                 creation_gate: CreationGate::Open,
@@ -400,7 +411,7 @@ fn recover_from_empty_converges_and_wrong_key_fails() {
 
     let mut c = h.client(&secrets_b, &mut rng_b, "Recovered");
     let wrong = RecoveryKey::from_bytes([8; 16]);
-    let err = futures::executor::block_on(c.recover(vault_id, &wrong)).expect_err("wrong key");
+    let err = futures::executor::block_on(c.recover(vault_id, &wrong, &[])).expect_err("wrong key");
     assert!(matches!(
         err,
         delu_sync::client::ClientError::Crypto(delu_crypt::Error::Authentication)
@@ -412,31 +423,32 @@ fn recover_from_empty_converges_and_wrong_key_fails() {
     );
 
     let parsed = RecoveryKey::parse(&shown).expect("parse shown key");
-    let session = futures::executor::block_on(c.recover(vault_id, &parsed)).expect("recover");
+    let session = futures::executor::block_on(c.recover(vault_id, &parsed, &[])).expect("recover");
     assert_eq!(
         session.vault_key.as_bytes(),
         created.session.vault_key.as_bytes()
     );
-    assert_eq!(h.device_count(&vault_id), 2);
+    // Keeping none, it leaves this device alone.
+    assert_eq!(h.device_count(&vault_id), 1);
     // A retry after a lost enrolment reply (the identity is saved, the keys
-    // are not) hits device_exists on the server and still finishes (I3).
+    // are not) still finishes (I3).
     let stored = format!("delu-sync/{vault_id}/vault-key");
     futures::executor::block_on(secrets_b.delete(&stored)).expect("forget the keys");
     *h.clock.now.lock().unwrap() += 1000;
     let session2 =
-        futures::executor::block_on(c.recover(vault_id, &parsed)).expect("recover retry");
+        futures::executor::block_on(c.recover(vault_id, &parsed, &[])).expect("recover retry");
     assert_eq!(
         session2.vault_key.as_bytes(),
         created.session.vault_key.as_bytes()
     );
-    assert_eq!(h.device_count(&vault_id), 2);
+    assert_eq!(h.device_count(&vault_id), 1);
     // A device that was enrolled comes back with new keys: once removed,
     // its old ones stay out for good.
     *h.clock.now.lock().unwrap() += 1000;
     let session3 =
-        futures::executor::block_on(c.recover(vault_id, &parsed)).expect("recover again");
+        futures::executor::block_on(c.recover(vault_id, &parsed, &[])).expect("recover again");
     assert_ne!(session3.identity.ed_pub(), session2.identity.ed_pub());
-    assert_eq!(h.device_count(&vault_id), 3);
+    assert_eq!(h.device_count(&vault_id), 1);
     // Its saved list is this device alone, added now.
     let saved = futures::executor::block_on(c.load_session(vault_id))
         .expect("load")
@@ -450,6 +462,148 @@ fn recover_from_empty_converges_and_wrong_key_fails() {
             .collect::<Vec<_>>(),
         [now]
     );
+}
+
+const WEEK_MS: i64 = 7 * 24 * 60 * 60 * 1000;
+
+/// The key alone deletes, and only the key takes it back.
+#[test]
+fn a_key_delete_needs_no_device_and_no_device_cancels_it() {
+    let (h, secrets_a, secrets_b, mut rng_a, mut rng_b) = setup();
+    let mut a = h.client(&secrets_a, &mut rng_a, "Laptop");
+    let created = create_sync(&mut a);
+    let vault_id = created.session.vault_id;
+    let identity = &created.session.identity;
+    let mut c = h.client(&secrets_b, &mut rng_b, "Elsewhere");
+
+    let wrong = RecoveryKey::from_bytes([8; 16]);
+    let err = block_on(c.delete_with_recovery_key(vault_id, &wrong)).expect_err("wrong key");
+    assert!(matches!(
+        err,
+        ClientError::Crypto(delu_crypt::Error::Authentication)
+    ));
+    let asked = *h.clock.now.lock().unwrap();
+    let purge =
+        block_on(c.delete_with_recovery_key(vault_id, &created.recovery_key)).expect("deletes");
+    assert_eq!(purge, asked + WEEK_MS);
+
+    // Each added device is told the date, and that only the key cancels.
+    let err = block_on(a.list_devices(identity, vault_id)).expect_err("being deleted");
+    let ClientError::Deleting(deleting) = err else {
+        panic!("{err:?}");
+    };
+    assert_eq!((deleting.purge_after_ms, deleting.by_key), (purge, true));
+    let err = block_on(a.cancel_delete(identity, vault_id)).expect_err("the key's");
+    assert!(
+        matches!(&err, ClientError::Rejected { code, .. } if code == "key_delete"),
+        "{err:?}"
+    );
+
+    // Looking changes nothing; Recover takes the delete back.
+    let found = block_on(c.look(vault_id, &created.recovery_key)).expect("looks");
+    assert_eq!(found.deleting, Some(deleting));
+    let devices = found.devices.expect("listed");
+    assert_eq!(devices.len(), 1);
+    assert_eq!(h.device_count(&vault_id), 1);
+    // A challenge is the server's time signed, and each is used once.
+    *h.clock.now.lock().unwrap() += 1;
+    let stays: Vec<_> = devices.into_iter().filter_map(|d| d.entry).collect();
+    assert_eq!(stays.len(), 1);
+    assert_eq!(stays[0].fingerprint, identity_text(identity));
+    block_on(c.recover(vault_id, &created.recovery_key, &stays)).expect("recovers");
+    assert_eq!(h.device_count(&vault_id), 2);
+    block_on(a.list_devices(identity, vault_id)).expect("open again");
+}
+
+#[test]
+fn an_ordinary_delete_says_when_and_any_added_device_cancels_it() {
+    let (h, secrets_a, _, mut rng_a, _) = setup();
+    let mut a = h.client(&secrets_a, &mut rng_a, "Laptop");
+    let created = create_sync(&mut a);
+    let (vault_id, identity) = (created.session.vault_id, &created.session.identity);
+    let asked = *h.clock.now.lock().unwrap();
+    let purge = block_on(a.delete_vault(identity, vault_id)).expect("deletes");
+    assert_eq!(purge, asked + WEEK_MS);
+    let err = block_on(a.list_devices(identity, vault_id)).expect_err("being deleted");
+    let ClientError::Deleting(deleting) = err else {
+        panic!("{err:?}");
+    };
+    assert_eq!(
+        (deleting.purge_after_ms, deleting.by_key),
+        (asked + WEEK_MS, false)
+    );
+    block_on(a.cancel_delete(identity, vault_id)).expect("cancels");
+}
+
+#[test]
+fn start_over_with_the_key_makes_the_new_copy_first() {
+    let (h, secrets_a, secrets_b, mut rng_a, mut rng_b) = setup();
+    let mut a = h.client(&secrets_a, &mut rng_a, "Laptop");
+    let old = create_sync(&mut a);
+    let old_id = old.session.vault_id;
+    let mut b = h.client(&secrets_b, &mut rng_b, "Laptop");
+    let mut prepared = block_on(b.prepare_vault()).expect("prepare");
+    let new_id = prepared.session.vault_id;
+
+    // A wrong key is found out before anything is made.
+    let wrong = RecoveryKey::from_bytes([8; 16]);
+    block_on(b.start_over_with_key(&mut prepared, old_id, &wrong)).expect_err("wrong key");
+    assert!(h.server.lock().unwrap().store.vault(&new_id).is_none());
+
+    // A server that refuses the new copy leaves the old one as it was.
+    h.server.lock().unwrap().config.creation_gate = CreationGate::Secret("not given".into());
+    block_on(b.start_over_with_key(&mut prepared, old_id, &old.recovery_key)).expect_err("refused");
+    block_on(a.list_devices(&old.session.identity, old_id)).expect("untouched");
+    h.server.lock().unwrap().config.creation_gate = CreationGate::Open;
+
+    let purge = block_on(b.start_over_with_key(&mut prepared, old_id, &old.recovery_key))
+        .expect("starts over");
+    assert_eq!(purge, *h.clock.now.lock().unwrap() + WEEK_MS);
+    assert!(h.server.lock().unwrap().store.vault(&new_id).is_some());
+    let err = block_on(a.list_devices(&old.session.identity, old_id)).expect_err("old");
+    assert!(
+        matches!(err, ClientError::Deleting(d) if d.by_key),
+        "{err:?}"
+    );
+}
+
+/// The key alone takes a delete back, signing no device out and adding none.
+/// The date a delete would have is the server's.
+#[test]
+fn the_key_keeps_the_copy_and_signs_nobody_out() {
+    let (h, secrets_a, secrets_b, mut rng_a, mut rng_b) = setup();
+    let mut a = h.client(&secrets_a, &mut rng_a, "Laptop");
+    let created = create_sync(&mut a);
+    let vault_id = created.session.vault_id;
+    let identity = &created.session.identity;
+    let mut c = h.client(&secrets_b, &mut rng_b, "Elsewhere");
+
+    let now = *h.clock.now.lock().unwrap();
+    let would = block_on(c.recovery_delete_date(vault_id, &created.recovery_key)).expect("asks");
+    assert_eq!(would, now + WEEK_MS);
+    block_on(a.list_devices(identity, vault_id)).expect("asking deletes nothing");
+    // A device is told the same date, by the server's clock.
+    let told = block_on(a.delete_date(identity, vault_id)).expect("a date");
+    assert_eq!(told, now + WEEK_MS);
+    let purge =
+        block_on(c.delete_with_recovery_key(vault_id, &created.recovery_key)).expect("deletes");
+    let told = block_on(a.delete_date(identity, vault_id));
+    assert!(
+        matches!(&told, Err(delu_sync::client::ClientError::Deleting(d)) if d.purge_after_ms == purge),
+        "{told:?}"
+    );
+    // A day on, the date is still the running delete's.
+    *h.clock.now.lock().unwrap() += WEEK_MS / 7;
+    let would = block_on(c.recovery_delete_date(vault_id, &created.recovery_key)).expect("asks");
+    assert_eq!(would, purge);
+
+    block_on(c.keep_with_recovery_key(vault_id, &created.recovery_key)).expect("keeps");
+    assert_eq!(h.device_count(&vault_id), 1);
+    block_on(a.list_devices(identity, vault_id)).expect("open again");
+}
+
+fn identity_text(identity: &DeviceIdentity) -> String {
+    delu_crypt::device_fingerprint_text(&identity.ed_pub())
 }
 
 #[test]
@@ -799,5 +953,28 @@ fn pending_vault_never_loads_and_finish_pending_resolves() {
     assert_eq!(
         finished.vault_key.as_bytes(),
         prepared2.session.vault_key.as_bytes()
+    );
+}
+
+/// A quit between making the vault and sending its first snapshot: this
+/// device's records pin a head the server never got, so it is not made.
+#[test]
+fn finish_pending_drops_a_vault_without_its_first_snapshot() {
+    let (h, secrets_a, _secrets_b, mut rng_a, mut _rng_b) = setup();
+    let mut a = h.client(&secrets_a, &mut rng_a, "Laptop");
+    let mut prepared = futures::executor::block_on(a.prepare_vault()).expect("prepare");
+    let vault_id = prepared.session.vault_id;
+    h.server.lock().unwrap().drop_puts = true;
+    futures::executor::block_on(a.commit_create(&mut prepared)).expect_err("no snapshot");
+    h.server.lock().unwrap().drop_puts = false;
+    assert!(
+        futures::executor::block_on(a.finish_pending(vault_id))
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        futures::executor::block_on(a.load_session(vault_id))
+            .unwrap()
+            .is_none()
     );
 }

@@ -13,9 +13,10 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use base64::Engine as _;
 use common::RusqliteExec;
 use delu_crypt::{
-    BlobId, VaultId, canonical_request, device_fingerprint, device_fingerprint_text,
-    enrol_public_bytes, generate_signing_key, generate_wrap_secret, nonce_text,
-    signing_public_bytes, wrap_public_bytes,
+    BlobId, JoinPayload, PairContext, VaultId, VaultKey, WrapPayload, canonical_request,
+    device_fingerprint, device_fingerprint_text, enrol_public_bytes, generate_signing_key,
+    generate_wrap_secret, nonce_text, pair_key, seal_join, seal_wrap, sign_recover,
+    sign_recovery_delete, signing_public_bytes, wrap_public_bytes,
 };
 use delu_ports::SequenceRandomSource;
 use delu_sync_server::adapter_support::BAD_SIG_PER_SOURCE_PER_MIN;
@@ -124,8 +125,9 @@ fn parts_of(exec: &RusqliteExec, blob: BlobId) -> i64 {
 
 /// An envelope of `len` bytes with no two pieces alike.
 fn long_envelope(kind: u8, len: usize) -> Vec<u8> {
-    let mut bytes = vec![0, kind];
-    bytes.extend((0u32..).flat_map(u32::to_le_bytes).take(len - 2));
+    // Version 1, sealed under the first key: a list is taken under no other.
+    let mut bytes = vec![1, kind, 0, 1];
+    bytes.extend((0u32..).flat_map(u32::to_le_bytes).take(len - 4));
     bytes
 }
 
@@ -390,6 +392,7 @@ fn purge_if_due_removes_rows() {
             &h.vault_id,
             VaultState::Deleting {
                 since_ms: NOW - 8 * 24 * 60 * 60 * 1000,
+                by_key: false,
             },
         )
         .unwrap();
@@ -1099,4 +1102,430 @@ proptest! {
             }
         }
     }
+}
+
+/// The wrapping key of the recovery key the library is made with.
+fn wrapping() -> delu_crypt::RecoveryWrappingKey {
+    delu_crypt::recovery_wrapping_key(
+        &delu_crypt::RecoveryKey::from_bytes([9; 16]),
+        &(0u8..16).collect::<Vec<u8>>(),
+        delu_crypt::SlotParams {
+            memory_kib: 16 * 1024,
+            iterations: 1,
+            lanes: 1,
+        },
+    )
+    .unwrap()
+}
+
+fn unsigned_post(path: String, body: &serde_json::Value) -> Request {
+    Request {
+        method: "POST".into(),
+        path,
+        headers: Vec::new(),
+        body: body.to_string().into_bytes(),
+    }
+}
+
+/// A recovery challenge asked for `at` a time, which makes it its own, and when
+/// it ends.
+fn challenge<E: SqlExec>(h: &mut Harness<E>, at: i64) -> ([u8; 32], i64) {
+    let request = Request {
+        method: "GET".into(),
+        path: h.vpath("/recovery-challenge"),
+        headers: Vec::new(),
+        body: Vec::new(),
+    };
+    let resp = handle(&mut h.store, &h.config, request, at, &mut h.rng);
+    assert_eq!(resp.status, 200);
+    let challenge = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(json(&resp)["challenge"].as_str().unwrap())
+        .unwrap()
+        .try_into()
+        .expect("32-byte challenge");
+    (challenge, json(&resp)["expires_at_ms"].as_i64().unwrap())
+}
+
+fn key_delete_request<E: SqlExec>(h: &mut Harness<E>) -> Request {
+    let (challenge, expires) = challenge(h, NOW);
+    let signature = sign_recovery_delete(&wrapping(), h.vault_id, &challenge).unwrap();
+    let body = serde_json::json!({ "signature": b64(&signature), "expires_at_ms": expires });
+    unsigned_post(h.vpath("/recovery-delete"), &body)
+}
+
+/// The request that recovers as `device`, keeping no other, over the challenge
+/// asked for `at` a time.
+fn recover_request<E: SqlExec>(h: &mut Harness<E>, device: &Client, at: i64) -> Request {
+    let (nonce, expires) = challenge(h, at);
+    let signature = sign_recover(
+        &wrapping(),
+        h.vault_id,
+        &nonce,
+        &device.ed_pub,
+        &device.x_pub,
+        &[],
+    )
+    .unwrap();
+    let body = serde_json::json!({
+        "ed_pub": b64(&device.ed_pub),
+        "x25519_pub": b64(&device.x_pub),
+        "keep": [],
+        "signature": b64(&signature),
+        "expires_at_ms": expires,
+    });
+    unsigned_post(h.vpath("/devices/recovery"), &body)
+}
+
+/// A thief fills the database until the server takes nothing more from a
+/// device. The recovery key still deletes, and still recovers.
+#[test]
+fn the_key_deletes_a_library_a_thief_has_filled() {
+    let full = Arc::new(AtomicBool::new(false));
+    let plan = |db, filled| FreePlan {
+        db,
+        filled,
+        full: full.clone(),
+    };
+    let mut h = Harness::over(|db| plan(db, 0));
+    let [mut a, mut thief] = [1, 2].map(Client::new);
+    h.create_open(&mut a);
+    let req = a.signed_at("POST", &h.vpath("/devices"), &enrol_body(&thief), NOW);
+    assert_eq!(h.call(&req).status, 201);
+    let used = h.exec.database_size().unwrap();
+    h.store = SqlStore::new(plan(h.exec.clone(), ROOT_CEILING - used));
+    let root = BlobId::from_bytes([90; 16]);
+    assert_eq!(h.put(&mut thief, root, &root_for(2, 60)).status, 507);
+
+    let request = key_delete_request(&mut h);
+    let resp = h.call(&request);
+    assert_eq!(resp.status, 200, "{}", error_code(&resp));
+    let req = thief.signed_at("POST", &h.vpath("/cancel-delete"), b"{}", NOW);
+    assert_eq!(error_code(&h.call(&req)), "key_delete");
+
+    let request = recover_request(&mut h, &Client::new(3), NOW + 1);
+    let resp = h.call(&request);
+    assert_eq!(resp.status, 201, "{}", error_code(&resp));
+    assert!(h.exec.database_size().unwrap() + used < PLAN_LIMIT);
+}
+
+/// When the storage takes no write, the delete is an error and nothing changed.
+#[test]
+fn a_delete_the_storage_refused_is_not_called_done() {
+    let full = Arc::new(AtomicBool::new(false));
+    let mut h = Harness::over(|db| FreePlan {
+        db,
+        filled: 0,
+        full: full.clone(),
+    });
+    let mut a = Client::new(1);
+    h.create_open(&mut a);
+    let request = key_delete_request(&mut h);
+    full.store(true, Ordering::SeqCst);
+    let resp = handle(&mut h.store, &h.config, request, NOW, &mut h.rng);
+    assert_ne!(resp.status, 200);
+    assert!(h.store.has_error(), "the adapter is not told to roll back");
+    let state = h.store.vault(&h.vault_id).map(|record| record.state);
+    assert_eq!(state, Some(VaultState::Active));
+}
+
+/// Opens an invite as `approver`, joins it as `joiner` and approves it: the status of
+/// the first step that is refused, or of the approval.
+fn invite_and_approve<E: SqlExec>(
+    h: &mut Harness<E>,
+    approver: &mut Client,
+    joiner: &Client,
+) -> u16 {
+    let req = approver.signed_at("POST", &h.vpath("/pairings"), b"{}", NOW);
+    let resp = h.call(&req);
+    if resp.status != 201 {
+        return resp.status;
+    }
+    let id = json(&resp)["pairing_id"].as_str().unwrap().to_owned();
+    let ctx = PairContext {
+        vault_id: h.vault_id,
+        pairing_id: id.parse().unwrap(),
+    };
+    let mut rng = SequenceRandomSource::new(vec![21u8; 256]);
+    let key = pair_key(&[5; 32], ctx).unwrap();
+    let ephemeral = generate_wrap_secret(&mut rng).unwrap();
+    let payload = JoinPayload {
+        ed_public: joiner.ed_pub,
+        x25519_public: joiner.x_pub,
+        wrap_signature: [0; 64],
+        ephemeral_public: wrap_public_bytes(&ephemeral),
+        device_name: "Phone".into(),
+    };
+    let sealed = seal_join(&mut rng, &key, ctx, &payload).unwrap();
+    let resp = h.call(&Request {
+        method: "POST".into(),
+        path: h.vpath(&format!("/pairings/{id}/join")),
+        headers: Vec::new(),
+        body: serde_json::json!({ "sealed": b64(&sealed) })
+            .to_string()
+            .into_bytes(),
+    });
+    assert_eq!(resp.status, 200);
+    let wrap = seal_wrap(
+        &mut rng,
+        &key,
+        ctx,
+        &approver.signing,
+        &payload,
+        &WrapPayload {
+            vault_key: VaultKey::from_bytes([9; 32]),
+            epoch: 1,
+            head_manifest_id: BlobId::from_bytes([8; 16]),
+            recovery_public: [7; 32],
+        },
+    )
+    .unwrap();
+    let body = serde_json::json!({ "sealed_wrap": b64(&wrap) })
+        .to_string()
+        .into_bytes();
+    let req = approver.signed_at(
+        "POST",
+        &h.vpath(&format!("/pairings/{id}/approve")),
+        &body,
+        NOW,
+    );
+    h.call(&req).status
+}
+
+/// A blob id no other call of this test uses.
+fn nth_blob(n: &mut u32) -> BlobId {
+    *n += 1;
+    let mut bytes = [0xab; 16];
+    bytes[..4].copy_from_slice(&n.to_be_bytes());
+    BlobId::from_bytes(bytes)
+}
+
+/// The owner's way through, with the recovery key: sign every other device out,
+/// read, delete. `room` is what a removal still has: without it the server takes
+/// no new key and no device, and the way on is a new copy.
+fn the_owner_gets_through_by_the_key<E: SqlExec>(
+    h: &mut Harness<E>,
+    stolen: &mut Client,
+    note: BlobId,
+    epoch: u16,
+    removals_have_room: bool,
+    ids: &mut u32,
+    at: i64,
+) {
+    let mut owner = Client::new(90);
+    let request = recover_request(h, &owner, at);
+    let resp = h.call(&request);
+    assert_eq!(resp.status, 201, "recover: {}", error_code(&resp));
+    for path in ["/changes?since=0", "/epochs?since=0", "/devices"] {
+        let req = owner.signed_at("GET", &h.vpath(path), b"", NOW);
+        assert_eq!(h.call(&req).status, 200, "{path}");
+    }
+    assert_eq!(h.get_blob(&mut owner, note).status, 200);
+    for (method, path) in [("GET", "/changes?since=0"), ("POST", "/cancel-delete")] {
+        let req = stolen.signed_at(method, &h.vpath(path), b"", NOW);
+        assert_eq!(error_code(&h.call(&req)), "revoked", "{path}");
+    }
+
+    // The new key the devices that stay would get, and a device added again:
+    // both are taken while removals have room, the invites the stolen device
+    // had approved gone with it.
+    let root = nth_blob(ids);
+    let held = h.put(&mut owner, root, &root_for(epoch, 60));
+    let invite = owner.signed_at("POST", &h.vpath("/pairings"), b"{}", NOW);
+    if removals_have_room {
+        assert_eq!(held.status, 201, "root: {}", error_code(&held));
+        let gone = fingerprints(&[stolen]);
+        let body = removal_body_with(1024, epoch, &gone, &fingerprints(&[&owner]), root);
+        let req = owner.signed_at("POST", &h.vpath("/epochs"), &body, NOW);
+        let resp = h.call(&req);
+        assert_eq!(resp.status, 201, "new key: {}", error_code(&resp));
+        let resp = h.call(&invite);
+        assert_eq!(resp.status, 201, "invite: {}", error_code(&resp));
+    } else {
+        assert_eq!(error_code(&held), "storage_full");
+        assert_eq!(error_code(&h.call(&invite)), "storage_full");
+    }
+
+    let request = key_delete_request(h);
+    let resp = h.call(&request);
+    assert_eq!(resp.status, 200, "key delete: {}", error_code(&resp));
+    let req = owner.signed_at("POST", &h.vpath("/cancel-delete"), b"{}", NOW);
+    assert_eq!(error_code(&h.call(&req)), "key_delete");
+}
+
+/// Every kind of row and blob a stolen device can make, and then the room for
+/// removals used up, so that the owner's removal and delete lead nowhere. The
+/// recovery key still signs the device out and deletes.
+#[test]
+#[allow(clippy::too_many_lines, reason = "one library, attacked in turn")]
+fn a_stolen_device_cannot_stand_before_the_recovery_key() {
+    let mut ids = 0;
+
+    // First: every row, with the files short of the ceiling.
+    let full = Arc::new(AtomicBool::new(false));
+    let plan = |db, filled| FreePlan {
+        db,
+        filled,
+        full: full.clone(),
+    };
+    let mut h = Harness::over(|db| plan(db, 0));
+    let mut owner = Client::new(1);
+    let mut theirs: Vec<Client> = (2..33).map(Client::new).collect();
+    // Invite ids that do not repeat.
+    h.rng = SequenceRandomSource::new(
+        (0u32..2048)
+            .flat_map(|n| n.wrapping_mul(2_654_435_761).to_le_bytes())
+            .collect(),
+    );
+    h.create_open(&mut owner);
+    let note = nth_blob(&mut ids);
+    assert_eq!(h.put(&mut owner, note, &long_envelope(2, 100)).status, 201);
+    let req = owner.signed_at("POST", &h.vpath("/devices"), &enrol_body(&theirs[0]), NOW);
+    assert_eq!(h.call(&req).status, 201);
+    // Devices up to the limit, added by the stolen one.
+    for n in 1..theirs.len() {
+        let body = enrol_body(&theirs[n]);
+        let req =
+            theirs[n.saturating_sub(1) / 30].signed_at("POST", &h.vpath("/devices"), &body, NOW);
+        assert_eq!(h.call(&req).status, 201, "device {n}");
+    }
+    let req = theirs[1].signed_at(
+        "POST",
+        &h.vpath("/devices"),
+        &enrol_body(&Client::new(60)),
+        NOW,
+    );
+    let resp = h.call(&req);
+    assert_eq!(
+        (resp.status, error_code(&resp).as_str()),
+        (409, "too_many_devices")
+    );
+    // Invites up to the limit, each joined and approved, so kept for a day.
+    let joiner = Client::new(2);
+    let mut invites = 0;
+    for n in 0..16 {
+        let mut approver = Client::new(u8::try_from(3 + n % 2).unwrap());
+        approver.counter = 1_000 + u128::try_from(n).unwrap() * 10;
+        assert_eq!(invite_and_approve(&mut h, &mut approver, &joiner), 200);
+        invites += 1;
+    }
+    assert_eq!(invites, 16);
+    // Delete and cancel over and over, as far as the limit lets it.
+    for _ in 0..40 {
+        let req = theirs[5].signed_at("DELETE", &h.vpath(""), b"", NOW);
+        h.call(&req);
+        let req = theirs[5].signed_at("POST", &h.vpath("/cancel-delete"), b"{}", NOW);
+        h.call(&req);
+    }
+    // Files: stored ones up to the ceiling, then a root held by every device.
+    h.store = SqlStore::new(plan(h.exec.clone(), STORAGE_CEILING - 40 * MIB as u64));
+    for (at, len) in [(2, 16 * MIB), (1, 2 * MIB), (1, 64 * 1024), (1, 1024)] {
+        let file = long_envelope(at, len);
+        for n in 0.. {
+            let blob = nth_blob(&mut ids);
+            let by = n % theirs.len();
+            if h.put(&mut theirs[by], blob, &file).status != 201 {
+                break;
+            }
+        }
+    }
+    let mut held = 0;
+    for device in &mut theirs {
+        let blob = nth_blob(&mut ids);
+        if h.put(device, blob, &root_for(2, 16 * MIB)).status == 201 {
+            held += 1;
+        }
+    }
+    assert!(held > 0, "no root held past the ceiling");
+    the_owner_gets_through_by_the_key(&mut h, &mut theirs[0], note, 2, true, &mut ids, NOW + 1);
+
+    // Second: the room past the ceiling, taken by roots that removals keep.
+    let full = Arc::new(AtomicBool::new(false));
+    let plan = |db, filled| FreePlan {
+        db,
+        filled,
+        full: full.clone(),
+    };
+    let mut h = Harness::over(|db| plan(db, 0));
+    let mut owner = Client::new(1);
+    let thief = Client::new(2);
+    h.create_open(&mut owner);
+    let note = nth_blob(&mut ids);
+    assert_eq!(h.put(&mut owner, note, &long_envelope(2, 100)).status, 201);
+    let req = owner.signed_at("POST", &h.vpath("/devices"), &enrol_body(&thief), NOW);
+    assert_eq!(h.call(&req).status, 201);
+    h.store = SqlStore::new(plan(h.exec.clone(), STORAGE_CEILING - MIB as u64));
+    // The owner stays, so that this is about room and not about who is first.
+    // Three devices of the thief's, for the limit of 30 removals a minute each.
+    let mut crew = [Client::new(2), Client::new(3), Client::new(4)];
+    crew[0].counter = 5_000;
+    for n in 1..crew.len() {
+        let body = enrol_body(&crew[n]);
+        let req = crew[0].signed_at("POST", &h.vpath("/devices"), &body, NOW);
+        assert_eq!(h.call(&req).status, 201);
+    }
+    let keep = fingerprints(&[&owner, &crew[0], &crew[1], &crew[2]]);
+    let mut epoch = 2u16;
+    for (len, record) in [
+        (16 * MIB, 16 * 1024),
+        (MIB, 16 * 1024),
+        (64 * 1024, 16 * 1024),
+        (4 * 1024, 1024),
+        (60, 1),
+    ] {
+        loop {
+            assert!(epoch < 90, "never refused");
+            let by = usize::from(epoch) % crew.len();
+            let root = nth_blob(&mut ids);
+            let held = h.put(&mut crew[by], root, &root_for(epoch, len));
+            if held.status != 201 {
+                assert_eq!(error_code(&held), "storage_full");
+                break;
+            }
+            let gone = [b64(&[u8::try_from(epoch).unwrap(); 16])];
+            let body = removal_body_with(record, epoch, &gone, &keep, root);
+            let req = crew[by].signed_at("POST", &h.vpath("/epochs"), &body, NOW);
+            let resp = h.call(&req);
+            if resp.status != 201 {
+                assert_eq!(error_code(&resp), "storage_full");
+                break;
+            }
+            epoch += 1;
+        }
+    }
+    let size = h.exec.database_size().unwrap() + STORAGE_CEILING - MIB as u64;
+    assert!(
+        size > ROOT_CEILING - MIB as u64,
+        "removals have room: {size}"
+    );
+    // The owner's removal is refused for room, and the thief takes back an
+    // ordinary delete.
+    let root = nth_blob(&mut ids);
+    let held = h.put(&mut owner, root, &root_for(epoch, 60));
+    assert_eq!(error_code(&held), "storage_full");
+    let req = owner.signed_at("DELETE", &h.vpath(""), b"", NOW);
+    assert_eq!(h.call(&req).status, 200);
+    let req = crew[0].signed_at("POST", &h.vpath("/cancel-delete"), b"{}", NOW);
+    assert_eq!(h.call(&req).status, 200);
+
+    the_owner_gets_through_by_the_key(&mut h, &mut crew[0], note, epoch, false, &mut ids, NOW + 2);
+}
+
+/// [`removal_body`] with a record of `record` bytes.
+fn removal_body_with(
+    record: usize,
+    epoch: u16,
+    gone: &[String],
+    keep: &[String],
+    root: BlobId,
+) -> Vec<u8> {
+    serde_json::json!({
+        "epoch": epoch,
+        "remove": gone,
+        "keep": keep,
+        "after": u64::from(u32::MAX),
+        "record": b64(&vec![9; record]),
+        "root": root.to_string(),
+    })
+    .to_string()
+    .into_bytes()
 }
