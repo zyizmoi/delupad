@@ -192,6 +192,13 @@ fn union_sidecar(path: &str, mem: &[u8], disk: &[u8]) -> Vec<u8> {
     }
 }
 
+/// The numbers on the notes' cards follow a comment log that is gone.
+fn count_again(path: &VaultPath) {
+    if path.as_str().starts_with(".delu/annotations/") {
+        crate::comment_counts::log_changed();
+    }
+}
+
 impl SidecarVault {
     /// The library root this vault persists sidecars under, if any.
     pub(crate) fn root(&self) -> Option<&std::path::Path> {
@@ -337,6 +344,7 @@ impl SidecarVault {
         if !path.as_str().starts_with(".delu/annotations/") {
             return;
         }
+        crate::comment_counts::log_changed();
         if !self.cached_records(&root).iter().any(|r| r.did == did) {
             return;
         }
@@ -385,6 +393,7 @@ impl SidecarVault {
         };
         if let Ok(text) = delu_doc::vfs::read_to_string(&disk) {
             let _ = crate::delu_reader::bridge::drive(self.mem.write(&vp, text.as_bytes()));
+            crate::comment_counts::log_changed();
         }
     }
 
@@ -401,6 +410,9 @@ impl SidecarVault {
             .and_then(Result::ok)
             .unwrap_or_default();
         let both = union_sidecar(vp.as_str(), &mem, &disk);
+        if both != mem {
+            crate::comment_counts::log_changed();
+        }
         let _ = crate::delu_reader::bridge::drive(self.mem.write(&vp, &both));
     }
 
@@ -462,6 +474,7 @@ impl SidecarVault {
             return Err(e);
         }
         self.mark_dirty(path, false);
+        count_again(path);
         match self.disk_path(path).map(delu_doc::vfs::remove_file) {
             Some(Err(e)) if e.kind() != std::io::ErrorKind::NotFound => {
                 Err(PortError::Io(e.to_string()))
@@ -773,6 +786,7 @@ impl Vault for SidecarVault {
             self.writable(path)?;
             self.mem.remove(path).await?;
             self.mark_dirty(path, false);
+            count_again(path);
             if let Some(disk) = self.disk_path(path) {
                 let _ = delu_doc::vfs::remove_file(disk);
             }

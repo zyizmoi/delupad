@@ -129,6 +129,8 @@ impl Workspace {
 
     /// The reader's contradiction annotations go to the graph, for tensions.
     pub(crate) fn graph_push_annotations(&mut self, cx: &mut Context<Self>) {
+        // comments for a note that is not open come only this way
+        self.comment_counts_follow(cx);
         let Some(b) = self.reader.bridge.as_ref() else {
             return;
         };

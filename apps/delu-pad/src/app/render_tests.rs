@@ -91,6 +91,8 @@ mod menu_keys;
 
 mod names_and_moves;
 
+mod note_cards;
+
 mod navigation;
 
 mod new_note;

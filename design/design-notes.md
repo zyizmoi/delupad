@@ -392,9 +392,9 @@ Window size is the frame plus its bezel plus 48: 458 × 912 for the phone, 896 �
 
 Mockup: `mockup-ideas.html`, 36 frames, rendered on demand to `ideas/<frame id>.png` (git ignores the folder): the 32 idea frames (one is a crop) and the four `desktop-graph-loose*` frames of §12.5, added on 4 Dec 2026. The graphs are computed, so the HTML is generated: `node design/mockup-ideas.build.mjs` rewrites it, copying the CSS and icons of `mockup-mobile.html` so the tokens cannot drift. The layout is seeded and gives the same picture every run. Names are settled: the whole-library view is the **Graph** (sidebar row "Graph ⇧⌘G"); Connections, Area, Tensions and "Pulls against" stay.
 
-### 12.1 Colour: no new values
+### 12.1 Colour
 
-The graph adds no colour. The `--g-*` names only say which existing token a part uses. Plum is still the only hue that means something, pear still means "yours, here", and everything else is ink on paper.
+The `--g-*` names only say which existing token a part uses. Three relations have a hue: Disagrees plum, Agrees teal (`--r-agrees`), Same question indigo (`--r-asks`), with the values in DESIGN.md §3.2. Pear still means "yours, here", and everything else is ink on paper.
 
 | Graph part | Alias | Token | Light | Dark |
 | --- | --- | --- | --- | --- |
@@ -408,35 +408,38 @@ The graph adds no colour. The `--g-*` names only say which existing token a part
 | Line in focus | `--g-edge-focus` | `--ink-3` | `oklch(49.5% 0.012 75)` | `oklch(66% 0.010 85)` |
 | Line, dimmed | `--g-edge-dim` | `--rule` | `oklch(89% 0.012 85)` | `oklch(26.5% 0.010 80)` |
 | Similar topic, Tags | `--g-similar`, `--g-tag` | `--rule-3` | `oklch(62.5% 0.014 82)` | `oklch(52% 0.012 80)` |
-| Same question, Expands on | `--g-question`, `--g-expands` | `--ink-3` | as above | as above |
+| Expands on | `--g-expands` | `--ink-3` | as above | as above |
+| Same question | `--g-question` | `--r-asks` | `#6148d1` | `#8d82f8` |
+| Its tile, glyph | `--g-question-tint`, `--g-question-ink` | `--r-asks-tint`, `--r-asks-ink` | `#e9e9fe`, `#3a2786` | `#242142`, `#c4c4fd` |
 | Cites | `--g-cites` | `--ink-4` | `oklch(68% 0.012 80)` | `oklch(48% 0.010 85)` |
-| Agrees | `--g-backs` | `--ink-2` | `oklch(37% 0.012 70)` | `oklch(80% 0.008 85)` |
+| Agrees | `--g-backs` | `--r-agrees` | `#015a66` | `#71d9eb` |
+| Its tile, glyph | `--g-backs-tint`, `--g-backs-ink` | `--r-agrees-tint`, `--r-agrees-ink` | `#ddf1f5`, `#004046` | `#0e2b2f`, `#9adfe7` |
 | Disagrees | `--g-tension` | `--k-contra` | `oklch(54% 0.18 330)` | `oklch(73% 0.15 330)` |
 | Tension tile | `--g-tension-tint` | `--k-contra-tint` | `oklch(94.5% 0.03 330)` | `oklch(27% 0.055 330)` |
 | Tension glyph and label | `--g-tension-ink` | `--k-contra-ink` | `oklch(39% 0.14 330)` | `oklch(86% 0.08 330)` |
 | Collapsed area disc | `--g-area`, `--g-area-ring` | `--paper-3`, `--rule-2` | `oklch(91.6% 0.013 85)` | `oklch(28.5% 0.010 80)` |
 | Path | `--g-path` | `--ink` | `oklch(21% 0.012 70)` | `oklch(93% 0.008 85)` |
 
-Dark is not a black canvas with lit nodes: notes are mid grey on the same warm paper as the editor, and the only saturated marks are the pear note and the plum tension lines.
+Dark is not a black canvas with lit nodes: notes are mid grey on the same warm paper as the editor, and the only saturated marks are the pear note and the plum, teal and indigo lines.
 
 ### 12.2 Line styles
 
-A relation is told apart by shape first, so the graph reads in greyscale. Colour only repeats what the shape says, and only for tensions.
+A relation is told apart by shape first, so the graph reads in greyscale. Colour only repeats what the shape says, and only for Disagrees, Agrees and Same question.
 
 | Relation (label) | Line | Mark | Token |
 | --- | --- | --- | --- |
 | Linked | 1 px solid; 1.5 px in focus | arrowhead at the target, in focus only | `--g-edge` / `--g-edge-focus` |
 | Similar topic | 1 px, dash 2 3 | none | `--g-similar` |
-| Same question | 1 px solid | "?" tile at the midpoint | `--g-question` |
+| Same question | 1.5 px solid | "?" on an indigo tint tile at the midpoint | `--g-question` |
 | Cites | 1 px solid | quote tile near the cited note | `--g-cites` |
 | Tags | 1 px, round dots 1 4 | "#" tile | `--g-tag` |
-| Agrees | 1.5 px solid | "=" tile at the midpoint, filled arrowhead on the Graph | `--g-backs` |
+| Agrees | 1.5 px solid | "=" on a teal tint tile at the midpoint, filled arrowhead on the Graph | `--g-backs` |
 | Expands on | 1.5 px, dash 4 3 | filled arrowhead | `--g-expands` |
 | Disagrees | two parallel 1.5 px lines, 3.5 px apart | "≠" on a plum tint tile | `--g-tension` |
 | Path | 2 px solid | arrowhead per step | `--g-path` |
 | Between collapsed areas | 1 to 3 px by count | none; tensions keep the double line and a count | `--g-edge` |
 
-A sample (chip, card, menu, table) draws "=" and "≠" in a gap of the line, without an arrowhead, so Agrees never reads as the Links arrow, with or without colour. Tiles are 16 px squares, radius 5, filled with the canvas colour so the line appears to pass behind them; the tension tile is 20 px high, radius 6, on the plum tint. When two notes share several relations, one line is drawn in the strongest style, tension first, with a small count pill. Similar-topic lines are never drawn for the whole library, only around a focused note. Tags draw as round dots with a "#" tile.
+A sample (chip, card, menu, table) draws "=" and "≠" in a gap of the line, without an arrowhead, so Agrees never reads as the Links arrow, with or without colour. Tiles are 16 px squares, radius 5, filled with the canvas colour so the line appears to pass behind them; the tension tile is 20 px high, radius 6, on the plum tint, and the "=" and "?" tiles stand on theirs. When two notes share several relations, one line is drawn in the strongest style, tension first, with a small count pill. Similar-topic lines are never drawn for the whole library, only around a focused note. Tags draw as round dots with a "#" tile.
 
 ### 12.3 Notes, areas and labels
 

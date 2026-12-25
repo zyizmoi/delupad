@@ -38,7 +38,6 @@ pub(crate) mod render;
 mod scrollbar;
 #[cfg(test)]
 pub(crate) use render::Reveal;
-pub(crate) use render::equation_numbers;
 mod subpages;
 pub mod table;
 pub mod vim;

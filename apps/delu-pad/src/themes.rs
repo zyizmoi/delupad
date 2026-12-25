@@ -885,14 +885,6 @@ pub fn active() -> &'static Style {
 }
 #[cfg(test)]
 thread_local! { static TEST_STYLE: std::cell::Cell<Option<&'static Style>> = const { std::cell::Cell::new(None) }; }
-/// Tests: draw with `st` on this thread only (its base too, `settings::feishu`), leaving the app's theme alone.
-#[cfg(test)]
-pub fn with_style<R>(st: &'static Style, f: impl FnOnce() -> R) -> R {
-    let was = TEST_STYLE.with(|t| t.replace(Some(st)));
-    let r = f();
-    TEST_STYLE.with(|t| t.set(was));
-    r
-}
 #[cfg(test)]
 pub fn test_base() -> Option<bool> {
     TEST_STYLE.with(|t| t.get()).map(|st| st.feishu)

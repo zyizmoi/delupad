@@ -47,14 +47,16 @@ G.baseSymbols = (() => { const m = fs.readFileSync(REPO + '/design/mockup-mobile
   // ---------- CSS added on top of the copied mockup CSS ----------
   G.css = `
 /* ================= idea visualisation (design-notes.md §12) ================= */
-/* No new colours. These names only say which existing token a graph part uses. */
+/* Relation hues (DESIGN.md §3.2); the --g-* names only say which token a graph part uses. */
+:root,[data-theme="light"]{--r-agrees:#015a66; --r-agrees-tint:#ddf1f5; --r-agrees-ink:#004046; --r-asks:#6148d1; --r-asks-tint:#e9e9fe; --r-asks-ink:#3a2786}
+[data-theme="dark"]{--r-agrees:#71d9eb; --r-agrees-tint:#0e2b2f; --r-agrees-ink:#9adfe7; --r-asks:#8d82f8; --r-asks-tint:#242142; --r-asks-ink:#c4c4fd}
 :root,[data-theme="light"],[data-theme="dark"]{
   --g-canvas:var(--paper);
   --g-node:var(--ink-3); --g-node-dim:var(--rule-2); --g-node-loose:var(--rule-3);
   --g-here:var(--hl); --g-here-ring:var(--hl-edge);
   --g-edge:var(--rule-2); --g-edge-focus:var(--ink-3); --g-edge-dim:var(--rule);
-  --g-similar:var(--rule-3); --g-question:var(--ink-3); --g-cites:var(--ink-4);
-  --g-backs:var(--ink-2); --g-expands:var(--ink-3); --g-tag:var(--rule-3);
+  --g-similar:var(--rule-3); --g-question:var(--r-asks); --g-question-tint:var(--r-asks-tint); --g-question-ink:var(--r-asks-ink); --g-cites:var(--ink-4);
+  --g-backs:var(--r-agrees); --g-expands:var(--ink-3); --g-tag:var(--rule-3);
   --g-tension:var(--k-contra); --g-tension-tint:var(--k-contra-tint); --g-tension-ink:var(--k-contra-ink);
   --g-area:var(--paper-3); --g-area-ring:var(--rule-2); --g-path:var(--ink);
 }
@@ -78,7 +80,7 @@ svg.g text{font-family:var(--font-ui);font-size:12px;font-weight:500;fill:var(--
 .g .e-link{stroke:var(--g-edge);stroke-width:1}
 .g .e-link.foc{stroke:var(--g-edge-focus);stroke-width:1.5}
 .g .e-sim{stroke:var(--g-similar);stroke-width:1;stroke-dasharray:2 3}
-.g .e-q{stroke:var(--g-question);stroke-width:1}
+.g .e-q{stroke:var(--g-question);stroke-width:1.5}
 .g .e-cite{stroke:var(--g-cites);stroke-width:1}
 .g .e-sup{stroke:var(--g-backs);stroke-width:1.5}
 .g .e-elab{stroke:var(--g-expands);stroke-width:1.5;stroke-dasharray:4 3}
@@ -94,6 +96,7 @@ svg.g text{font-family:var(--font-ui);font-size:12px;font-weight:500;fill:var(--
 .g .ah-link{fill:var(--g-edge-focus)} .g .ah-sup{fill:var(--g-backs)} .g .ah-elab{fill:var(--g-expands)} .g .ah-path{fill:var(--g-path)} .g .ah-dim{fill:var(--g-edge-dim)}
 .g .tile{fill:var(--g-bg);stroke:var(--rule-2);stroke-width:1}
 .g .tile-contra{fill:var(--g-tension-tint);stroke:none}
+.g .tile-q{fill:var(--g-question-tint);stroke:none} .g .tile-q+text.tt{fill:var(--g-question-ink)}
 .g .tile-prop{fill:var(--g-bg);stroke:var(--ink-4);stroke-dasharray:2 2}
 .g .ah-prop{fill:var(--ink-4)}
 .g .tg{fill:none;stroke:var(--g-tension-ink);stroke-width:1.5;stroke-linecap:round}
@@ -443,7 +446,7 @@ body.shot-mode .alt,body.shot-mode .legend,body.shot-mode .sizes{display:none}
       return `<g transform="translate(${f1(x)} ${f1(y)})"><rect x="${-w/2}" y="-10" width="${w}" height="20" rx="6" class="${cls}"/><path class="tg" d="M${n?-13:-4.5} -2.2h9M${n?-13:-4.5} 2.2h9M${n?-6.2:2.3} -5.2 ${n?-10.8:-2.3} 5.2"/>${n ? `<text class="tn" x="8" y="3.8">${n}</text>` : ''}</g>`;
     }
     const ch = { q: '?', cite: '”', tag: '#' }[kind] ?? kind;
-    return `<g transform="translate(${f1(x)} ${f1(y)})"><rect x="-8" y="-8" width="16" height="16" rx="5" class="tile${o.prop ? ' tile-prop' : ''}"/><text class="tt" y="${kind === 'cite' ? 7.5 : 4}"${kind === 'cite' ? ' style="font-size:15px"' : ''}>${ch}</text></g>`;
+    return `<g transform="translate(${f1(x)} ${f1(y)})"><rect x="-8" y="-8" width="16" height="16" rx="5" class="tile${o.prop ? ' tile-prop' : kind === 'q' ? ' tile-q' : ''}"/><text class="tt" y="${kind === 'cite' ? 7.5 : 4}"${kind === 'cite' ? ' style="font-size:15px"' : ''}>${ch}</text></g>`;
   };
   G.pill = (x, y, txt) => `<g transform="translate(${f1(x)} ${f1(y)})"><rect x="-8" y="-7.5" width="16" height="15" rx="7.5" class="pill"/><text class="cn" y="3.8" style="font-size:10px">${txt}</text></g>`;
   G.edge = (type, x1, y1, x2, y2, o = {}) => {

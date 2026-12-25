@@ -94,6 +94,7 @@ mod devtools {
 }
 mod cli_install;
 mod clock;
+mod comment_counts;
 mod copy_path;
 mod design;
 #[cfg(not(any(target_family = "wasm", target_os = "android")))]

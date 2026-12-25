@@ -2235,20 +2235,6 @@ fn mark_bg(spec: &TextSpec, m: &Marks) -> Option<Hsla> {
         .map(|c| if spec.dim_marks { c.opacity(0.7) } else { c })
 }
 
-/// A run's ink and highlight as the page draws them. The folder page's cards colour their text
-/// with it too (`folder_page::thumb_runs`), so a note reads in the same colours in its card as open.
-pub fn run_colors(spec: &TextSpec, m: &Marks) -> (Hsla, Option<Hsla>) {
-    let (ink, bg) = (span_color(spec, m), mark_bg(spec, m));
-    (
-        if bg.is_some() {
-            crate::theme::on_mark(ink)
-        } else {
-            ink
-        },
-        bg,
-    )
-}
-
 use crate::editor_ui::{cjk_punct_font, is_cjk_punct};
 
 /// A family the platform has: a missing one resolves to GPUI's last-resort
