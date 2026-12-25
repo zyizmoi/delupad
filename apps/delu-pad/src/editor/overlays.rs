@@ -312,7 +312,7 @@ fn none_swatch() -> Div {
         .items_center()
         .justify_center()
         .bg(crate::theme::raised(Theme::bg_body()))
-        .child(icon("swatch-none", 20., Theme::block_placeholder()))
+        .child(icon("swatch-none", 20., Theme::text_disabled()))
 }
 
 fn color_title(t: &'static str) -> Div {
@@ -1072,7 +1072,7 @@ impl Editor {
                 d.rounded(px(10.))
                     .border_1()
                     .border_color(ink(Token::Rule2))
-                    .shadow(crate::delu_palette::pop_shadow())
+                    .shadow(crate::design::shadow::pop())
             })
             .when(phone, |d| d.border_t_1().border_color(ink(Token::Rule2)))
             .bg(ink(Token::Raised))

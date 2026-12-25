@@ -780,7 +780,7 @@ impl Workspace {
                     self.entries.edit().push(target.clone());
                 }
                 if let Some(parent) = &target.meta.parent {
-                    self.expanded.insert(EntryKey::new(&delta.top, parent));
+                    self.set_unfolded(&EntryKey::new(&delta.top, parent), true);
                 }
             } else {
                 self.entries.edit().retain(|e| !is_of(delta, e));

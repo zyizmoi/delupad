@@ -960,6 +960,12 @@ fn a_move_beside_a_namesake_keeps_both_and_undoes(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     draw(cx, &ws, DESK);
+    // The message names the note that moved, not its namesake.
+    let said = cx.update(|_, cx| crate::design::toast::titles(cx));
+    assert!(
+        said.iter().any(|t| t.ends_with("as “Note 00 (2)”")),
+        "{said:?}"
+    );
     assert_eq!(file(&dirs[1]), "from b\n");
     assert!(text(&moved).contains("from a typed"), "{}", text(&moved));
     assert!(!dirs[0].join("Note 00.md").exists());
@@ -1010,6 +1016,8 @@ fn a_crumb_and_a_new_note_stay_in_the_folder_on_screen(cx: &mut TestAppContext) 
 
     look(cx);
     ws.update_in(cx, |w, window, cx| w.new_doc(window, cx));
+    cx.run_until_parked();
+    cx.simulate_input("a");
     cx.run_until_parked();
     save(&ws, cx);
     assert_eq!((count(&dirs[0]), count(&dirs[1])), (1, 2), "the new note");
@@ -1373,9 +1381,9 @@ fn undoing_a_merge_never_reaches_the_namesake(cx: &mut TestAppContext) {
     assert!(shown(&ws, cx).contains("from b"), "{}", shown(&ws, cx));
 }
 
-/// Trash is one list, the last deleted first whichever folder it was in, and each row says when.
+/// Trash is one list, the last deleted first whichever folder it was in, and each row says how long it has.
 #[gpui::test]
-fn the_trash_of_two_folders_is_newest_first_and_says_when(cx: &mut TestAppContext) {
+fn the_trash_of_two_folders_is_newest_first_and_says_how_long(cx: &mut TestAppContext) {
     let (ws, cx, _dirs) = two_folders(cx, |_| {});
     let a = row(&ws, cx, 0, "Note 00.md");
     let b = row(&ws, cx, 1, "Note 00.md");
@@ -1399,7 +1407,7 @@ fn the_trash_of_two_folders_is_newest_first_and_says_when(cx: &mut TestAppContex
     cx.run_until_parked();
     draw(cx, &ws, DESK);
     assert!(
-        cx.debug_bounds("trash-deleted").is_some(),
+        cx.debug_bounds("trash-goes-in").is_some(),
         "no time on the row"
     );
 }

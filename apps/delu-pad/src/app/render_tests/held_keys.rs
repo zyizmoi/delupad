@@ -642,6 +642,8 @@ fn held_new_note_from_the_title_makes_one_note(cx: &mut TestAppContext) {
     });
     draw(cx, &ws, SIZE);
     hold(&ws, cx, "cmd-n", 3);
+    cx.simulate_input("a");
+    cx.run_until_parked();
     assert_eq!(notes(&ws, cx), start + 1, "one press, one note");
 }
 

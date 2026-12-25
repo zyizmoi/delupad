@@ -275,13 +275,24 @@ impl Workspace {
         let phone = self.gx_touch_phone();
         let col = self.gx_tensions_body(scope.as_deref(), phone, window, cx);
         div()
-            .id("gx-tensions")
             .flex_1()
             .min_h_0()
-            .overflow_y_scroll()
-            .track_scroll(&self.gx.list_scroll)
-            .child(crate::design::focus::follow(&self.gx.list_scroll))
-            .child(col)
+            .flex()
+            .flex_col()
+            .children(
+                self.gx_notice(cx)
+                    .map(|strip| div().flex_none().child(strip)),
+            )
+            .child(
+                div()
+                    .id("gx-tensions")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.gx.list_scroll)
+                    .child(crate::design::focus::follow(&self.gx.list_scroll))
+                    .child(col),
+            )
             .into_any_element()
     }
 

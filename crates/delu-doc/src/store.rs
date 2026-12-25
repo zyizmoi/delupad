@@ -21,10 +21,11 @@ mod file_history;
 pub use file_history::{FileChanges, FileDelta, FileState};
 #[path = "layout.rs"]
 mod layout;
-pub(crate) use layout::name_fits as layout_name_fits;
 pub(crate) use layout::name_is_title as layout_name_is_title;
 pub(crate) use layout::says_less_than_title;
-pub use layout::{file_link, file_name_for, local_name_for, name_holds, relative, resolve};
+pub use layout::{
+    file_link, file_name_for, is_untitled, local_name_for, name_holds, relative, resolve,
+};
 #[path = "shape.rs"]
 mod shape;
 use layout::{base_name, join_rel, parent_rel, stem_of};
@@ -1644,7 +1645,12 @@ pub(crate) fn write_atomic_checked_then(
     sync_dir: bool,
 ) -> Result<()> {
     let verify = |p: &std::path::Path| -> Result<()> {
-        let now = crate::vfs::read(p).ok();
+        let now = match crate::vfs::read(p) {
+            Ok(bytes) => Some(bytes),
+            // Only a file that is not there is absent: one that cannot be read is not free.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => return Err(e.into()),
+        };
         let unchanged = match (expected, now.as_deref()) {
             (None, None) => true,
             (Some(want), Some(got)) => want == got,
@@ -3791,8 +3797,11 @@ impl Store {
         *self.merged.get_mut() = meta::retire(&self.top_dir, &self.me, id, &mut vec![])?;
         let before = std::mem::take(&mut self.index);
         self.load_meta(&mut vec![]);
-        self.reclaim_open(before);
-        self.mark_synced(true, HashSet::new());
+        if self.reclaim_open(before) {
+            *self.synced.get_mut() = None;
+        } else {
+            self.mark_synced(true, HashSet::new());
+        }
         Ok(())
     }
 
@@ -4811,11 +4820,12 @@ impl Store {
         // version in memory is written back unchanged.
         // Memory as the disk is already (`Synced`): nothing to take in.
         let read = self.v5 && !self.meta_held();
+        let mut unsaved = false;
         if self.v5 {
             if read {
                 let before = std::mem::take(&mut self.index);
                 self.load_meta(&mut vec![]);
-                self.reclaim_open(before);
+                unsaved = self.reclaim_open(before);
             }
         } else if self.flat {
             if let Some(index) = reread::<HashMap<String, Meta>>(&self.index_file()) {
@@ -4836,7 +4846,9 @@ impl Store {
             self.trash = checked_trash(trash);
         }
         self.apply_pending_opened();
-        if read {
+        if unsaved {
+            *self.synced.get_mut() = None;
+        } else if read {
             self.mark_synced(true, HashSet::new());
         }
         Ok(lock)
@@ -4892,7 +4904,9 @@ impl Store {
     /// An editor still open on a document whose entry another copy of the app
     /// dropped (an older build that does not know its kind) keeps its id while
     /// its file is where it was: the index re-read gave the file a new id, or none.
-    fn reclaim_open(&mut self, before: HashMap<String, Meta>) {
+    ///
+    /// True when it put one back: memory then has more than the disk, until a save writes it.
+    fn reclaim_open(&mut self, before: HashMap<String, Meta>) -> bool {
         let open: Vec<String> = self
             .loaded
             .borrow()
@@ -4926,6 +4940,7 @@ impl Store {
         if changed {
             derive_tree(&mut self.index);
         }
+        changed
     }
 
     fn save_index(&self) -> Result<()> {
@@ -7881,16 +7896,28 @@ impl Store {
             // address changed what a neighbour means): the note is written fresh, as a new one is.
             text = self.serialize_as(&id, doc, None, true).0;
         }
-        if let Err(e) = self
-            .write_file(&self.path(&id), text.as_bytes())
-            .and_then(|_| self.save_index())
-        {
-            self.index.remove(&id);
-            return Err(e);
+        // A free name was looked for above; a file that came to it since stays as it is.
+        let path = self.path(&id);
+        if let Err(e) = self.write_file_expected(&path, text.as_bytes(), None) {
+            // It can fail with the file in place: written, but its folder not flushed.
+            let made = !e.is::<ChangedOnDisk>()
+                && crate::vfs::read(&path).is_ok_and(|now| now == text.as_bytes());
+            if !made {
+                self.index.remove(&id);
+                return Err(e);
+            }
         }
+        // The file is there, so the note is made, whatever fails from here: a caller told that
+        // it is not would make another. What it says is its baseline, by which its row is kept
+        // (`reclaim_open`) until a save writes the index, or says that it cannot.
+        let recorded = self.save_index();
         self.record_file_change(&id, None);
         drop(lock);
-        self.place_new(&id, parent)?;
+        if let Err(e) = recorded.and_then(|()| self.place_new(&id, parent)) {
+            self.loaded.borrow_mut().insert(id.clone(), text);
+            self.warnings
+                .push(format!("Could not record a new note: {e:#}"));
+        }
         Ok(id)
     }
 
@@ -13741,6 +13768,35 @@ mod tests {
         assert_eq!(crate::vfs::read_dir(&lib.0).unwrap().count(), 1);
     }
 
+    /// A file for a new note is made only where there is none: not over an empty one, one with
+    /// words, or one that cannot be read.
+    #[test]
+    fn a_file_expected_to_be_new_is_never_written_over_another() {
+        let lib = Lib::new("expected-new");
+        let path = lib.0.join("Untitled.md");
+        crate::vfs::create_dir_all(&lib.0).unwrap();
+        for there in [b"".as_slice(), b"Written elsewhere.\n"] {
+            crate::vfs::write(&path, there).unwrap();
+            assert!(write_atomic_checked(&path, b"Mine\n", None).is_err());
+            assert_eq!(crate::vfs::read(&path).unwrap(), there);
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = |m| {
+                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(m)).unwrap();
+            };
+            mode(0o000);
+            let written = write_atomic_checked(&path, b"Mine\n", None);
+            mode(0o644);
+            assert!(written.is_err(), "not read is not absent");
+            assert_eq!(crate::vfs::read(&path).unwrap(), b"Written elsewhere.\n");
+        }
+        crate::vfs::remove_file(&path).unwrap();
+        write_atomic_checked(&path, b"Mine\n", None).unwrap();
+        assert_eq!(crate::vfs::read(&path).unwrap(), b"Mine\n");
+    }
+
     #[test]
     fn exports_stay_in_library_and_reads_are_bounded() {
         let lib = Lib::new("export");
@@ -18508,6 +18564,53 @@ mod tests {
         save_title(&mut s, &a, &mut d, "", "", false);
         assert_eq!(name_of(&s, &a), "Untitled.md");
         assert_eq!(s.load(&a).unwrap().title.text, "");
+    }
+
+    /// The note's file is written and the library's own files cannot be (a full disk, a held sync
+    /// folder): the note is made all the same, once, and a later save records it.
+    #[cfg(unix)]
+    #[test]
+    fn a_new_note_that_cannot_be_recorded_is_still_made_once() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let lib = Lib::new("new-note-unrecorded");
+        let mut s = lib.open();
+        let folder = s.create_folder("Essays", None).unwrap();
+        let records = |mode: u32| {
+            let dir = meta::dir(&lib.0);
+            let inside = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.path());
+            for d in inside.filter(|p| p.is_dir()).chain([dir.clone()]) {
+                std::fs::set_permissions(d, std::fs::Permissions::from_mode(mode)).unwrap();
+            }
+        };
+        let files = |dir: &str| {
+            let mut names: Vec<String> = std::fs::read_dir(lib.0.join(dir))
+                .unwrap()
+                .flatten()
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .filter(|n| n.ends_with(".md"))
+                .collect();
+            names.sort();
+            names
+        };
+        for (parent, dir) in [(None, ""), (Some(folder.as_str()), "Essays")] {
+            records(0o555);
+            let made = s.create_markdown_in(&doc_with("", "a"), "", parent);
+            let listed = s.list();
+            let mut saved = vec![];
+            for words in ["ab", "abc"] {
+                let id = made.as_ref().map(String::as_str).unwrap_or_default();
+                saved.push(s.save(id, &doc_with("", words)).is_ok());
+            }
+            records(0o755);
+            let id = made.expect("the file is there, so the note is made");
+            assert_eq!(files(dir), ["Untitled.md"], "one file in {dir:?}");
+            assert!(listed.iter().any(|e| e.id == id), "listed as itself");
+            assert_eq!(saved, [false, false], "a save says that it is not recorded");
+            s.save(&id, &doc_with("", "abcd")).unwrap();
+            assert_eq!(files(dir), ["Untitled.md"], "still one in {dir:?}");
+            assert_eq!(s.load(&id).unwrap().plain_text(), "abcd");
+            assert!(lib.open().list().iter().any(|e| e.id == id), "recorded now");
+        }
     }
 
     /// An empty name renames no note and no folder.

@@ -6007,6 +6007,27 @@ fn pick_hub(cx: &mut VisualTestContext, ws: &Entity<Workspace>) {
     draw(cx, ws, (1440., 900.));
 }
 
+/// The open note is marked on the picture and opens no side panel: the picture has the room until
+/// the person picks a note, and has it back when they let go of it.
+#[gpui::test]
+fn the_side_panel_waits_for_a_picked_note(cx: &mut TestAppContext) {
+    let (ws, cx) = open_hub(cx, 3);
+    draw(cx, &ws, (1440., 900.));
+    ws.read_with(cx, |w, _| {
+        assert!(w.gx.selected.is_some(), "the open note is marked");
+        let scene = w.gx.scene.as_ref().expect("a scene");
+        assert!(!w.gx_has_side(scene), "and opens no panel");
+    });
+    assert!(cx.debug_bounds("gx-side").is_none());
+    pick_hub(cx, &ws);
+    assert!(cx.debug_bounds("gx-side").is_some(), "a pick opens it");
+    ws.update(cx, |w, cx| w.gx_select(None, cx));
+    draw(cx, &ws, (1440., 900.));
+    ws.read_with(cx, |w, _| {
+        assert!(!w.gx_has_side(w.gx.scene.as_ref().expect("a scene")))
+    });
+}
+
 /// Tab and ⇧Tab take every control of the Graph's bar in the order they are seen, with a ring on
 /// each (the field has its caret). Links and Table are one stop, as the app's other switches are.
 #[gpui::test]
@@ -6077,9 +6098,6 @@ fn tab_takes_the_graph_page_in_the_order_it_is_seen(cx: &mut TestAppContext) {
         "gx-chip-7",
         "gx-chip-8",
         "gx-chip-more",
-        "gx-chip-only",
-        "gx-notice-btn",
-        "gx-notice-x",
         "ob-tens",
         "ob-ok",
         "gx-loose-title",
@@ -6097,14 +6115,7 @@ fn tab_takes_the_graph_page_in_the_order_it_is_seen(cx: &mut TestAppContext) {
     .into_iter()
     .filter(|id| cx.debug_bounds(id).is_some())
     .collect();
-    for id in [
-        "gx-chip-1",
-        "gx-chip-only",
-        "z-in",
-        "sp-open",
-        "dp-1",
-        "st-all",
-    ] {
+    for id in ["gx-chip-1", "z-in", "sp-open", "dp-1", "st-all"] {
         assert!(page.contains(&id), "{id} is drawn: {page:?}");
     }
     assert_eq!(tab_round(cx, &ws, (1440., 900.), "tab", &page), page);

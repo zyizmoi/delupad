@@ -67,6 +67,14 @@ pub(crate) enum Act {
     Pin,
     /// Duplicate the open note.
     Duplicate,
+    /// A new folder where New note would make a note.
+    NewFolder,
+    /// Rename, delete, or copy the path of the note or folder in front (`item_menu`'s own rows).
+    Rename,
+    Delete,
+    CopyPath,
+    /// Bring files or a folder of notes in.
+    Import,
     /// A new child note under the open note.
     Child,
     /// Open the open note in a window of its own (only where the platform makes windows).
@@ -134,9 +142,7 @@ impl Cmd {
             | Act::LinkNote
             | Act::Connections
             | Act::Find
-            | Act::Move
             | Act::Pin
-            | Act::Duplicate
             | Act::Child
             | Act::Window
             | Act::CopyMd
@@ -148,6 +154,9 @@ impl Cmd {
             | Act::WidthFull
             | Act::ReviewMerge
             | Act::OnTop => CmdCtx::Note,
+            Act::Move | Act::Duplicate | Act::Rename | Act::Delete | Act::CopyPath => {
+                CmdCtx::Folder
+            }
             _ => CmdCtx::Always,
         }
     }
@@ -336,7 +345,7 @@ pub(crate) const COMMANDS: &[Cmd] = &[
     Cmd {
         title: "Open settings",
         sub: None,
-        icon: "settings-gear",
+        icon: "sliders",
         keys: &["\u{2318}", ","],
         act: Act::Settings,
         action: Some("workspace::OpenSettings"),
@@ -416,10 +425,50 @@ pub(crate) const COMMANDS: &[Cmd] = &[
     Cmd {
         title: "Find in note",
         sub: None,
-        icon: "text-search",
+        icon: "search",
         keys: &["\u{2318}", "F"],
         act: Act::Find,
         action: Some("workspace::FindInDoc"),
+    },
+    Cmd {
+        title: "New folder",
+        sub: None,
+        icon: "folder-plus",
+        keys: &[],
+        act: Act::NewFolder,
+        action: None,
+    },
+    Cmd {
+        title: "Import\u{2026}",
+        sub: Some("files or a folder of notes"),
+        icon: "import",
+        keys: &[],
+        act: Act::Import,
+        action: None,
+    },
+    Cmd {
+        title: "Rename",
+        sub: Some("this note or folder"),
+        icon: "pen-line",
+        keys: &[],
+        act: Act::Rename,
+        action: None,
+    },
+    Cmd {
+        title: "Delete",
+        sub: Some("move this note or folder to the Trash"),
+        icon: "bin",
+        keys: &[],
+        act: Act::Delete,
+        action: None,
+    },
+    Cmd {
+        title: "Copy path",
+        sub: Some("of this note or folder"),
+        icon: "clipboard",
+        keys: &[],
+        act: Act::CopyPath,
+        action: None,
     },
     Cmd {
         title: "Move to folder",
@@ -438,8 +487,8 @@ pub(crate) const COMMANDS: &[Cmd] = &[
         action: None,
     },
     Cmd {
-        title: "Duplicate this note",
-        sub: None,
+        title: "Duplicate",
+        sub: Some("this note or folder"),
         icon: "copy",
         keys: &[],
         act: Act::Duplicate,
@@ -548,6 +597,9 @@ fn group_of(row: &Row) -> u8 {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum CmdCtx {
     Always,
+    /// On a folder's page: what a folder offers as well as a note. A main folder's page is not one:
+    /// it is the library, which none of them moves or deletes.
+    Folder,
     /// Only with a note on screen (`View::Doc` with one open).
     Note,
     /// A note with the caret in its title, which takes no link and is no block to turn.
@@ -561,6 +613,7 @@ impl CmdCtx {
     pub(crate) fn offers(self, c: &Cmd) -> bool {
         match self {
             CmdCtx::Always => c.ctx() == CmdCtx::Always,
+            CmdCtx::Folder => matches!(c.ctx(), CmdCtx::Always | CmdCtx::Folder),
             CmdCtx::Note => true,
             CmdCtx::Title => !matches!(c.act, Act::Link | Act::LinkNote | Act::TurnTodo),
             CmdCtx::Code => !matches!(c.act, Act::Link | Act::LinkNote),
@@ -784,6 +837,7 @@ pub(crate) fn matching_commands_in(q: &str, ctx: CmdCtx) -> Vec<usize> {
                 && (c.act != Act::Print || crate::printing::SUPPORTED)
                 && (c.act != Act::ReviewMerge || !crate::delu_sync::gate::sync_off())
                 && (c.act != Act::Window || crate::quick_note::NEW_WINDOWS)
+                && (c.act != Act::CopyPath || crate::local_folders::paths_readable())
                 && (q.is_empty()
                     || c.title.to_lowercase().contains(&q)
                     || c.sub.is_some_and(|s| s.to_lowercase().contains(&q)))
@@ -821,7 +875,7 @@ pub(crate) fn hits(text: &str, q: &str) -> Vec<Range<usize>> {
 /// body's match, cut at 56 chars. None when the title itself matched (the
 /// row shows the folder instead) or the body does not.
 fn note_snippet(e: &crate::store::Entry, q: &str) -> Option<String> {
-    if !hits(&display_title(&e.title), q).is_empty() {
+    if !hits(&crate::note_name::of(e).text, q).is_empty() {
         return None;
     }
     let (t, _) = crate::search::snippet(&e.body, q, Default::default())?;
@@ -832,24 +886,6 @@ fn note_snippet(e: &crate::store::Entry, q: &str) -> Option<String> {
     } else {
         Some(first)
     }
-}
-
-/// The soft shadow of transient layers (design notes: one shadow recipe): 0 16 40 -16 on ink.
-pub(crate) fn pop_shadow() -> Vec<BoxShadow> {
-    let (c, a) = if crate::theme::dark() {
-        (Oklch::pct(5., 0.01, 80.), 0.7)
-    } else {
-        (Oklch::pct(21., 0.02, 70.), 0.34)
-    };
-    let mut color = c.to_hsla();
-    color.a = a;
-    vec![BoxShadow {
-        color,
-        offset: point(px(0.), px(16.)),
-        blur_radius: px(40.),
-        spread_radius: px(-16.),
-        inset: false,
-    }]
 }
 
 /// The flat tint behind a transient layer.
@@ -1014,7 +1050,9 @@ impl Workspace {
 
     /// Where the palette is: a note's commands need the note (B3-49).
     pub(crate) fn palette_ctx(&self, cx: &App) -> CmdCtx {
-        if self.view != crate::app::View::Doc || self.current.is_none() {
+        if self.front_folder().is_some() {
+            CmdCtx::Folder
+        } else if self.view != crate::app::View::Doc || self.current.is_none() {
             CmdCtx::Always
         } else {
             match self.editor.as_ref().map(|e| e.read(cx)) {
@@ -1022,6 +1060,28 @@ impl Workspace {
                 Some(e) if e.starts_in_plain_text() => CmdCtx::Code,
                 _ => CmdCtx::Note,
             }
+        }
+    }
+
+    /// The folder whose page is in front, but for a main folder.
+    fn front_folder(&self) -> Option<crate::store::EntryKey> {
+        self.shown_folder()
+            .filter(|k| crate::shared_store::top_of_row(k.id()).is_none())
+    }
+
+    /// Runs a row of the item menu on the note or folder in front.
+    fn run_front(
+        &mut self,
+        act: crate::item_menu::Act,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let row = self.front_folder().or_else(|| {
+            let id = self.current.as_deref()?;
+            (self.view == crate::app::View::Doc).then(|| self.store.key(id))
+        });
+        if let Some(row) = row {
+            self.run_act(act, &row, window, cx);
         }
     }
 
@@ -1321,21 +1381,21 @@ impl Workspace {
                     }
                     Act::Find => self.find_in_doc(false, window, cx),
                     // Slice 8: the rows the ⋯ menu lost, each the fn its row called.
-                    Act::Move => {
-                        if let Some(id) = self.current.clone() {
-                            self.open_move(vec![id], window, cx);
-                        }
-                    }
+                    Act::Move => self.run_front(crate::item_menu::Act::Move, window, cx),
                     Act::Pin => {
                         if let Some(id) = self.current.clone() {
                             self.toggle_pin(&id, cx);
                         }
                     }
-                    Act::Duplicate => {
-                        if let Some(id) = self.current.clone() {
-                            self.duplicate_doc(&id, window, cx);
-                        }
+                    Act::Duplicate => self.run_front(crate::item_menu::Act::Duplicate, window, cx),
+                    Act::Rename => self.run_front(crate::item_menu::Act::Rename, window, cx),
+                    Act::Delete => self.run_front(crate::item_menu::Act::Delete, window, cx),
+                    Act::CopyPath => self.run_front(crate::item_menu::Act::CopyPath, window, cx),
+                    Act::NewFolder => {
+                        let parent = self.creation_parent().map(|k| k.id().to_owned());
+                        self.new_folder(parent, window, cx)
                     }
+                    Act::Import => self.open_import(window, cx),
                     Act::Child => {
                         if let Some(id) = self.current.clone() {
                             self.new_child(&id, window, cx);
@@ -1500,6 +1560,7 @@ impl Workspace {
                 }
                 list = list.child(section(match g {
                     0 => "Tags",
+                    1 if matches!(row, Row::Folder(_)) => "Folders and notes",
                     1 => "Notes",
                     _ => "Commands",
                 }));
@@ -1529,10 +1590,18 @@ impl Workspace {
                     .py(px(16.))
                     .text_size(px(14.))
                     .text_color(ink(Token::Ink3))
-                    .child("Nothing matches. Try fewer letters."),
+                    .child(match self.search.read(cx).text.trim().strip_prefix('>') {
+                        Some(name) => format!("No command called \u{201c}{}\u{201d}.", name.trim()),
+                        None => "Nothing matches. Try fewer letters.".to_owned(),
+                    }),
             );
         }
 
+        // what Enter does to the chosen row
+        let enter = match sel.and_then(|ix| rows.get(ix)) {
+            Some(Row::Command(_)) => "run",
+            _ => "open",
+        };
         let foot_item = |keys: Vec<&'static str>, text: &'static str| {
             div()
                 .flex()
@@ -1561,7 +1630,7 @@ impl Workspace {
                     foot_item(vec!["\u{2191}", "\u{2193}"], "move")
                         .debug_selector(|| "pal-foot-move".into()),
                 )
-                .child(foot_item(vec!["\u{21b5}"], "run").debug_selector(|| "pal-foot-run".into()))
+                .child(foot_item(vec!["\u{21b5}"], enter).debug_selector(|| "pal-foot-run".into()))
             })
             .child(
                 div()
@@ -1617,9 +1686,9 @@ impl Workspace {
                 t.update(cx, |w, cx| w.dismiss_soft_keyboard(window, cx))
             }
         };
-        // on a dialog the prefix chips sit under the input; on the phone they stay over
-        // the keyboard (below)
-        let inline_chips = (!pm.compact()).then(|| {
+        // a dialog with no key hints (a tablet) has the prefix chips under its input; with them the
+        // foot says the same. On the phone the chips stay over the keyboard (below)
+        let inline_chips = (!pm.compact() && !pm.hints).then(|| {
             chips_bar(
                 make_press(cx.entity()),
                 make_link_press(cx.entity()),
@@ -1627,6 +1696,7 @@ impl Workspace {
                 false,
                 false,
             )
+            .flex_none()
         });
         let palette = div()
             .id("search-dialog")
@@ -1644,7 +1714,7 @@ impl Workspace {
                 d.border_1()
                     .border_color(ink(Token::Rule2))
                     .rounded(px(14.))
-                    .shadow(pop_shadow())
+                    .shadow(crate::design::shadow::pop())
             })
             .font_family(theme::UI_FONT)
             .text_size(px(14.))
@@ -1774,16 +1844,17 @@ impl Workspace {
                 .justify_center()
                 .child(crate::design::icon(name, pm.icon, ink(Token::Ink3)))
         };
-        let text = |s: String, marks: Vec<Range<usize>>| {
+        let text_in = |s: String, marks: Vec<Range<usize>>, colour: Token| {
             div().text_size(px(pm.title)).child(marked(
                 s,
                 &marks,
                 theme::UI_FONT,
                 400.,
-                ink(Token::Ink),
+                ink(colour),
                 window,
             ))
         };
+        let text = |s: String, marks: Vec<Range<usize>>| text_in(s, marks, Token::Ink);
         // phone rows put the grey words under the title; the others run on after it
         let lay = |d: Div| {
             if pm.stack {
@@ -1967,7 +2038,14 @@ impl Workspace {
                 let Some(e) = self.entries.get(i) else {
                     return base.into_any_element();
                 };
-                let title = display_title(&e.title);
+                // as every list names it: a note without a title goes by its first words, in grey
+                let name = crate::note_name::of(e);
+                let title = name.text.to_string();
+                let title_ink = if name.by == crate::note_name::Named::Title {
+                    Token::Ink
+                } else {
+                    Token::Ink3
+                };
                 let title_hits = hits(&title, q);
                 // Memoized with the rows (A13-06); computed here only if a
                 // caller built the row without the memo.
@@ -2049,7 +2127,7 @@ impl Workspace {
                                     .max_w_full()
                                     .overflow_hidden()
                                     .text_ellipsis()
-                                    .child(text(title, title_hits))
+                                    .child(text_in(title, title_hits, title_ink))
                                     .child(
                                         canvas(
                                             {
@@ -2202,25 +2280,25 @@ fn chips_bar(
                     }),
                 )),
         )
-        .child(
-            div()
-                .id("chip-hide")
-                .debug_selector(|| "chip-hide".into())
-                // the dialog's bar has no keyboard under it: there the glyph only draws
-                .when(compact, |d| {
-                    d.aria_label("Hide keyboard")
-                        .on_click(move |_, window, cx| hide(window, cx))
-                })
-                .flex_none()
-                .h_full()
-                .w(px(if compact { 44. } else { 48. }))
-                .flex()
-                .items_center()
-                .justify_center()
-                .border_l_1()
-                .border_color(ink(Token::Rule2))
-                .child(crate::design::icon("keyboard", 20., ink(Token::Ink))),
-        )
+        // the dialog's bar has no keyboard under it, so nothing to hide
+        .when(compact, |d| {
+            d.child(
+                div()
+                    .id("chip-hide")
+                    .debug_selector(|| "chip-hide".into())
+                    .aria_label("Hide keyboard")
+                    .on_click(move |_, window, cx| hide(window, cx))
+                    .flex_none()
+                    .h_full()
+                    .w(px(44.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .border_l_1()
+                    .border_color(ink(Token::Rule2))
+                    .child(crate::design::icon("keyboard", 20., ink(Token::Ink))),
+            )
+        })
 }
 
 #[cfg(test)]
@@ -2478,10 +2556,12 @@ mod tests {
             ("Ctrl", "Shift")
         };
         assert_eq!(caps("Open settings", None), [cmd, ","]);
-        assert_eq!(caps("Open graph", None), [cmd, shift, "G"]);
+        // the Mac's order is ⇧⌘, everyone else's Ctrl+Shift
+        let both = if mac { [shift, cmd] } else { [cmd, shift] };
+        assert_eq!(caps("Open graph", None), [both[0], both[1], "G"]);
         // a shortcut changed in settings › Shortcuts, stored as the platform writes it
         let mine = if mac { "cmd-shift-p" } else { "ctrl-shift-p" };
-        assert_eq!(caps("Open settings", Some(mine)), [cmd, shift, "P"]);
+        assert_eq!(caps("Open settings", Some(mine)), [both[0], both[1], "P"]);
         // cleared, the row shows nothing rather than a key it no longer has
         assert!(caps("Open settings", Some("")).is_empty());
         // no binding at all: blank, never invented
@@ -2518,7 +2598,9 @@ mod tests {
             "Page width: Full",
             "Move to folder",
             "Pin or unpin this note",
-            "Duplicate this note",
+            "Duplicate",
+            "Rename",
+            "Delete",
             "New child note",
             "Copy as Markdown",
         ];
@@ -2551,7 +2633,10 @@ mod tests {
             "Keep window on top",
             "Move to folder",
             "Pin or unpin this note",
-            "Duplicate this note",
+            "Duplicate",
+            "Rename",
+            "Delete",
+            "Copy path",
             "New child note",
             "Open in new window",
             "Copy as Markdown",
@@ -2566,6 +2651,8 @@ mod tests {
             "Trash",
             "Open settings",
             "New note",
+            "New folder",
+            "Import\u{2026}",
             "Loose notes",
             "Keyboard shortcuts",
             "Read after each paragraph",
@@ -2574,6 +2661,37 @@ mod tests {
         ] {
             assert!(always.contains(&t), "{t} everywhere");
         }
+    }
+
+    /// On a folder's page: what a folder offers, and nothing of a note's own.
+    #[test]
+    fn a_folders_page_offers_what_a_folder_can_do() {
+        let folder: Vec<&str> = matching_commands_in("", CmdCtx::Folder)
+            .into_iter()
+            .map(|i| COMMANDS[i].title)
+            .collect();
+        for t in [
+            "Rename",
+            "Delete",
+            "Duplicate",
+            "Move to folder",
+            "New folder",
+        ] {
+            assert!(folder.contains(&t), "{t} on a folder's page");
+        }
+        for t in [
+            "Check me",
+            "Pin or unpin this note",
+            "Find in note",
+            "Print note",
+        ] {
+            assert!(!folder.contains(&t), "{t} needs a note");
+        }
+        let found: Vec<&str> = matching_commands_in(">folder", CmdCtx::Always)
+            .into_iter()
+            .map(|i| COMMANDS[i].title)
+            .collect();
+        assert!(found.contains(&"New folder"), "{found:?}");
     }
 
     #[test]
@@ -2691,7 +2809,7 @@ mod tests {
         for t in [
             "Move to folder",
             "Pin or unpin this note",
-            "Duplicate this note",
+            "Duplicate",
             "New child note",
             "Copy as Markdown",
             "Keyboard shortcuts",
@@ -2728,9 +2846,7 @@ mod tests {
                 .unwrap_or_else(|| panic!("{title} is a command"))
         };
         for t in [
-            "Move to folder",
             "Pin or unpin this note",
-            "Duplicate this note",
             "New child note",
             "Open in new window",
             "Copy as Markdown",

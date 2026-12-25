@@ -4,6 +4,7 @@
 use crate::app::{RowMenu, View, Workspace};
 use crate::delu_theme::{self as delu, Token};
 use crate::design::focus::HoldsFocus as _;
+use crate::note_name::Named;
 use crate::sidebar_drag::TreeLit;
 use crate::store::{Entry, EntryKey};
 use crate::theme::Theme;
@@ -24,6 +25,9 @@ pub(crate) const GRAPH_HINT_PROBE_TAG: u64 = 0x474b_4559_4849_4e54;
 pub(crate) struct Shell {
     /// The note whose folders were last opened in the sidebar.
     revealed: Option<EntryKey>,
+    /// The library row under the pointer: its name gives way to its buttons. A hover style cannot
+    /// do that: it does not lay the row out again.
+    pointed: Option<EntryKey>,
     /// Tries made to open the latest note on the empty page (guards a note that will not open).
     home_tries: u8,
     /// Notes that link to the open one (`[[…]]`), found once when the note changes: (id, title).
@@ -41,7 +45,8 @@ pub(crate) struct Shell {
     /// The number of entries `listed` was read for (new notes are looked at again, a rename is not).
     listed_for: usize,
     /// The open folders as last restored or written to the preferences (`sidebar_model::open_key`).
-    pub(crate) open_seen: Option<(usize, u64)>,
+    /// The main folders folded shut, the second.
+    pub(crate) open_seen: Option<[(usize, u64); 2]>,
     /// The lists that still have to bring the chosen library's row to their top ([`LibraryList`] bits).
     reveal: u8,
     /// The library switcher's menu is open, and where its button is (the sidebar's name, the drawer's, the phone's).
@@ -542,12 +547,14 @@ pub(crate) fn named_by_order(
 }
 
 /// The tree's rows with every folder's children in the order the library lists (unlisted ones after, as they were).
-/// `show_all`: folders whose "Show all n" was pressed, whose `Folder/*` line then hides nothing.
+/// `show_all`: folders whose "Show n more" was pressed, whose `Folder/*` line then hides nothing.
+/// `open`: the note on screen, which no line hides.
 pub(crate) fn reorder<'a>(
     rows: Vec<(&'a Entry, usize)>,
     order: &[String],
     listed: &std::collections::HashMap<String, usize>,
     show_all: &std::collections::HashSet<EntryKey>,
+    open: Option<&EntryKey>,
 ) -> Vec<(&'a Entry, usize)> {
     let Some(base) = rows.iter().map(|r| r.1).min() else {
         return rows;
@@ -568,8 +575,8 @@ pub(crate) fn reorder<'a>(
     };
     // a "- Name" line hides that folder from the tree (its notes still count in the footer)
     groups.retain(|g| g.first().is_none_or(|(e, _)| !hidden_by_order(order, e)));
-    // a "Folder/*" line shows only the notes listed by name, until the folder says "Show all n";
-    // a subfolder always shows: it is structure, "Show all n" counts notes only, so hiding it
+    // a "Folder/*" line shows only the notes listed by name, until the folder says "Show n more";
+    // a subfolder always shows: it is structure, "Show n more" counts notes only, so hiding it
     // would strand a folder the sidebar never mentions (a new one under Essays, QA 39).
     let only = |e: &Entry| {
         e.meta.folder.is_none()
@@ -582,6 +589,7 @@ pub(crate) fn reorder<'a>(
                         .as_deref()
                         .is_some_and(|p| show_all.contains(&EntryKey::new(&e.top, p)))
             })
+            && open.is_none_or(|k| *k != e.key())
     };
     groups.retain(|g| g.first().is_none_or(|(e, _)| !only(e)));
     groups.sort_by_key(|g| g.first().map_or(usize::MAX, |(e, _)| rank(e)));
@@ -590,10 +598,15 @@ pub(crate) fn reorder<'a>(
         .flat_map(|mut g| {
             let head = g.remove(0);
             let mut out = vec![head];
-            out.extend(reorder(g, order, listed, show_all));
+            out.extend(reorder(g, order, listed, show_all, open));
             out
         })
         .collect()
+}
+
+/// A folder's name in the sidebar at `depth`: a main folder, then the ones inside it. Notes are 400.
+pub(crate) fn folder_weight(depth: usize) -> FontWeight {
+    FontWeight(if depth == 0 { 600. } else { 500. })
 }
 
 fn glyph(name: &'static str, color: Hsla) -> Svg {
@@ -629,26 +642,40 @@ impl Workspace {
             && crate::shared_store::top_of_row(&e.id).is_none()
     }
 
-    /// Inbox: notes in a folder called Inbox, or in no folder at all.
+    /// Inbox: notes anywhere inside a folder called Inbox, or in no folder at all; the last edited
+    /// first, as Today's.
     pub(crate) fn shell_inbox(&self) -> Vec<&Entry> {
-        let inbox: Vec<&str> = self
+        // an Inbox folder and every folder under one, by the main folder it is in
+        let mut inbox: std::collections::HashSet<(&str, &str)> = Default::default();
+        loop {
+            let before = inbox.len();
+            for e in self.entries.iter().filter(|e| e.meta.folder.is_some()) {
+                let under = e
+                    .meta
+                    .parent
+                    .as_deref()
+                    .is_some_and(|p| inbox.contains(&(e.top.as_str(), p)));
+                if under || e.title.eq_ignore_ascii_case("inbox") {
+                    inbox.insert((e.top.as_str(), e.id.as_str()));
+                }
+            }
+            if inbox.len() == before {
+                break;
+            }
+        }
+        let mut v: Vec<&Entry> = self
             .entries
-            .iter()
-            .filter(|e| e.meta.folder.is_some() && e.title.eq_ignore_ascii_case("inbox"))
-            .map(|e| e.id.as_str())
-            .collect();
-        self.entries
             .iter()
             .filter(|e| {
                 self.shell_is_note(e)
-                    && match e.meta.parent.as_deref() {
-                        None => true,
-                        Some(p) => {
-                            crate::shared_store::top_of_row(p).is_some() || inbox.contains(&p)
-                        }
-                    }
+                    && e.meta.parent.as_deref().is_none_or(|p| {
+                        crate::shared_store::top_of_row(p).is_some()
+                            || inbox.contains(&(e.top.as_str(), p))
+                    })
             })
-            .collect()
+            .collect();
+        v.sort_by_key(|e| std::cmp::Reverse(e.meta.modified));
+        v
     }
 
     pub(crate) fn shell_pinned(&self) -> Vec<&Entry> {
@@ -763,7 +790,9 @@ impl Workspace {
         label: SharedString,
         pad: f32,
         lead: Option<AnyElement>,
-        count: Option<usize>,
+        // What stands at the row's right end: a folder's or a quick row's number, or when a note
+        // with no words last changed.
+        tail: Option<String>,
         active: bool,
         folder: bool,
         refused: Option<&delu_doc::not_utf8::NotUtf8File>,
@@ -791,12 +820,22 @@ impl Workspace {
         // the row the keys are on while the keyboard moved last (`tree_keys`)
         let ringed = (key == "doc" || key == "refused") && self.tree_ringed(top, id);
         let is_doc = key == "doc";
+        // the buttons stand where the number does
+        let held = ringed || is_doc && self.row_popup(key, top, id) != (false, false);
+        let pointed = is_doc && self.shell.pointed.as_ref() == Some(&open_key);
+        // the row a menu is open for, by its buttons or a right-click
+        let asked = is_doc
+            && self
+                .row_menu
+                .as_ref()
+                .is_some_and(|m| !m.batch && m.id == id && m.top == top);
         let buttons = (key == "doc" && field.is_none() && self.batch.is_none())
             .then(|| self.shell_row_buttons(group.clone(), &open_key, key, &label, folder, cx));
         // Title travels: this row's label box, recorded at prepaint for the seed.
         let label_box = (!is_refused && !special)
             .then(|| (self.title_labels.clone(), id.to_string(), label.to_string()));
         let drag_key = (is_doc && field.is_none()).then(|| open_key.clone());
+        let hover_key = is_doc.then(|| open_key.clone());
         div()
             .relative()
             .group(group.clone())
@@ -812,6 +851,15 @@ impl Workspace {
             // tests/e2e finds a note's row by it; a caller's own selector wins
             .debug_selector(|| format!("dl-{key}-{id}"))
             .id(SharedString::from(format!("dl-{key}-{top}-{id}")))
+            .when_some(hover_key, |d, row| {
+                d.on_hover(cx.listener(move |w, on: &bool, _, cx| {
+                    let there = w.shell.pointed.as_ref() == Some(&row);
+                    if *on != there {
+                        w.shell.pointed = on.then(|| row.clone());
+                        cx.notify();
+                    }
+                }))
+            })
             .h(px(28.))
             .w_full()
             .flex_none()
@@ -833,8 +881,25 @@ impl Workspace {
             .when(active, |d| {
                 d.bg(c(Token::Paper3)).font_weight(FontWeight(650.))
             })
+            .when(cfg!(test) && active, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .debug_selector(|| "active-row".into()),
+                )
+            })
             .when(!active, |d| {
                 d.hover(|s| s.bg(c(Token::Paper3).opacity(0.6)))
+            })
+            .when(asked && !active, |d| d.bg(c(Token::Paper3).opacity(0.6)))
+            .when(cfg!(test) && asked, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .debug_selector(|| "asked-row".into()),
+                )
             })
             .when(ringed, |d| {
                 d.bg(c(Token::Paper3).opacity(0.6)).child(
@@ -857,12 +922,9 @@ impl Workspace {
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .text_ellipsis()
-                    // the hover/ringed buttons float at the row's right end: keep the mockup's gap
-                    // between the last glyph of the title and the "..."
-                    .when(is_doc, |d| {
-                        d.group_hover(group.clone(), |s| s.pr(px(ROW_MORE_GAP)))
-                    })
-                    .when(ringed, |d| d.pr(px(ROW_MORE_GAP)))
+                    // the buttons float at the row's right end: keep the mockup's gap between the
+                    // last glyph of the title and the "…"
+                    .when(held || pointed, |d| d.pr(px(ROW_MORE_GAP)))
                     // the title is a path, so it is mono ("Mono is the file")
                     .when(is_refused, |d| d.font_family(crate::theme::MONO_FONT))
                     .child(
@@ -871,6 +933,9 @@ impl Workspace {
                             .relative()
                             .when(cfg!(test) && ringed, |d| {
                                 d.debug_selector(|| "sidebar-label-focused".into())
+                            })
+                            .when(cfg!(test) && pointed && !ringed, |d| {
+                                d.debug_selector(|| "pointed-label".into())
                             })
                             .child(label)
                             .when_some(label_box, |d, (labels, key, text)| {
@@ -902,16 +967,20 @@ impl Workspace {
                         .text_color(c(Token::Ink2))
                         .child(delu_doc::not_utf8::NOT_UTF8_BADGE),
                 ),
-                None => count.map(|n| {
+                None => tail.map(|s| {
                     div()
                         .flex_none()
+                        .when(held, |d| d.opacity(0.))
+                        .when(cfg!(test) && !held, |d| {
+                            d.debug_selector(|| "row-count".into())
+                        })
                         // the hover buttons take the row's right end
                         .when_some(count_group, |d, g| d.group_hover(g, |s| s.opacity(0.)))
                         .font_family(crate::theme::MONO_FONT)
                         .text_size(px(11.))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(c(Token::Ink3))
-                        .child(n.to_string())
+                        .child(s)
                 }),
             })
             .children(buttons)
@@ -979,6 +1048,21 @@ impl Workspace {
             )
     }
 
+    /// Whether the menu of a library row's "…", and of its "+", is open.
+    fn row_popup(&self, key: &str, top: &str, id: &str) -> (bool, bool) {
+        let tag = self.row_tag(top, id);
+        let more = self.row_menu.as_ref().is_some_and(|m| {
+            m.id == id
+                && m.top == top
+                && m.from.as_deref() == Some(format!("sidebar:{key}-{tag}").as_str())
+        });
+        let add = self
+            .create_menu
+            .as_ref()
+            .is_some_and(|m| m.2.as_ref() == format!("add-{key}-{tag}").as_str());
+        (more, add)
+    }
+
     /// The buttons a library row shows on hover (and while the keys are on it or its menu is open): a folder's
     /// "+" opens the New menu hung from it, every row's "…" the row's menu. They float over the row's right end,
     /// so at rest the name runs to the edge; the hover is the style's (`group_hover`), no state and no frames.
@@ -996,15 +1080,8 @@ impl Workspace {
         let tag = self.row_tag(top, id);
         let lit = self.tree_ringed(top, id);
         let from = format!("sidebar:{key}-{tag}");
-        let more_open = self
-            .row_menu
-            .as_ref()
-            .is_some_and(|m| m.id == id && m.top == top && m.from.as_ref() == Some(&from));
         let add_slot = format!("add-{key}-{tag}");
-        let add_open = self
-            .create_menu
-            .as_ref()
-            .is_some_and(|m| m.2.as_ref() == add_slot.as_str());
+        let (more_open, add_open) = self.row_popup(key, top, id);
         let reveal = move |b: Button, open: bool| {
             if open || lit {
                 b
@@ -1095,10 +1172,7 @@ impl Workspace {
                         let Some(b) = lookup.borrow().get(&slot).copied() else {
                             return;
                         };
-                        let menu_h = crate::sidebar::row_menu_height(
-                            crate::sidebar::ROW_ITEMS + usize::from(w.takes_children_at(&row)),
-                            crate::sidebar::ROW_DIVIDERS,
-                        );
+                        let menu_h = crate::item_menu::height(&w.row_acts(&row, Some(&mfrom)));
                         let (pos, corner) =
                             crate::design::hang(b, crate::design::Align::Start, Some(menu_h));
                         w.row_menu = Some(RowMenu {
@@ -1186,8 +1260,7 @@ impl Workspace {
         let open = self.current.as_deref().map(|id| self.store.key(id));
         if self.shell.revealed != open {
             if let Some(id) = self.current.clone() {
-                let up: Vec<EntryKey> = self.ancestors(&id).iter().map(|e| e.key()).collect();
-                self.expanded.extend(up);
+                self.unfold_above(&id);
             }
             self.shell.revealed = open;
             self.shell.linked = self.shell_backlinks();
@@ -1237,8 +1310,15 @@ impl Workspace {
 
     /// The sidebar's open folders survive a reload (Preferences::open_folders, by path in the library, so
     /// a move or a rename keeps them). The first call opens the saved ones; after that the list is
-    /// written only when the open folders changed.
+    /// written only when the open folders changed. Main folders are open unless folded, so theirs is
+    /// the list of the folded (Preferences::folded_tops).
     fn sync_open_folders(&mut self, cx: &mut Context<Self>) {
+        let keys = |w: &Self| {
+            [
+                crate::sidebar_model::open_key(&w.expanded),
+                crate::sidebar_model::open_key(&w.folded_tops),
+            ]
+        };
         let lib = self
             .store
             .shown_tops()
@@ -1263,11 +1343,19 @@ impl Workspace {
                     .map(Entry::key)
                     .collect();
                 self.expanded.extend(ids);
-                self.shell.open_seen = Some(crate::sidebar_model::open_key(&self.expanded));
+                // the main folder of the note just opened stays open: its row was brought into view
+                let shown = self.shell.revealed.as_ref().map(|k| k.folder().to_string());
+                self.folded_tops.extend(
+                    crate::settings::prefs()
+                        .folded_tops
+                        .into_iter()
+                        .filter(|top| shown.as_ref() != Some(top)),
+                );
+                self.shell.open_seen = Some(keys(self));
             }
             return;
         };
-        let now = crate::sidebar_model::open_key(&self.expanded);
+        let now = keys(self);
         if now == seen {
             return;
         }
@@ -1290,8 +1378,11 @@ impl Workspace {
                 (top, rels)
             })
             .collect();
-        let saved = crate::settings::prefs().open_folders;
-        if open.iter().all(|list| saved.contains(list)) {
+        let mut folded: Vec<String> = self.folded_tops.iter().cloned().collect();
+        folded.sort();
+        let saved = crate::settings::prefs();
+        if saved.folded_tops == folded && open.iter().all(|list| saved.open_folders.contains(list))
+        {
             return;
         }
         let write = |p: &mut crate::settings::Preferences| {
@@ -1299,6 +1390,7 @@ impl Workspace {
                 .retain(|(k, _)| !open.iter().any(|(top, _)| top == k));
             p.open_folders.splice(0..0, open);
             p.open_folders.truncate(16);
+            p.folded_tops = folded;
         };
         // a test window keeps it in memory: it must not write the owner's settings
         #[cfg(test)]
@@ -1639,7 +1731,7 @@ impl Workspace {
                     "Unfiled".into(),
                     8.,
                     Some(glyph("dl-mic", ink3).into_any_element()),
-                    Some(self.voice.unfiled_count),
+                    Some(self.voice.unfiled_count.to_string()),
                     self.voice.surface == crate::voice::Surface::Unfiled,
                     false,
                     None,
@@ -1713,14 +1805,20 @@ impl Workspace {
                     None
                 };
                 let current_top = current.as_deref().and_then(|id| w.store.top_of(id));
+                let open_folder = w.shown_folder();
                 let lit = match w.tree_lit() {
                     Some(TreeLit::Rows(rows)) => rows,
                     _ => 0..0,
                 };
                 // the wash under a row in the folder that takes the drop
                 let wash = |i: usize| {
+                    // both fills have the corners: a fill is not clipped by the one behind it
+                    let corners = |d: Div| {
+                        d.when(i == lit.start, |d| d.rounded_t(px(6.)))
+                            .when(i + 1 == lit.end, |d| d.rounded_b(px(6.)))
+                    };
                     lit.contains(&i).then(|| {
-                        div()
+                        corners(div())
                             .debug_selector(move || format!("drop-lit-{i}"))
                             .absolute()
                             .top_0()
@@ -1730,10 +1828,8 @@ impl Workspace {
                             .bg(Theme::sidebar_drop())
                             // the folder's own row, the one the drop names, the stronger
                             .when(i == lit.start, |d| {
-                                d.rounded_t(px(6.))
-                                    .child(div().size_full().bg(Theme::sidebar_drop()))
+                                d.child(corners(div()).size_full().bg(Theme::sidebar_drop()))
                             })
-                            .when(i + 1 == lit.end, |d| d.rounded_b(px(6.)))
                     })
                 };
                 range
@@ -1742,21 +1838,24 @@ impl Workspace {
                         let row = match layout.at(i) {
                             Item::Tree(k) => {
                                 let r = &tree[k];
-                                if let Some(n) = r.hidden {
-                                    // "Show all n": the notes a Folder/* line hides, revealed for
+                                let pad = 8. + crate::sidebar_model::INDENT * r.depth as f32;
+                                // the chevron's column, empty: a name starts in line with its siblings'
+                                let blank = || div().flex_none().w(px(16.)).into_any_element();
+                                if r.hidden.is_some() {
+                                    // "Show n more": the notes a Folder/* line hides, revealed for
                                     // the session. Not a library row: no hover buttons, no menu.
-                                    return div()
+                                    div()
                                         // the row's own id says which folder; the probe is one name
                                         // (a test looks up a fixed selector)
-                                        .debug_selector(|| "dl-show-all".into())
+                                        .debug_selector(|| "dl-show-more".into())
                                         .id(SharedString::from(r.id.clone()))
                                         .relative()
-                                        .children(wash(i))
                                         .h(px(28.))
                                         .w_full()
                                         .flex()
                                         .items_center()
-                                        .pl(px(30. + 14. * r.depth.saturating_sub(1) as f32))
+                                        .gap(px(8.))
+                                        .pl(px(pad))
                                         .pr(px(8.))
                                         .rounded(px(6.))
                                         .cursor_pointer()
@@ -1764,9 +1863,10 @@ impl Workspace {
                                         .line_height(px(18.))
                                         .text_color(ink3)
                                         .hover(|s| s.bg(c(Token::Paper3).opacity(0.6)))
-                                        .child(format!("Show all {n}"))
+                                        .child(blank())
+                                        .child(r.title.clone())
                                         .when(w.tree_ringed(&r.top, &r.id), |d| {
-                                            d.relative().child(crate::design::focus::inset_ring(6.))
+                                            d.child(crate::design::focus::inset_ring(6.))
                                         })
                                         .on_click({
                                             let fid = EntryKey::new(
@@ -1778,13 +1878,14 @@ impl Workspace {
                                                 cx.notify();
                                             })
                                         })
-                                        .into_any_element();
-                                }
-                                if r.folder {
+                                } else if r.folder {
                                     // The chevron folds and unfolds; the row's name opens the
                                     // folder page and unfolds it (sidebar_click_row, navigation spec
                                     // §14 Q1: a click on a folder in the sidebar is a move).
                                     let (fold_top, fold_id) = (r.top.clone(), r.id.clone());
+                                    let active = open_folder
+                                        .as_ref()
+                                        .is_some_and(|k| k.id() == r.id && k.folder() == r.top);
                                     let lead = div()
                                         .id(SharedString::from(format!("fold-{}", r.id)))
                                         .aria_label(format!(
@@ -1805,9 +1906,7 @@ impl Workspace {
                                         .on_click(cx.listener(move |w, _, window, cx| {
                                             cx.stop_propagation();
                                             let fold = EntryKey::new(&fold_top, &fold_id);
-                                            if !w.expanded.remove(&fold) {
-                                                w.expanded.insert(fold);
-                                            }
+                                            w.set_unfolded(&fold, !w.unfolded(&fold));
                                             w.set_tree_cursor(&fold_top, &fold_id);
                                             w.focus_tree(window, cx);
                                             cx.notify();
@@ -1818,14 +1917,19 @@ impl Workspace {
                                         &r.top,
                                         &r.id,
                                         r.title.clone(),
-                                        8. + 14. * r.depth as f32,
-                                        Some(lead),
-                                        r.count,
-                                        false,
+                                        pad,
+                                        Some(if r.empty { blank() } else { lead }),
+                                        r.tail(),
+                                        active,
                                         true,
                                         None,
                                         cx,
                                     )
+                                    // a folder reads heavier than a note, a main folder heaviest
+                                    .when(!active, |d| {
+                                        d.text_color(c(Token::Ink))
+                                            .font_weight(crate::delu_shell::folder_weight(r.depth))
+                                    })
                                     .debug_selector(|| "folder-row".into())
                                 } else {
                                     let active = current.as_deref() == Some(r.id.as_str())
@@ -1835,14 +1939,18 @@ impl Workspace {
                                         &r.top,
                                         &r.id,
                                         r.title.clone(),
-                                        30. + 14. * r.depth.saturating_sub(1) as f32,
-                                        None,
-                                        None,
+                                        pad,
+                                        Some(blank()),
+                                        r.tail(),
                                         active,
                                         false,
                                         None,
                                         cx,
                                     )
+                                    // not a title: its first words, or none
+                                    .when(!active && r.named != Named::Title, |d| {
+                                        d.text_color(ink3)
+                                    })
                                 }
                             }
                             Item::RefusedLabel => {
@@ -1951,7 +2059,7 @@ impl Workspace {
                     .text_ellipsis()
                     .child(format!(
                         "{path} \u{b7} {}",
-                        crate::plural::counted(files, "file")
+                        crate::plural::counted(files, "note")
                     )),
             )
             .children((!self.refused.is_empty()).then(|| {
@@ -1964,7 +2072,13 @@ impl Workspace {
                 crate::ui::header_icon("dl-settings", "sliders")
                     .size(px(28.))
                     .debug_selector(|| "sidebar-settings".into())
-                    .tip("Settings", None)
+                    .tip(
+                        "Settings",
+                        Some(crate::shortcuts::hint(
+                            "workspace::OpenSettings",
+                            "\u{2318} + ,",
+                        )),
+                    )
                     .on_click(cx.listener(|w, _, _, cx| w.show_view(View::Settings, cx))),
             );
 
@@ -2036,7 +2150,7 @@ impl Workspace {
             kind.title().into(),
             8.,
             Some(glyph(kind.icon(), ink3).into_any_element()),
-            count,
+            count.map(|n| n.to_string()),
             self.view == View::Quick(kind),
             false,
             None,
@@ -2242,6 +2356,7 @@ impl Workspace {
     ) -> AnyElement {
         let ink3 = c(Token::Ink3);
         let open_key = e.key();
+        let name = crate::note_name::of(e);
         let folder = e
             .meta
             .parent
@@ -2296,7 +2411,8 @@ impl Workspace {
                             .overflow_hidden()
                             .whitespace_nowrap()
                             .text_ellipsis()
-                            .child(crate::settings::display_title(&e.title)),
+                            .when(name.by != Named::Title, |d| d.text_color(ink3))
+                            .child(name.text),
                     ),
             )
             .children((!compact).then(|| {
@@ -2440,7 +2556,7 @@ impl Workspace {
     }
 
     /// The library menu under the library name: the libraries (top-level folders) with the one in front
-    /// checked, then Add folder and Settings.
+    /// checked, then Add folder, Settings and Trash.
     fn library_menu(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         use crate::design::{MenuItem, MenuLabel, MenuSeparator, Popover, menu_w};
         // stays drawn for its exit (design/motion.md, "Slash menu and menus")
@@ -2513,6 +2629,38 @@ impl Workspace {
                         .on_click(cx.listener(|w, _, _, cx| {
                             w.shell.lib_open = false;
                             w.show_view(View::Settings, cx);
+                        })),
+                )
+                .child(
+                    MenuItem::new("library-tour")
+                        .icon("circle-question")
+                        .label("Getting started")
+                        .on_click(cx.listener(|w, _, window, cx| {
+                            w.shell.lib_open = false;
+                            w.gs_reopen(window, cx);
+                        })),
+                )
+                .child(
+                    MenuItem::new("library-shortcuts")
+                        .icon("keyboard")
+                        .label("Keyboard shortcuts")
+                        .shortcut(crate::shortcuts::hint(
+                            "workspace::ToggleShortcuts",
+                            "\u{2318} + /",
+                        ))
+                        .on_click(cx.listener(|w, _, _, cx| {
+                            w.shell.lib_open = false;
+                            w.shortcuts = true;
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    MenuItem::new("library-trash")
+                        .icon("bin")
+                        .label("Trash")
+                        .on_click(cx.listener(|w, _, _, cx| {
+                            w.shell.lib_open = false;
+                            w.show_view(View::Trash, cx);
                         })),
                 );
             let (pos, corner) = crate::design::hang(b, crate::design::Align::Start, None);
@@ -2702,7 +2850,8 @@ impl Workspace {
             bar_text_w(window, &title, size, FontWeight(600.)).clamp(TITLE_MIN, TITLE_MAX);
         // The design's fold order (design/design-notes.md §11.3): below 1000 the folder leaves
         // the crumb, so it takes no room there.
-        let folder_can_show = !medium && self.current.is_some() && !folder.is_empty();
+        let note = self.current.is_some() || self.fresh_note().is_some();
+        let folder_can_show = !medium && note && !folder.is_empty();
         let crumb_w = if folder_can_show {
             // the folder, its 4 px padding, the 8 px gaps around the chevron and the chevron itself
             bar_text_w(window, &folder, size, FontWeight::NORMAL) + FOLDER_CHROME
@@ -2894,7 +3043,7 @@ impl Workspace {
                 let action: Option<AnyElement> = action.map(|a| {
                     use crate::delu_reader::state::SentenceAction as A;
                     let (id, label) = match a {
-                        A::OpenSettings => ("reader-off-settings", "Open Settings"),
+                        A::OpenSettings => ("reader-off-settings", "Open settings"),
                         A::SetUp => ("reader-sentence-setup", "Set up"),
                         A::ChangeModel => ("reader-stopped-change", "Change model"),
                         A::TryAgain => ("reader-stopped-retry", "Try again"),
@@ -3131,29 +3280,30 @@ impl Workspace {
                 .cursor_pointer()
                 .hover(|s| s.bg(c(Token::Paper3)))
                 .active(|s| s.top(px(1.)))
-                .child(glyph("dl-graph", ink3))
+                .child(
+                    div()
+                        .flex_none()
+                        .relative()
+                        .child(glyph("dl-graph", ink3))
+                        // a 6 px ink dot, no badge: on the glyph, clear of the word
+                        .when(self.gx_live_dot(), |d| {
+                            d.child(
+                                div()
+                                    .debug_selector(|| "tb-conn-live-dot".into())
+                                    .absolute()
+                                    .top(px(-1.))
+                                    .right(px(-2.))
+                                    .size(px(6.))
+                                    .rounded_full()
+                                    .bg(ink),
+                            )
+                        }),
+                )
                 .children(plan.links.then(|| {
                     div()
                         .debug_selector(|| "tb-conn-label".into())
                         .child("Connections")
                 }))
-                .when(self.gx_live_dot(), |d| {
-                    // Slice D: the silent signal — a 6 px ink dot, no badge. Item 14:
-                    // inset far enough to sit inside the pill's round end at both
-                    // bar heights (26 px desktop, the taller touch bar), not on it.
-                    let inset = if touch { 8. } else { 5. };
-                    d.child(
-                        div()
-                            .debug_selector(|| "tb-conn-live-dot".into())
-                            .absolute()
-                            .top(px(inset))
-                            .right(px(inset))
-                            .w(px(6.))
-                            .h(px(6.))
-                            .rounded_full()
-                            .bg(ink),
-                    )
-                })
                 .when(on, |d| {
                     d.child(
                         div()
@@ -3508,17 +3658,30 @@ impl Workspace {
             let name = dir.file_name().unwrap_or(dir.as_os_str());
             return (name.to_string_lossy().into_owned(), None);
         }
+        let named = |e: &crate::store::Entry| {
+            (crate::settings::display_title(&e.title), Some(e.id.clone()))
+        };
+        // a new note that has no file yet: the folder it goes into
+        if let Some(folder) = self.fresh_note().and_then(|f| f.folder())
+            && crate::shared_store::top_of_row(folder.id()).is_none()
+            && let Some(e) = self.entry_at(folder)
+        {
+            return named(e);
+        }
         current
             .and_then(|id| {
                 self.ancestors(id)
                     .into_iter()
                     .find(|e| crate::shared_store::top_of_row(&e.id).is_none())
-                    .map(|e| (crate::settings::display_title(&e.title), Some(e.id.clone())))
+                    .map(named)
             })
             .or_else(|| {
                 // at the top of its library: that library, which is not always the first
                 let tops = self.store.shown_tops();
-                let own = current.and_then(|id| self.store.top_of(id));
+                let own = match current {
+                    Some(id) => self.store.top_of(id),
+                    None => self.fresh_note().and_then(|_| self.store.active_top()),
+                };
                 tops.iter()
                     .find(|t| Some(&t.0) == own.as_ref())
                     .or(tops.first())
@@ -3716,6 +3879,8 @@ pub(crate) struct Props {
     pub(crate) chips: Vec<String>,
     /// Last edit, unix seconds.
     pub(crate) edited: Option<u64>,
+    /// A new note without a file: the line keeps its room, with nothing in it.
+    pub(crate) unmade: bool,
 }
 
 /// The status and tags of a Markdown front matter block, as chips ("draft", "#cities").
@@ -3758,6 +3923,7 @@ impl Workspace {
                 .and_then(|i| self.entries.get(i))
                 .map(|e| e.meta.modified)
                 .filter(|m| *m > 0),
+            unmade: false,
         };
         ed.update(cx, |e, cx| {
             if e.delu_props != props {
@@ -3782,10 +3948,11 @@ impl crate::editor::view::Editor {
             )
         });
         let property = self.clash_info.property.clone();
-        if p.chips.is_empty() && edited.is_none() && property.is_none() {
+        if p.chips.is_empty() && edited.is_none() && property.is_none() && !p.unmade {
             return None;
         }
         let chips = div()
+            .debug_selector(|| "note-props".into())
             .flex()
             .flex_wrap()
             .items_center()
@@ -3807,7 +3974,8 @@ impl crate::editor::view::Editor {
                     .text_color(c(Token::Ink2))
                     .child(t.clone())
             }))
-            .children(edited.map(|e| div().child(e)));
+            .children(edited.map(|e| div().child(e)))
+            .children(p.unmade.then(|| div().h(px(16.))));
         let mut col = div().flex().flex_col().w_full().child(chips);
         if let Some(prop) = &property {
             let block = self.property_clash().map(|(id, _)| id);
@@ -3975,14 +4143,14 @@ mod tests {
             .filter(|e| e.meta.folder.is_none())
             .map(|e| (e, 1))
             .collect();
-        let shown = super::reorder(rows, &order, &Default::default(), &Default::default());
+        let shown = super::reorder(rows, &order, &Default::default(), &Default::default(), None);
         let names: Vec<&str> = shown.iter().map(|r| r.0.meta.rel.as_str()).collect();
         assert!(shown.iter().any(|r| r.0.id == id), "{names:?}");
         assert_eq!(names, ["Essays/Alpha.md", "Essays/Gamma.md"]);
     }
 
     /// QA 39: a subfolder made under a folder whose `Folder/*` line lists only some notes stays
-    /// in the sidebar: the line curates notes ("Show all n" counts them), it does not hide
+    /// in the sidebar: the line curates notes ("Show n more" counts them), it does not hide
     /// structure the user just made.
     #[test]
     fn a_new_subfolder_stays_in_the_sidebar_under_a_folder_line() {
@@ -4020,7 +4188,7 @@ mod tests {
             .map(|e| (e, e.meta.rel.matches('/').count() + 1))
             .collect();
         rows.sort_by_key(|(e, d)| (*d, e.meta.rel.clone()));
-        let shown = super::reorder(rows, &order, &Default::default(), &Default::default());
+        let shown = super::reorder(rows, &order, &Default::default(), &Default::default(), None);
         let names: Vec<&str> = shown.iter().map(|r| r.0.meta.rel.as_str()).collect();
         assert!(names.contains(&"Essays/Sub"), "{names:?}");
         assert!(names.contains(&"Essays/Alpha.md"), "{names:?}");

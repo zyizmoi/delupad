@@ -30,7 +30,9 @@ fn library<'a>(
 
 /// A window over main folders "a" and "b", each with a "Note.md" saying which it is, "a" with a
 /// subfolder "Sub" and "b" with a "Three.md".
-fn two_mains(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext, [PathBuf; 2]) {
+pub(super) fn two_mains(
+    cx: &mut TestAppContext,
+) -> (Entity<Workspace>, &mut VisualTestContext, [PathBuf; 2]) {
     crate::test_state::fresh(cx);
     let root = delu_doc::test_dir::test_dir("delu-tree-drag");
     let dirs = [root.join("a"), root.join("b")];
@@ -582,6 +584,7 @@ fn ticked_cards_move_together_with_one_message_and_both_namesakes_kept(cx: &mut 
     let (from, to) = (at_card(&ws, cx, &alpha), at_card(&ws, cx, &sub));
     hold(&ws, cx, from, to);
     assert!(cx.debug_bounds("drag-count").is_some(), "how many");
+    assert!(cx.debug_bounds("drag-name").is_some(), "which one");
     up(&ws, cx, to);
     let says = |rel: &str, words: &str| {
         std::fs::read_to_string(root.join(rel)).is_ok_and(|t| t.ends_with(words))
@@ -658,7 +661,7 @@ fn one_undo_takes_back_every_ticked_card(cx: &mut TestAppContext) {
     drag(&ws, cx, from, to);
     assert!(root.join("Project/Sub/Alpha.md").exists());
     assert!(root.join("Project/Sub/Beta.md").exists());
-    assert!(toasts(cx).is_empty(), "nothing to say");
+    assert_one_toast(cx, "Moved 2 notes to Sub");
 
     cx.simulate_keystrokes("cmd-z");
     cx.run_until_parked();

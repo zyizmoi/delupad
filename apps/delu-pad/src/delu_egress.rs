@@ -148,7 +148,7 @@ impl HttpClient for LoopbackOnly {
 
 /// Why a built client cannot read: nothing is connected yet. Named once here so the refusal
 /// line, the toast and the tests agree.
-pub(crate) const CONNECT_AI: &str = "Set up an AI in Settings › Delu AI";
+pub(crate) const CONNECT_AI: &str = "Delu needs an AI.";
 
 /// The client behind a refusal: it answers nothing. With no provider connected Delu makes no
 /// reads; a call that reaches this client anyway (a race the refusal normally prevents) fails
@@ -696,7 +696,7 @@ mod tests {
         assert!(!built.test_double);
         let req = CompletionRequest::new(built.model.clone(), "", Vec::new());
         let err = futures::executor::block_on(built.client.complete(req)).unwrap_err();
-        assert!(err.to_string().contains("Set up an AI"), "{err}");
+        assert!(err.to_string().contains("needs an AI"), "{err}");
     }
     #[test]
     fn the_client_gate_blocks_every_completion_while_held() {

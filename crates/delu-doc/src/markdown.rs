@@ -2320,7 +2320,7 @@ pub fn full_title(front: &str, stem: &str) -> String {
     // splits the tail into the first body block ("bodyUntitled" in a newly
     // created note). `name_fits` is the one numbering rule `free_name` and
     // the renames share; body text saying the words is untouched either way.
-    if crate::store::layout_name_fits(stem, crate::model::untitled()) {
+    if crate::store::is_untitled(stem) {
         return String::new();
     }
     stem.to_string()

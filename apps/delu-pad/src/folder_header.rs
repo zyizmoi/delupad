@@ -94,7 +94,8 @@ pub(crate) fn palette_trigger(cx: &mut Context<Workspace>, field_w: f32) -> AnyE
 }
 
 impl Workspace {
-    fn main_w(&self, window: &Window) -> f32 {
+    /// The page's width: the window less the sidebar where one stands beside the page.
+    pub(super) fn main_w(&self, window: &Window) -> f32 {
         crate::delu_mobile::pane_width(
             self.layout_seen,
             f32::from(crate::window_frame::content(window).size.width),
@@ -170,7 +171,7 @@ impl Workspace {
             });
         // Below the batch-bar width the header drops this icon too: at phone widths the
         // breadcrumb name wins the room (QA 45/46), and Grid/List move into the "…" menu
-        // (`folder_row_menu`), so nothing is lost.
+        // (`item_menu`), so nothing is lost.
         let display = (main >= crate::delu_mobile::size_class::BATCH_BAR_MIN).then(|| {
             icon_btn(
                 "page-view",
@@ -200,7 +201,7 @@ impl Workspace {
                 },
             )))
         });
-        // the folder's "…": its sidebar row's menu (`folder_row_menu`), 批量管理 first
+        // the folder's "…": its sidebar row's menu (`item_menu`)
         let more = {
             let (id, open) = (
                 folder.to_string(),
@@ -222,13 +223,15 @@ impl Workspace {
                         let Some(b) = w.folder_page.anchor("tb-more") else {
                             return;
                         };
-                        let (pos, corner) = hang(b, Align::End, None);
+                        let row = w.store.key(&id);
+                        let tall = crate::item_menu::height(&w.row_acts(&row, Some(TB_MORE)));
+                        let (pos, corner) = hang(b, Align::End, Some(tall));
                         let open = w
                             .row_menu
                             .as_ref()
                             .is_some_and(|m| m.from.as_deref() == Some(TB_MORE));
                         w.row_menu = (!open).then(|| crate::app::RowMenu {
-                            top: w.store.key(&id).folder().to_string(),
+                            top: row.folder().to_string(),
                             id: id.clone(),
                             pos,
                             corner,
@@ -313,7 +316,6 @@ impl Workspace {
         crate::trash::page_header_with(self, left, window, cx)
             .child(div().w(px(16.)).flex_none())
             .child(right)
-            .child(crate::shell::chrome::close(self, "folder-close", cx))
             .into_any_element()
     }
 
@@ -379,7 +381,7 @@ impl Workspace {
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(Theme::text())
                     .whitespace_nowrap()
-                    .child(crate::localized_format!("已选 {n} 项", "Selected: {n}")),
+                    .child(crate::sidebar::chosen_words(n)),
             );
         let act = |id: &'static str, ic: &'static str, label: &'static str| {
             Button::ghost(id)
@@ -408,7 +410,7 @@ impl Workspace {
                 act(
                     "page-batch-move",
                     "folder-input",
-                    crate::settings::text("移动到"),
+                    crate::settings::text("移动到…"),
                 )
                 .when(n > 0, |d| {
                     d.on_click(cx.listener(|w, _, window, cx| w.batch_move(window, cx)))
@@ -487,19 +489,15 @@ impl Workspace {
                 );
             }
         }
+        // your own order says where the folders go
+        if self.folder_page.sort == PageSort::Manual {
+            return menu;
+        }
         menu.child(MenuSeparator::new()).child(
             MenuItem::new("page-folders-first")
                 .label(tr("文件夹优先", "Folders first"))
-                .checked(
-                    self.folder_page.folders_first && self.folder_page.sort != PageSort::Manual,
-                )
-                .when(self.folder_page.sort == PageSort::Manual, |d| {
-                    d.opacity(0.4)
-                })
+                .checked(self.folder_page.folders_first)
                 .on_click(cx.listener(|w, _, _, cx| {
-                    if w.folder_page.sort == PageSort::Manual {
-                        return;
-                    }
                     w.folder_page.folders_first = !w.folder_page.folders_first;
                     w.save_page_view(cx);
                     w.folder_page.view_menu = false;

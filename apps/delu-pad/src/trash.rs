@@ -4,14 +4,15 @@
 //! deleted page together with the child pages that went with it.
 
 use crate::app::{Confirm, ConfirmCancel, ConfirmOk, Workspace};
+use crate::delu_theme::{self as delu, Token};
 use crate::design::{Button, ButtonSize, Dialog};
 use crate::design::{MenuItem, MenuLabel, MenuSeparator, Popover};
 use crate::search::doc_icon_named;
 use crate::settings::display_title;
 use crate::store::{EntryKey, TRASH_DAYS, TrashEntry};
 use crate::theme::{self, Theme};
-use crate::ui::{ROW_RADIUS, TipExt, TitleBarExt, icon, ui_text};
-pub(crate) use crate::ui::{ToastKind, list_header_text, row_hover, row_line};
+use crate::ui::{TipExt, TitleBarExt, icon, ui_text};
+pub(crate) use crate::ui::{ToastKind, row_hover, row_line};
 use gpui::{prelude::FluentBuilder, *};
 
 pub const TRASH_MENU_W: f32 = crate::design::menu_w::SM;
@@ -49,11 +50,11 @@ fn purge_report(errors: &[String], warnings: &[String]) -> (Option<String>, Opti
     (join(failed), join(warned))
 }
 
-/// The list's columns beside the title, on a pane wider than a phone's: the title keeps what
-/// is left, so they are no wider than their words.
-const LOCATION_W: f32 = 140.;
-const DELETED_W: f32 = 108.;
-const LEFT_W: f32 = 140.;
+/// The columns beside the name (`design/navigation/desktop-trash.png`), as Today's table sets them.
+const WAS_IN_W: f32 = 190.;
+const GOES_IN_W: f32 = 110.;
+/// Room at a row's end for Restore and "…".
+const ACTIONS_W: f32 = 104.;
 
 /// 自动删除's choices; 自定义 steps through the days between them.
 const DAY_CHOICES: [u64; 5] = [1, 3, 7, 14, 30];
@@ -83,21 +84,25 @@ fn row_icon(t: &TrashEntry) -> RowIcon<'_> {
     }
 }
 
-/// 剩余时间: whole days left before the automatic 彻底删除.
+/// Whole days left before a note goes for good; None on its last day.
+fn days_left(deleted: u64, days: u64) -> Option<u64> {
+    let left = (deleted + days * 86_400).saturating_sub(crate::time::now());
+    (left >= 86_400).then(|| left.div_ceil(86_400))
+}
+
+/// The time left in a phone's row, where no column says what it is: "29 days left".
 fn remaining(deleted: u64, days: u64) -> String {
-    let end = deleted + days * 86_400;
-    let left = end.saturating_sub(crate::time::now());
-    if left < 86_400 {
-        crate::settings::text("即将彻底删除").into()
-    } else {
-        // Item 34: say how long is left, not just the setting's length.
-        crate::localized_count!(
-            left.div_ceil(86_400),
-            "还剩 {} 天",
-            "{} day left",
-            "{} days left",
-            left.div_ceil(86_400)
-        )
+    match days_left(deleted, days) {
+        None => crate::settings::text("即将彻底删除").into(),
+        Some(n) => crate::localized_count!(n, "还剩 {} 天", "{} day left", "{} days left", n),
+    }
+}
+
+/// The time left under "Goes in": "29 days".
+fn goes_in(deleted: u64, days: u64) -> String {
+    match days_left(deleted, days) {
+        None => crate::settings::tr("不到一天", "Under a day").into(),
+        Some(n) => crate::localized_count!(n, "{} 天", "{} day", "{} days", n),
     }
 }
 
@@ -258,6 +263,8 @@ fn page_header_impl(
     div()
         .id("page-header")
         .debug_selector(|| "page-header".into())
+        .border_b_1()
+        .border_color(delu::color(Token::Rule))
         .h(px(chrome::bar_h()))
         .flex_none()
         .flex()
@@ -347,7 +354,8 @@ impl Workspace {
     ) -> AnyElement {
         // 清空回收站: a labelled button, only when there is something to empty.
         let empty = (!self.trash.is_empty()).then(|| {
-            Button::ghost("trash-empty")
+            Button::outline("trash-empty")
+                .sized(ButtonSize::Tool)
                 .no_drag()
                 .debug_name("trash-empty")
                 .mr(px(8.))
@@ -534,6 +542,36 @@ impl Workspace {
             .child(header)
             .children(tools);
         let slide = crate::delu_mobile::metrics::slide();
+        // the page's name and what it is for, as Today and Inbox have them
+        let c = delu::color;
+        let heading = div()
+            .debug_selector(|| "trash-heading".into())
+            .flex_none()
+            .px(px(40.))
+            .pt(px(if phone { 10. } else { 26. }))
+            .child(
+                div()
+                    .text_size(px(28.))
+                    .line_height(px(31.))
+                    .font_weight(FontWeight(750.))
+                    .child(crate::settings::text("Trash")),
+            )
+            .child(
+                div()
+                    .mt(px(6.))
+                    .max_w(px(880.))
+                    .text_size(px(14.5))
+                    .line_height(px(21.))
+                    .text_color(c(Token::Ink2))
+                    .child(crate::localized_count!(
+                        days,
+                        "删除的笔记会在这里保留 {} 天。恢复后回到原处。",
+                        "Notes you delete wait here for {} day. Restore one and it goes back where it was.",
+                        "Notes you delete wait here for {} days. Restore one and it goes back where it was.",
+                        days
+                    )),
+            );
+        page = page.child(crate::design::motion::slide_x(slide, heading));
         if self.trash.is_empty() {
             return page
                 .child(crate::design::motion::slide_x(
@@ -545,18 +583,6 @@ impl Workspace {
                 ))
                 .into_any_element();
         }
-        // The list: 13pt tertiary headers over a hairline,
-        // 15pt titles, 13pt secondary cells.
-        let col = |w: Option<f32>, label: &'static str| {
-            div()
-                .when_some(w, |d, w| d.w(px(w)).flex_none())
-                .when(w.is_none(), |d| d.flex_1().min_w_0())
-                .pl(px(20.))
-                .text_size(px(13.))
-                .line_height(px(24.))
-                .text_color(list_header_text())
-                .child(crate::settings::label(label))
-        };
         // The rows' element names: the note's id, and its folder too for one two rows have.
         let mut seen = std::collections::HashSet::new();
         let twice: std::collections::HashSet<&str> = self
@@ -581,49 +607,44 @@ impl Workspace {
                 .as_ref()
                 .is_some_and(|(m, _, _)| *m == t.key())
         };
-        // A row is lit while hovered or holding its menu; the lines touching it hide.
-        let lit = |i: usize| {
-            self.trash.get(i).is_some_and(|t| {
-                self.folder_page
-                    .list_hover
-                    .as_ref()
-                    .is_some_and(|h| *h == format!("trash-row-{}", tags[i]))
-                    || held(t)
-            })
-        };
-        let table_header = div()
-            .h(px(33.))
-            .flex_none()
-            .mx(px(24.))
-            .flex()
-            .items_center()
-            .border_b_1()
-            .border_color(row_line(lit(0)))
-            .child(col(None, crate::settings::tr("标题", "Title")))
-            .child(col(
-                Some(LOCATION_W),
-                crate::settings::tr("位置", "Location"),
-            ))
-            .child(col(
-                Some(DELETED_W),
-                crate::settings::tr("删除时间", "Deleted"),
-            ))
-            .child(col(
-                Some(LEFT_W),
-                crate::settings::tr("剩余时间", "Time remaining"),
-            ))
-            .child(div().w(px(48.)).flex_none());
+        let ink3 = c(Token::Ink3);
+        let label = |s: &'static str| crate::settings::label(s);
+        let table_header = div().flex_none().px(px(40.)).pt(px(24.)).child(
+            div()
+                .max_w(px(880.))
+                .h(px(32.))
+                .flex()
+                .items_end()
+                .gap(px(16.))
+                .px(px(8.))
+                .pb(px(8.))
+                .text_size(px(12.5))
+                .font_weight(FontWeight(650.))
+                .text_color(ink3)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(label(crate::settings::tr("笔记", "Note"))),
+                )
+                .child(
+                    div()
+                        .w(px(WAS_IN_W))
+                        .flex_none()
+                        .child(label(crate::settings::tr("原位置", "Was in"))),
+                )
+                .child(
+                    div()
+                        .w(px(GOES_IN_W))
+                        .flex_none()
+                        .child(label(crate::settings::tr("剩余时间", "Goes in"))),
+                )
+                .child(div().w(px(ACTIONS_W)).flex_none()),
+        );
         let scroll = crate::design::scroll::handle("trash-list");
-        let mut list = div()
-            .id("trash-list")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .track_scroll(&scroll)
-            .px(px(24.))
-            .pb(px(crate::delu_mobile::insets::page_foot(24.)));
+        let mut rows = div().max_w(px(880.)).w_full().flex().flex_col();
         for (i, t) in self.trash.iter().enumerate() {
-            let (row, row2) = (t.key(), t.key());
+            let (row, row2, row3) = (t.key(), t.key(), t.key());
             let menu_open = held(t);
             let title = display_title(&t.title);
             let slot = format!("trash-more-{}", tags[i]);
@@ -661,28 +682,51 @@ impl Workspace {
                     w.trash_menu = (!same).then(|| (row.clone(), pos, corner));
                     cx.notify();
                 }));
+            // the pointer's short way back; the keyboard and a finger have it in the "…"
+            let group = SharedString::from(format!("trash-row-group-{}", tags[i]));
+            let restore = div()
+                .opacity(0.)
+                .group_hover(group.clone(), |s| s.opacity(1.))
+                .child(
+                    Button::outline(SharedString::from(format!("trash-restore-{}", tags[i])))
+                        .debug_name("trash-restore")
+                        .sized(ButtonSize::Xs)
+                        .pointer_only()
+                        .label(crate::settings::text("恢复"))
+                        .on_click(cx.listener(move |w, _, _, cx| {
+                            cx.stop_propagation();
+                            w.trash_menu = None;
+                            w.confirm = Some(Confirm::Restore(row3.clone()));
+                            cx.notify();
+                        })),
+                );
             let key = SharedString::from(format!("trash-row-{}", tags[i]));
-            list = list.child(
+            let one_line = || {
+                div()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+            };
+            rows = rows.child(
                 div()
                     // tests/e2e right-clicks the row
                     .debug_selector(|| key.to_string())
                     .id(key.clone())
-                    .when(phone, |d| d.min_h(px(64.)).py(px(6.)))
-                    .when(!phone, |d| d.h(px(56.)))
+                    .group(group)
+                    .w_full()
+                    .map(|d| match (phone, crate::delu_mobile::touch_targets()) {
+                        (true, _) => d.min_h(px(64.)).py(px(6.)),
+                        (false, true) => d.h(px(44.)),
+                        (false, false) => d.h(px(40.)),
+                    })
                     .flex()
                     .items_center()
-                    .when(i > 0, |d| {
-                        d.border_t_1().border_color(row_line(lit(i - 1) || lit(i)))
-                    })
-                    .hover(row_hover)
-                    .on_hover(cx.listener(move |w, on: &bool, _, cx| {
-                        if w.folder_page.hover_row(&key, *on) {
-                            cx.notify()
-                        }
-                    }))
-                    .when(menu_open, |d| {
-                        d.bg(Theme::fill_hover()).rounded(px(ROW_RADIUS))
-                    })
+                    .gap(px(16.))
+                    .px(px(8.))
+                    .border_t_1()
+                    .border_color(c(Token::Rule))
+                    .when(menu_open, |d| d.bg(c(Token::Paper3)))
                     .on_mouse_down(
                         MouseButton::Right,
                         cx.listener(move |w, ev: &MouseDownEvent, _, cx| {
@@ -694,7 +738,6 @@ impl Workspace {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .pl(px(24.))
                             .flex()
                             .items_center()
                             .child(match row_icon(t) {
@@ -716,27 +759,19 @@ impl Workspace {
                                     .flex()
                                     .flex_col()
                                     .child(
-                                        div()
-                                            .min_w_0()
-                                            .text_size(px(15.))
+                                        one_line()
+                                            .text_size(px(if phone { 15. } else { 13.5 }))
                                             .line_height(px(22.))
-                                            .overflow_hidden()
-                                            .whitespace_nowrap()
-                                            .text_ellipsis()
                                             .child(ui_text(title)),
                                     )
                                     // a phone stacks the row: the title, then when it was deleted, where it
                                     // goes back to and when it goes
                                     .when(phone, |d| {
                                         d.child(
-                                            div()
-                                                .min_w_0()
+                                            one_line()
                                                 .text_size(px(12.))
                                                 .line_height(px(18.))
-                                                .text_color(Theme::text_caption())
-                                                .overflow_hidden()
-                                                .whitespace_nowrap()
-                                                .text_ellipsis()
+                                                .text_color(ink3)
                                                 .child(ui_text(format!(
                                                     "{} \u{b7} {} \u{b7} {}",
                                                     crate::ui::when(t.deleted),
@@ -750,57 +785,51 @@ impl Workspace {
                     .when(!phone, |d| {
                         d.child(
                             div()
-                                .w(px(LOCATION_W))
+                                .w(px(WAS_IN_W))
                                 .flex_none()
-                                .pl(px(16.))
                                 .flex()
                                 .items_center()
-                                .gap(px(4.))
-                                .child(icon("folder", 16., Theme::icon()))
-                                .child(
-                                    div()
-                                        .min_w_0()
-                                        .text_size(px(13.))
-                                        .text_color(Theme::text_caption())
-                                        .overflow_hidden()
-                                        .whitespace_nowrap()
-                                        .text_ellipsis()
-                                        .child(ui_text(self.trash_location(t))),
-                                ),
+                                .gap(px(8.))
+                                .text_size(px(13.))
+                                .text_color(ink3)
+                                .child(icon("folder", 14., ink3))
+                                .child(one_line().child(ui_text(self.trash_location(t)))),
                         )
                         .child(
                             div()
-                                .w(px(DELETED_W))
+                                .debug_selector(|| "trash-goes-in".into())
+                                .w(px(GOES_IN_W))
                                 .flex_none()
-                                .pl(px(20.))
-                                .text_size(px(13.))
-                                .text_color(Theme::text_caption())
+                                .font_family(crate::theme::MONO_FONT)
+                                .text_size(px(11.))
+                                .text_color(ink3)
                                 .whitespace_nowrap()
-                                .debug_selector(|| "trash-deleted".into())
-                                .child(crate::ui::when(t.deleted)),
-                        )
-                        .child(
-                            div()
-                                .w(px(LEFT_W))
-                                .flex_none()
-                                .pl(px(20.))
-                                .text_size(px(13.))
-                                .text_color(Theme::text_caption())
-                                .child(remaining(t.deleted, days)),
+                                .child(goes_in(t.deleted, days)),
                         )
                     })
                     .child(
                         div()
-                            .w(px(48.))
+                            .when(!phone, |d| d.w(px(ACTIONS_W)))
                             .flex_none()
                             .flex()
+                            .items_center()
                             .justify_end()
-                            .pr(px(12.))
+                            .gap(px(6.))
+                            .when(!crate::delu_mobile::touch_targets(), |d| d.child(restore))
                             .child(more),
                     ),
             );
         }
-        // the shared scrollbar, down to the window's corner (the rows keep 24 from the side: room enough)
+        let list = div()
+            .id("trash-list")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .track_scroll(&scroll)
+            .px(px(40.))
+            .pb(px(crate::delu_mobile::insets::page_foot(24.)))
+            .child(rows);
+        // the shared scrollbar, down to the window's corner (the rows keep 40 from the side: room enough)
         page = page
             .when(!phone, |p| {
                 p.child(crate::design::motion::slide_x(slide, table_header))
@@ -1900,6 +1929,10 @@ mod tests {
         let now = crate::time::now();
         assert_eq!(super::remaining(now - 86_400, 30), "29 days left");
         assert_eq!(super::remaining(now, 30), "30 days left");
+        // the column's heading says "Goes in" already
+        assert_eq!(super::goes_in(now, 30), "30 days");
+        assert_eq!(super::goes_in(now - 29 * 86_400, 30), "1 day");
+        assert_eq!(super::goes_in(now - 30 * 86_400, 30), "Under a day");
     }
 
     #[test]

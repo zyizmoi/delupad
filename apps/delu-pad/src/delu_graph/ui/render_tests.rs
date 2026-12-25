@@ -191,7 +191,6 @@ fn pills_lie_inside_their_rows(cx: &mut TestAppContext) {
                     "gx-chip-6",
                     "gx-chip-7",
                     "gx-chip-8",
-                    "gx-chip-only",
                 ],
                 w >= 600.,
             );
@@ -346,8 +345,8 @@ impl Render for Chips {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let row = self
             .0
-            .update(cx, |w, cx| w.gx_filter_row(true, 700., window, cx));
-        div().relative().w(px(700.)).h(px(36.)).child(row)
+            .update(cx, |w, cx| w.gx_filter_row(true, 560., window, cx));
+        div().relative().w(px(560.)).h(px(36.)).child(row)
     }
 }
 
@@ -374,8 +373,7 @@ fn a_chip_row_that_overflows_shows_whole_chips_and_more(cx: &mut TestAppContext)
         more.size.width > gpui::px(36.),
         "the pill carries its \"More\" label, not a bare chevron: {more:?}"
     );
-    // Every shown chip is whole: inside the row and clear of "Only tensions".
-    let only = cx.debug_bounds("gx-chip-only").expect("Only tensions");
+    // Every shown chip is whole: inside the row and clear of "More".
     for (i, name) in [
         "gx-chip-1",
         "gx-chip-2",
@@ -390,7 +388,7 @@ fn a_chip_row_that_overflows_shows_whole_chips_and_more(cx: &mut TestAppContext)
     {
         if let Some(chip) = cx.debug_bounds(name) {
             assert!(
-                chip.right() <= only.left() && chip.right() <= row.right(),
+                chip.right() <= more.left() && chip.right() <= row.right(),
                 "chip {} whole inside the row: {chip:?}",
                 i + 1
             );

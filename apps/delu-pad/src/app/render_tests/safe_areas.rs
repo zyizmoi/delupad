@@ -397,10 +397,14 @@ fn a_long_menu_stands_on_the_keyboard_and_scrolls(cx: &mut TestAppContext) {
     });
     show(cx, &ws, SMALL);
     let menu = cx.debug_bounds("row-menu").expect("the menu");
+    let whole = ws.read_with(cx, |w, _| {
+        let row = w.store.key(w.current.as_ref().expect("a note is open"));
+        crate::item_menu::height(&w.row_acts(&row, None))
+    });
     assert_above_keyboard(cx, SMALL.size.1, 320., &["row-menu"]);
     assert!(f32::from(menu.top()) >= 0., "off the top: {menu:?}");
     assert!(
-        f32::from(menu.size.height) < crate::sidebar::row_menu_height(11, 2),
+        f32::from(menu.size.height) < whole,
         "the whole list is not there at once, so it scrolls: {menu:?}"
     );
     set_keyboard(0.);

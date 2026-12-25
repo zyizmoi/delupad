@@ -278,7 +278,7 @@ fn start_over_and_check_me(
     ws.update(cx, |w, cx| w.reader_check_me(cx));
     pump_clock(cx, 30);
     assert!(
-        !toasts(cx).iter().any(|t| t.contains("Set up an AI")),
+        !toasts(cx).iter().any(|t| t.contains("needs an AI")),
         "{}",
         why(&format!("a press says to set up an AI: {:?}", toasts(cx)))
     );

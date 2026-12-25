@@ -3,13 +3,13 @@
 //! sidebar, edited where it is (a new one is made in the system's open panel); 从侧栏移除
 //! forgets one and leaves every file alone. See the retired design notes.
 
-use crate::app::{RowMenu, View, Workspace};
+use crate::app::{View, Workspace};
 use crate::settings::tr;
 use crate::theme::Theme;
 use crate::ui::ToastKind;
 use delu_doc::shown::Survey;
 use delu_doc::top_folders::{AddError, RenameError};
-use gpui::{prelude::FluentBuilder, *};
+use gpui::*;
 use std::path::PathBuf;
 
 /// Whether a library's path means anything to a person. A phone keeps it in the app's private
@@ -554,164 +554,6 @@ impl Workspace {
             self.relist(vec![key.to_string()], cx);
         }
         cx.notify();
-    }
-
-    /// The "…" menu of a top-level folder's row (two or more top-level folders).
-    pub(crate) fn top_row_menu(
-        &self,
-        key: &str,
-        m: RowMenu,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
-        let row = |id: &'static str, glyph: &'static str, label: &'static str| {
-            crate::design::MenuItem::new(id).icon(glyph).label(label)
-        };
-        let pos = m.pos;
-        let open = self.store.top_folders().into_iter().find(|r| r.0 == key);
-        let (name, path, missing) = open.map(|r| (r.1, r.2, r.3.is_some())).unwrap_or_default();
-        let (doc, folder, rename, k1, k2, k3, top_row, win) = (
-            m.id.clone(),
-            m.id.clone(),
-            m.id.clone(),
-            key.to_string(),
-            key.to_string(),
-            key.to_string(),
-            m.id.clone(),
-            m.id.clone(),
-        );
-        // from its page's header "…": 批量管理 over that page, as its header's own button did
-        let page = m.from.as_deref() == Some(crate::folder_page::header::TB_MORE);
-        let mut menu = crate::design::Popover::new("top-row-menu")
-            .menu()
-            .w(px(crate::design::menu_w::SM))
-            .dismiss(
-                &[self.row_menu_trigger(&m)],
-                crate::docmenu::on_ws(cx, |w, cx| {
-                    w.row_menu = None;
-                    cx.notify();
-                }),
-            )
-            .keyboard(crate::docmenu::on_ws(cx, |w, cx| {
-                w.row_menu = None;
-                cx.notify();
-            }));
-        if missing {
-            menu = menu.child(
-                row("rr-retry", "folder", tr("重新查找", "Look again")).on_click(cx.listener(
-                    move |w, _, _, cx| {
-                        w.row_menu = None;
-                        w.store.retry_folder(&k1);
-                        w.entries.set(w.store.list());
-                        w.sort();
-                        cx.notify();
-                    },
-                )),
-            );
-        } else {
-            // As a folder's: its "…" (the sidebar row's, its page's) only manages it, 新建 is its "+"; a
-            // right-click still creates straight from the menu.
-            let create = m.from.is_none();
-            menu = menu
-                .when(create, |menu| {
-                    menu.child(
-                        row("rr-new-doc", "doc", tr("新建文档", "New note")).on_click(cx.listener(
-                            move |w, _, window, cx| {
-                                w.row_menu = None;
-                                w.create_doc(Some(doc.clone()), window, cx);
-                            },
-                        )),
-                    )
-                    .child(
-                        row("rr-new-folder", "folder", tr("新建文件夹", "New folder")).on_click(
-                            cx.listener(move |w, _, window, cx| {
-                                w.row_menu = None;
-                                w.new_folder(Some(folder.clone()), window, cx);
-                            }),
-                        ),
-                    )
-                })
-                // 批量管理 lives here, one top-level folder at a time: its rows check, the others don't.
-                .child(
-                    row("rr-batch", "batch", crate::settings::text("批量管理")).on_click(
-                        cx.listener(move |w, _, _, cx| {
-                            w.row_menu = None;
-                            w.batch = Some(vec![]);
-                            w.folder_page.view_menu = false;
-                            w.batch_top = Some(k3.clone());
-                            if !page {
-                                w.expanded
-                                    .insert(crate::store::EntryKey::new(&k3, &top_row));
-                            }
-                            cx.notify();
-                        }),
-                    ),
-                )
-                // as a folder's: its page in a window of its own
-                .when(crate::quick_note::NEW_WINDOWS, |m| {
-                    m.child(
-                        row("rr-window", "copy", crate::settings::text("在新窗口中打开")).on_click(
-                            cx.listener(move |w, _, window, cx| {
-                                w.open_row_in_new_window(&w.store.key(&win), window, cx)
-                            }),
-                        ),
-                    )
-                })
-                .when(self.store.can_rename_folder_top(key), |m| {
-                    m.child(
-                        row("rr-rename", "pen-line", tr("重命名", "Rename")).on_click(cx.listener(
-                            move |w, _, window, cx| {
-                                w.row_menu = None;
-                                w.start_rename(&rename.clone(), window, cx);
-                            },
-                        )),
-                    )
-                })
-                // A folder the system names, or a preview's own: in sight, greyed, saying why.
-                .when(self.store.folder_top_keeps_name(key), |m| {
-                    m.child(
-                        row("rr-rename", "pen-line", tr("重命名", "Rename"))
-                            .disabled(true)
-                            .description(tr("这个文件夹保持原名", "This folder keeps its name")),
-                    )
-                })
-                .when(paths_readable(), |m| {
-                    m.child(
-                        row("rr-reveal", "folder", show_in_files()).on_click(cx.listener(
-                            move |w, _, _, cx| {
-                                w.row_menu = None;
-                                cx.reveal_path(&path);
-                                cx.notify();
-                            },
-                        )),
-                    )
-                })
-                // the top-level folder itself: no path from it to copy
-                .when(paths_readable(), |menu| {
-                    let row = crate::store::EntryKey::new(key, &m.id);
-                    menu.children(crate::copy_path::items(&row, false, cx))
-                })
-                .child(crate::design::MenuSeparator::new());
-        }
-        menu = menu.child(
-            row("rr-remove", "x", tr("从侧栏移除", "Remove from sidebar")).on_click(cx.listener(
-                move |w, _, _, cx| {
-                    w.row_menu = None;
-                    w.confirm = Some(crate::app::Confirm::RemoveFolder(k2.clone(), name.clone()));
-                    cx.notify();
-                },
-            )),
-        );
-        vec![
-            deferred(
-                anchored()
-                    .anchor(m.corner)
-                    .position(pos)
-                    .snap_to_window_with_margin(crate::delu_mobile::insets::margin(8.))
-                    .child(menu.fit(crate::design::room(pos, m.corner))),
-            )
-            .with_priority(2)
-            .into_any_element(),
-        ]
     }
 
     /// The main area with no top-level folder open (2.8), centred: what to do first.

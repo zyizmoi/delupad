@@ -811,7 +811,7 @@ impl GraphCanvas {
     fn fit_for(&self, scene: &Scene, size: [f32; 2]) -> Camera {
         let card = self.input.as_ref().is_some_and(|i| i.onboarding);
         if card && size[0] >= 660. && size[1] >= 480. {
-            // the card: left 20 + 320 wide, top at most ~52 with the notice, ~170 tall
+            // the card: left 20 + 320 wide, top 16, up to ~200 tall
             let usable = [364., 232., size[0] - 16., size[1] - 16.];
             scene.fit_in(size, usable)
         } else {

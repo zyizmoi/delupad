@@ -562,7 +562,6 @@ impl Render for Gallery {
         for e in self.inputs.all() {
             e.update(cx, |t, _| {
                 t.color = color::foreground;
-                t.placeholder_color = color::placeholder();
             });
         }
         let dark = crate::theme::dark();
@@ -782,6 +781,6 @@ impl Render for Gallery {
                 d.child(pages::dialog(self, which, window, cx))
             })
             .children(toast)
-            .children(crate::design::toast::toaster(window, cx))
+            .children(crate::design::toast::toaster(false, window, cx))
     }
 }

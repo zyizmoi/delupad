@@ -13,10 +13,14 @@ use std::rc::Rc;
 use gpui::{SharedString, UniformListScrollHandle};
 
 use crate::app::Workspace;
+use crate::note_name::Named;
 use crate::store::EntryKey;
 
 /// A list row's height: the row's 28 px and the 1 px gap under it.
 pub(crate) const ROW_H: f32 = 29.;
+
+/// How much further in each level of the tree starts, on every layout.
+pub(crate) const INDENT: f32 = 16.;
 
 /// One row of the Notes tree.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -24,18 +28,33 @@ pub(crate) struct TreeRow {
     pub id: String,
     /// The top-level folder it is in (`Entry::top`): two folders' rows can share an id.
     pub top: String,
+    /// What the row shows: a note without a title goes by its first words (`note_name`).
     pub title: SharedString,
+    pub named: Named,
     pub depth: usize,
     pub folder: bool,
     pub open: bool,
+    /// A folder with nothing in it: there is nothing to fold, so its row has no chevron.
+    pub empty: bool,
     /// Documents under a folder.
     pub count: Option<usize>,
-    /// A synthetic "Show all n" row under a folder whose `Folder/*` hides `n` notes (B2-23).
+    /// A synthetic "Show n more" row under a folder whose `Folder/*` hides `n` notes (B2-23).
     pub hidden: Option<usize>,
     /// The file's modified time, which the phone library's rows show as "2 min ago". The desktop
     /// sidebar does not show it; the phone list formats it for the rows in view, without looking
     /// the entry up.
     pub modified: u64,
+}
+
+impl TreeRow {
+    /// What stands at the row's right end: a folder's number, or when a note with nothing to call
+    /// it by last changed.
+    pub(crate) fn tail(&self) -> Option<String> {
+        match self.named {
+            Named::Blank => Some(crate::ui::when(self.modified)).filter(|s| !s.is_empty()),
+            _ => self.count.map(|n| n.to_string()),
+        }
+    }
 }
 
 /// What a library edit or the calendar changes: the counts and the three quick lists.
@@ -51,10 +70,14 @@ struct StatsKey {
 struct RowsKey {
     generation: u64,
     open: (usize, u64),
+    /// The main folders folded shut.
+    folded: (usize, u64),
     order: Option<usize>,
     single: bool,
-    /// The folders whose "Show all n" was pressed (B2-23).
+    /// The folders whose "Show n more" was pressed (B2-23).
     show_all: (usize, u64),
+    /// The open note, when only that keeps its row in the tree ([`Workspace::kept_open`]).
+    kept_open: (usize, u64),
 }
 
 /// The sidebar's lists, built from the Workspace's entries when their key moves.
@@ -253,12 +276,14 @@ impl Workspace {
         let key = RowsKey {
             generation,
             open: open_key(&self.expanded),
+            folded: open_key(&self.folded_tops),
             order: self
                 .shell
                 .order()
                 .map(|o| o.len() + self.shell.listed().len()),
             single,
             show_all: open_key(&self.show_all_folders),
+            kept_open: open_key(&self.kept_open().into_iter().collect()),
         };
         if self.sidebar_model.rows_key == Some(key) && !rebuilt {
             return;
@@ -276,6 +301,41 @@ impl Workspace {
         self.sidebar_model.rebuilds += 1;
     }
 
+    /// Whether the folder at `row` shows what is in it. A main folder does until it is folded, any
+    /// other once it is unfolded.
+    pub(crate) fn unfolded(&self, row: &EntryKey) -> bool {
+        match crate::shared_store::top_of_row(row.id()) {
+            Some(top) => !self.folded_tops.contains(top),
+            None => self.expanded.contains(row),
+        }
+    }
+
+    /// Folds or unfolds the folder at `row`: every arrow, key and drag goes through here.
+    pub(crate) fn set_unfolded(&mut self, row: &EntryKey, open: bool) {
+        match crate::shared_store::top_of_row(row.id()) {
+            Some(top) if open => {
+                self.folded_tops.remove(top);
+            }
+            Some(top) => {
+                self.folded_tops.insert(top.to_string());
+            }
+            None if open => {
+                self.expanded.insert(row.clone());
+            }
+            None => {
+                self.expanded.remove(row);
+            }
+        }
+    }
+
+    /// Unfolds every folder above the entry `id`, so its row shows.
+    pub(crate) fn unfold_above(&mut self, id: &str) {
+        let up: Vec<EntryKey> = self.ancestors(id).iter().map(|e| e.key()).collect();
+        for row in up {
+            self.set_unfolded(&row, true);
+        }
+    }
+
     /// The name of a row's elements: its id, and its folder too when another row has the id.
     pub(crate) fn row_tag(&self, folder: &str, id: &str) -> String {
         if self.sidebar_model.twice.contains(id) {
@@ -285,11 +345,24 @@ impl Workspace {
         }
     }
 
+    /// The open note, when its folder's `Folder/*` line would hide its row: what is on screen is
+    /// always in the tree, marked.
+    fn kept_open(&self) -> Option<EntryKey> {
+        let order = self.shell.order()?;
+        let e = self.current_entry()?;
+        let (dir, _) = e.meta.rel.rsplit_once('/')?;
+        (crate::delu_shell::wildcard_covers(order, dir)
+            && !crate::delu_shell::named_by_order(order, self.shell.listed(), e))
+        .then(|| e.key())
+    }
+
     fn build_tree_rows(&self, single: bool, counts: &HashMap<EntryKey, usize>) -> Vec<TreeRow> {
+        // one main folder has no row here, so nothing could unfold it again
         let is_open = |e: &crate::store::Entry| {
-            self.expanded.contains(&e.key()) || crate::shared_store::top_of_row(&e.id).is_some()
+            self.unfolded(&e.key()) || (single && crate::shared_store::top_of_row(&e.id).is_some())
         };
-        let rows: Vec<(&crate::store::Entry, usize)> = crate::tree::Tree::new(&self.entries)
+        let tree = crate::tree::Tree::new(&self.entries);
+        let rows: Vec<(&crate::store::Entry, usize)> = tree
             .rows(is_open)
             .into_iter()
             // With one top-level folder the library itself stands for the tree: its own row goes
@@ -298,23 +371,34 @@ impl Workspace {
             .filter(|(e, _)| !(single && crate::shared_store::top_of_row(&e.id).is_some()))
             .map(|(e, d)| (e, if single { d.saturating_sub(1) } else { d }))
             .collect();
+        let kept_open = self.kept_open();
         let rows = match self.shell.order() {
-            Some(order) if !order.is_empty() => {
-                crate::delu_shell::reorder(rows, order, self.shell.listed(), &self.show_all_folders)
-            }
+            Some(order) if !order.is_empty() => crate::delu_shell::reorder(
+                rows,
+                order,
+                self.shell.listed(),
+                &self.show_all_folders,
+                kept_open.as_ref(),
+            ),
             _ => rows,
         };
         let row = |e: &crate::store::Entry, depth: usize| {
             let folder = e.meta.folder.is_some() && e.note.is_none();
+            let empty = folder && tree.children_of(e).is_empty();
+            // a main folder may be empty only because it is not listed yet, so it claims no number
+            let none = (empty && crate::shared_store::top_of_row(&e.id).is_none()).then_some(0);
+            let name = crate::note_name::of(e);
             TreeRow {
                 id: e.id.clone(),
                 top: e.top.clone(),
-                title: crate::settings::display_title(&e.title).into(),
+                title: name.text,
+                named: name.by,
                 depth,
                 folder,
                 open: is_open(e),
+                empty,
                 count: if folder {
-                    counts.get(&e.key()).copied()
+                    counts.get(&e.key()).copied().or(none)
                 } else {
                     None
                 },
@@ -327,13 +411,13 @@ impl Workspace {
         while let Some((e, depth)) = rows.get(i).copied() {
             let folder = e.meta.folder.is_some() && e.note.is_none();
             let hidden = if folder && is_open(e) {
-                self.hidden_children(e)
+                self.hidden_children(e, kept_open.as_ref())
             } else {
                 0
             };
             out.push(row(e, depth));
             i += 1;
-            // the folder's own rows first, then "Show all n" at its foot (B2-23)
+            // the folder's own rows first, then "Show n more" at its foot (B2-23)
             while i < rows.len() && rows[i].1 > depth {
                 let (c, d) = rows[i];
                 out.push(row(c, d));
@@ -343,10 +427,12 @@ impl Workspace {
                 out.push(TreeRow {
                     id: format!("more:{}", e.id),
                     top: e.top.clone(),
-                    title: format!("Show all {hidden}").into(),
+                    title: format!("Show {hidden} more").into(),
+                    named: Named::Title,
                     depth: depth + 1,
                     folder: false,
                     open: false,
+                    empty: false,
                     count: None,
                     hidden: Some(hidden),
                     modified: 0,
@@ -356,9 +442,9 @@ impl Workspace {
         out
     }
 
-    /// The notes directly under `folder` that its `Folder/*` line hides (B2-23): what "Show all n"
+    /// The notes directly under `folder` that its `Folder/*` line hides (B2-23): what "Show n more"
     /// counts. 0 when no wildcard covers the folder, or the folder is already shown in full.
-    fn hidden_children(&self, folder: &crate::store::Entry) -> usize {
+    fn hidden_children(&self, folder: &crate::store::Entry, open: Option<&EntryKey>) -> usize {
         let Some(order) = self.shell.order() else {
             return 0;
         };
@@ -375,6 +461,7 @@ impl Workspace {
             .filter(|e| e.top == folder.top && e.meta.parent.as_deref() == Some(folder.id.as_str()))
             .filter(|e| e.note.is_none() && !e.meta.attachment())
             .filter(|e| !crate::delu_shell::named_by_order(order, listed, e))
+            .filter(|e| open.is_none_or(|k| *k != e.key()))
             .count()
     }
 }

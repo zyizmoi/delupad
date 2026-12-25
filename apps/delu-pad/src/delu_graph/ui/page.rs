@@ -23,7 +23,7 @@ crate::shell::region::region_view!(
     GxTop
 );
 crate::shell::region::region_view!(
-    /// The relation chips and "Only tensions".
+    /// The relation chips.
     GxChips
 );
 crate::shell::region::region_view!(
@@ -77,7 +77,7 @@ impl PageViews {
 pub(super) fn top_h(_touch: bool) -> f32 {
     crate::shell::chrome::bar_h()
 }
-/// A relation chip, and "Only tensions" beside it.
+/// A relation chip.
 pub(super) fn chip_h(touch: bool) -> f32 {
     if touch { 36. } else { 24. }
 }
@@ -85,7 +85,7 @@ pub(super) fn chip_h(touch: bool) -> f32 {
 pub(super) fn chips_h(touch: bool) -> f32 {
     chip_h(touch) + 12.
 }
-/// The notice strip over the canvas: the button in it, and the strip itself.
+/// The notice strip over the Tensions list: the button in it, and the strip itself.
 pub(super) fn notice_btn_h(touch: bool) -> f32 {
     if touch { 32. } else { 24. }
 }
@@ -252,14 +252,16 @@ impl Workspace {
             .into_any_element()
     }
 
-    /// Whether the side panel (or the loose list in its place) has anything to show on a wide layout.
+    /// Whether the side panel (or the loose list in its place) has anything to show on a wide layout. The open
+    /// note, which the Graph marks by itself, opens none: the picture has the room until a note is picked.
     pub(crate) fn gx_has_side(&self, scene: &super::scene::Scene) -> bool {
         self.gx.loose_open
-            || self
-                .gx
-                .selected
-                .as_ref()
-                .is_some_and(|p| scene.by_path.contains_key(p))
+            || (!self.gx.focus_auto
+                && self
+                    .gx
+                    .selected
+                    .as_ref()
+                    .is_some_and(|p| scene.by_path.contains_key(p)))
     }
 }
 
@@ -276,16 +278,12 @@ fn overlay_build(
     // so lies over the others.
     div()
         .size_full()
-        // the welcome card stands under the strip, however many lines the strip's words take
         .child(
             div()
                 .absolute()
                 .left_0()
                 .right_0()
                 .top_0()
-                .flex()
-                .flex_col()
-                .children(w.gx_notice(cx))
                 .children(w.gx_onboarding(notes, cx)),
         )
         .children(w.gx_overlays(&scene, cx))

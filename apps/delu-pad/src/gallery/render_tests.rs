@@ -214,7 +214,7 @@ impl gpui::Render for ToastStripProbe {
                     .debug_selector(|| "beneath-toast".to_string())
                     .on_click(move |_ev: &ClickEvent, _, _| hits.set(hits.get() + 1)),
             )
-            .children(crate::design::toast::toaster(window, cx))
+            .children(crate::design::toast::toaster(false, window, cx))
     }
 }
 

@@ -541,10 +541,11 @@ fn a_build_that_cannot_find_similar_notes_offers_nothing(cx: &mut TestAppContext
     set_for_test(None);
 }
 
-/// The welcome card stands under the strip, however many lines its words take, and inside a
-/// narrow phone.
+/// The welcome card stays inside a narrow phone, and no offer stands over the picture.
 #[gpui::test]
-fn the_graphs_welcome_card_stands_under_its_strip(cx: &mut TestAppContext) {
+fn the_graphs_welcome_card_fits_a_narrow_phone_and_no_strip_covers_the_picture(
+    cx: &mut TestAppContext,
+) {
     let _device = device(false, false);
     let files: Vec<_> = (0..12)
         .map(|i| {
@@ -563,48 +564,14 @@ fn the_graphs_welcome_card_stands_under_its_strip(cx: &mut TestAppContext) {
     for scale in [1.0, 1.3] {
         crate::themes::set_system_text_scale(scale);
         draw_graph_until_ready(cx, &ws, (320., 640.));
-        let strip = cx.debug_bounds("gx-notice").expect("the strip");
+        assert!(cx.debug_bounds("gx-notice").is_none(), "{scale}");
         let card = cx.debug_bounds("gx-onboarding").expect("the card");
-        assert!(card.top() >= strip.bottom(), "{scale}: {card:?} {strip:?}");
         assert!(card.right() <= gpui::px(320.), "{scale}: {card:?}");
     }
     crate::themes::set_system_text_scale(1.0);
 }
 
-/// The Graph's filter sheet stays under the top bar at a large system text size on a short
-/// phone, and scrolls: its title and Reset are never off the top.
-#[gpui::test]
-fn the_graph_filter_sheet_stays_in_a_short_window(cx: &mut TestAppContext) {
-    let _device = device(false, false);
-    let files: Vec<_> = (0..12)
-        .map(|i| {
-            let next = (i + 1) % 12;
-            (
-                format!("Note {i}"),
-                format!("# Note {i}\n\nSee [[Note {next}]].\n"),
-            )
-        })
-        .collect();
-    let (ws, cx) = open_files(cx, &files);
-    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, true));
-    crate::themes::set_system_text_scale(1.3);
-    ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
-    draw_graph_until_ready(cx, &ws, (320., 480.));
-    ws.update(cx, |w, cx| {
-        w.gx.filters = true;
-        cx.notify();
-    });
-    draw_graph_until_ready(cx, &ws, (320., 480.));
-    let sheet = cx.debug_bounds("gx-filters-sheet").expect("the sheet");
-    assert!(
-        sheet.top() >= gpui::px(40.) && sheet.bottom() <= gpui::px(480.),
-        "{sheet:?}"
-    );
-    crate::themes::set_system_text_scale(1.0);
-    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
-}
-
-/// The Graph's strip says the list's words, keeps the same × state and switches on where it
+/// The strip over the Tensions list says the Connections list's words, keeps the same × state and switches on where it
 /// stands.
 #[gpui::test]
 fn the_graph_strip_says_the_same_and_shares_the_cross(cx: &mut TestAppContext) {
@@ -612,7 +579,7 @@ fn the_graph_strip_says_the_same_and_shares_the_cross(cx: &mut TestAppContext) {
     let (ws, cx) = library(cx, true);
     settle(cx, &ws, WIDE);
     let in_list = end_line(cx, &ws);
-    ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
+    ws.update(cx, |w, cx| w.gx_open(Mode::Tensions, cx));
     settle(cx, &ws, WIDE);
     assert!(cx.debug_bounds("gx-notice").is_some(), "the strip");
     assert_eq!(end_line(cx, &ws), in_list, "one line for both");
@@ -628,12 +595,12 @@ fn the_graph_strip_says_the_same_and_shares_the_cross(cx: &mut TestAppContext) {
     assert_eq!(shown(cx), [""; 0], "hidden in the list too");
 }
 
-/// Turn on in the Graph's strip does it there, with no trip to Settings.
+/// Turn on in the strip does it there, with no trip to Settings.
 #[gpui::test]
 fn the_graph_strip_turns_similar_notes_on_where_it_stands(cx: &mut TestAppContext) {
     let _device = device(false, false);
     let (ws, cx) = library(cx, true);
-    ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
+    ws.update(cx, |w, cx| w.gx_open(Mode::Tensions, cx));
     settle(cx, &ws, WIDE);
     click(cx, &ws, "gx-notice-btn");
     assert!(prefs::get().meaning_search);

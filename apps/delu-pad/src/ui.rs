@@ -17,12 +17,6 @@ pub fn icon(name: &str, size: f32, color: Hsla) -> Svg {
 /// A toast's tone (`design::toast`).
 pub use crate::design::ToastTone as ToastKind;
 
-/// Column headers of the page lists: tertiary text (measured #88898B on
-/// the name / last-viewed / created columns).
-pub fn list_header_text() -> Hsla {
-    theme::c(0x88898b)
-}
-
 /// Hairline under a list header and between rows (black 4.5%).
 pub fn list_line() -> Hsla {
     theme::ca(craft::N1000, 0.045)
@@ -1058,12 +1052,41 @@ fn cap_height(ts: &WindowTextSystem, id: FontId, size: Pixels) -> Pixels {
     if let Some(c) = CAPS.with(|m| m.borrow().get(&key).copied()) {
         return c;
     }
-    let c = ts
+    let drawn = ts
         .typographic_bounds(id, size, 'H')
         .map(|b| b.size.height.abs())
-        .unwrap_or_else(|_| ts.cap_height(id, size));
+        .ok();
+    let c = capitals(drawn, ts.cap_height(id, size));
     CAPS.with(|m| m.borrow_mut().insert(key, c));
     c
+}
+
+/// The capitals' height from what an "H" measures and what the font says of itself. Each can be too
+/// tall and never too short: PingFang's own is its ideographs', and off the Mac a glyph's measured
+/// height is its whole line's, which set every label 3 to 4 points too low.
+fn capitals(drawn: Option<Pixels>, own: Pixels) -> Pixels {
+    match drawn {
+        Some(drawn) if own > px(0.) => drawn.min(own),
+        Some(drawn) => drawn,
+        None => own,
+    }
+}
+
+#[cfg(test)]
+mod capitals_tests {
+    use super::{capitals, px};
+    use core::prelude::v1::test;
+
+    #[test]
+    fn a_label_is_centred_by_its_capitals_on_every_platform() {
+        // Geist at 13: an H is 9.2 tall; cosmic-text answers with the line's 17
+        assert_eq!(capitals(Some(px(17.)), px(9.2)), px(9.2));
+        // PingFang at 13 says 11.2 of itself, its H is 9.3
+        assert_eq!(capitals(Some(px(9.3)), px(11.2)), px(9.3));
+        // a font that says nothing of itself
+        assert_eq!(capitals(Some(px(9.3)), px(0.)), px(9.3));
+        assert_eq!(capitals(None, px(9.2)), px(9.2));
+    }
 }
 
 impl Element for UiText {
@@ -1319,85 +1342,6 @@ impl Element for UiPara {
             t.paint(id, inspector_id, bounds, layout, state, window, cx)
         }
     }
-}
-
-/// CSS `corner-shape: squircle` (superellipse |x|⁴ + |y|⁴ = 1 in each `r`
-/// box): the outline of `b` inset by `i`, clockwise from the top edge.
-fn squircle_points(b: Bounds<Pixels>, radius: f32, i: f32) -> Vec<Point<Pixels>> {
-    let (x, y) = (f32::from(b.left()) + i, f32::from(b.top()) + i);
-    let (w, h) = (
-        f32::from(b.size.width) - 2. * i,
-        f32::from(b.size.height) - 2. * i,
-    );
-    let r = (radius - i).max(0.).min(w / 2.).min(h / 2.);
-    const N: usize = 24;
-    let mut out = Vec::with_capacity(4 * (N + 1));
-    // Anchor centres with the directions to the corner's start and end edges.
-    for (cx, cy, ax, ay, bx, by) in [
-        (x + w - r, y + r, 0., -1., 1., 0.),
-        (x + w - r, y + h - r, 1., 0., 0., 1.),
-        (x + r, y + h - r, 0., 1., -1., 0.),
-        (x + r, y + r, -1., 0., 0., -1.),
-    ] {
-        for k in 0..=N {
-            let t = std::f32::consts::FRAC_PI_2 * k as f32 / N as f32;
-            let (u, v) = (t.cos().max(0.).sqrt() * r, t.sin().max(0.).sqrt() * r);
-            out.push(point(px(cx + u * ax + v * bx), px(cy + u * ay + v * by)));
-        }
-    }
-    out
-}
-
-pub(crate) fn squircle_path(
-    b: Bounds<Pixels>,
-    radius: f32,
-    i: f32,
-    mut pb: PathBuilder,
-) -> Option<Path> {
-    // lyon panics on a collapsed outline (a box not laid out yet).
-    if f32::from(b.size.width) <= 2. * i + 1.
-        || f32::from(b.size.height) <= 2. * i + 1.
-        || radius <= i
-    {
-        return None;
-    }
-    let pts = squircle_points(b, radius, i);
-    pb.move_to(pts[0]);
-    for p in &pts[1..] {
-        pb.line_to(*p);
-    }
-    pb.close();
-    pb.build().ok()
-}
-
-/// A squircle-cornered fill (see `squircle_points`).
-pub fn squircle_surface(radius: f32, color: Hsla) -> Div {
-    div().relative().child(
-        canvas(
-            |b, _, _| b,
-            move |_, b, window, _| {
-                if let Some(p) = squircle_path(b, radius, 0., PathBuilder::fill()) {
-                    window.paint_path(p, color);
-                }
-            },
-        )
-        .absolute()
-        .inset_0(),
-    )
-}
-
-/// A `width` line along the inside of the squircle edge.
-pub fn squircle_outline(radius: f32, width: f32, color: Hsla) -> impl IntoElement {
-    canvas(
-        |b, _, _| b,
-        move |_, b, window, _| {
-            if let Some(p) = squircle_path(b, radius, width / 2., PathBuilder::stroke(px(width))) {
-                window.paint_path(p, color);
-            }
-        },
-    )
-    .absolute()
-    .inset_0()
 }
 
 /// A path as people read it: the home folder as "~".

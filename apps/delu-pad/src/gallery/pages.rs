@@ -996,11 +996,6 @@ fn option_list(g: &Gallery, k: K, w: &Window, cx: &mut Cx) -> Popover {
 }
 
 pub fn menus(g: &mut Gallery, w: &mut Window, cx: &mut Cx) -> Div {
-    let kind = |k: &str| {
-        img(format!("illus/kinds/{k}.svg"))
-            .flex_none()
-            .size(px(18.))
-    };
     // the app's menus
     let doc = Popover::new("am-doc")
         .menu()
@@ -1038,9 +1033,10 @@ pub fn menus(g: &mut Gallery, w: &mut Window, cx: &mut Cx) -> Div {
         .menu()
         .occlude()
         .w(px(200.))
-        .child(act("n1", "Document", cx).leading(kind("doc")))
+        .child(act("n1", "New note", cx).icon("file-text"))
+        .child(act("n4", "New folder", cx).icon("folder"))
         .child(MenuSeparator::new())
-        .child(act("n4", "Folder", cx).icon("folder"));
+        .child(act("n5", "Import", cx).icon("import").submenu(true));
     let mut sort = Popover::new("am-sort")
         .menu()
         .occlude()

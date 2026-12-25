@@ -59,6 +59,7 @@ mod fit;
 
 mod formatting;
 
+mod fresh_note;
 mod getting_started;
 mod graph;
 
@@ -78,6 +79,8 @@ mod history_scrub;
 
 mod history_pick;
 
+mod item_menus;
+
 mod keyboard_late;
 
 mod keyboard_ops;
@@ -85,6 +88,8 @@ mod keyboard_ops;
 mod merge_recovery;
 
 mod menu_keys;
+
+mod names_and_moves;
 
 mod navigation;
 
@@ -120,9 +125,11 @@ mod safe_areas;
 mod same_name;
 #[cfg(not(target_family = "wasm"))]
 mod tree_drag;
+mod tree_look;
 
 #[cfg(feature = "devtools")]
 mod region_counts;
+mod rows_and_words;
 
 mod settings;
 #[cfg(not(target_os = "android"))]

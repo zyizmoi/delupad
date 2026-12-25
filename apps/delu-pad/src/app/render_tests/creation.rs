@@ -70,14 +70,18 @@ fn new_note_in_a_folders_menu_writes_markdown(cx: &mut TestAppContext) {
     let essays = id_of(&ws, cx, "Essays");
     // chosen from the open drawer
     ws.update(cx, |w, _| w.mobile.drawer = true);
-    makes_markdown(&ws, cx, "the folder's New note", |w, window, cx| {
-        w.new_child(&essays, window, cx)
-    });
+    let before = files(&ws, cx);
+    act(&ws, cx, |w, window, cx| w.new_child(&essays, window, cx));
     draw(cx, &ws, PHONE);
     assert!(
         !ws.read_with(cx, |w, _| w.mobile.drawer),
         "the drawer is not left over the new note"
     );
+    assert_eq!(files(&ws, cx), before, "no file before the first letter");
+    cx.simulate_input("a");
+    cx.run_until_parked();
+    let made: Vec<String> = files(&ws, cx).difference(&before).cloned().collect();
+    assert_eq!(made, ["Essays/Untitled.md"]);
     assert!(
         ws.read_with(cx, |w, _| w.reader.path.is_some()),
         "Delu has the new note"
@@ -90,6 +94,12 @@ fn a_child_of_an_old_format_note_is_markdown(cx: &mut TestAppContext) {
     let (ws, cx) = open_files(cx, &[("Plan.xml".into(), old)]);
     let plan = id_of(&ws, cx, "Plan.xml");
     act(&ws, cx, |w, window, cx| w.new_child(&plan, window, cx));
+    assert!(
+        files(&ws, cx).contains("Plan.xml"),
+        "the note keeps its place until its child says something"
+    );
+    cx.simulate_input("a");
+    cx.run_until_parked();
     let child = ws.read_with(cx, |w, _| {
         let id = w.current.clone().expect("a note is open");
         assert_ne!(id, plan);
@@ -225,6 +235,8 @@ fn undo_after_a_folders_new_note_says_new_note(cx: &mut TestAppContext) {
     draw(cx, &ws, DESK);
     let essays = id_of(&ws, cx, "Essays");
     act(&ws, cx, |w, window, cx| w.new_child(&essays, window, cx));
+    cx.simulate_input("a");
+    cx.run_until_parked();
     assert_eq!(
         ws.read_with(cx, |w, _| w.file_history.next_undo()),
         Some("New note")

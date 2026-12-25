@@ -884,7 +884,7 @@ impl MarginView {
         let button = speech.and_then(|(_, a)| a).map(|a| {
             use crate::delu_reader::state::SentenceAction as A;
             let (id, label) = match a {
-                A::OpenSettings => ("sheet-sentence-settings", "Open Settings"),
+                A::OpenSettings => ("sheet-sentence-settings", "Open settings"),
                 A::SetUp => ("sheet-sentence-setup", "Set up"),
                 A::ChangeModel => ("sheet-sentence-change", "Change model"),
                 A::TryAgain => ("sheet-sentence-retry", "Try again"),

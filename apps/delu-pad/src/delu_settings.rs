@@ -1,6 +1,6 @@
 //! Settings > Delu AI (design/mockup.html, "Bring your own key"): provider list, key field,
 //! model, when it reads, caps and what it looks for. Also the settings window's own chrome: the
-//! 216 px section list and the 44 px bar with the "Settings > page" crumb.
+//! 248 px section list and the 44 px bar with the "Settings > page" crumb.
 //!
 //! Keys are kept in the OS keychain (`Secrets::Native`, service `Delupad AI keys`,
 //! [`delu_native::AI_KEYS_SERVICE`]; entries left under the legacy `pad.delu.reader`
@@ -4218,7 +4218,6 @@ fn ensure_ui(cx: &mut Context<Workspace>) {
         f.mono = true;
         f.size = 12.5;
         f.line_height = 18.;
-        f.placeholder_color = ink(Token::Ink3);
         f.suggestions = false; // a key is not prose (11.8)
         // A pasted key is never readable, not for a moment: dots while
         // typing, and a paste into the empty field saves at once (the
@@ -4257,7 +4256,6 @@ fn ensure_ui(cx: &mut Context<Workspace>) {
         f.mono = true;
         f.size = 12.5;
         f.line_height = 18.;
-        f.placeholder_color = ink(Token::Ink3);
         f.suggestions = false;
         f
     });
@@ -5097,7 +5095,7 @@ impl Workspace {
         false
     }
 
-    /// The settings window's section list (design: 216 px, "Settings" label, rows of 28 px).
+    /// The settings window's section list (design: 248 px, "Settings" label, rows of 28 px).
     pub(crate) fn settings_nav(&self, cx: &mut Context<Self>) -> AnyElement {
         let current = self.settings_page;
         let t = td();
@@ -5124,7 +5122,6 @@ impl Workspace {
             );
         let rows = crate::settings::NAV.iter().flatten().map(|&page| {
             let on = page == current;
-            let reader = page == crate::settings::Page::Reader;
             div()
                 .id(SharedString::from(format!("settings-nav-{page:?}")))
                 .debug_selector(move || format!("settings-nav-{page:?}"))
@@ -5132,7 +5129,6 @@ impl Workspace {
                 .px(px(if t { 12. } else { 8. }))
                 .flex()
                 .items_center()
-                .gap(px(8.))
                 .rounded(px(if t { 10. } else { 6. }))
                 .font_family(theme::UI_FONT)
                 .text_size(px(if t { 15. } else { 13. }))
@@ -5148,9 +5144,6 @@ impl Workspace {
                     d.bg(ink(Token::Paper3)).font_weight(FontWeight(650.))
                 })
                 .when(!on, |d| d.hover(|s| s.bg(ink(Token::Paper3))))
-                .when(reader, |d| {
-                    d.child(glyph("delu-mark", 16., ink(Token::Ink3)))
-                })
                 .child(page.title_en())
                 .on_click(cx.listener(move |w, _, _, cx| w.open_settings(page, cx)))
         });
@@ -5221,7 +5214,7 @@ impl Workspace {
     }
 
     /// The one way out of Settings (owner, 14 Dec 2026): a labelled
-    /// "Back to note" at the top left of the page bar. No Done button, no
+    /// "Back to note" ("Back" from any other page) at the top left of the page bar. No Done button, no
     /// title-bar ✕ (that reads as closing the window); Esc does the same.
     /// Keeps the `settings-close` debug id the render tests drive.
     pub(crate) fn settings_back_button(
@@ -5231,6 +5224,7 @@ impl Workspace {
     ) -> AnyElement {
         let t = td();
         let name = self.back_name();
+        let label = self.settings_back_label();
         let back = div()
             .id("settings-close")
             .debug_selector(|| "settings-close".into())
@@ -5250,12 +5244,12 @@ impl Workspace {
             // at a large system text size the label would push the page's name off the bar: the
             // chevron stands alone (its tip and aria label still say where it goes)
             .when(crate::themes::system_text_scale() < 1.5, |d| {
-                d.aria_label("Back to note").child(
+                d.aria_label(label).child(
                     div()
                         .whitespace_nowrap()
                         .text_size(px(if t { 15. } else { 13. }))
                         .font_weight(FontWeight(600.))
-                        .child("Back to note"),
+                        .child(label),
                 )
             })
             .tip(&format!("Back to {name}"), Some("Esc"))
@@ -5330,7 +5324,7 @@ impl Workspace {
                     .border_1()
                     .border_color(ink(Token::Rule2))
                     .rounded(px(12.))
-                    .shadow(crate::delu_palette::pop_shadow())
+                    .shadow(crate::design::shadow::pop())
                     .occlude()
                     .children(rows),
             )
@@ -5418,10 +5412,9 @@ impl Workspace {
         } else {
             chrome::leading(self, toggle, !phone, true, group_dx, cx).into_any_element()
         };
-        let title = if phone && !list {
+        // a phone's screens have their name as the heading below, once
+        let title = if phone {
             div().flex_1()
-        } else if phone {
-            chrome::title("Settings")
         } else {
             chrome::crumb()
                 .child(chrome::crumb_word("Settings"))

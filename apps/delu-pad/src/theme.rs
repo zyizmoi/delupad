@@ -402,11 +402,11 @@ pub fn c(hex: u32) -> Hsla {
 }
 
 /// A surface above the page (menus, dialogs, toasts, buttons, the picked
-/// segment): `light` in the light look; in dark mode a step lighter than the
-/// page, as raised surfaces are.
+/// segment): `light` in the light look; in the dark look the theme's own raised
+/// tone, a step lighter than the page.
 pub fn raised(light: Hsla) -> Hsla {
     if dark() {
-        rgbaf(0x2c, 0x2c, 0x2e, 1.)
+        delu::color(Token::Raised)
     } else {
         light
     }
@@ -571,9 +571,9 @@ impl Theme {
     pub fn text_placeholder() -> Hsla {
         delu::color(Token::Ink3)
     }
-    /// Empty-block hints: placeholders are text at ~25%.
+    /// The hints in an empty title, line, heading and caption: words to read, so meta ink.
     pub fn block_placeholder() -> Hsla {
-        delu::alpha(Token::Ink, 0.28)
+        delu::color(Token::Ink3)
     }
     /// Dark mode: 40%, as 30% of the light ink on a raised surface fades out (GitHub #319).
     pub fn text_disabled() -> Hsla {

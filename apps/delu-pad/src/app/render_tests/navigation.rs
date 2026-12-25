@@ -47,10 +47,11 @@ fn trash_graph_and_folder_pages_close_back_to_the_note(cx: &mut TestAppContext) 
     set_note_place(&ws, cx, "nobody checks the numbers", 3);
     draw(cx, &ws, (1440., 900.));
     let want = ws.read_with(cx, note_place);
+    // a folder is a place in the library, not a view over it: Back leaves it
     let cases: [(&str, &str); 3] = [
         ("trash", "trash-close"),
         ("graph", "graph-close"),
-        ("folder", "folder-close"),
+        ("folder", "nav-back"),
     ];
     for (what, probe) in cases {
         ws.update_in(cx, |w, window, cx| match what {
@@ -2540,7 +2541,7 @@ fn return_in_the_drawer_closes_it_over_the_note(cx: &mut TestAppContext) {
     assert!(editor_focused(&ws, cx));
 }
 
-/// "Show all n" is a row the arrows reach: ↩ on it brings the folder's hidden notes in.
+/// "Show n more" is a row the arrows reach: ↩ on it brings the folder's hidden notes in.
 #[gpui::test]
 fn return_on_show_all_shows_the_hidden_notes(cx: &mut TestAppContext) {
     let (ws, cx) = open_files(
@@ -2910,7 +2911,7 @@ fn f6_lands_on_the_open_notes_row_then_leaves_the_tree(cx: &mut TestAppContext) 
 }
 
 /// B2-23: a `Folder/*` line still hides the notes it does not name, but the folder now ends with
-/// "Show all n"; the click reveals them, and a reload hides them again. The count still says 3.
+/// "Show n more"; the click reveals them, and a reload hides them again. The count still says 3.
 #[gpui::test]
 fn a_folder_says_how_many_notes_it_hides(cx: &mut TestAppContext) {
     let (ws, cx) = open_files(
@@ -2948,8 +2949,8 @@ fn a_folder_says_how_many_notes_it_hides(cx: &mut TestAppContext) {
         let more = rows
             .iter()
             .find(|r| r.hidden.is_some())
-            .expect("a Show all row");
-        assert_eq!(more.title.as_ref(), "Show all 2");
+            .expect("a Show more row");
+        assert_eq!(more.title.as_ref(), "Show 2 more");
         let a = rows
             .iter()
             .position(|r| r.title == "A")
@@ -2961,7 +2962,7 @@ fn a_folder_says_how_many_notes_it_hides(cx: &mut TestAppContext) {
         assert!(at > a, "the row sits at the folder's foot");
         assert!(!rows.iter().any(|r| r.title == "B" || r.title == "C"));
     });
-    let b = cx.debug_bounds("dl-show-all").expect("the Show all row");
+    let b = cx.debug_bounds("dl-show-more").expect("the Show more row");
     cx.simulate_click(b.center(), gpui::Modifiers::none());
     cx.run_until_parked();
     draw(cx, &ws, (1440., 900.));
@@ -3315,7 +3316,7 @@ fn the_view_submenu_shows_the_checked_preset_at_both_widths(cx: &mut TestAppCont
 }
 
 /// UX slice 8 (B1) + P10: the ⋯ menu is eight rows — View ▸, Find, Connections, Note…,
-/// Move to folder…, Share link…, Download as, Delete — plus Outline on a phone when the note has
+/// Move to…, Share link…, Download, Delete — plus Outline on a phone when the note has
 /// headings. Move returned so a phone (no sidebar row menu) can move a note; pin,
 /// duplicate, child, new window, copy as Markdown, print and shortcuts stay out;
 /// Copy as Markdown and Print live inside Download ▸ now (PDF/Print only where
@@ -3470,7 +3471,7 @@ fn a_linked_note_draws_no_references_foot_at_either_width(cx: &mut TestAppContex
 
 /// Follow-up on slice 7: on a phone the ⋯ submenus drill into the same
 /// panel (‹ back row on top) instead of opening beside it and overlapping the parent
-/// menu — View, then Page width inside it, and Download as alike. Esc steps back one
+/// menu — View, then Page width inside it, and Download alike. Esc steps back one
 /// level at a time, and a touch-only phone shows no shortcut keycaps in the menu.
 #[gpui::test]
 fn compact_submenus_drill_in_without_overlapping_the_parent(cx: &mut TestAppContext) {
@@ -3587,7 +3588,7 @@ fn compact_submenus_drill_in_without_overlapping_the_parent(cx: &mut TestAppCont
         "the back row returned to the View contents"
     );
     assert!(cx.debug_bounds("dm-width-panel").is_none());
-    // Download as drills the same way.
+    // Download drills the same way.
     ws.update(cx, |w, cx| {
         w.doc_sub = Some(DocSub::Download);
         cx.notify();
@@ -3597,7 +3598,7 @@ fn compact_submenus_drill_in_without_overlapping_the_parent(cx: &mut TestAppCont
     assert!(cx.debug_bounds("dm-md").is_some(), "Markdown in the panel");
     assert!(
         cx.debug_bounds("dm-view-write").is_none(),
-        "Download as replaced the View contents"
+        "Download replaced the View contents"
     );
     assert!(
         cx.debug_bounds("dm-download").is_none(),
@@ -3785,4 +3786,74 @@ fn return_on_a_folder_keeps_the_keys_on_the_tree(cx: &mut TestAppContext) {
         Some(essays)
     );
     assert!(on_tree(cx, &ws));
+}
+
+/// The note on screen always has its row in the tree, also a new one in a folder that says "Show n
+/// more"; the number counts the others.
+#[gpui::test]
+fn the_open_note_is_never_under_show_more(cx: &mut TestAppContext) {
+    let (ws, cx) = open_files(
+        cx,
+        &[
+            ("Essays/A".to_owned(), "# A\n\nOne.\n".to_owned()),
+            ("Essays/B".to_owned(), "# B\n\nTwo.\n".to_owned()),
+            (
+                ".delu/folder-order".to_owned(),
+                "Essays\nEssays/*\nEssays/A.md\n".to_owned(),
+            ),
+        ],
+    );
+    let essays = ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| e.meta.folder.is_some() && e.title == "Essays")
+            .map(|e| e.key())
+            .expect("the folder")
+    });
+    cx.update(|window, app| {
+        ws.update(app, |w, cx| {
+            w.sidebar_open = true;
+            let place = crate::fresh_note::FreshPlace::In(Some(essays));
+            w.open_fresh(place, window, cx);
+        })
+    });
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    cx.simulate_input("H");
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    ws.read_with(cx, |w, _| {
+        let rows = &w.sidebar_model.rows;
+        let open = w.current.as_deref().expect("the note is made");
+        assert!(rows.iter().any(|r| r.id == open), "its row is there");
+        let more = rows.iter().find(|r| r.hidden.is_some());
+        assert_eq!(more.map(|r| r.title.as_ref()), Some("Show 1 more"));
+    });
+}
+
+/// The way out of Settings says "note" only when it leads to one.
+#[gpui::test]
+fn settings_says_back_to_note_only_from_a_note(cx: &mut TestAppContext) {
+    let (ws, cx) = open_files(cx, &[("Essays/A".to_owned(), "# A\n\nOne.\n".to_owned())]);
+    draw(cx, &ws, (1280., 800.));
+    let label = |cx: &mut VisualTestContext| {
+        ws.update(cx, |w, cx| {
+            w.open_settings(crate::settings::Page::General, cx)
+        });
+        cx.run_until_parked();
+        draw(cx, &ws, (1280., 800.));
+        ws.read_with(cx, |w, _| w.settings_back_label())
+    };
+    assert_eq!(label(cx), "Back to note");
+    cx.update(|window, app| {
+        ws.update(app, |w, cx| {
+            w.close_surface(window, cx);
+            let folder = w.entries.iter().find(|e| e.title == "Essays");
+            let folder = folder.map(|e| e.key()).expect("the folder");
+            w.open_folder(&folder, window, cx);
+        })
+    });
+    cx.run_until_parked();
+    draw(cx, &ws, (1280., 800.));
+    assert_eq!(label(cx), "Back");
 }

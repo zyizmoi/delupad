@@ -469,7 +469,7 @@ mod tests {
         assert_eq!(
             super::keys("⌘ + Shift + J"),
             if cfg!(target_os = "macos") {
-                "⌘⇧J"
+                "⇧⌘J"
             } else {
                 "Ctrl+Shift+J"
             }
@@ -748,7 +748,7 @@ fn first_group_hint() -> &'static str {
     }
 }
 
-/// The keys as the UI writes them (`DESIGN.md` §2): `⌘B`, `⌘⇧T`, `⌥↑` on
+/// The keys as the UI writes them (`DESIGN.md` §7, Key caps): `⌘B`, `⇧⌘T`, `⌥↑` on
 /// macOS, `Ctrl+B`, `Ctrl+Shift+T` elsewhere. Prose around a key is untouched.
 pub fn display_keys(s: &str) -> String {
     display_keys_for(s, key_hints() == KeyHints::Mac)
@@ -771,7 +771,24 @@ fn display_keys_for(s: &str, mac: bool) -> String {
     ] {
         t = t.replace(from, to);
     }
-    t
+    in_mac_order(&t)
+}
+
+/// `t` with each run of modifier signs in the Mac's order: ⌃ ⌥ ⇧ ⌘.
+fn in_mac_order(t: &str) -> String {
+    let mut out: Vec<char> = Vec::with_capacity(t.len());
+    let mut run = 0;
+    for c in t.chars() {
+        out.push(c);
+        if "⌃⌥⇧⌘".contains(c) {
+            run += 1;
+            let at = out.len() - run;
+            out[at..].sort_by_key(|c| "⌃⌥⇧⌘".find(*c));
+        } else {
+            run = 0;
+        }
+    }
+    out.into_iter().collect()
 }
 
 /// A UI label's keys for this platform (cached and leaked: labels are `'static`). The cache keys
@@ -877,18 +894,13 @@ pub(crate) fn caps_of(key: Option<&str>, default: &'static [&'static str]) -> Ve
 /// palette's built-in rows (`⌘`, `⇧`, `↩`) read Ctrl+, Shift+ and Enter off a Mac.
 fn caps_for(key: Option<&str>, default: &'static [&'static str], mac: bool) -> Vec<String> {
     match key {
-        None => default.iter().map(|cap| cap_in(cap, mac)).collect(),
-        Some("") => vec![],
-        Some(key) => {
-            let mut caps = strokes_for(key, mac).into_iter().next().unwrap_or_default();
-            // `strokes` writes the platform's order (⌃ ⌥ ⇧ ⌘); the caps read ⌘ first, as the
-            // design's "⇧⌘G" and the palette's own rows do (DESIGN.md 7)
-            if let Some(key) = caps.pop() {
-                caps.sort_by_key(|cap| cap_rank(cap));
-                caps.push(key);
-            }
+        None => {
+            let mut caps: Vec<String> = default.iter().map(|cap| cap_in(cap, mac)).collect();
+            caps.sort_by_key(|cap| cap_rank(cap));
             caps
         }
+        Some("") => vec![],
+        Some(key) => strokes_for(key, mac).into_iter().next().unwrap_or_default(),
     }
 }
 
@@ -910,13 +922,14 @@ fn cap_in(cap: &str, mac: bool) -> String {
     }
 }
 
-/// A modifier cap's place in the palette's order: ⌘, then ⌃, ⌥ and ⇧; other caps keep their end.
+/// A modifier cap's place, as `strokes_for` writes them: ⌃ ⌥ ⇧ ⌘ on a Mac, Ctrl Alt Shift Super
+/// elsewhere; other caps keep their end.
 fn cap_rank(cap: &str) -> usize {
     match cap {
-        "⌘" | "Ctrl" | "Super" | "Win" => 0,
-        "⌃" | "Control" => 1,
-        "⌥" | "Alt" => 2,
-        "⇧" | "Shift" => 3,
+        "⌃" | "Ctrl" => 0,
+        "⌥" | "Alt" => 1,
+        "⇧" | "Shift" => 2,
+        "⌘" | "Super" | "Win" => 3,
         _ => 4,
     }
 }
@@ -961,7 +974,7 @@ fn info(name: &str) -> Option<(usize, &'static str, &'static str)> {
         "HideApp" => (0, "隐藏 Delupad", "Hide Delupad"),
         "Minimize" => (0, "最小化窗口", "Minimize window"),
         "ToggleFullScreen" => (0, "进入 / 退出全屏", "Enter / exit full screen"),
-        "OpenSettings" => (0, "打开设置", "Open Settings"),
+        "OpenSettings" => (0, "打开设置", "Open settings"),
         #[cfg(feature = "perf-hud")]
         "TogglePerfHud" => (0, "开发者模式 · 性能浮层", "Developer: performance overlay"),
         "ToggleSidebar" => (0, "展开 / 收起侧栏", "Toggle sidebar"),
@@ -1613,7 +1626,6 @@ impl Workspace {
                 div()
                     .group("shortcut-row")
                     .w_full()
-                    .px(px(16.))
                     .py(px(7.))
                     .flex()
                     .flex_col()
@@ -1705,7 +1717,6 @@ impl Workspace {
             div()
                 .group("shortcut-row")
                 .w_full()
-                .px(px(16.))
                 .py(px(7.))
                 .flex()
                 .flex_col()
@@ -1856,10 +1867,11 @@ mod key_text_tests {
     fn display_keys_uses_the_platforms_notation() {
         let d = super::display_keys_for;
         assert_eq!(d("⌘ + B", true), "⌘B");
-        assert_eq!(d("⌘ + Shift + T", true), "⌘⇧T");
+        assert_eq!(d("⌘ + Shift + T", true), "⇧⌘T");
         assert_eq!(d("⌃ + ⌥ + Space", true), "⌃⌥Space");
         assert_eq!(d("⌘ N", true), "⌘N");
-        assert_eq!(d("⌘ + ⌥ + 1", true), "⌘⌥1");
+        assert_eq!(d("⌘ + ⌥ + 1", true), "⌥⌘1");
+        assert_eq!(d("⌘⇧⌥⌃K / ⌘⇧←", true), "⌃⌥⇧⌘K / ⇧⌘←");
         assert_eq!(d("搜索(⌘ + J)", true), "搜索(⌘J)");
         assert_eq!(d("⌘ + B", false), "Ctrl+B");
         assert_eq!(d("⌘ + Shift + T", false), "Ctrl+Shift+T");
@@ -1874,6 +1886,8 @@ mod key_text_tests {
         assert_eq!(caps(None, &["⌘", "["], true), ["⌘", "["]);
         assert_eq!(caps(None, &["⌘", "["], false), ["Ctrl", "["]);
         assert_eq!(caps(None, &["⌘", "⇧", "M"], false), ["Ctrl", "Shift", "M"]);
+        assert_eq!(caps(None, &["⌘", "⇧", "M"], true), ["⇧", "⌘", "M"]);
+        assert_eq!(caps(Some("cmd-shift-m"), &[], true), ["⇧", "⌘", "M"]);
         assert_eq!(caps(None, &["⌘", "↩"], false), ["Ctrl", "Enter"]);
         // the to-do command's cap is syntax, not a key: it reads the same on every platform
         assert_eq!(caps(None, &["- [ ]"], false), ["- [ ]"]);

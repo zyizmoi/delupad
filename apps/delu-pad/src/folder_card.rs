@@ -1,15 +1,15 @@
-//! A folder page's folders: a glass folder with its documents tucked inside as paper,
+//! A folder page's folders: a flat folder with its newest note peeping out,
 //! and dragging a document card into one.
 //!
-//! The folder is painted, not laid out: the papers tilt and fan, which GPUI
-//! elements cannot, so back plate, papers and the frosted front are paths in
-//! two canvases (papers below, glass above), with the labels as ordinary
-//! elements between and over them. Every motion is a spring
-//! (`sidebar_drag::{Fade, Spring}`): hover lifts the papers out one after
-//! another while the front leans back; a dragged card turns into a paper,
-//! the folder opens its mouth under it, and a drop slides it in behind the
-//! glass while the folder dips.
+//! The folder is painted, not laid out: a back plate with a tab and a front with a
+//! stepped top are paths in two canvases, with the note's page and the labels as
+//! ordinary elements between and over them. It lies flat: opaque fills and a 1 px edge,
+//! no gradient, glow or shadow (DESIGN.md §7, "Folder and note cards"). Every motion is
+//! a spring (`sidebar_drag::{Fade, Spring}`): hover lifts the note while the front leans
+//! back; a dragged card turns into a paper, the folder opens under it, and a drop slides
+//! it in behind the front while the folder dips.
 use crate::app::{RowMenu, Workspace};
+use crate::delu_theme::{self as delu, Token};
 use crate::settings::display_title;
 use crate::sidebar_drag::{Fade, Over, Spring};
 use crate::store::{Entry, EntryKey};
@@ -27,7 +27,7 @@ use web_time::{Duration, Instant};
 /// The tab's share of a folder card's height: the card is a document card's
 /// size, tab included (`folder_page.rs`), the body below the tab.
 pub(crate) const TAB: f32 = 0.06;
-/// Papers peeking out of a folder.
+/// Papers peeking out of the folder files are dropped on.
 const PAPERS: usize = 3;
 /// The carried paper: the size a paper has inside a folder, from the moment it
 /// is picked up until it is let go (same proportions as a card).
@@ -48,7 +48,7 @@ pub(crate) struct FolderCards {
     pub(crate) slots: Rc<RefCell<HashMap<String, Bounds<Pixels>>>>,
     /// How far each card / row stands from its layout place, gliding to make room (手动排序).
     motion: RefCell<HashMap<String, (Spring<2>, Instant)>>,
-    /// The folder cards' papers and counts, kept while the entries hold (`Entries::generation`).
+    /// The folder cards' papers and last edits, kept while the entries hold (`Entries::generation`).
     papers: RefCell<Papers>,
 }
 
@@ -61,22 +61,22 @@ impl FolderCards {
 }
 
 /// Each folder's children (indices into the entries, in their order), and
-/// each card's papers and count by (folder, front paper). Looking for a
-/// card's papers walked every entry once per folder under it, each frame.
+/// each card's paper and last edit by (folder, front paper). Looking for a
+/// card's paper walked every entry once per folder under it, each frame.
 #[derive(Default)]
 struct Papers {
     key: Option<u64>,
     children: HashMap<String, Vec<usize>>,
-    cards: HashMap<(String, Option<String>), (Vec<Entry>, usize)>,
+    cards: HashMap<(String, Option<String>), (Option<Entry>, u64)>,
 }
 
 struct FolderFx {
-    /// Hover: the papers rise, the front leans back.
+    /// Hover: the paper rises, the front leans back.
     open: Fade,
-    /// A card held over it: the papers part and the front drops further.
+    /// A card held over it: the front drops further.
     mouth: Fade,
-    /// Each paper's rise; the back ones are softer, so they follow the front.
-    papers: [Fade; PAPERS],
+    /// The paper's rise.
+    paper: Fade,
     /// Kicked on press and on a drop: the front dips and springs back.
     dip: Fade,
     /// A dropped document sliding in (card-local x, y, w, h).
@@ -91,11 +91,7 @@ impl FolderFx {
         Self {
             open: Fade::new(0., 260., 21.),
             mouth: Fade::new(0., 300., 23.),
-            papers: [
-                Fade::new(0., 320., 21.),
-                Fade::new(0., 230., 18.),
-                Fade::new(0., 170., 15.5),
-            ],
+            paper: Fade::new(0., 320., 21.),
             dip: Fade::new(0., 520., 15.),
             arrival: None,
             front: None,
@@ -188,13 +184,12 @@ struct Pose {
     w: f32,
     h: f32,
     lift: f32,
-    open: f32,
-    /// Front's top edge: left (higher) and right, and how far its top corners reach in
-    /// (negative: out, the flap tipping toward the viewer as it opens).
+    /// Front's top edge: left (higher) and right.
     yl: f32,
     yr: f32,
-    inset: f32,
     papers: Vec<Paper>,
+    /// Chosen in 批量管理.
+    chosen: bool,
 }
 
 fn seed(id: &str) -> u64 {
@@ -252,36 +247,28 @@ impl Paper {
         (self.cx + lx * k - ly * s, self.cy + lx * s + ly * k)
     }
 
-    /// The sheet, its hairline edge, a soft shadow and, unless real content
-    /// lies on it, lines of "text" (below a real title when `titled`).
+    /// The sheet with a note card's edge and, unless real content lies on it, lines of
+    /// "text" (below a real title when `titled`). Inside a folder it is the page's own paper, as a
+    /// note's card is; carried, it is a step above the page.
     fn paint(&self, o: Point<Pixels>, face: Face, window: &mut Window) {
-        let b = Bounds::new(
-            o + point(px(self.cx - self.w / 2.), px(self.cy - self.h / 2.)),
-            size(px(self.w), px(self.h)),
-        );
-        window.paint_drop_shadows(
-            b,
-            Corners::all(px(10.)),
-            &[BoxShadow {
-                color: theme::rgbaf(0, 0, 0, if theme::dark() { 0.3 } else { 0.07 }),
-                offset: point(px(0.), px(3.)),
-                blur_radius: px(10.),
-                spread_radius: px(0.),
-                inset: false,
-            }],
-        );
         if let Some(p) = rounded(
             o,
             (self.cx, self.cy),
-            self.w + 1.,
-            self.h + 1.,
-            10.5,
+            self.w + 2. * EDGE,
+            self.h + 2. * EDGE,
+            10. + EDGE,
             self.rot,
         ) {
-            window.paint_path(p, ca(craft::N1000, 0.08));
+            window.paint_path(p, Theme::line_sheet());
         }
         if let Some(p) = rounded(o, (self.cx, self.cy), self.w, self.h, 10., self.rot) {
-            window.paint_path(p, theme::raised(Theme::bg_body()));
+            let sheet = Theme::bg_body();
+            let fill = if face == Face::Content {
+                sheet
+            } else {
+                theme::raised(sheet)
+            };
+            window.paint_path(p, fill);
         }
         let mut rng = self.seed;
         let mut next = || {
@@ -331,131 +318,77 @@ impl Paper {
     }
 }
 
-/// The folder's back: a plate with a tab on its top-left.
-fn back_plate(o: Point<Pixels>, p: &Pose, window: &mut Window) {
-    let (w, h, r) = (p.w, p.h, 18.);
-    let top = TAB * h + p.lift;
-    let tab_top = p.lift;
-    let tab = 0.40 * w;
-    let pt = |x: f32, y: f32| o + point(px(x), px(y));
-    let mut pb = PathBuilder::fill();
-    pb.move_to(pt(0., h - r + p.lift));
-    pb.line_to(pt(0., tab_top + r));
-    pb.curve_to(pt(r, tab_top), pt(0., tab_top));
-    pb.line_to(pt(tab - 22., tab_top));
-    pb.cubic_bezier_to(pt(tab + 14., top), pt(tab - 6., tab_top), pt(tab - 2., top));
-    pb.line_to(pt(w - r, top));
-    pb.curve_to(pt(w, top + r), pt(w, top));
-    pb.line_to(pt(w, h - r + p.lift));
-    pb.curve_to(pt(w - r, h + p.lift), pt(w, h + p.lift));
-    pb.line_to(pt(r, h + p.lift));
-    pb.curve_to(pt(0., h - r + p.lift), pt(0., h + p.lift));
-    pb.close();
-    if let Ok(path) = pb.build() {
-        window.paint_path(
-            path,
-            linear_gradient(
-                180.,
-                linear_color_stop(ca(craft::N1000, 0.11), 0.),
-                linear_color_stop(ca(craft::N1000, 0.07), 1.),
-            ),
-        );
+/// The folder's corners (DESIGN.md §7, "Folder and note cards").
+const CORNER: f32 = crate::folder_page::CARD_R;
+
+/// The line round a folder and round a note's card: one family.
+pub(crate) const EDGE: f32 = 0.5;
+
+/// One flat shape of the folder: a fill and its edge; chosen in 批量管理, a chosen card's of both.
+fn flat(shape: impl Fn(&mut PathBuilder), fill: Hsla, chosen: bool, window: &mut Window) {
+    let (fill, edge, line) = if chosen {
+        (
+            delu::color(Token::Paper3),
+            crate::folder_page::CHOSEN,
+            delu::color(Token::Ink),
+        )
+    } else {
+        (fill, EDGE, Theme::line_sheet())
+    };
+    for (mut pb, color) in [
+        (PathBuilder::fill(), fill),
+        (PathBuilder::stroke(px(edge)), line),
+    ] {
+        shape(&mut pb);
+        if let Ok(path) = pb.build() {
+            window.paint_path(path, color);
+        }
     }
 }
 
-/// The frosted front: a sheet whose top steps down from a raised left part,
-/// milky at the top and nearly opaque where the name sits, with a lit edge.
-fn glass(o: Point<Pixels>, p: &Pose, window: &mut Window) {
-    let (w, h, r) = (p.w, p.h + p.lift, 18.);
-    let (yl, yr, i) = (p.yl + p.lift, p.yr + p.lift, p.inset);
-    let step = 0.44 * w;
+/// The folder's back: a plate with a tab on its top-left. The edge lies inside the card.
+fn back_plate(o: Point<Pixels>, p: &Pose, window: &mut Window) {
+    let r = CORNER;
+    let (l, w, b) = (0.5, p.w - 0.5, p.h + p.lift - 0.5);
+    let (top, tab_top, tab) = (TAB * p.h + p.lift, p.lift + 0.5, 0.40 * p.w);
     let pt = |x: f32, y: f32| o + point(px(x), px(y));
-    let edge = |pb: &mut PathBuilder| {
-        pb.move_to(pt(i, yl + r));
-        pb.curve_to(pt(i + r, yl), pt(i, yl));
+    let shape = |pb: &mut PathBuilder| {
+        pb.move_to(pt(l, b - r));
+        pb.line_to(pt(l, tab_top + r));
+        pb.curve_to(pt(l + r, tab_top), pt(l, tab_top));
+        pb.line_to(pt(tab - 22., tab_top));
+        pb.cubic_bezier_to(pt(tab + 14., top), pt(tab - 6., tab_top), pt(tab - 2., top));
+        pb.line_to(pt(w - r, top));
+        pb.curve_to(pt(w, top + r), pt(w, top));
+        pb.line_to(pt(w, b - r));
+        pb.curve_to(pt(w - r, b), pt(w, b));
+        pb.line_to(pt(l + r, b));
+        pb.curve_to(pt(l, b - r), pt(l, b));
+        pb.close();
+    };
+    flat(shape, delu::color(Token::Paper2), p.chosen, window);
+}
+
+/// The front: an opaque sheet whose top steps down from a raised left part.
+fn front_plate(o: Point<Pixels>, p: &Pose, window: &mut Window) {
+    let r = CORNER;
+    let (l, w, b) = (0.5, p.w - 0.5, p.h + p.lift - 0.5);
+    let (yl, yr, step) = (p.yl + p.lift, p.yr + p.lift, 0.44 * p.w);
+    let pt = |x: f32, y: f32| o + point(px(x), px(y));
+    let shape = |pb: &mut PathBuilder| {
+        pb.move_to(pt(l, yl + r));
+        pb.curve_to(pt(l + r, yl), pt(l, yl));
         pb.line_to(pt(step - 16., yl));
         pb.cubic_bezier_to(pt(step + 26., yr), pt(step + 6., yl), pt(step + 6., yr));
-        pb.line_to(pt(w - i - r, yr));
-        pb.curve_to(pt(w - i, yr + r), pt(w - i, yr));
+        pb.line_to(pt(w - r, yr));
+        pb.curve_to(pt(w, yr + r), pt(w, yr));
+        pb.line_to(pt(w, b - r));
+        pb.curve_to(pt(w - r, b), pt(w, b));
+        pb.line_to(pt(l + r, b));
+        pb.curve_to(pt(l, b - r), pt(l, b));
+        pb.close();
     };
-    // The whole folder's shadow sits under the front.
-    let lift = -p.lift / 4.;
-    window.paint_drop_shadows(
-        Bounds::new(pt(6., yr + 10.), size(px(w - 12.), px(h - yr - 10.))),
-        Corners::all(px(r)),
-        &[BoxShadow {
-            color: theme::rgbaf(
-                0,
-                0,
-                0,
-                if theme::dark() {
-                    0.35
-                } else {
-                    0.06 + 0.04 * lift
-                },
-            ),
-            offset: point(px(0.), px(8. + 6. * lift)),
-            blur_radius: px(22. + 10. * lift),
-            spread_radius: px(-2.),
-            inset: false,
-        }],
-    );
-    let mut pb = PathBuilder::fill();
-    edge(&mut pb);
-    pb.line_to(pt(w, h - r));
-    pb.curve_to(pt(w - r, h), pt(w, h));
-    pb.line_to(pt(r, h));
-    pb.curve_to(pt(0., h - r), pt(0., h));
-    pb.close();
-    let face = theme::raised(Theme::bg_body());
-    if let Ok(path) = pb.build() {
-        // Milky where the papers show through, all but opaque by the name; a faint
-        // cool tint keeps the glass apart from the white papers behind it.
-        window.paint_path(
-            path.clone(),
-            linear_gradient(
-                180.,
-                linear_color_stop(face.opacity(0.78), 0.),
-                linear_color_stop(face.opacity(0.97), 0.42),
-            ),
-        );
-        window.paint_path(
-            path,
-            linear_gradient(
-                180.,
-                linear_color_stop(ca(craft::N1000, 0.012), 0.),
-                linear_color_stop(ca(craft::N1000, 0.035), 1.),
-            ),
-        );
-    }
-    let mut hair = PathBuilder::stroke(px(1.));
-    edge(&mut hair);
-    hair.line_to(pt(w, h - r));
-    hair.curve_to(pt(w - r, h), pt(w, h));
-    hair.line_to(pt(r, h));
-    hair.curve_to(pt(0., h - r), pt(0., h));
-    hair.close();
-    if let Ok(path) = hair.build() {
-        window.paint_path(path, ca(craft::N1000, 0.07));
-    }
-    // The lit top edge: brighter as the front leans into the light.
-    let mut lit = PathBuilder::stroke(px(1.5));
-    edge(&mut lit);
-    if let Ok(path) = lit.build() {
-        window.paint_path(
-            path,
-            theme::rgbaf(
-                255,
-                255,
-                255,
-                if theme::dark() {
-                    0.18
-                } else {
-                    0.85 + 0.15 * p.open.clamp(0., 1.)
-                },
-            ),
-        );
-    }
+    flat(shape, delu::color(Token::Raised), p.chosen, window);
 }
 
 /// The order shown while dragging: the others as they were, the carried one at its gap.
@@ -521,7 +454,8 @@ fn aim_reorder(
 }
 
 impl Workspace {
-    fn folder_papers(&self, id: &str, front: Option<&String>) -> (Vec<Entry>, usize) {
+    /// The note that peeps out of a folder's card, and when a note in the folder last changed.
+    fn folder_paper(&self, id: &str, front: Option<&String>) -> (Option<Entry>, u64) {
         let key = self.entries.generation();
         let mut p = self.folder_page.folders.papers.borrow_mut();
         if p.key != Some(key) {
@@ -541,24 +475,19 @@ impl Workspace {
         if let Some(c) = p.cards.get(&(id.to_string(), front.cloned())) {
             return c.clone();
         }
-        let n = p.children.get(id).map_or(0, Vec::len);
-        // Papers stand for documents. A folder drawn as a paper reads as a note
-        // with the folder's name on it, so only documents are painted — but a
+        // The paper stands for a document. A folder drawn as a paper reads as a note
+        // with the folder's name on it, so only a document is painted — but a
         // folder usually holds folders for a while before a document appears,
         // and its documents usually sit deeper, so look all the way down and
-        // paint the newest ones (#123).
+        // paint the newest one (#123).
         let mut kids: Vec<&Entry> = vec![];
         self.documents_below(&p.children, id, &mut kids, 0);
-        kids.sort_by(|a, b| {
-            let lead = |e: &Entry| front.is_some_and(|f| *f == e.id);
-            lead(b).cmp(&lead(a)).then(
-                b.meta
-                    .opened
-                    .max(b.meta.modified)
-                    .cmp(&a.meta.opened.max(a.meta.modified)),
-            )
-        });
-        let card = (kids.into_iter().take(PAPERS).cloned().collect(), n);
+        let edited = kids.iter().map(|e| e.meta.modified).max().unwrap_or(0);
+        let lead = |e: &Entry| front.is_some_and(|f| *f == e.id);
+        let newest = |e: &&Entry| (lead(e), e.meta.opened.max(e.meta.modified));
+        // of two as new, the one listed first
+        let paper = kids.into_iter().rev().max_by_key(newest).cloned();
+        let card = (paper, edited);
         p.cards
             .insert((id.to_string(), front.cloned()), card.clone());
         card
@@ -611,7 +540,9 @@ impl Workspace {
                 .justify_end()
                 .child(self.record_card(&id))
                 .child(
-                    crate::ui::squircle_surface(32., Theme::fill_hover())
+                    div()
+                        .rounded(px(CORNER))
+                        .bg(Theme::fill_hover())
                         .w_full()
                         .h(px(h * (1. - TAB))),
                 )
@@ -626,7 +557,17 @@ impl Workspace {
             .fx
             .get(&id)
             .and_then(|f| f.front.clone());
-        let (kids, count) = self.folder_papers(&id, front.as_ref());
+        let (kid, edited) = self.folder_paper(&id, front.as_ref());
+        // the number the sidebar has beside the folder
+        self.sync_sidebar_stats();
+        let count = self
+            .sidebar_model
+            .counts
+            .get(&e.key())
+            .copied()
+            .unwrap_or(0);
+
+        let chosen = self.is_chosen(e);
 
         // ---- Springs.
         let fx = self
@@ -641,65 +582,37 @@ impl Workspace {
         });
         fx.open.to = if hot || over { 1. } else { 0. };
         fx.mouth.to = if over { 1. } else { 0. };
-        for p in &mut fx.papers {
-            p.to = fx.open.to + 0.35 * fx.mouth.to;
-        }
-        let mut moving = fx.open.step(dt) | fx.mouth.step(dt) | fx.dip.step(dt);
-        for p in &mut fx.papers {
-            moving |= p.step(dt);
-        }
+        fx.paper.to = fx.mouth.to;
+        let mut moving = fx.open.step(dt) | fx.mouth.step(dt) | fx.dip.step(dt) | fx.paper.step(dt);
         let (o, m, dip) = (fx.open.p, fx.mouth.p, fx.dip.p);
-        let lift = -5. * o - 2. * m + 3. * dip;
-        let pose_of = |i: usize, r: f32| -> Paper {
-            // (dx, top, tilt°) at rest; how far hover moves them; how far a held card parts them.
-            let (rest, rise, part) = [
-                // Kept inside the card: tilted corners stay clear of the neighbours.
-                ((0.0, 0.16, 0.0), (0.0, -0.07, 0.0), (0.0, -0.03, 0.0)),
-                ((0.03, 0.135, 2.5), (0.03, -0.055, 2.0), (0.01, -0.02, 1.5)),
-                (
-                    (-0.035, 0.115, -3.0),
-                    (-0.03, -0.05, -2.5),
-                    (-0.01, -0.02, -1.5),
-                ),
-            ][i];
+        let lift = 3. * dip;
+        // At rest its top shows. Under the pointer the front sinks and shows more of it: it does not
+        // rise itself, or "+" and "…" would cover its title. A card held over the folder lifts it.
+        let mut paper = kid.as_ref().map(|k| {
             let (pw, ph) = (0.80 * w, 0.64 * h);
-            let dx = (rest.0 + rise.0 * r + part.0 * m) * w;
-            let top = (rest.1 + rise.1 * r + part.1 * m) * h + lift;
+            let top = (0.16 - 0.06 * fx.paper.p) * h + lift;
             Paper {
-                cx: w / 2. + dx,
+                cx: w / 2.,
                 cy: top + ph / 2.,
                 w: pw,
                 h: ph,
-                rot: (rest.2 + rise.2 * r + part.2 * m).to_radians(),
-                seed: 0,
-            }
-        };
-        let mut papers: Vec<Paper> = kids
-            .iter()
-            .enumerate()
-            .map(|(i, k)| Paper {
+                rot: 0.,
                 seed: seed(&k.id),
-                ..pose_of(i, fx.papers[i].p)
-            })
-            .collect();
+            }
+        });
         if let Some((aid, s)) = &mut fx.arrival {
-            let t = pose_of(0, fx.papers[0].p);
-            s.target = [t.cx - t.w / 2., t.cy - t.h / 2., t.w, t.h];
+            // where it settles: the paper's place, or that place in a folder that had none
+            if let Some(t) = &paper {
+                s.target = [t.cx - t.w / 2., t.cy - t.h / 2., t.w, t.h];
+            }
             let still = !s.step(dt);
             moving |= !still;
-            if let Some(first) = papers
-                .first_mut()
-                .filter(|_| kids.first().is_some_and(|k| &k.id == aid))
+            if let Some(p) = paper
+                .as_mut()
+                .filter(|_| kid.as_ref().is_some_and(|k| &k.id == aid))
             {
                 let [x, y, pw, ph] = s.p;
-                *first = Paper {
-                    cx: x + pw / 2.,
-                    cy: y + ph / 2.,
-                    w: pw,
-                    h: ph,
-                    rot: 0.,
-                    seed: first.seed,
-                };
+                (p.cx, p.cy, p.w, p.h) = (x + pw / 2., y + ph / 2., pw, ph);
             }
             if still {
                 fx.arrival = None;
@@ -708,27 +621,20 @@ impl Workspace {
         if moving {
             window.request_animation_frame();
         }
-        let lean = 0.03 * h * o + 0.045 * h * m + 0.05 * h * dip;
+        let lean = 0.06 * h * o + 0.015 * h * m + 0.05 * h * dip;
         let pose = Pose {
             w,
             h,
             lift,
-            open: o,
             yl: 0.49 * h + lean,
             yr: 0.54 * h + lean,
-            inset: -(3. * o + 7. * m),
-            papers,
+            papers: paper.into_iter().collect(),
+            chosen,
         };
 
-        // ---- Elements: back canvas, the front paper's title, the glass, the labels.
+        // ---- Elements: the back, the paper's first page, the front, the name.
         let record = self.folder_page.folders.bounds.clone();
         let rid = id.clone();
-        // The front paper is never tilted, so it carries the document's real first page.
-        let front_face = if kids.first().is_some_and(|k| k.meta.folder.is_none()) {
-            Face::Content
-        } else {
-            Face::Titled
-        };
         let back = {
             let pose = pose.clone();
             canvas(
@@ -737,62 +643,34 @@ impl Workspace {
                 },
                 move |b, _, window, _| {
                     back_plate(b.origin, &pose, window);
-                    for (i, p) in pose.papers.iter().enumerate().rev() {
-                        p.paint(
-                            b.origin,
-                            if i == 0 { front_face } else { Face::Sketch },
-                            window,
-                        );
+                    for p in &pose.papers {
+                        p.paint(b.origin, Face::Content, window);
                     }
                 },
             )
             .absolute()
             .inset_0()
         };
-        let title = pose.papers.first().zip(kids.first()).map(|(p, k)| {
-            if front_face == Face::Content {
-                div()
-                    .absolute()
-                    .left(px(p.cx - p.w / 2.))
-                    .top(px(p.cy - p.h / 2.))
-                    .w(px(p.w))
-                    .h(px(p.h))
-                    .rounded(px(10.))
-                    .overflow_hidden()
-                    .child(self.thumb_page(k, 12.))
-            } else {
-                div()
-                    .absolute()
-                    .left(px(p.cx - p.w / 2. + 12.))
-                    .top(px(p.cy - p.h / 2. + 10.))
-                    .w(px(p.w - 24.))
-                    .flex()
-                    .items_center()
-                    .gap(px(4.))
-                    .overflow_hidden()
-                    .text_size(px(11.))
-                    .line_height(px(16.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(Theme::text())
-                    .when_some(k.icon.clone(), |d, em| d.child(div().flex_none().child(em)))
-                    .when(k.meta.folder.is_some(), |d| {
-                        d.child(icon("folder", 12., Theme::icon()))
-                    })
-                    .child(
-                        div()
-                            .min_w_0()
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_ellipsis()
-                            .child(ui_text(display_title(&k.title))),
-                    )
-            }
+        // the paper carries the note's real first page
+        let page = pose.papers.first().zip(kid.as_ref()).map(|(p, k)| {
+            div()
+                .when(cfg!(test), |d| {
+                    d.debug_selector(|| format!("folder-paper-{id}"))
+                })
+                .absolute()
+                .left(px(p.cx - p.w / 2.))
+                .top(px(p.cy - p.h / 2.))
+                .w(px(p.w))
+                .h(px(p.h))
+                .rounded(px(10.))
+                .overflow_hidden()
+                .child(self.thumb_page(k, 12.))
         });
-        let front_glass = {
+        let front = {
             let pose = pose.clone();
             canvas(
                 |_, _, _| {},
-                move |b, _, window, _| glass(b.origin, &pose, window),
+                move |b, _, window, _| front_plate(b.origin, &pose, window),
             )
             .absolute()
             .inset_0()
@@ -801,101 +679,92 @@ impl Workspace {
             .row_menu
             .as_ref()
             .is_some_and(|r| r.id == id && r.top == e.top);
-        // The buttons come with hover only, not under a carried card.
+        // "+" comes with hover only, not under a carried card; "…" is always there.
         let reveal = if menu_on { 1. } else { (o - m).clamp(0., 1.) };
         // What the card opens and acts on: its own folder's, not a namesake's.
         let (open_key, menu_id, new_id) = (e.key(), id.clone(), e.key());
         let menu_top = e.top.clone();
         let hover_id = id.clone();
+        let foot = |s: String| {
+            div()
+                .font_family(theme::MONO_FONT)
+                .text_size(px(11.))
+                .line_height(px(16.))
+                .text_color(delu::color(Token::Ink3))
+                .whitespace_nowrap()
+                .child(s)
+        };
         let label = div()
             .absolute()
             .left(px(16.))
-            .right(px(14.))
+            .right(px(16.))
             .bottom(px(14. - lift))
             .flex()
-            .items_end()
-            .gap(px(8.))
+            .flex_col()
+            .gap(px(4.))
             .child(
                 div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .child(
-                        div()
-                            .text_size(px(15.))
-                            .line_height(px(22.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(Theme::text())
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_ellipsis()
-                            .child(ui_text(display_title(&e.title))),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(12.))
-                            .line_height(px(18.))
-                            .text_color(Theme::text_caption())
-                            .child(crate::localized_count!(
-                                count, "{} 项", "{} item", "{} items", count
-                            )),
-                    ),
+                    .when(cfg!(test), |d| {
+                        d.debug_selector(|| format!("folder-name-{id}"))
+                    })
+                    .text_size(px(15.))
+                    .line_height(px(20.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(Theme::text())
+                    .line_clamp(2)
+                    .text_ellipsis()
+                    // a `ui_text` is one line whatever the clamp says
+                    .child(crate::ui::ui_para(display_title(&e.title))),
             )
-            .when(self.batch.is_none(), |d| {
-                // A finger never hovers: there an unseen button takes no tap either, so the
-                // tap opens the folder.
-                let unseen = reveal == 0. && crate::delu_mobile::touch_density();
-                d
-                    // Outline buttons floating on the tile, round.
+            .child(
+                div()
+                    .flex()
+                    .justify_between()
+                    .gap(px(8.))
                     .child(
-                        crate::design::Button::outline(SharedString::from(format!(
-                            "page-fnew-{id}"
-                        )))
+                        foot(if count == 0 {
+                            crate::settings::tr("空", "Empty").to_string()
+                        } else {
+                            crate::localized_count!(count, "{} 篇", "{} note", "{} notes", count)
+                        })
+                        .when(cfg!(test), |d| {
+                            d.debug_selector(|| format!("folder-count-{id}-{count}"))
+                        }),
+                    )
+                    .when(count > 0, |d| d.child(foot(crate::ui::when(edited)))),
+            );
+        // A finger never hovers: there an unseen button takes no tap either.
+        let unseen = reveal == 0. && crate::delu_mobile::touch_density();
+        let tools = self.batch.is_none().then(|| {
+            crate::folder_page::card_tools(TAB * h + lift)
+                .child(
+                    crate::design::Button::ghost(SharedString::from(format!("page-fnew-{id}")))
                         .sized(crate::design::ButtonSize::Tool)
-                        .rounded_full()
+                        .icon("plus")
                         .opacity(reveal)
                         .when(unseen, |b| b.invisible())
                         .aria_label(format!("New note in {}", display_title(&e.title)))
                         .tip(crate::settings::tr("新建文档", "New note"), None)
-                        .child(
-                            crate::design::icon(
-                                "plus",
-                                16.,
-                                crate::design::color::muted_foreground(),
-                            )
-                            .with_transformation(
-                                Transformation::scale(size(0.7 + 0.3 * reveal, 0.7 + 0.3 * reveal)),
-                            ),
-                        )
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .on_click(cx.listener(
-                            move |w, _, window, cx| {
-                                cx.stop_propagation();
-                                w.new_child_at(&new_id, window, cx);
-                            },
-                        )),
-                    )
-                    .child(
-                        self.card_more(e, format!("page-fmore-{id}"), cx)
-                            .variant(crate::design::ButtonVariant::Outline)
-                            .sized(crate::design::ButtonSize::Tool)
-                            .rounded_full()
-                            .opacity(reveal)
-                            .when(unseen, |b| b.invisible()),
-                    )
-            });
-        // 批量管理: checked like a document card, its box where a card's is (12 into the folder's body).
+                        .on_click(cx.listener(move |w, _, window, cx| {
+                            cx.stop_propagation();
+                            w.new_child_at(&new_id, window, cx);
+                        })),
+                )
+                .child(self.card_more(e, format!("page-fmore-{id}"), cx))
+        });
+        // 批量管理: checked like a document card, its box in the same corner, under the tab.
         let check = self.card_check(e).map(|c| {
             div()
                 .absolute()
-                .left(px(12.))
-                .top(px(TAB * h + 12. + lift))
+                .left(px(crate::folder_page::CHECK_AT))
+                .top(px(TAB * h + crate::folder_page::CHECK_AT + lift))
                 .child(c)
         });
         div()
             .id(SharedString::from(format!("page-folder-{id}")))
             .relative()
+            .group(crate::folder_page::CARD_GROUP)
             .w_full()
             .min_w_0()
             .h(px(h))
@@ -929,7 +798,8 @@ impl Workspace {
             .when(self.batch.is_none(), |d| {
                 d.on_mouse_down(
                     MouseButton::Right,
-                    cx.listener(move |w, ev: &MouseDownEvent, _, cx| {
+                    cx.listener(move |w, ev: &MouseDownEvent, window, cx| {
+                        w.page_keys_to(&menu_id, window, cx);
                         w.row_menu = Some(RowMenu {
                             top: menu_top.clone(),
                             id: menu_id.clone(),
@@ -944,9 +814,10 @@ impl Workspace {
                 )
             })
             .child(back)
-            .children(title)
-            .child(front_glass)
+            .children(page)
+            .child(front)
             .child(label)
+            .children(tools)
             .children(check)
             .children(crate::devtools::anchor_probe(format!(
                 "card:{}",
@@ -1215,7 +1086,7 @@ impl Workspace {
             .is_some_and(|(_, since)| crate::clock::since(*since) >= DWELL)
             && let Some((folder, _)) = d.hold.take()
         {
-            self.expanded.insert(folder);
+            self.set_unfolded(&folder, true);
         }
         let Some(list) = self
             .tree_list()
@@ -1553,8 +1424,8 @@ impl Workspace {
         window.request_animation_frame();
         let [x, y, w, h] = d.rect.p;
         let chip = d.chip;
-        // The carried card is a page's skeleton (a heading bar and lines of text),
-        // painted straight onto the GPU: nothing is laid out while it moves.
+        // The carried card is a page's skeleton under its name; the lines of text are
+        // painted straight onto the GPU.
         let paper = Paper {
             cx: w / 2.,
             cy: h / 2.,
@@ -1565,10 +1436,24 @@ impl Workspace {
         };
         let lines = canvas(
             |_, _, _| {},
-            move |b, _, window, _| paper.paint(b.origin, Face::Sketch, window),
+            move |b, _, window, _| paper.paint(b.origin, Face::Titled, window),
         )
         .absolute()
         .inset_0();
+        let name = div()
+            .debug_selector(|| "drag-name".into())
+            .absolute()
+            .left(px(10.))
+            .right(px(10.))
+            .top(px(9.))
+            .overflow_hidden()
+            .whitespace_nowrap()
+            .text_ellipsis()
+            .text_size(px(11.))
+            .line_height(px(14.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(Theme::text())
+            .child(crate::note_name::of(&e).text);
         // A folder or a list row: its face as the sidebar draws it, on a lifted card.
         let face = chip.then(|| {
             div()
@@ -1616,7 +1501,7 @@ impl Workspace {
                     .rounded(px(10.))
                     .map(|d| match face {
                         Some(f) => d.child(f),
-                        None => d.child(lines),
+                        None => d.child(lines).child(name),
                     })
                     // several ticked ones move together: how many
                     .children((count > 1).then(|| {
@@ -1670,7 +1555,7 @@ fn watch_press(cx: &mut Context<Workspace>) -> AnyElement {
 // ---- Files dragged in from the Finder
 
 /// A drag of files from outside (the Finder) over a folder's page:
-/// the list dims behind a receiving tray, a glass folder whose papers (one
+/// the list dims behind a receiving tray, a folder whose papers (one
 /// per file, up to three) rise out of it, follow the pointer and part as it
 /// comes near; let go, they slide in, the folder dips, and the documents are
 /// imported where it says. Held over a folder card, that folder opens its
@@ -1689,8 +1574,6 @@ pub(crate) struct FileDrop {
     over: Option<String>,
     /// The pane's bounds last frame: anywhere in it takes the drop.
     zone: Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
-    /// Where it was let go, which the ripple spreads from.
-    drop_at: Point<Pixels>,
     inside: bool,
     show: Fade,
     veil: Fade,
@@ -1708,7 +1591,7 @@ pub(crate) struct FileDrop {
     last: Option<Instant>,
 }
 
-/// Tray illustration: the glass folder's box.
+/// Tray illustration: the folder's box.
 const ART_W: f32 = 196.;
 const ART_H: f32 = 168.;
 
@@ -1743,7 +1626,6 @@ impl FileDrop {
             over: None,
             zone: Default::default(),
             inside: false,
-            drop_at: point(px(0.), px(0.)),
             show: Fade::new(0., 240., 21.),
             veil: Fade::new(0., 160., 25.),
             arm: Fade::new(0., 300., 23.),
@@ -1969,7 +1851,6 @@ impl Workspace {
         }
         let target = d.over.clone().or(page);
         d.landed = Some(target.clone());
-        d.drop_at = d.at;
         d.land.to = 1.;
         d.dip.v += 5.5;
         if let Some(f) = d
@@ -2088,6 +1969,7 @@ impl Workspace {
             ],
             None => [0., 0.],
         };
+        let mut moving = d.tilt.step(dt);
         for f in [
             &mut d.show,
             &mut d.veil,
@@ -2095,12 +1977,11 @@ impl Workspace {
             &mut d.dip,
             &mut d.land,
             &mut d.shake,
-        ] {
-            f.step(dt);
-        }
-        d.tilt.step(dt);
-        for r in &mut d.rise {
-            r.step(dt);
+        ]
+        .into_iter()
+        .chain(&mut d.rise)
+        {
+            moving |= f.step(dt);
         }
         // Landed and settled: the tray goes.
         if d.landed.is_some() && d.land.p > 0.97 && !d.leaving {
@@ -2111,16 +1992,16 @@ impl Workspace {
             cx.notify();
             return None;
         }
-        // The tray breathes while it waits, so it draws every frame while shown.
-        window.request_animation_frame();
+        if moving || d.leaving {
+            window.request_animation_frame();
+        }
 
         // ---- The illustration's pose.
-        // `lit`: the pane's glow, full while the pointer is over it. The glass folder
-        // opens only a little with it, so it keeps its shape.
+        // `lit`: full while the pointer is over the page. The folder opens only a little with
+        // it, so it keeps its shape.
         let (show, lit, land, dip) = (d.show.unit(), d.arm.p, d.land.p, d.dip.p);
         let arm = 0.3 * lit;
         let t = crate::clock::since(d.born).as_secs_f32();
-        let breath = 0.5 + 0.5 * (t * std::f32::consts::TAU / 1.8).sin();
         let shake = d.shake.p * (t * 46.).sin() * 0.35;
         let n = d.importable().clamp(1, PAPERS);
         let (w, h) = (ART_W, ART_H);
@@ -2158,11 +2039,10 @@ impl Workspace {
             w,
             h,
             lift,
-            open: o,
             yl: 0.49 * h + lean,
             yr: 0.54 * h + lean,
-            inset: -(3. * o + 7. * m),
             papers,
+            chosen: false,
         };
         let tag = d.tag();
         // The front paper's name: the first file of the kind it shows.
@@ -2183,8 +2063,7 @@ impl Workspace {
             .unwrap_or_default();
         let summary = d.summary();
         let record = d.zone.clone();
-        let (at, drop_at, landed, veil_p, shake_x) =
-            (d.at, d.drop_at, d.landed.is_some(), d.veil.p, shake * 18.);
+        let (veil_p, shake_x) = (d.veil.p, shake * 18.);
 
         // ---- Elements.
         let accent = Theme::primary();
@@ -2276,7 +2155,7 @@ impl Workspace {
             let pose = pose.clone();
             canvas(
                 |_, _, _| {},
-                move |b, _, window, _| glass(b.origin, &pose, window),
+                move |b, _, window, _| front_plate(b.origin, &pose, window),
             )
             .absolute()
             .inset_0()
@@ -2292,7 +2171,7 @@ impl Workspace {
             .child(back)
             .children(chip)
             .child(front);
-        // The middle: the glass folder on a halo of the accent, the line under it. No box:
+        // The middle: the folder, the line under it. No box:
         // the whole pane is the place to drop.
         let middle = div()
             .relative()
@@ -2310,25 +2189,6 @@ impl Workspace {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .child(
-                        div()
-                            .absolute()
-                            .left(px(w * grow / 2. - 40.))
-                            .top(px(h * grow / 2. - 30.))
-                            .size(px(80.))
-                            .rounded_full()
-                            .shadow(vec![BoxShadow {
-                                color: if reject {
-                                    ca(craft::N1000, 0.06)
-                                } else {
-                                    accent.opacity(0.10 + 0.10 * lit + 0.06 * breath)
-                                },
-                                offset: point(px(0.), px(0.)),
-                                blur_radius: px(90.),
-                                spread_radius: px(40. + 24. * lit),
-                                inset: false,
-                            }]),
-                    )
                     .child(art),
             )
             .child(
@@ -2351,148 +2211,32 @@ impl Workspace {
                     .text_color(Theme::text_caption())
                     .child(ui_text(sub)),
             );
-        // The pane's edge: a glow breathing in from every side, a dashed line settling
-        // onto it, a halo under the pointer, and on a drop a
-        // ripple from where it landed while the edge flares.
-        let flare = if landed {
-            (land * std::f32::consts::PI).sin().max(0.)
+        // The pane's edge: one flat dashed line, the place to let go. It settles from further
+        // inside onto its place as it shows, and is stronger while the pointer is over the page.
+        let line = if reject {
+            delu::color(Token::Ink3)
         } else {
-            0.
+            accent.opacity(0.45 + 0.35 * lit.clamp(0., 1.))
         };
-        let edge = canvas(
-            move |b, _, _| record.set(Some(b)),
-            move |b, _, window, _| {
-                window.with_content_mask(Some(ContentMask { bounds: b }), |window| {
-                    let tint = if reject { ca(craft::N1000, 1.) } else { accent };
-                    let clear = tint.opacity(0.);
-                    let (x0, y0, wd, ht) = (
-                        f32::from(b.origin.x),
-                        f32::from(b.origin.y),
-                        f32::from(b.size.width),
-                        f32::from(b.size.height),
-                    );
-                    let rect = |x: f32, y: f32, w: f32, h: f32| {
-                        Bounds::new(point(px(x), px(y)), size(px(w.max(0.)), px(h.max(0.))))
-                    };
-                    // A dashed edge, set in from the pane: the place to let go. It settles
-                    // from further inside onto its place as it shows.
-                    let inset = 22. + 30. * (1. - show);
-                    let r: f32 = 88.;
-                    let ring = rect(
-                        x0 + inset + shake_x * 0.4,
-                        y0 + inset,
-                        wd - 2. * inset,
-                        ht - 2. * inset,
-                    );
-                    // The glow starts at the dashed line and fades inward: the blurred shadow of a
-                    // frame just outside it, seen only inside. Blur keeps the falloff continuous
-                    // and rounds the corners.
-                    let depth = (46. + 34. * lit + 30. * flare) * show;
-                    let a = if reject {
-                        0.10
-                    } else {
-                        (0.16 + 0.06 * breath + 0.16 * lit + 0.2 * flare) * show
-                    };
-                    let (l, t, rw, rh, big) = (
-                        f32::from(ring.left()),
-                        f32::from(ring.top()),
-                        f32::from(ring.size.width),
-                        f32::from(ring.size.height),
-                        400.,
-                    );
-                    let glow = [BoxShadow {
-                        color: tint.opacity(a),
-                        offset: point(px(0.), px(0.)),
-                        blur_radius: px(depth),
-                        spread_radius: px(0.),
-                        inset: false,
-                    }];
-                    // Masks are only rectangles, so the ring's squircle inside (see `ui::squircle_path`)
-                    // is cut in 1px rows through the corner bands (the dashed line covers the steps);
-                    // one rect between.
-                    let rr = r.min(rw / 2.).min(rh / 2.).max(0.);
-                    let n = rr.ceil() as usize;
-                    let rows = (0..n)
-                        .flat_map(|i| {
-                            let (y, hh) = (i as f32, (rr - i as f32).min(1.));
-                            let dx =
-                                rr - (rr.powi(4) - (rr - y - hh / 2.).powi(4)).max(0.).powf(0.25);
-                            [
-                                rect(l + dx, t + y, rw - 2. * dx, hh),
-                                rect(l + dx, t + rh - y - hh, rw - 2. * dx, hh),
-                            ]
-                        })
-                        .chain([rect(l, t + rr, rw, rh - 2. * rr)]);
-                    for clip in rows {
-                        window.with_content_mask(Some(ContentMask { bounds: clip }), |window| {
-                            // Each strip reaches a point inside, or GPUI culls a shadow wholly outside the clip.
-                            for side in [
-                                rect(l - big, t - big, rw + 2. * big, big + 1.),
-                                rect(l - big, t + rh - 1., rw + 2. * big, big + 1.),
-                                rect(l - big, t, big + 1., rh),
-                                rect(l + rw - 1., t, big + 1., rh),
-                            ] {
-                                window.paint_drop_shadows(side, px(0.).into(), &glow);
-                            }
-                        });
-                    }
-                    // The halo under the pointer.
-                    if !reject && !landed {
-                        let c = point(
-                            at.x.max(b.left()).min(b.right()),
-                            at.y.max(b.top()).min(b.bottom()),
-                        );
-                        window.paint_drop_shadows(
-                            Bounds::centered_at(c, size(px(40.), px(40.))),
-                            px(20.).into(),
-                            &[BoxShadow {
-                                color: accent.opacity(0.12 * lit * show),
-                                offset: point(px(0.), px(0.)),
-                                blur_radius: px(120.),
-                                spread_radius: px(70.),
-                                inset: false,
-                            }],
-                        );
-                    }
-                    let ring_a = if reject {
-                        0.22
-                    } else {
-                        (0.40 + 0.12 * breath + 0.35 * lit + 0.2 * flare).min(1.)
-                    } * show;
-                    if let Some(p) = crate::ui::squircle_path(
-                        ring,
-                        r,
-                        1.,
-                        PathBuilder::stroke(px(2.)).dash_array(&[px(6.), px(5.)]),
-                    ) {
-                        window.paint_path(p, tint.opacity(ring_a));
-                    }
-                    // The ripple from the drop.
-                    if landed {
-                        let far = wd.hypot(ht);
-                        for (k, delay) in [(0, 0.), (1, 0.18)] {
-                            let q = ((land - delay) / (1. - delay)).clamp(0., 1.);
-                            if q <= 0. {
-                                continue;
-                            }
-                            let e = 1. - (1. - q).powi(3);
-                            let rad = 30. + e * far * 0.8;
-                            let c = point(drop_at.x, drop_at.y);
-                            window.paint_quad(quad(
-                                Bounds::centered_at(c, size(px(2. * rad), px(2. * rad))),
-                                px(rad),
-                                clear,
-                                px(3. - k as f32),
-                                accent.opacity(0.5 * (1. - q)),
-                                BorderStyle::Solid,
-                            ));
-                        }
-                    }
-                })
-            },
-        )
-        .absolute()
-        .inset_0();
+        let inset = 22. + 30. * (1. - show);
+        let edge = div()
+            .absolute()
+            .inset_0()
+            .child(
+                canvas(move |b, _, _| record.set(Some(b)), |_, _, _, _| {})
+                    .absolute()
+                    .inset_0(),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .inset(px(inset))
+                    .ml(px(shake_x * 0.4))
+                    .rounded(px(CORNER))
+                    .border_2()
+                    .border_dashed()
+                    .border_color(line.opacity(show)),
+            );
         let veil = theme::raised(Theme::bg_body()).opacity(0.86 * d.veil.p.clamp(0., 1.));
         Some(
             div()

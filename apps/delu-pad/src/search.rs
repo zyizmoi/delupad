@@ -400,13 +400,7 @@ pub(crate) fn file_glyph(m: &crate::store::Meta) -> &'static str {
     }
 }
 
-/// A page without an emoji: the monochrome page glyph (the sidebar's), in
-/// a 24 slot.
-pub(crate) fn doc_icon() -> Div {
-    doc_icon_named("doc")
-}
-
-/// A page glyph by name (`doc`, `doc-md` for a Markdown file), in a 24 slot.
+/// A glyph by name (`doc`, `doc-md` for a Markdown file, `folder`), in a 24 slot.
 pub(crate) fn doc_icon_named(name: &str) -> Div {
     div()
         .flex_none()

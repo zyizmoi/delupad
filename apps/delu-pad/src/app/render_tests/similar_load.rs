@@ -246,6 +246,8 @@ fn missing_files_still_show_the_notice(cx: &mut TestAppContext) {
     let _device = Device::new(true, true, false);
     let (ws, cx) = open_with_two_notes(cx);
     open_graph(cx, &ws);
+    ws.update(cx, |w, cx| w.gx_set_mode(Mode::Tensions, cx));
+    settle(cx, &ws);
     assert!(cx.debug_bounds("gx-notice").is_some());
 }
 

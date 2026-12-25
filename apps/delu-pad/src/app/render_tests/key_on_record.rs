@@ -7,7 +7,7 @@
 //! The 0.2.0-beta.3+20261218T1625Z upgrade check (an older build saved a key for OpenAI, the
 //! new build was installed over it) showed Settings › Delu AI saying "No AI set up yet"
 //! over an OpenAI row that said "Connected" and offered "Try again", and Check me refusing with
-//! "Set up an AI in Settings › Delu AI". A saved key had come into use only after its check was
+//! "Delu needs an AI.". A saved key had come into use only after its check was
 //! answered (a read of the secret and a round trip), so a check that never finished left it
 //! saved and never in use. These tests run the new build over such a record, with a fake
 //! keychain that holds, lacks or refuses the key and counts every read.
@@ -240,7 +240,7 @@ fn a_saved_key_in_use_reads_nothing_until_check_me_and_then_once(cx: &mut TestAp
     assert_eq!(kc.reads(), 1, "the press reads the key once");
     assert!(mock.calls() > 0, "and the request goes out");
     assert!(
-        !toasts(cx).iter().any(|t| t.contains("Set up an AI")),
+        !toasts(cx).iter().any(|t| t.contains("needs an AI")),
         "no set-up line: {:?}",
         toasts(cx)
     );
@@ -281,7 +281,7 @@ fn a_saved_key_not_yet_in_use_is_ready_to_use_and_one_press_reads_it(cx: &mut Te
     pump_clock(cx, 30);
     assert_eq!(kc.reads(), 1, "the press reads the key once");
     assert!(mock.calls() > 0, "and the request goes out");
-    assert!(!toasts(cx).iter().any(|t| t.contains("Set up an AI")));
+    assert!(!toasts(cx).iter().any(|t| t.contains("needs an AI")));
 }
 
 /// AI is on once a provider is set up: a record from an older build with exactly one saved key
@@ -306,7 +306,7 @@ fn one_saved_key_and_nothing_in_use_is_in_use_at_start(cx: &mut TestAppContext) 
     pump_clock(cx, 30);
     assert_eq!(kc.reads(), 1, "the press reads the key once");
     assert!(mock.calls() > 0, "and the request goes out");
-    assert!(!toasts(cx).iter().any(|t| t.contains("Set up an AI")));
+    assert!(!toasts(cx).iter().any(|t| t.contains("needs an AI")));
 }
 
 /// A key saved now comes into use at once, whatever its check says: the check here cannot

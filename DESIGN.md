@@ -120,7 +120,7 @@ CSS names are used in the mockups. `Token::*` is the enum in [apps/delu-pad/src/
 |---|---|---|---|---|---| --- |
 | `--paper` | `Paper` | `background`, `primary_foreground` | Editor surface | `oklch(97.5% 0.008 85)` `#f9f6f1` | `oklch(18.5% 0.008 80)` `#15120f` | `#000000` |
 | `--paper-2` | `Paper2` | (`Theme::window()`) | Sidebar, status strips, footers | `oklch(95% 0.010 85)` `#f1eee7` | `oklch(15.5% 0.008 80)` `#0e0c08` | `#000000` |
-| `--paper-3` | `Paper3` | `muted`, `accent`, `secondary` | Hover, selected row, wikilink chip | `oklch(91.6% 0.013 85)` `#e7e3da` | `oklch(24% 0.010 80)` `#221f1a` | Dark |
+| `--paper-3` | `Paper3` | `muted`, `accent`, `secondary` | Hover, selected row, wikilink chip | `oklch(91.6% 0.013 85)` `#e7e3da` | `oklch(28.5% 0.010 80)` `#2d2a25` | Dark |
 | `--well` | `Well` | (`Theme::callout_fill()`) | Callout, quoted earlier note, code | `oklch(95% 0.010 85)` `#f1eee7` | `oklch(22.5% 0.010 80)` `#1e1b17` | Dark |
 | `--raised` | `Raised` | `popover`, `card`, `field` | Popovers, open note, inputs | `oklch(99% 0.005 85)` `#fdfcf8` | `oklch(22.5% 0.010 80)` `#1e1b17` | Dark |
 | `--rule` | `Rule` | `border` | Hairline dividers | `oklch(89% 0.012 85)` `#dedad2` | `oklch(26.5% 0.010 80)` `#282520` | Dark |
@@ -139,7 +139,9 @@ CSS names are used in the mockups. `Token::*` is the enum in [apps/delu-pad/src/
 | `--sel` | `delu_mobile::selection_fill()` | | Text selection (neutral) | `oklch(86% 0.022 85)` | `oklch(35% 0.018 80)` | Dark |
 | `--scrim` | `delu_palette::scrim_color()` | | Flat tint under palette, drawer | `oklch(21% 0.012 70 / 0.28)` | `oklch(8% 0.008 80 / 0.5)` | Dark |
 
-A unit test in `delu_theme.rs` checks every OKLCH value against its hex.
+A unit test in `delu_theme.rs` checks every OKLCH value against its hex. `--paper-3` shows on `--raised` as clearly in the dark look as in the light one (about 1.2 to 1), so the chosen row of a menu or the palette is easy to find.
+
+Every hint is `--ink-3`: a field's placeholder, "Enter a title", "Type / to insert content", a list's column names.
 
 ### 3.2 The two accents
 
@@ -252,6 +254,10 @@ Phone and tablet sizes are in §10. The page type itself is set by the "Delu" do
 
 248 + 64 + 620 + 52 + 340 = 1324. Below that width one side pane gives way (§10). In focus mode the sidebar goes and the margin collapses to a 40 px glyph gutter 28 px from the text.
 
+**The Notes tree.** One rule for every row: the chevron's column at 8 + 16 per level (16 wide), then 8, then the name. A note, an empty folder and "Show 7 more" leave the column empty, so everything in one folder starts at one x, one step inside its folder. The open note always has its row: "Show 7 more" never covers it. On touch the column starts at 10 and is 18 wide; the step is the same 16. A main folder is `--ink` 600, a folder inside it `--ink` 500, a note `--ink-2` 400. The open note's row and the shown folder's row are marked alike: `--paper-3`, `--ink`, 650. A folder's number counts the notes under it at any depth; an empty folder says 0 and has no chevron. The number gives way to the row's buttons whenever they show: under the pointer, with the keys on the row, or with its menu open.
+
+A click on a name goes there: a folder's page opens and the folder unfolds, and a second click changes nothing. Only the arrow folds (→ and ← from the keyboard), a main folder like any other, and what is folded stays so the next time.
+
 **Radii**
 
 | Radius | Used for |
@@ -281,6 +287,8 @@ Where the app draws the window's frame itself (Linux under GNOME, and on X11), t
 | Flat | none | Everything at rest: sidebar, page, bars, closed notes, wells |
 | Note | 1 px `--rule-2` border + `0 1px 2px` ink at 7 % (dark 40 %) | The one open note, in-flow card, selected segment |
 | Pop | 1 px `--rule-2` border + `0 16px 40px -16px` ink at 34 % (dark 70 %) | Palette, menus, sheet, drawer, selection bar, lifted block, peek card |
+
+The blur numbers are CSS's. GPUI reads `blur_radius` as the Gaussian itself, twice as soft, so `design::shadow` hands it half, in one place; never write a shadow's numbers anywhere else.
 
 Only transient layers cast the pop shadow (the window's own frame on Linux takes its ink, above). The scrim is a flat tint. The inherited component library has a five-step ladder (`design::shadow`); see the discrepancies.
 
@@ -336,6 +344,8 @@ Sizes: 28 in bars, 26 in note actions, 24 in dense strips, 44 on touch (48 in th
 ### Key caps
 
 Anatomy: mono 500 10.5/1, padding 3 5, radius 4, 1 px `--rule-2` border, `--ink-3` text on `--paper`. On a primary button: transparent fill, `--ink-3` border, `--paper-3` text. On the pear button: `--hl-ink` border and text.
+
+Modifiers stand in the Mac's order everywhere, menus, tooltips and caps alike: ⌃ ⌥ ⇧ ⌘, then the key ("⇧⌘G"). Elsewhere Ctrl, Alt, Shift, then the key.
 
 - Do: put one on every palette command and every note action.
 - Don't: show them on touch until a physical key is pressed (§10).
@@ -408,11 +418,12 @@ States:
 
 Anatomy: 680 wide (640 on tablet portrait), 132 from the top on desktop (72 on tablets), `--raised`, 1 px `--rule-2`, radius 14, pop shadow, over the flat scrim.
 
-- Input row: 54 high, search icon 18, text 18/500, placeholder `--ink-4`.
+- Input row: 54 high, search icon 18, text 18/500, placeholder `--ink-3`.
 - Section label: 12/600 `--ink-3` ("Commands", "Notes").
 - Row: min 40 high, radius 6, icon 24 column, title, sub-label 12.5 `--ink-3`, right-aligned key caps or date. Matched letters are 750 on `--hl-mark`. Body snippets are serif 15.5.
-- Footer: `--paper-2`, 12 `--ink-3`: "↑ ↓ move", "↵ run", "> commands", "# tags", "esc close".
-- States: selected row `--paper-3`. A command that sets a choice ticks the current one: the schedule commands ("Read after each paragraph", "Read every 5 minutes", "Read only when I ask") show the check at the right in place of the key caps. Empty: "Nothing matches. Try fewer letters."
+- Footer: `--paper-2`, 12 `--ink-3`: "↑ ↓ move", "↵ run", "> commands", "# tags", "esc close". Enter on a note or a folder says "↵ open". With this foot there are no prefix chips; on a phone and a tablet with no keys the chips stand instead.
+- States: selected row `--paper-3`. A command that sets a choice ticks the current one: the schedule commands ("Read after each paragraph", "Read every 5 minutes", "Read only when I ask") show the check at the right in place of the key caps. Empty: "Nothing matches. Try fewer letters.", or after ">" No command called “folder”.
+- On a folder's page the commands for a note or a folder (Rename, Delete, Duplicate, Move to folder, Copy path) act on that folder.
 - Do: show the shortcut on every command. Don't: add tabs, avatars or a preview pane.
 
 <a href="design/desktop-palette.png"><img src="design/desktop-palette.png" width="420" alt="Command palette"></a>
@@ -426,7 +437,7 @@ Anatomy: 312 wide, `--raised`, 1 px `--rule-2`, radius 10, pop shadow, padding 6
 
 ### Settings rows
 
-- Page: sidebar becomes a 216 wide section list with 28 px rows. Its first row is the way out, named after the place you came from (§10b). Page heading 28/750. Intro 14.5 `--ink-2`, max 64 characters. Two columns (300 + rest, gap 48) on the Delu AI page; the table below has the other page shapes.
+- Page: sidebar becomes a 248 wide section list, as wide as the sidebar it replaces, so the page does not move, with 28 px rows. Its first row is the way out, named after the place you came from (§10b). Page heading 28/750. Intro 14.5 `--ink-2`, max 64 characters. Two columns (300 + rest, gap 48) on the Delu AI page; the table below has the other page shapes.
 - Section label: 12.5/650 `--ink-3`, 8 below.
 - Option row: label 13 ink, hint 12 `--ink-3`, control at the end of the row and centred on it. A hint of a few words sits beside the label and the row is min 30 high. A hint that is a sentence sits under the label and the row is min 44 high, padding 7 0. On touch every row is at least 48 and the hint is always under. Rows in a group are separated by a `--rule` hairline.
 - Provider row: 28 tile with a letter, name 13.5/650, status 12 `--ink-3`, state on the right ("Connected" is a 13 px check icon and ink text; "Add key" is `--ink-3`). Selected: `--paper-3` row and an ink tile.
@@ -458,7 +469,7 @@ Anatomy: 312 wide, `--raised`, 1 px `--rule-2`, radius 10, pop shadow, padding 6
 <a href="design/settings-general.png"><img src="design/settings-general.png" width="420" alt="General: one column of flat rows"></a>
 <a href="design/settings-appearance.png"><img src="design/settings-appearance.png" width="420" alt="Appearance: rows on the left, the sample page on the right"></a>
 
-**Leaving Settings** (decided 4 Dec 2026, audit 35; amended 5 Dec 2026; simplified 14 Dec 2026, maintainer). One control, one step: a labelled "Back to note" with a chevron at the top left of the settings page bar (tooltip "Back to *the note's title* (Esc)"), on every layout. There is no title-bar ✕ (it reads as closing the window) and no "Done" button. The section column's old first-row exit is gone; the header control replaces it, including on the tablet portrait pages popup, which carries no exit row of its own. On a phone the exit lives on the page-list bar; a page's "‹ Settings" chevron alone goes from a page to the page list, and Esc steps page → list → note, one layer per press (desktop Esc leaves in one press). The control leaves through the same history step as Back, ⌘W and Esc. It is designed with navigation (§10b, frames in `design/navigation/`). "esc back to writing" stays retired: the close says where it goes, not which mode it leaves.
+**Leaving Settings** (decided 4 Dec 2026, audit 35; amended 5 Dec 2026; simplified 14 Dec 2026, maintainer). One control, one step: a labelled "Back to note" ("Back" when Settings was opened from any other page) with a chevron at the top left of the settings page bar (tooltip "Back to *the note's title* (Esc)"), on every layout. There is no title-bar ✕ (it reads as closing the window) and no "Done" button. The section column's old first-row exit is gone; the header control replaces it, including on the tablet portrait pages popup, which carries no exit row of its own. On a phone the exit lives on the page-list bar; a page's "‹ Settings" chevron alone goes from a page to the page list, and Esc steps page → list → note, one layer per press (desktop Esc leaves in one press). The control leaves through the same history step as Back, ⌘W and Esc. It is designed with navigation (§10b, frames in `design/navigation/`). "esc back to writing" stays retired: the close says where it goes, not which mode it leaves.
 
 ### Switches
 
@@ -496,6 +507,10 @@ Toasts are for the result of the user's own action, and mostly for undo: "Moved 
 
 The card menu's message is the reference: `--raised`, 1 px `--rule-2`, radius 10, pop shadow, 44 high, bottom centre of the editor (above the dock on phones). Check icon, "Marked as agreeing", an "Undo" button with no key name. 8 seconds.
 
+After a move or a delete it says what went where, by name for one thing and by number for more: Moved “Untitled” to Essays, Moved “Ideas” and 59 notes to Trash. When a folder already had a note of that name it adds the new one: as “Beta (2)”. It comes once the files have moved, never before. When more than one note went to the Trash it stays 10 seconds.
+
+A toast belongs to the page it came from. When Settings opens, or changes its page, a toast without a button goes; one with Undo stays its time. The open palette lies over toasts: they are under its dimmed layer.
+
 - Do: one line, one action, plain words.
 - Don't: toast when the reader finishes, when a note arrives, or on save. The status bar already says "saved".
 
@@ -508,7 +523,7 @@ Small empties are a single line in 12 `--ink-3`: "Nothing here yet".
 - Do: say what is true and what to do next.
 - Don't: show sample content. None of it would be the user's. No illustrations, no mascots.
 
-Task empties (an empty folder or library) follow this anatomy with one primary button; the Trash keeps its illustration empty state (recorded there, not unified).
+Task empties (an empty folder or library) follow this anatomy with one primary button; the Trash keeps its picture of a bin, in greys only, the one picture in the app.
 
 ### Getting started
 
@@ -524,6 +539,46 @@ After an update, a card at the foot of the sidebar, under the notes list and abo
 - One card in that place. Highest first: something about the writer's own files, an update waiting for a restart, this card.
 
 Mockup: [design/mockup-whats-new.html](design/mockup-whats-new.html). Code: `changelog.rs`.
+
+### The item menu
+
+One menu for a note, a folder and a main folder, the same wherever it opens: a sidebar row, a card, a list row, a page's header, a right-click, a long press. Code: `item_menu.rs`, the one list. A place leaves out what cannot apply; it never adds, renames or moves a row.
+
+Order, a line between the groups: (New note, New folder, only where no "+" is beside it) · Rename, Move to…, Pin, Duplicate · Open in new window · Show in Finder, Copy path · Download, Convert · Delete. A main folder ends in "Remove from sidebar", which touches no file and is not red. With Option held, "Copy path" becomes "Copy relative path".
+
+- Delete is always last, after a line, in the delete colour, its icon too; the editor's "…" does the same.
+- "…" ends a row that opens a dialog. No two rows share an icon. Sentence case.
+- The menu opens under its button, and above only when there is no room below.
+
+### Folder and note cards
+
+A folder's card is flat: a `--paper-2` back with a tab, a `--raised` front, radius 14, and the same hairline as a note's card; no gradient, glow or resting shadow. Its newest note, on `--paper` like a note's card, peeps out behind the front. Under the pointer the front sinks a little and shows more of the note; the note stays, so "+" and "…" never cover its title. The name is 15/600, two lines before it is cut. The foot is mono 11 `--ink-3`: how many notes are inside at any depth (the sidebar's number; "Empty" for none) and when one last changed.
+
+A note's card has when it last changed at its foot, in the same mono 11 `--ink-3`. With no words it says "Empty" in `--ink-3` where they would be. The card in your hand during a drag shows its name.
+
+Every card has its "…" at the top right, 8 from the edges on a note's card, 8 under the tab's line on a folder's. It is always drawn, `--ink-4` at rest and `--ink` under the pointer. Only the folder's "+" waits for the pointer; on touch it is not there. On touch the "…" takes 48 and long press opens the same menu.
+
+Folder and note cards have the same corners (14) and the same width. A chosen card is filled `--paper-3` inside a 2 px `--ink` ring, its tick 12 from the top and the left. With nothing chosen the bar says "Choose notes", then "3 selected".
+
+**As a list.** The rows of Today and Inbox: 40 high (44 on a tablet, 48 on a phone), the name in 13.5, one date in mono 11, hairlines between, 880 at most. The date is the one the page is sorted by ("Edited", "Created" or "Opened"). A chosen row is filled `--paper-3`.
+
+**Files dragged in from outside.** One flat dashed line around the page and the tray; nothing glows or pulses.
+
+### The Trash
+
+A page like Today: the heading, one line ("Notes you delete wait here for 30 days. Restore one and it goes back where it was."), and three columns: Note, Was in, Goes in ("27 days"). Under the pointer a row shows Restore beside its "…". The bar has "Delete after 30 days", a menu, and "Empty Trash" (`design/navigation/desktop-trash.png`).
+
+### A note without a title
+
+A list calls it by its first words, in `--ink-3`. With no words either it is "Untitled" in `--ink-3`, and in the sidebar the time of its last edit stands at the right, in mono 11, where a folder has its number. On its card, over its own words, it is "Untitled". This is what is shown, never the file: its name stays.
+
+### A new note
+
+New note opens an empty page with the keys in its title. It has no file and no row until its first letter; left empty it is gone, with nothing in the Trash. The top bar names the folder it goes into. The page is laid out as the made note will be, with the room for the line under the title, so the first letter moves nothing. New note again on an empty page stays on that page. If the file cannot be made the words stay on the page and the app says so. A quick note is the exception: its name is written in, so its file is made at once.
+
+### Moving
+
+The dialog's title says what goes: Move “Untitled” to, or Move 3 notes to. Below are a search field and the main folders' trees, drawn as in the sidebar. The folder the notes are in says "now here" in mono 11 and cannot be picked. The button is "Move".
 
 ### Other inherited components
 
@@ -746,7 +801,7 @@ Both arrows are always drawn. A greyed arrow is not hidden, so the bar never shi
 - States: hover is the row fill at 60 %, pressed is `--paper-3` and 1 px down, focus is the 2 px ring. It is the first stop in the column's tab order.
 - On touch the row is 44 high and the key cap waits for a hardware key (§7 Key caps).
 
-**One rule for every full-page view.** A view that replaces the sidebar puts its exit in the first row of the column that replaced it. At the right end of every bar, on every layout, sits its close: a 28 px ghost ✕ (44 on touch), tooltip "Back to *the place you came from* (Esc)". Settings, the Graph, Trash and a folder page all get it, so a view that replaces the note never traps you. A view that keeps the sidebar (the Graph, Trash) keeps the pair too; Esc, ⌘W, the close and a click on any note all leave it. In a full-page view Back is never greyed: with nothing before, it goes to the default page, as the exit row says.
+**One rule for every full-page view.** A view that replaces the sidebar puts its exit in the first row of the column that replaced it. At the right end of every bar, on every layout, sits its close: a 28 px ghost ✕ (44 on touch), tooltip "Back to *the place you came from* (Esc)". Settings, the Graph and Trash get it, so a view that replaces the note never traps you. A folder, Today, Inbox and Pinned are places in the library, not views over it: they have the pair and no ✕. A view that keeps the sidebar (the Graph, Trash) keeps the pair too; Esc, ⌘W, the close and a click on any note all leave it. In a full-page view Back is never greyed: with nothing before, it goes to the default page, as the exit row says.
 
 **Settings on a tablet and a phone.** Landscape has the column, so it has the row. In portrait the sidebar button and the pair stay where they are in a note; the button opens the section list as the 320 drawer, with the same exit row first. On a phone Settings is a list of pages with "‹ *place*" above it, and each page says "‹ Settings". This is the design for discrepancy 32.
 
@@ -754,7 +809,7 @@ Both arrows are always drawn. A greyed arrow is not hidden, so the bar never shi
 
 **Maintainer's change (12 Dec 2026), which overrides the phone frames above:** the visible Back chevron described here replaces the system-back-only phone bar. The rest of the phone bar is held stable as links come and go: the Links slot is always drawn (enabled whenever the Connections panel can render, its empty state included; inert `--ink-4` with no fill only when no panel could render), and the reader count pill keeps its 36 px look inside a 48 px hit area, like every other control in the bar.
 
-**The web.** The address is the place, never its name: `#/n/<id>` for a note, `#/f/<key>` for a folder, `#/today`, `#/graph`, `#/trash`, `#/settings/<page>`. The tab says "Delupad" on every page, because browser history is often synced and titles are private. A link to a note that is not in this library opens the default page with one toast: "That note isn't in this library."
+**The web.** The address is the place, never its name: `#/n/<id>` for a note, `#/f/<key>` for a folder, `#/today`, `#/graph`, `#/trash`, `#/settings/<page>` (there is no Sync page here: sync is never offered on the web). The tab says "Delupad" on every page, because browser history is often synced and titles are private. A link to a note that is not in this library opens the default page with one toast: "That note isn't in this library."
 
 **Keys.** ⌘[ and ⌘] step back and forward. Esc closes the top layer first (a menu, a dialog, a sheet), then a phone page goes to the Settings list, then it leaves Settings, the Graph or Trash. ⌘W in one of those three closes the view and goes back; a second ⌘W, or ⌘W in a note, closes the window. The palette has "Go back" and "Go forward", each with the place's name under it.
 
@@ -854,7 +909,7 @@ Ring 1 is 72 px from the centre (108 on the phone). South folds into a "+n" disc
 
 **Areas.** Notes are grouped into areas. A collapsed area is a `--paper-3` disc with a `--rule-2` ring, radius 3.3 × √notes (minimum 15), with the count inside in mono 11. An opened area is a 1 px `--rule` circle around its notes. An area is named after the folder most of its notes sit in, else its most connected note (sans 13/650) with up to three keywords from its notes (mono 11). Neither is generated text.
 
-**Tension marks.** Always the double plum line with the "≠" tile (20 high, radius 6, plum tint). Between areas the double line stays and gains a count. Tension cards reuse the margin card's wells: two passages in serif, the plum "≠" between them, Delu's question in sans beneath. "Only tensions" dims everything else in place and the strip says what is hidden in the chips' words ("Only Tensions shown · Show all"). The Connections list shares the same set and says the same words above its footer.
+**Tension marks.** Always the double plum line with the "≠" tile (20 high, radius 6, plum tint). Between areas the double line stays and gains a count. Tension cards reuse the margin card's wells: two passages in serif, the plum "≠" between them, Delu's question in sans beneath. To see only them, press Tensions: the list opens. The strip says what the chips hide in the chips' words ("Links hidden · Show all"). A tile stands in the middle of the line that is seen, between the two circles, never on one. The Connections list shares the same set and says the same words above its footer.
 
 **Level of detail**
 
@@ -870,7 +925,7 @@ At most 80 labels a frame. If drawn edges would exceed 4 × the drawn notes, or 
 
 Excerpt lines are sans 12/400 in `--ink-3`, line height 16, under the label with the same paper halo labels carry; the label itself stays sans 12/500 `--ink-2`.
 
-**Chrome.** Top bar 44 (scope, find, the layout switch "Links · Table" (a "Meaning" layout between them is later work and is not drawn until it works), then "Tensions n") plus a 36 px chip row. Side panel 380 by default (the Connections panel's dragged width, 300–560). Zoom control: three stacked 32 px buttons (48 on touch). The Table layout shows the same graph as rows; it is the keyboard and screen-reader path. Pinch zooms the Graph and the local graph, and nothing else in the app.
+**Chrome.** Top bar 44 (scope, find, the layout switch "Links · Table" (a "Meaning" layout between them is later work and is not drawn until it works), then "Tensions n") plus a 36 px chip row. Side panel 380 by default (the Connections panel's dragged width, 300–560). Zoom control: three stacked 32 px buttons (48 on touch). The side panel is shut until a note is picked; the open note is marked on the picture and opens nothing. Offers ("Set up", "Turn on") stand over the Tensions list, never over the picture. While notes are being put in their places the strip says "Placing 152 notes…". The Table layout shows the same graph as rows; it is the keyboard and screen-reader path. Pinch zooms the Graph and the local graph, and nothing else in the app.
 
 **A narrow window.** Where the bar cannot hold every part at its own width, Table shows its icon alone (named in its tooltip) and Tensions moves into the three-dot menu with its count and a check. The three dots are filled while Tensions is on.
 

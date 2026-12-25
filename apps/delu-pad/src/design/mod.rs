@@ -388,6 +388,9 @@ pub mod text {
     pub const SM_LINE: f32 = 20.;
     pub const XS: f32 = 12.;
     pub const XS_LINE: f32 = 16.;
+    /// Menus: the UI's 13 (DESIGN.md §4).
+    pub const MENU: f32 = 13.;
+    pub const MENU_LINE: f32 = 18.;
 }
 
 /// The geometry every component sizes itself by.
@@ -546,11 +549,13 @@ pub fn geo() -> &'static Geo {
 pub mod shadow {
     use super::*;
 
+    /// A shadow as the design writes it (CSS: `0 y blur spread`). CSS spreads an edge over `blur`,
+    /// a Gaussian of half that; GPUI takes `blur_radius` as the Gaussian itself, so it gets half.
     fn s(c: Hsla, y: f32, blur: f32, spread: f32) -> BoxShadow {
         BoxShadow {
             color: c,
             offset: point(px(0.), px(y)),
-            blur_radius: px(blur),
+            blur_radius: px(blur / 2.),
             spread_radius: px(spread),
             inset: false,
         }
@@ -642,5 +647,20 @@ pub mod shadow {
     /// A dialog: the popover's edge and the same pop shadow.
     pub fn dialog() -> Vec<BoxShadow> {
         popover()
+    }
+}
+
+#[cfg(test)]
+mod shadow_tests {
+    use super::shadow;
+    use gpui::{TestAppContext, px};
+
+    /// The menus' shadow is `0 16px 40px -16px` as CSS draws it: twice as soft, it lay 96 px below a
+    /// menu instead of 49, over whatever was there.
+    #[gpui::test]
+    fn the_menus_shadow_is_as_soft_as_the_design_draws_it(_: &mut TestAppContext) {
+        let pop = &shadow::pop()[0];
+        assert_eq!((pop.offset.y, pop.spread_radius), (px(16.), px(-16.)));
+        assert_eq!(pop.blur_radius, px(20.), "the Gaussian of a 40 px blur");
     }
 }
