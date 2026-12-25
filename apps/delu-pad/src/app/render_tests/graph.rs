@@ -3879,9 +3879,10 @@ fn tensions_off_in_the_graph_takes_them_off_the_side_card(cx: &mut TestAppContex
     let (ws, cx) = open_with_a_tension(cx);
     ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
     draw_graph_until_ready(cx, &ws, (1440., 900.));
+    pick_the_marked_note(cx, &ws);
     assert!(
         cx.debug_bounds("gx-group-tensions").is_some(),
-        "the side card of the note in focus lists its tension"
+        "the side card of the picked note lists its tension"
     );
     ws.update(cx, |w, cx| {
         w.gx.mask = ALL_ON & !Filter::Pulls.bit();
@@ -3966,6 +3967,7 @@ fn clamped_quotes_end_with_an_ellipsis(cx: &mut TestAppContext) {
         });
         if graph {
             draw_graph_until_ready(cx, &ws, (1440., 900.));
+            pick_the_marked_note(cx, &ws);
         }
         draw(cx, &ws, (1440., 900.));
         draw(cx, &ws, (1440., 900.));
@@ -6002,6 +6004,16 @@ fn pick_hub(cx: &mut VisualTestContext, ws: &Entity<Workspace>) {
             .map(|e| e.meta.rel.clone())
             .expect("the hub");
         w.gx_select(Some(hub), cx);
+    });
+    draw(cx, ws, (1440., 900.));
+    draw(cx, ws, (1440., 900.));
+}
+
+/// A click on the open note, which the Graph marks by itself: its side card opens.
+fn pick_the_marked_note(cx: &mut VisualTestContext, ws: &Entity<Workspace>) {
+    ws.update(cx, |w, cx| {
+        let marked = w.gx.selected.clone().expect("the open note is marked");
+        w.gx_select(Some(marked), cx);
     });
     draw(cx, ws, (1440., 900.));
     draw(cx, ws, (1440., 900.));

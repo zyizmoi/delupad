@@ -2475,13 +2475,19 @@ mod tests {
     /// The tile lies on the line between two circles, clear of the larger one's number.
     #[test]
     fn a_tile_stands_between_the_circles_not_their_centres() {
+        // to a thousandth of a point: the place is a fraction of the way, which rounds
+        let stands = |a, ra, b, rb, at: [f32; 2]| {
+            let [x, y] = between(a, ra, b, rb);
+            let near = (x - at[0]).abs() < 1e-3 && (y - at[1]).abs() < 1e-3;
+            assert!(near, "{:?}, not {at:?}", [x, y]);
+        };
         // a disc of 40 and a dot of 4, 60 apart: the line is seen from 40 to 56
-        assert_eq!(between([0., 0.], 40., [60., 0.], 4.), [48., 0.]);
-        assert_eq!(between([0., 0.], 4., [60., 0.], 40.), [12., 0.]);
-        assert_eq!(between([0., 0.], 5., [0., 60.], 5.), [0., 30.]);
+        stands([0., 0.], 40., [60., 0.], 4., [48., 0.]);
+        stands([0., 0.], 4., [60., 0.], 40., [12., 0.]);
+        stands([0., 0.], 5., [0., 60.], 5., [0., 30.]);
         // circles that touch show no line: the middle, as before
-        assert_eq!(between([0., 0.], 40., [30., 0.], 4.), [15., 0.]);
-        assert_eq!(between([7., 7.], 1., [7., 7.], 1.), [7., 7.]);
+        stands([0., 0.], 40., [30., 0.], 4., [15., 0.]);
+        stands([7., 7.], 1., [7., 7.], 1., [7., 7.]);
     }
 
     /// Agrees is told from a link without colour: it carries "=", as Disagrees carries "≠".

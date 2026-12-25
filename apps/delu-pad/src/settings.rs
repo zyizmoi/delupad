@@ -6822,7 +6822,10 @@ mod localization_tests {
         let unknown = plain_purge_error_brief(&format!("replacing {path} failed"));
         assert!(!unknown.contains(path), "no path: {unknown}");
         assert!(!unknown.contains("nothing was changed"), "{unknown}");
-        assert!(unknown.contains("trash"), "where to look: {unknown}");
+        assert!(
+            unknown.contains("Open the Trash"),
+            "where to look: {unknown}"
+        );
     }
 
     #[test]

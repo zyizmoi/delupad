@@ -548,9 +548,38 @@ fn the_palettes_new_note_works_on_the_trash_page(cx: &mut TestAppContext) {
 /// focus to the workspace root (not the hidden editor), so dispatched actions find their handlers.
 #[gpui::test]
 fn every_palette_command_runs_from_trash_graph_and_settings(cx: &mut TestAppContext) {
-    use crate::delu_palette::{COMMANDS, Row};
-    let (ws, cx) = open_with_note(cx);
+    use crate::delu_palette::{COMMANDS, CmdCtx, Row};
+    let note = (
+        "Essays/Parking".to_owned(),
+        "# Parking\n\nWords.\n".to_owned(),
+    );
+    let (ws, cx) = open_files(cx, &[note]);
     draw(cx, &ws, (1360., 900.));
+    // what acts on a note or a folder is listed on both, and so is not lost to the pages below
+    let (note, folder) = ws.read_with(cx, |w, _| {
+        let id = |title: &str| {
+            let e = w.entries.iter().find(|e| e.title == title);
+            e.map(|e| e.id.clone()).expect("it is listed")
+        };
+        (id("Parking"), id("Essays"))
+    });
+    for (what, id) in [("folder", &folder), ("note", &note)] {
+        ws.update_in(cx, |w, window, cx| w.open(id, window, cx));
+        draw(cx, &ws, (1360., 900.));
+        for (c, cmd) in COMMANDS.iter().enumerate() {
+            if cmd.ctx() != CmdCtx::Folder {
+                continue;
+            }
+            let listed = ws.update_in(cx, |w, window, cx| {
+                w.open_search(window, cx);
+                w.search.update(cx, |f, cx| f.set_text(cmd.title, cx));
+                let listed = w.palette_rows(cx).contains(&Row::Command(c));
+                w.close_search(window, cx);
+                listed
+            });
+            assert!(listed, "{} on a {what}", cmd.title);
+        }
+    }
     for page in ["trash", "graph", "settings"] {
         for (c, cmd) in COMMANDS.iter().enumerate() {
             open_page(&ws, cx, page, true);
@@ -564,8 +593,12 @@ fn every_palette_command_runs_from_trash_graph_and_settings(cx: &mut TestAppCont
                     let at = rows
                         .iter()
                         .position(|r| matches!(r, Row::Command(i) if *i == c));
-                    if cmd.ctx() == crate::delu_palette::CmdCtx::Note {
-                        assert!(at.is_none(), "{} is a note command, from {page}", cmd.title);
+                    if cmd.ctx() != crate::delu_palette::CmdCtx::Always {
+                        assert!(
+                            at.is_none(),
+                            "{} needs a note or a folder, from {page}",
+                            cmd.title
+                        );
                         w.close_search(window, cx);
                         return false;
                     }
