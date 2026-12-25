@@ -1,7 +1,7 @@
 An input method's own undo never puts another text in this one's place (delu)
 
 diff --git a/crates/gpui/src/ime_ops.rs b/crates/gpui/src/ime_ops.rs
-index ce1042711b6e328e63769d93d792bebfbd072b6a..62767eb40d31cc9eaaefd4a3210dab6b78f0615a 100644
+index ce1042711b6e328e63769d93d792bebfbd072b6a..a6a7b7eff2efbddfb90c3891b90fdb463fb66cd9 100644
 --- a/crates/gpui/src/ime_ops.rs
 +++ b/crates/gpui/src/ime_ops.rs
 @@ -5,7 +5,12 @@
@@ -84,7 +84,7 @@ index ce1042711b6e328e63769d93d792bebfbd072b6a..62767eb40d31cc9eaaefd4a3210dab6b
          self.place = Place {
              focus: focus.or(self.place.focus),
              text,
-@@ -222,6 +265,40 @@ impl ImeSession {
+@@ -222,6 +265,42 @@ impl ImeSession {
          }
      }
  
@@ -108,12 +108,14 @@ index ce1042711b6e328e63769d93d792bebfbd072b6a..62767eb40d31cc9eaaefd4a3210dab6b
 +        else {
 +            return false;
 +        };
-+        let chosen = |told: &Told| told.selection.start != told.selection.end;
-+        if self.composing.is_some() || self.told.as_ref().is_some_and(chosen) {
++        let now = field.text();
++        let units = len16(&now);
++        if now.is_empty() || now == *text || *start.min(end) > 0 || *start.max(end) < units {
 +            return false;
 +        }
-+        let now = field.text();
-+        if now.is_empty() || now == *text || *start.min(end) > 0 || *start.max(end) < len16(&now) {
++        // The writer chose all of the text, so it is theirs to replace.
++        let chosen = |told: &Told| ordered(&told.selection).len() >= units;
++        if self.composing.is_some() || self.told.as_ref().is_some_and(chosen) {
 +            return false;
 +        }
 +        let print = Print::of(text);
@@ -125,7 +127,7 @@ index ce1042711b6e328e63769d93d792bebfbd072b6a..62767eb40d31cc9eaaefd4a3210dab6b
      /// Whether a call made for the text numbered `made_for` still counts; `names_places` for one
      /// that names places in it. 0 is a call from before the keyboard was told of any text, or a
      /// key of an attached keyboard, which is for whatever has the keys.
-@@ -247,6 +324,21 @@ impl ImeSession {
+@@ -247,6 +326,21 @@ impl ImeSession {
          if !self.takes(made_for, op.names_places()) {
              return ImeOutcome::Dropped;
          }

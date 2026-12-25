@@ -382,6 +382,18 @@ fn the_keyboards_undo_of_a_move_between_lines_changes_nothing(cx: &mut TestAppCo
     refused(&mut phone, cx, "second line");
     // Pressed again, it goes one line further back.
     refused(&mut phone, cx, "first line");
+    // A word chosen in the line is not the line.
+    let line = phone.caret_line(cx);
+    phone.ed.update(cx, |e, _| {
+        e.core.sel = Selection {
+            anchor: Pos::new(line, 0),
+            head: Pos::new(line, "fourth".len()),
+        };
+    });
+    phone.hear(cx);
+    refused(&mut phone, cx, "first line");
+    phone.tap(cx, 4, usize::MAX);
+    phone.hear(cx);
     phone.call(commit("!"));
     phone.hear(cx);
     assert_eq!(

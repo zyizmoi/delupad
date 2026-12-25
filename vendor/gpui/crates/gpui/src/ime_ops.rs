@@ -285,12 +285,14 @@ impl ImeSession {
         else {
             return false;
         };
-        let chosen = |told: &Told| told.selection.start != told.selection.end;
-        if self.composing.is_some() || self.told.as_ref().is_some_and(chosen) {
+        let now = field.text();
+        let units = len16(&now);
+        if now.is_empty() || now == *text || *start.min(end) > 0 || *start.max(end) < units {
             return false;
         }
-        let now = field.text();
-        if now.is_empty() || now == *text || *start.min(end) > 0 || *start.max(end) < len16(&now) {
+        // The writer chose all of the text, so it is theirs to replace.
+        let chosen = |told: &Told| ordered(&told.selection).len() >= units;
+        if self.composing.is_some() || self.told.as_ref().is_some_and(chosen) {
             return false;
         }
         let print = Print::of(text);
