@@ -2,6 +2,46 @@
 
 What changed in Delupad for the people who write in it, newest first. The git history has every change to the code. The form of a section is written down in [changes/README.md](changes/README.md).
 
+## 0.3.0-beta.1 - 2026-12-27
+
+Delu can now use AI on your own computer, you can see which words connect two notes and share a note with a link, and moving, renaming and saving notes is much safer.
+
+### New
+
+- **Use AI on your own computer.** On Mac or Linux, run Ollama, LM Studio, llama.cpp or others and choose On this computer in Settings › Delu AI. Text goes to that app. No tensions between notes yet.
+- **See which words connect two notes.** Hold a note's card, or choose Connections in its … menu. Its notes open beside it, with lines from words to words and a way to show them in the Graph.
+- **Drag notes and folders into folders.** It works in the sidebar, ticked cards move together, and Undo takes a move back.
+- **Share a note with a link.** Anyone with it can read the note and your later changes until you stop it. You need your own server. [How to set one up](https://github.com/zyizmoi/delupad/blob/main/docs/sync-server.md#read-only-share-links)
+- **See what changed after an update.** A small card in the sidebar opens these notes, and they stay in Settings › About.
+- **Screen readers read your notes.** VoiceOver follows the cursor and your typing, names buttons and menus, and says when you move into a list, table or picture.
+- **Whole words in Chinese and Japanese.** A double-click takes the whole word, and dragged text drops between words. The word list makes the app about 2 MB larger.
+
+### Improved
+
+- **Cards on a folder's page show your words.** A note's card has its first lines, first picture and how many of Delu's comments are open. A folder's card says how many notes it holds.
+- **New note leaves no empty files behind.** The file is made at your first letter. A note without a title shows its first words in lists and search.
+- **Undo is still there when you come back to a note.** The last five notes keep it until you close the window. It also takes back Restore this version.
+
+### Fixed
+
+- **Notes with the same name no longer write over each other.** In different folders, what you open, type, delete or share is now the note you picked.
+- **Moving or renaming a note keeps every word.** Edits from other apps stay, no file is replaced, and a cut-off move finishes at the next start. A half-typed title renames nothing.
+- **Moving a note keeps its links and pictures.** Links to it still open, and its comments and History go with it. Only the addresses change in notes that link to it.
+- **Saving no longer loses a picture in a table cell.** Typing in one cell leaves the others as written, and a two-line formula no longer breaks the table.
+- **Pictures and files stay in their note's library.** They could be saved in another one, and Unused assets could offer to remove a picture that was still in use.
+- **Deleting, cutting and pasting keep your words.** A delete no longer strips the rest of a paragraph, pasting into a title loses no lines, and copied dates and file names come along.
+- **Changes from other apps no longer overwrite or jumble yours.** Your cursor stays with its words and Undo keeps working.
+- **Backspace no longer deletes both versions of a paragraph.** Where Delupad keeps two, they show as one block, and you can keep the first, the second or both.
+- **Android: what you type is no longer logged.** The beta 5 app wrote it, AI keys too, to the phone's log, and Enter could split a word. Replace any AI key you typed in it.
+- **Saving leaves the rest of your note alone.** Line breaks, blank lines, spaces and empty bullets stay. Some list edits still restyle the list.
+- **Links, formulas and footnotes survive a save.** Stray text like "^abc" no longer appears, and web addresses with Chinese letters stay whole.
+- **Full-width marks such as ＃ and ＞ stay as you typed them.** Old notes that used them for headings, lists, quotes, tables, bold or links now show plain text there.
+- **Trash and Undo do what they say.** A deleted note is always in Trash, with the time it went. Undoing a move puts the note back under its old name.
+- **PDFs and printouts leave out what you cropped.** The hidden part and a photo's location stayed in the file. The app's log no longer holds your note and folder names.
+- **Delu tells you when something is wrong.** It says when your AI service refuses a key, and Check me says why it cannot read a note.
+
+Android is experimental. Its .apk is on the release page beside the Mac and Linux files, and the tester guide says how to install it.
+
 ## 0.2.0-beta.5 - 2026-12-21
 
 Saving a note as a Markdown file works on the Mac. **The Android app was removed from this release on 22 December 2026:** it wrote what you typed, including AI keys, to the phone's system log. [What to do if you installed it](https://github.com/zyizmoi/delupad/releases/tag/v0.2.0-beta.5).

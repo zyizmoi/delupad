@@ -18,13 +18,12 @@ The category is one of:
 
 - `New`, `Improved`, `Technical`
 - `Fixed <version>`, with the released version that had the fault. It has a section in CHANGELOG.md.
-- `Android`: for people who build the Android app, which has no download. The entry is one or two plain sentences with no bold.
+- `Android`: a change that only the Android app has. The entry is one or two plain sentences with no bold. At a release it joins an entry in one of the groups, or the closing line.
 
 ## What goes in
 
 - A change that a person with the last release would notice.
-- Out: a fault that no released version had, tests, tools, sync while it is off, and phone fixes while Android has no download.
-- A model on your own computer is not mentioned until the maintainer says so.
+- Out: a fault that no released version had, tests, tools, and sync while it is off.
 - `Technical` is for speed, memory, battery, app size and security.
 - A bold sentence says what changed for you. One or two more say what to do or what happened before.
 - Plain words: no names of functions, no pixel sizes, no selling words.
@@ -56,7 +55,7 @@ One summary paragraph.
 
 - **Bold sentence.** One or two more.
 
-Android is experimental and has no download. One line for people who build it.
+Android is experimental. One line on where to get it and how to install it.
 ```
 
 - `<version>` is `X.Y.Z` or `X.Y.Z-beta.N`, and `<date>` is `YYYY-MM-DD`. A section ends at the next `## ` line. The text above the first one is the file's header. The newest section is first.

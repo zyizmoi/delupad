@@ -41,7 +41,7 @@ curl -fsSL https://delupad.app/install.sh | sh
 |---|---|---|
 | macOS (Apple silicon, Intel) | The installer above, or a `.dmg` from [Releases](https://github.com/zyizmoi/delupad/releases) | Beta |
 | Linux (x86_64, aarch64) | The installer above, or an AppImage or `.tar.gz` from [Releases](https://github.com/zyizmoi/delupad/releases) | Beta |
-| Android 8 or newer (64-bit ARM) | [Build it from source](docs/development/android.md) | Experimental |
+| Android 8 or newer (64-bit ARM) | An `.apk` from [Releases](https://github.com/zyizmoi/delupad/releases), or [build it from source](docs/development/android.md) | Experimental |
 | Web | Build it from source with `just web` | Experimental |
 
 The web build is experimental and mainly for local development. AI features in the web build need a small proxy running on your computer that adds your API key, so the key never reaches the page ([setup](CONTRIBUTING.md#live-ai-in-development)). Windows and iOS have no build yet.
@@ -75,14 +75,18 @@ Delupad is in beta. The beta has no sync, and the AI features stay off until you
 ### Notes
 
 - Each note is a plain Markdown file in a folder you choose. Delupad saves as you type and keeps earlier versions you can go back to.
-- Sort notes into folders, pin the ones you use often, and find today's notes and your inbox in the sidebar.
+- Drag notes and folders into folders, pin the ones you use often, and find today's notes and your inbox in the sidebar.
+- A folder's page shows cards with each note's first lines and how many of Delu's comments are open.
 - Deleted notes go to the Trash and stay there for a while before they are removed for good.
 - See which notes link to the one you have open, or open the Graph: a map of all your notes and the links between them.
+- Hold a note's card (with the mouse, the trackpad or a finger) to see which words connect it to other notes.
+- Share a note with a link anyone can read, through a [server you run](docs/sync-server.md#read-only-share-links) (not from the web build).
 
 ### On your devices
 
 - macOS, Linux and Android run the same app, with a layout made for phones on small screens.
 - Dictate with your keyboard's voice typing where your device offers it.
+- Screen readers such as VoiceOver read your notes and what you type.
 - Choose light or dark, a page style and a text size. Focus mode hides everything but your writing.
 - Sync your notes through your own git repository from desktop and Android (not in the beta yet), or keep the folder in a sync service you already use.
 
@@ -92,6 +96,7 @@ Delupad has no account, no telemetry, no crash reporting, no update check and no
 
 - **The AI** sends the paragraphs it reads to the AI provider you pick, or to the AI app on your computer that you choose, plus up to five short passages from earlier notes when it checks whether you contradict yourself. Before it reads for the first time, Delupad shows you where the text will go.
 - **Sync** sends the notes folder, including its hidden `.delu/` folder, to a git repository you choose, or encrypted to a Delu Sync server you choose (Delupad runs no server of its own). Both are off by default and not available in the beta. Git sync is not in the web build.
+- **Share links** send a note you choose, locked on your device, to a server you run, and its later changes until you stop the link. Not in the web build.
 - **Finding related notes** uses a 30 MB model, downloaded once from huggingface.co, that then runs on your device. Passages it finds can be sent along when the AI reads.
 - **Images from the web** in your notes stay unloaded until you click one.
 - **Voice** capture is planned and off in every build, so Delupad records no audio.

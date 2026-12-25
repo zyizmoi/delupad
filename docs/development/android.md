@@ -1,6 +1,6 @@
 # Android build
 
-**Android is experimental.** There is no release file for it, so you build it yourself. Known problems:
+**Android is experimental.** The release page has an `.apk` ([how to install it](../beta/tester-guide.md#android-experimental)), or you build it yourself. An app you build is signed with your own key, so it and the downloaded one cannot install over each other. Known problems:
 
 - A keyboard's own cut, copy and select-all buttons probably do nothing.
 - An accent (dead) key on an attached keyboard types the bare mark.
