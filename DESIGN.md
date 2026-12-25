@@ -893,7 +893,7 @@ Source: [design-notes §12](design/design-notes.md), frames in [design/mockup-id
 | Path | 2 px solid | arrowhead per step | `--ink` |
 | Between collapsed areas | 1 to 3 px by count | none | `--rule-2` |
 
-Tiles are 16 px squares, radius 5, filled with the canvas colour so the line seems to pass behind. The three coloured kinds fill the tile with their tint instead. A sample (chip, card, menu, table) draws "=" and "≠" in a gap of the line, without an arrowhead, so Agrees never reads as the Links arrow, with or without colour. Two notes with several relations share one line in the strongest style, tension first, with a count pill. The relation chips above the Graph carry a sample of each line, so the filter row is also the legend.
+Tiles are 16 px squares, radius 5, filled with the canvas colour so the line seems to pass behind. The three coloured kinds fill the tile with their tint instead. A sample (chip, card, menu, table) has its sign on the same tile, 14 px, and only the kinds without a sign can have an arrowhead, so Agrees never reads as the Links arrow, with or without colour. Two notes with several relations share one line in the strongest style, tension first, with a count pill. The relation chips above the Graph carry a sample of each line, so the filter row is also the legend.
 
 **Notes and labels.** Note radius 3 to 9 px by connection count. The current note is 12 px, pear with a 1.5 px ring. Loose notes are rings with no fill, and they are listed, never drawn on the canvas (see "Loose notes" below). Labels are sans 12/500 `--ink-2` with a 4 px canvas-coloured stroke, so a line never runs through a letter.
 

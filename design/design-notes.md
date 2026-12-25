@@ -439,7 +439,7 @@ A relation is told apart by shape first, so the graph reads in greyscale. Colour
 | Path | 2 px solid | arrowhead per step | `--g-path` |
 | Between collapsed areas | 1 to 3 px by count | none; tensions keep the double line and a count | `--g-edge` |
 
-A sample (chip, card, menu, table) draws "=" and "≠" in a gap of the line, without an arrowhead, so Agrees never reads as the Links arrow, with or without colour. Tiles are 16 px squares, radius 5, filled with the canvas colour so the line appears to pass behind them; the tension tile is 20 px high, radius 6, on the plum tint, and the "=" and "?" tiles stand on theirs. When two notes share several relations, one line is drawn in the strongest style, tension first, with a small count pill. Similar-topic lines are never drawn for the whole library, only around a focused note. Tags draw as round dots with a "#" tile.
+A sample (chip, card, menu, table) has its sign on the same tile, 14 px, and only the kinds without a sign can have an arrowhead, so Agrees never reads as the Links arrow, with or without colour. Tiles are 16 px squares, radius 5, filled with the canvas colour so the line appears to pass behind them; the tension tile is 20 px high, radius 6, on the plum tint, and the "=" and "?" tiles stand on theirs. When two notes share several relations, one line is drawn in the strongest style, tension first, with a small count pill. Similar-topic lines are never drawn for the whole library, only around a focused note. Tags draw as round dots with a "#" tile.
 
 ### 12.3 Notes, areas and labels
 
