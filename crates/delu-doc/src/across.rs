@@ -3914,6 +3914,167 @@ mod tests {
         }
     }
 
+    /// 撤销 of a move puts the links of the pages that stayed back as they were: with no
+    /// namesake, and beside one.
+    fn undo_puts_a_link_back(beside: bool) {
+        let (la, lb) = (Lib::new("back-a"), Lib::new("back-b"));
+        let linking = "see [甲](甲.md)\n";
+        put_file(&la, "甲.md", "from a\n");
+        put_file(&la, "链.md", linking);
+        if beside {
+            put_file(&lb, "甲.md", "from b\n");
+        }
+        let (mut a, mut b) = (la.open(), lb.open());
+        let was = entry_at(&mut a, "甲.md");
+        let _ = (a.list(), b.list());
+        let moved = a
+            .move_across(&mut b, &was, None, Place::Before(None))
+            .unwrap();
+        b.move_across_as(&mut a, moved.id(), None, Place::Before(None), &moved.undo())
+            .unwrap();
+        assert_eq!(la.read("链.md"), linking);
+    }
+
+    #[test]
+    fn undo_of_a_move_puts_a_link_back() {
+        undo_puts_a_link_back(false);
+    }
+
+    #[test]
+    fn undo_of_a_move_beside_a_namesake_puts_a_link_back() {
+        undo_puts_a_link_back(true);
+    }
+
+    /// 撤销 of a move gives back every byte of the moved page: its own links, and its picture
+    /// when the other folder has another of the same name.
+    fn undo_gives_back_the_page(page: &str, clash: bool) {
+        let (la, lb) = (Lib::new("bytes-a"), Lib::new("bytes-b"));
+        put_file(&la, "f.pdf", "pdf");
+        put_file(&la, ".assets/p.png", "mine");
+        put_file(&la, "甲.md", page);
+        put_file(&lb, "甲.md", "from b\n");
+        if clash {
+            put_file(&lb, ".assets/p.png", "theirs");
+        }
+        let (mut a, mut b) = (la.open(), lb.open());
+        let was = entry_at(&mut a, "甲.md");
+        let _ = b.list();
+        let moved = a
+            .move_across(&mut b, &was, None, Place::Before(None))
+            .unwrap();
+        b.move_across_as(&mut a, moved.id(), None, Place::Before(None), &moved.undo())
+            .unwrap();
+        assert_eq!(la.read("甲.md"), page);
+        // Nothing is copied back: the old folder has its own picture still.
+        assert_eq!(std::fs::read_dir(la.0.join(".assets")).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn undo_of_a_move_keeps_how_a_link_was_written() {
+        undo_gives_back_the_page("see [f](./f.pdf)\n", false);
+    }
+
+    #[test]
+    fn undo_of_a_move_gives_the_picture_its_name_back() {
+        undo_gives_back_the_page("![p](.assets/p.png)\n", true);
+    }
+
+    /// Links of a page that moves, as a person or another program writes them.
+    const MOVED_LINKS: &[&str] = &[
+        "see [f](./f.pdf)",
+        "see [f](f.pdf)",
+        "![p](.assets/p.png)",
+        "a ![p](.assets/p.png) in a line",
+        "![[p.png]]",
+        "[留](<留.md>)",
+        "[留](留.md \"titled\")",
+        "[here](甲.md)",
+        "[r][ref]\n\n[ref]: 留.md",
+    ];
+
+    /// Links of a page that stays.
+    const STAYING_LINKS: &[&str] = &[
+        "[甲](甲.md)",
+        "[甲](./甲.md)",
+        "[甲](%E7%94%B2.md)",
+        "[甲](<甲.md>)",
+        "[a][n]\n\n[n]: 甲.md",
+    ];
+
+    proptest::proptest! {
+        #![proptest_config(proptest::prelude::ProptestConfig::with_cases(48))]
+
+        /// A move and its 撤销 leave every page its first bytes, whatever its links look like;
+        /// words written in between stay, and every link then leads somewhere.
+        #[test]
+        fn a_move_and_its_undo_give_every_byte_back(
+            moved_links in proptest::sample::subsequence(MOVED_LINKS.to_vec(), 1..=4),
+            staying_links in proptest::sample::subsequence(STAYING_LINKS.to_vec(), 1..=3),
+            other in proptest::prelude::any::<bool>(),
+            namesake in proptest::prelude::any::<bool>(),
+            clash in proptest::prelude::any::<bool>(),
+            // None, a paragraph after or before the links of the page that stays, after the moved one's.
+            edit in 0..4u8,
+        ) {
+            let (la, lb) = (Lib::new("prop-a"), Lib::new("prop-b"));
+            let page = format!("{}\n", moved_links.join("\n\n"));
+            let linking = format!("{}\n", staying_links.join("\n\n"));
+            put_file(&la, "f.pdf", "pdf");
+            put_file(&la, ".assets/p.png", "mine");
+            put_file(&la, "留.md", "stays\n");
+            put_file(&la, "甲.md", &page);
+            put_file(&la, "链.md", &linking);
+            put_file(&lb, "看.md", "nothing\n");
+            if namesake {
+                put_file(&lb, "甲.md", "from b\n");
+            }
+            if clash {
+                put_file(&lb, ".assets/p.png", "theirs");
+            }
+            let (mut a, mut b) = (la.open(), lb.open());
+            let was = entry_at(&mut a, "甲.md");
+            let _ = (a.list(), b.list());
+            OTHER_DISK.with(|o| o.set(other));
+            let moved = a
+                .move_across(&mut b, &was, None, Place::Before(None))
+                .unwrap();
+            let there = if namesake { "甲 (2).md" } else { "甲.md" };
+            let append = |p: &Path| {
+                let text = std::fs::read_to_string(p).unwrap();
+                std::fs::write(p, format!("{text}\nmore words\n")).unwrap();
+            };
+            match edit {
+                1 => append(&la.0.join("链.md")),
+                2 => {
+                    let p = la.0.join("链.md");
+                    let text = std::fs::read_to_string(&p).unwrap();
+                    std::fs::write(&p, format!("more words\n\n{text}")).unwrap();
+                }
+                3 => append(&lb.0.join(there)),
+                _ => {}
+            }
+            b.move_across_as(&mut a, moved.id(), None, Place::Before(None), &moved.undo())
+                .unwrap();
+            OTHER_DISK.with(|o| o.set(false));
+            let (page_now, linking_now) = (la.read("甲.md"), la.read("链.md"));
+            match edit {
+                1 => proptest::prop_assert_eq!(linking_now, format!("{linking}\nmore words\n")),
+                2 => proptest::prop_assert!(linking_now.starts_with("more words\n"), "{}", linking_now),
+                _ => proptest::prop_assert_eq!(linking_now, linking),
+            }
+            if edit == 3 {
+                proptest::prop_assert_eq!(page_now, format!("{page}\nmore words\n"));
+            } else {
+                proptest::prop_assert_eq!(page_now, page);
+            }
+            proptest::prop_assert_eq!(dead_links(&la.0), Vec::<String>::new());
+            proptest::prop_assert_eq!(std::fs::read_dir(la.0.join(".assets")).unwrap().count(), 1);
+            if namesake {
+                proptest::prop_assert_eq!(lb.read("甲.md"), "from b\n");
+            }
+        }
+    }
+
     /// The first step after the files arrived.
     fn after_arrival(other: bool) -> &'static str {
         if other { "let go" } else { "history" }
