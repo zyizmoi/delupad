@@ -1409,6 +1409,33 @@ impl Document {
         out
     }
 
+    /// Change the addresses of reference definitions (`[r]: to.md`), which are read as words:
+    /// `f` gives the new one of one it changes. Whether any changed.
+    pub(crate) fn map_definitions(&mut self, f: &mut dyn FnMut(&str) -> Option<String>) -> bool {
+        fn walk(blocks: &mut [Block], f: &mut dyn FnMut(&str) -> Option<String>) -> bool {
+            let mut changed = false;
+            for b in blocks {
+                if b.kind == BlockKind::Text && b.text.text.starts_with('[') {
+                    for a in delu_md::addresses(&b.text.text).into_iter().rev() {
+                        if let Some(new) = f(&a.url) {
+                            let new = a.written(&new);
+                            crate::find::replace_in(&mut b.text, a.range, &new, true);
+                            changed = true;
+                        }
+                    }
+                }
+                changed |= walk(&mut b.children, f);
+                if let BlockKind::Table(t) = &mut b.kind {
+                    for cell in t.rows.iter_mut().flatten() {
+                        changed |= walk(&mut cell.blocks, f);
+                    }
+                }
+            }
+            changed
+        }
+        walk(&mut self.blocks, f)
+    }
+
     /// Change the destinations of `inline_pictures`: `f` gives the new one of one it changes,
     /// put in `<…>` when it could not stand bare. Whether any changed.
     pub(crate) fn map_inline_pictures(
