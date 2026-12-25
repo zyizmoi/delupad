@@ -199,7 +199,7 @@ the chrome and breakpoints plan (kept by the maintainers).
 | --- | --- | --- | --- |
 | Columns | handle 32, text 326, glyphs 32 | pad 50, handle 48, text 620, gap 8, glyphs 44, pad 50 | pad 56, handle 48, text 620, gap 44, margin 340, pad 72 |
 | Fluid rule | text = width − 64 | text = clamp(440, width − 132, 620), centred | text 540 to 620, gap 32 to 52, margin 280 to 340 |
-| Top bar | 48: back, folder, reader chip, more | 56: sidebar, title, reader status, Check me, new note pen (drawer shut), more | Same, with the folder crumb and "read to ¶5"; the pen goes when the sidebar is pinned |
+| Top bar | 48: back, folder, reader chip (only while the dock is away), more | 56: sidebar, title, reader status, Check me, new note pen (drawer shut), more | Same, with the folder crumb and "read to ¶5"; the pen goes when the sidebar is pinned |
 | Bottom | Dock: 48 controls (search, notes pill, new note pen, Check me), 8 above, safe area below | Status strip 28 plus safe area | Status strip 28 plus safe area |
 | Prose | 17.5 / 1.52 | 19 / 1.55 | 19 / 1.55 |
 | H2, title | 21, 29 | 23, 34 | 23, 34 |

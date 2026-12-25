@@ -698,7 +698,7 @@ Only settings and window width decide this, never whether a comment exists, so t
 | | Phone 390 | Tablet portrait 820 | Tablet landscape 1180 |
 |---|---|---|---|
 | Columns | handle 32, text 326, glyphs 32 | text 620 centred, glyphs 44 | text 620, gap 44, margin 340 |
-| Top bar | 48: library drawer button, Back chevron when history holds a place (name in its tooltip and accessible label), folder title (gives way first, ellipsis), Links slot (always in place), reader count pill (36 drawn, 48 hit), More | 56: sidebar, Back and Forward, title, reader status (its counter alone in portrait), Check me, more | Same, plus folder crumb |
+| Top bar | 48: library drawer button, Back chevron when history holds a place (name in its tooltip and accessible label), folder title (gives way first, ellipsis), reader count pill (36 drawn, 48 hit; only while the dock is away), Links slot (always in place), More | 56: sidebar, Back and Forward, title, reader status (its counter alone in portrait), Check me, more | Same, plus folder crumb |
 | Bottom | Dock: search, notes pill, Check me (48 controls) | Status strip 28 | Status strip 28 |
 | Prose | 17.5 / 1.52 | 19 / 1.55 | 19 / 1.55 |
 | H2, title | 21, 29 | 23, 34 | 23, 34 |
@@ -738,7 +738,7 @@ The full mapping of every desktop element is in [design-notes §11.3](design/des
 - In a reply or your own note it drops to Undo and Redo at the left, Done and hide keyboard at the right: replies are plain text, so there are no format keys. Done saves your own note; in a reply it keeps the words as a draft and sends nothing.
 - In the palette it becomes prefix chips: `>` commands, `#` tags, `@` link to a note, `/` blocks.
 - With a hardware keyboard there is no toolbar. The first physical key press turns key-cap hints on.
-- The caret stays at least 72 px above the toolbar. The dock and status strip hide while the keyboard is up.
+- The caret stays at least 72 px above the toolbar. The dock and status strip hide while the keyboard is up, and the top bar has the reader count pill for that time (§10b).
 - The slash menu takes the shape the space allows: popover at the caret (320 px free), list docked on the toolbar (226 high, 44 px rows), or one row of tiles (56 high).
 
 ---
@@ -808,6 +808,8 @@ Both arrows are always drawn. A greyed arrow is not hidden, so the bar never shi
 **Phone.** The top-left control of a note is the sidebar icon (label "Show sidebar"), which opens the library as a drawer over the page with a scrim (maintainer, 5 Dec 2026). Right after it, when navigation history holds a Back entry, sits a 48 px Back chevron ("‹", icon only): its tooltip and accessible label name the place ("Back to *Parking reform*", "Back to Graph", a folder by its name), and the tap runs the same history step as the system Back, so leaving a note landed from the Graph plays the Graph zoom in reverse. With nothing behind it there is no control at all, not even a disabled one. The folder title gives way first (ellipsis); the controls never shrink. There is no Forward button: Forward is the palette command "Go forward" and ⌘] on a keyboard. The Graph and Trash are full screens with the same sidebar control. Settings sub-pages keep their "‹ Settings" chevron.
 
 **Maintainer's change (12 Dec 2026), which overrides the phone frames above:** the visible Back chevron described here replaces the system-back-only phone bar. The rest of the phone bar is held stable as links come and go: the Links slot is always drawn (enabled whenever the Connections panel can render, its empty state included; inert `--ink-4` with no fill only when no panel could render), and the reader count pill keeps its 36 px look inside a 48 px hit area, like every other control in the bar.
+
+**One button for the comments (owner, 25 Dec 2026).** On the phone it is the dock's pill. The top bar has its reader count pill only while the dock is away: the keyboard is up, or the window is too short for a dock. The two are never there together, and the count is always in one of them. The pill stands between the folder title and the Links slot, so the title alone gives it room and no button moves when it comes or goes.
 
 **The web.** The address is the place, never its name: `#/n/<id>` for a note, `#/f/<key>` for a folder, `#/today`, `#/graph`, `#/trash`, `#/settings/<page>` (there is no Sync page here: sync is never offered on the web). The tab says "Delupad" on every page, because browser history is often synced and titles are private. A link to a note that is not in this library opens the default page with one toast: "That note isn't in this library."
 

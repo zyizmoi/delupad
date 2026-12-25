@@ -194,6 +194,12 @@ impl Env {
         size_class::is_short(self.size.1)
     }
 
+    /// Whether the phone's bottom bar has its room: an on-screen keyboard or a short window takes
+    /// it. The top bar carries the comments' button while it is away, and only then.
+    pub(crate) fn dock_fits(&self) -> bool {
+        self.keyboard < 100. && !self.short()
+    }
+
     /// An on-screen keyboard over a short window: the title bar and status strip give their room
     /// to the line being typed (DESIGN.md §10). A physical keyboard takes none.
     pub(crate) fn typing_in_short_window(&self) -> bool {

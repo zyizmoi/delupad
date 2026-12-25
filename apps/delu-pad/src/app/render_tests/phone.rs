@@ -2184,6 +2184,8 @@ fn phone_a_swipe_close_returns_the_selection_bar_and_handles(cx: &mut TestAppCon
 #[gpui::test]
 fn the_phone_count_chip_never_shows_a_word(cx: &mut TestAppContext) {
     cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    // the top bar has the chip while the keyboard is up
+    crate::delu_mobile::set_keyboard(320.);
     let (ws, cx) = open_with_text(cx, "# Parking\n\nIt rained.\n");
     ws.update(cx, |w, _| w.reader.window_active = true);
     draw(cx, &ws, (390., 844.));
@@ -2206,6 +2208,7 @@ fn the_phone_count_chip_never_shows_a_word(cx: &mut TestAppContext) {
         .debug_bounds("phone-count")
         .expect("the count chip is drawn");
     assert!(b.right() <= px(390.), "the chip stays in the bar: {b:?}");
+    crate::delu_mobile::set_keyboard(0.);
 }
 
 /// The phone drawer is the phone library: the same footer as the home screen, with Settings in
@@ -4237,6 +4240,8 @@ fn phone_top_bar_controls_are_48_and_the_links_slot_never_moves(cx: &mut TestApp
         w.open(&one, window, cx);
         w.gx.note_connections = false;
     });
+    // the bar is at its fullest while the keyboard is up: the count is in it only then
+    crate::delu_mobile::set_keyboard(320.);
     draw(cx, &ws, (390., 844.));
     prime_count(&ws, cx);
     let with_links = spots(cx);
@@ -4292,6 +4297,8 @@ fn phone_top_bar_controls_are_48_and_the_links_slot_never_moves(cx: &mut TestApp
             "{label} holds its x with and without links: {a:?} vs {b:?}"
         );
     }
+    crate::delu_mobile::set_keyboard(0.);
+    draw(cx, &ws, (390., 844.));
     let slot = cx
         .debug_bounds("phone-conn")
         .expect("the slot with no links");
@@ -4308,6 +4315,7 @@ fn phone_top_bar_controls_are_48_and_the_links_slot_never_moves(cx: &mut TestApp
     // At 360 with Back, links, count and More all present: nothing leaves the
     // bar, no control shrinks, and the right group never meets the left one.
     ws.update_in(cx, |w, window, cx| w.open(&one, window, cx));
+    crate::delu_mobile::set_keyboard(320.);
     draw(cx, &ws, (360., 844.));
     draw(cx, &ws, (360., 844.));
     let bar = cx.debug_bounds("top-bar").expect("the top bar");
@@ -4343,6 +4351,7 @@ fn phone_top_bar_controls_are_48_and_the_links_slot_never_moves(cx: &mut TestApp
         conn.origin.x >= back.right() - px(0.5),
         "the title gave way between Back and Links: {back:?} vs {conn:?}"
     );
+    crate::delu_mobile::set_keyboard(0.);
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
 
