@@ -1,6 +1,7 @@
 # Moving a note never loses a word, and Undo gives back what was there
 
-Status: design, 25 December 2026. Nothing here is built. It follows [note-identity.md](note-identity.md),
+Status, 25 December 2026: slices 1, 3 and 4 and the link half of slice 2 are built; Undo of slice 2, and slices 5
+and 6, are not. It follows [note-identity.md](note-identity.md),
 slice 7, which lets a note move beside a namesake. Line numbers are of commit `b639023af`, which holds
 12 failing tests for the faults below. "By reading" marks what no test has shown yet.
 
