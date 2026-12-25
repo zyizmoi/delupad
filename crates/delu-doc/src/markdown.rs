@@ -3890,29 +3890,31 @@ fn inline(t: &RichText, br: &str, files: &mut impl FnMut(&InlineKind) -> Option<
                 out.insert(out.len() - 1, '\\')
             }
         };
-        if let Some(raw) = m.link.as_deref().and_then(|l| l.strip_prefix("delu-wiki:")) {
-            // `delu-wiki:!x` is the embed `![[x]]` (see `paste::EMBED_LINK`)
-            let (embed, raw) = match raw.strip_prefix('!') {
-                Some(r) => ("!", r),
-                None => ("", raw),
-            };
-            if embed.is_empty() {
-                bang(&mut out);
-            }
-            let (target, label) = raw.split_once('|').unwrap_or((raw, raw));
-            // (an address before it would run on into its `[[`)
-            let _ = run_on(&mut out, from, &format!("{embed}[[{raw}]]"));
-            if s == label {
-                out.push_str(&format!("{embed}[[{raw}]]"));
-            } else {
-                out.push_str(&format!("{embed}[[{target}|{s}]]"));
-            }
-            continue;
-        }
+        // A link to a note is its `[[…]]`, then marked as any other words are.
+        let wiki = m
+            .link
+            .as_deref()
+            .and_then(|l| l.strip_prefix("delu-wiki:"))
+            .map(|raw| {
+                // `delu-wiki:!x` is the embed `![[x]]` (see `paste::EMBED_LINK`)
+                let (embed, raw) = match raw.strip_prefix('!') {
+                    Some(r) => ("!", r),
+                    None => ("", raw),
+                };
+                let (target, label) = raw.split_once('|').unwrap_or((raw, raw));
+                if s == label {
+                    format!("{embed}[[{raw}]]")
+                } else {
+                    format!("{embed}[[{target}|{s}]]")
+                }
+            });
         // Emphasis markers must hug the text: keep outer spaces outside (code's spaces are its
         // own, its breaks at the ends are not).
         let own = m.code && !s.trim().is_empty();
-        let (start, end) = if own {
+        let (start, end) = if wiki.is_some() {
+            // (its spaces are its label's)
+            (0, s.len())
+        } else if own {
             (
                 s.len() - s.trim_start_matches('\n').len(),
                 s.trim_end_matches('\n').len(),
@@ -3923,7 +3925,7 @@ fn inline(t: &RichText, br: &str, files: &mut impl FnMut(&InlineKind) -> Option<
         let body = &s[start..end.max(start)];
         let mut lead = &s[..start];
         let trail = &s[end.max(start)..];
-        if m.math {
+        if m.math && wiki.is_none() {
             // (an address before it would run on into its `$`)
             let _ = run_on(&mut out, from, &s);
             // (right after a word, a number or another formula it would read as words)
@@ -3962,7 +3964,9 @@ fn inline(t: &RichText, br: &str, files: &mut impl FnMut(&InlineKind) -> Option<
         let bare = bare && crate::paste::bare_url(body) == Some(body.len());
         // (an address in it written as a link: no words of one after for the next run to look at)
         let mut wrapped = false;
-        let mut x = if bare {
+        let mut x = if let Some(wiki) = &wiki {
+            wiki.clone()
+        } else if bare {
             body.to_string()
         } else if m.code {
             // A span to each line: a break inside one is a space to other readers, and a line
@@ -4000,6 +4004,11 @@ fn inline(t: &RichText, br: &str, files: &mut impl FnMut(&InlineKind) -> Option<
             ));
             escaped
         };
+        // (a `!` before `[[` would make an embed of the link)
+        if wiki.is_some() && x.starts_with("[[") && !(m.underline || m.strike || m.italic || m.bold)
+        {
+            bang(&mut out)
+        }
         if m.underline {
             x = format!("<u>{x}</u>");
         }
@@ -4012,7 +4021,7 @@ fn inline(t: &RichText, br: &str, files: &mut impl FnMut(&InlineKind) -> Option<
         if m.bold {
             x = format!("**{x}**");
         }
-        if let Some(url) = m.link.as_ref().filter(|_| !bare) {
+        if let Some(url) = m.link.as_ref().filter(|_| !bare && wiki.is_none()) {
             x = format!("[{x}]({})", url.replace(' ', "%20").replace(')', "%29"));
             if lead.is_empty() {
                 bang(&mut out)
@@ -5636,6 +5645,36 @@ mod tests {
             text.runs[0].marks.link.as_deref(),
             Some("http://a.cn/?a=<x>")
         );
+    }
+
+    /// A link to a note keeps its bold, italic, underline and strike, alone or in a marked run.
+    #[test]
+    fn a_marked_note_link_keeps_its_marks() {
+        let link = Marks {
+            link: Some("delu-wiki:Tasks|T".into()),
+            ..Default::default()
+        };
+        for set in [
+            |m: &mut Marks| m.bold = true,
+            |m: &mut Marks| m.italic = true,
+            |m: &mut Marks| m.underline = true,
+            |m: &mut Marks| m.strike = true,
+        ] {
+            let mut marked = Marks::default();
+            set(&mut marked);
+            let mut linked = link.clone();
+            set(&mut linked);
+            let mut text = RichText::default();
+            text.push("see", marked.clone());
+            text.push("T", linked);
+            text.push("now", marked);
+            let doc = Document {
+                blocks: vec![Block::new(BlockKind::Text, text.clone())],
+                ..Default::default()
+            };
+            let md = write_file(&doc, "", None);
+            assert_eq!(parse_file(&md, "", None).blocks[0].text, text, "{md:?}");
+        }
     }
 
     /// A picture in a cell reads back as the picture it was, with its width, and turns no other
