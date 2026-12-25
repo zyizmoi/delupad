@@ -1815,9 +1815,9 @@ impl Workspace {
     }
 
     /// The panel's Linked here, both kinds of link: @mentions (`Workspace::linked_here`,
-    /// lines included) and `[[wiki]]` links, which parsed docs carry as `delu-wiki:` marks
-    /// rather than DocLinks — the listing named the linking notes
-    /// (`SharedStore::wiki_backlinks`, the sidebar's scan, no file read), and each such note
+    /// lines included) and links, `[[wiki]]` ones and ones by path, which parsed docs carry as
+    /// link marks rather than DocLinks — the listing named the linking notes
+    /// (`SharedStore::linking_pages`, the sidebar's scan, no file read), and each such note
     /// is parsed here once for its quoted lines. Cached per note in the Memo,
     /// keyed by the linking notes and their modified stamps (not the entries
     /// generation, which moves on every entries change and used to re-parse
@@ -1826,20 +1826,20 @@ impl Workspace {
         let Some(id) = self.current.clone() else {
             return Rc::new(Vec::new());
         };
-        let stem = self
+        let (stem, page) = self
             .entries
             .iter()
             .find(|e| e.id == id)
-            .and_then(|e| {
-                std::path::Path::new(&e.meta.rel)
-                    .file_stem()
-                    .and_then(|s| s.to_str())
-                    .map(str::to_owned)
+            .map(|e| {
+                let rel = std::path::Path::new(&e.meta.rel);
+                let stem = rel.file_stem().and_then(|s| s.to_str()).unwrap_or_default();
+                let top = self.store.top_path(&e.top).unwrap_or_default();
+                (stem.to_owned(), top.join(rel))
             })
             .unwrap_or_default();
         let wiki_linkers: Vec<String> = self
             .store
-            .wiki_backlinks(&stem)
+            .linking_pages(&stem, &page)
             .into_iter()
             .filter(|l| l != &id)
             .collect();
@@ -1878,8 +1878,9 @@ impl Workspace {
             if linker == id {
                 continue;
             }
-            let Ok(doc) = self.store.with(Some(&self.store.key(&linker)), |s| {
-                s.load_for_edit(&linker, true)
+            let Ok((doc, from)) = self.store.with(Some(&self.store.key(&linker)), |s| {
+                let from = s.file_path(&linker).unwrap_or_default();
+                Ok((s.load_for_edit(&linker, true)?, from))
             }) else {
                 continue;
             };
@@ -1891,8 +1892,7 @@ impl Workspace {
                 let wiki = b.text.spans().any(|(_, m)| {
                     m.link
                         .as_deref()
-                        .and_then(|l| l.strip_prefix("delu-wiki:"))
-                        .is_some_and(|raw| delu_doc::markdown::wiki_names_page(raw, &stem))
+                        .is_some_and(|l| crate::store::link_leads_to(l, &from, &stem, &page))
                 });
                 if !wiki {
                     return;

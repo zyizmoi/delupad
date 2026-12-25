@@ -1038,6 +1038,26 @@ fn file_links(doc: &Document) -> Vec<String> {
     out
 }
 
+/// Whether `link`, written in the file `from` (an address, or `delu-wiki:…` as `[[…]]` is read),
+/// leads to the page named `stem` whose file is `page`.
+///
+/// ```
+/// use std::path::Path;
+/// let (from, page) = (Path::new("/a/Work/Source.md"), Path::new("/a/Home/Plan.md"));
+/// let leads = |link| delu_doc::store::link_leads_to(link, from, "Plan", page);
+/// assert!(leads("delu-wiki:Plan|my words") && leads("../Home/Plan.md#Next"));
+/// assert!(!leads("Plan.md") && !leads("delu-wiki:Other"));
+/// ```
+pub fn link_leads_to(link: &str, from: &Path, stem: &str, page: &Path) -> bool {
+    match link.strip_prefix("delu-wiki:") {
+        Some(raw) => crate::markdown::wiki_names_page(raw, stem),
+        None => from
+            .parent()
+            .and_then(|dir| layout::link_target(dir, link))
+            .is_some_and(|at| at == page),
+    }
+}
+
 /// A path from a file's folder as a link is written (`layout::link_path` reads it back).
 fn as_href(path: &str) -> String {
     path.replace('%', "%25")
@@ -4398,32 +4418,35 @@ impl Store {
         Ok(doc)
     }
 
-    /// The pages whose `[[…]]` links name `stem`: `[[stem]]`, `[[stem|alias]]` and the embed
-    /// `![[stem]]`, as Obsidian names a page by its file stem. Read from what the last listing
-    /// parsed (`Parsed::files`), so no file is read: the sidebar's "Linked here" at 5,000 notes
-    /// used to read every page on each open (75-100 ms).
+    /// The pages that link to `page`, the file of the page named `stem`: by name (`[[stem]]`,
+    /// `[[stem|alias]]` and the embed `![[stem]]`, as Obsidian names a page by its file stem) or
+    /// by an address that leads to it (`link_leads_to`), which is how a `[[…]]` is written once
+    /// the two are in different top-level folders. Read from what the last listing parsed
+    /// (`Parsed::files`), so no file is read: the sidebar's "Linked here" at 5,000 notes used to
+    /// read every page on each open (75-100 ms).
     ///
     /// A heading link (`[[stem#Heading]]`) never matched this rule, and a link inside a code span
     /// (` `[[stem]]` `) is not a link, so neither is here. Pages not listed yet (still loading) and
     /// edits no listing has seen are not counted, as for [`Entry::links`](crate::store::Entry).
-    pub fn wiki_backlinks(&self, stem: &str) -> Vec<&str> {
-        let names = |files: &[String], front: &[String]| {
-            files.iter().any(|link| {
-                link.strip_prefix("delu-wiki:")
-                    .is_some_and(|raw| crate::markdown::wiki_names_page(raw, stem))
-            }) || front
+    pub fn linking_pages(&self, stem: &str, page: &Path) -> Vec<&str> {
+        let names = |id: &str, files: &[String], front: &[String]| {
+            let from = self.path(id);
+            files
                 .iter()
-                .any(|name| crate::markdown::wiki_names_page(name, stem))
+                .any(|link| link_leads_to(link, &from, stem, page))
+                || front
+                    .iter()
+                    .any(|name| crate::markdown::wiki_names_page(name, stem))
         };
         self.parsed
             .ids()
             .filter(|id| match self.parsed_as_on_disk(id) {
-                Some(p) => names(&p.files, &p.front),
+                Some(p) => names(id, &p.files, &p.front),
                 // The file is not the one the listing parsed (written by a copy of the library, a sync
                 // or another program since): it says what it says now.
                 None => self
                     .read_wiki_links(id)
-                    .is_some_and(|(files, front)| names(&files, &front)),
+                    .is_some_and(|(files, front)| names(id, &files, &front)),
             })
             .map(String::as_str)
             .collect()
@@ -6245,10 +6268,11 @@ impl Store {
             // Found by every device alike: the same id on each (sync.md 3.3).
             let id = if self.v5 {
                 // A note renamed since it was found keeps the id its old name gave, whether its
-                // file is here or not, and one in the 回收站 keeps its own: a new file there takes
-                // the next one, again the same on every device. The same name gets it back.
+                // file is here or not: a new file there takes the next one, again the same on
+                // every device. The same name gets it back. What is in the 回收站 is not asked, so
+                // that devices yet to get each other's records of it still give one id.
                 let (taken, held) = taken.get_or_insert_with(|| {
-                    let here = disk.values().map(|a| a.id.clone());
+                    let here = disk.values().map(|a| a.id.clone()).collect::<HashSet<_>>();
                     let held = self
                         .merged
                         .borrow()
@@ -6256,7 +6280,7 @@ impl Store {
                         .into_iter()
                         .map(|(id, p)| (id.into(), p.into()))
                         .collect();
-                    (here.chain(self.trash.keys().cloned()).collect(), held)
+                    (here, held)
                 });
                 let mut id = meta::path_id(key);
                 let mut n = 1;
@@ -17000,7 +17024,7 @@ mod tests {
     }
 
     /// A dangling `[[…]]` and a dangling relative file link resolve the moment their notes
-    /// are added outside the app: `wiki_backlinks` matches the raw link text by stem
+    /// are added outside the app: `linking_pages` matches the raw link text by stem
     /// against the listing as it stands, and the note holding the relative file link is
     /// re-read (its reference points at an added path), so no "unresolved" state strands.
     #[test]
@@ -17019,7 +17043,7 @@ mod tests {
             .unwrap()
             .id
             .clone();
-        assert_eq!(s.wiki_backlinks("丙"), vec![b.as_str()]);
+        assert_eq!(s.linking_pages("丙", Path::new("")), vec![b.as_str()]);
         DOC_READS.with(|n| n.set(0));
         crate::vfs::write(lib.0.join("丙.md"), "# C\n").unwrap();
         crate::vfs::create_dir_all(lib.0.join("future")).unwrap();
@@ -17027,7 +17051,7 @@ mod tests {
         let entries = s.list();
         assert!(entries.iter().any(|e| e.meta.rel == "丙.md"));
         assert!(entries.iter().any(|e| e.meta.rel == "future/丁.md"));
-        assert_eq!(s.wiki_backlinks("丙"), vec![b.as_str()]);
+        assert_eq!(s.linking_pages("丙", Path::new("")), vec![b.as_str()]);
         let resolved = layout::link_path("", "future/丁.md").unwrap();
         assert!(entries.iter().any(|e| e.meta.rel == resolved));
         assert_eq!(
@@ -17060,7 +17084,7 @@ mod tests {
         crate::vfs::rename(lib.0.join("甲.md"), lib.0.join("丁.md")).unwrap();
         let entries = s.list();
         assert!(entries.iter().any(|e| e.meta.rel == "丁.md"));
-        assert_eq!(s.wiki_backlinks("丁"), vec![b.as_str()]);
+        assert_eq!(s.linking_pages("丁", Path::new("")), vec![b.as_str()]);
         assert_eq!(
             DOC_READS.with(|n| n.get()),
             1,
@@ -17088,13 +17112,13 @@ mod tests {
             .unwrap()
             .id
             .clone();
-        assert_eq!(s.wiki_backlinks("甲"), vec![b.as_str()]);
+        assert_eq!(s.linking_pages("甲", Path::new("")), vec![b.as_str()]);
         DOC_READS.with(|n| n.set(0));
         crate::vfs::rename(lib.0.join("甲.md"), lib.0.join("丁.md")).unwrap();
         let entries = s.list();
         assert!(entries.iter().any(|e| e.meta.rel == "丁.md"));
         assert!(!entries.iter().any(|e| e.meta.rel == "甲.md"));
-        assert!(s.wiki_backlinks("丁").is_empty());
+        assert!(s.linking_pages("丁", Path::new("")).is_empty());
         assert_eq!(
             DOC_READS.with(|n| n.get()),
             2,
@@ -19249,7 +19273,7 @@ mod tests {
         );
         s.list();
         let ids: Vec<String> = s
-            .wiki_backlinks("Target")
+            .linking_pages("Target", Path::new(""))
             .into_iter()
             .map(str::to_owned)
             .collect();

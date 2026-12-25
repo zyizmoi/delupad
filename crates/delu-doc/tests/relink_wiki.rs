@@ -798,7 +798,7 @@ fn linked_here_follows_an_outside_edit_without_a_listing() {
     let linked = |lib: &Lib| {
         let mut got: Vec<String> = lib
             .s
-            .wiki_backlinks("Note")
+            .linking_pages("Note", std::path::Path::new(""))
             .into_iter()
             .map(str::to_string)
             .collect();

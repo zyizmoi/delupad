@@ -807,14 +807,14 @@ impl SharedStore {
         }
     }
 
-    /// The ids of the pages whose `[[…]]` links name `stem`, in every open top-level folder, from
-    /// the libraries' last listings (`Store::wiki_backlinks`): no file is read.
-    pub fn wiki_backlinks(&self, stem: &str) -> HashSet<String> {
+    /// The ids of the pages that link to the page named `stem` at `page`, in every open top-level
+    /// folder, from the libraries' last listings (`Store::linking_pages`): no file is read.
+    pub fn linking_pages(&self, stem: &str, page: &std::path::Path) -> HashSet<String> {
         let sh = self.0.borrow();
         let mut out = HashSet::new();
         for r in &sh.tops.folders {
             if let Some(s) = &r.store {
-                out.extend(s.wiki_backlinks(stem).into_iter().map(str::to_owned));
+                out.extend(s.linking_pages(stem, page).into_iter().map(str::to_owned));
             }
         }
         out

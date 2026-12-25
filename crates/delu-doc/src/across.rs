@@ -4468,6 +4468,25 @@ mod tests {
         assert_eq!(la.read("Notes.md"), linking);
     }
 
+    /// Once a move has written a `[[…]]` as an address, the page is still one that links there.
+    #[test]
+    fn a_link_a_move_wrote_as_an_address_still_counts_as_linking() {
+        let (la, lb) = (Lib::new("linked-a"), Lib::new("linked-b"));
+        put_file(&la, "Plan.md", "words\n");
+        put_file(&la, "Notes.md", "see [[Plan]]\n");
+        let (mut a, mut b) = (la.open(), lb.open());
+        let was = entry_at(&mut a, "Plan.md");
+        let notes = entry_at(&mut a, "Notes.md");
+        let _ = b.list();
+        over(&mut a, &mut b, &was, false).unwrap();
+        let _ = a.list();
+        assert_eq!(
+            a.linking_pages("Plan", &lb.0.join("Plan.md")),
+            [notes.as_str()]
+        );
+        assert!(a.linking_pages("Plan", &lb.0.join("Other.md")).is_empty());
+    }
+
     /// A vault set not to update links keeps its `[[…]]` links when a note leaves the folder.
     #[test]
     fn a_vault_set_not_to_update_links_keeps_its_wiki_links() {
