@@ -124,6 +124,9 @@ fn every_cards_more_button_is_at_its_top_right(cx: &mut TestAppContext) {
         assert!(more.bottom() - card.top() < px(60.), "{slot}: at the top");
         cx.simulate_click(more.center(), Modifiers::none());
         draw(cx, &ws, DESK);
+        // it drops the last 4 px into its place
+        crate::clock::advance(crate::design::motion::MEDIUM);
+        draw(cx, &ws, DESK);
         let menu = drawn(cx, "row-menu");
         assert_eq!(menu.right(), more.right(), "{slot}");
         assert!(menu.top() > more.bottom(), "{slot}: under the button");

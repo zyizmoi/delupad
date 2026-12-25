@@ -5054,10 +5054,10 @@ fn phone_search_field_has_no_writing_bar(cx: &mut TestAppContext) {
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
 
-/// A finger never hovers, so a folder card's "+" and "…" are unseen on a phone. A tap anywhere
-/// on the card opens the folder, and makes no note.
+/// A finger never hovers, so a folder card's "+" is unseen on a phone, and takes no tap. The "…" is
+/// drawn there, and opens the card's menu. A tap anywhere else on the card opens the folder.
 #[gpui::test]
-fn a_tap_anywhere_on_a_folder_card_opens_the_folder(cx: &mut TestAppContext) {
+fn a_tap_on_a_folder_card_opens_the_folder_or_its_menu(cx: &mut TestAppContext) {
     const PHONE: (f32, f32) = (412., 915.);
     let _held = super::Held::new().touch_app(cx);
     let files = [
@@ -5088,6 +5088,16 @@ fn a_tap_anywhere_on_a_folder_card_opens_the_folder(cx: &mut TestAppContext) {
             w.folder_page.folders.slots.borrow().get(&drafts).copied()
         })
         .expect("the Drafts card is laid out");
+    // where a finger finds the "…": 48 round its middle
+    let more = ws.read_with(cx, |w, _| {
+        let slot = format!("page-fmore-{drafts}");
+        w.more_bounds.borrow().get(&slot).copied()
+    });
+    let more = gpui::Bounds::centered_at(
+        more.expect("the card's …").center(),
+        gpui::size(px(48.), px(48.)),
+    );
+    let mut menus = 0;
     // every 20 px over the card: finer than the smallest button on it
     let steps = |len: gpui::Pixels| {
         (0..)
@@ -5097,21 +5107,25 @@ fn a_tap_anywhere_on_a_folder_card_opens_the_folder(cx: &mut TestAppContext) {
     for dy in steps(card.size.height) {
         for dx in steps(card.size.width) {
             on_essays(cx);
-            cx.simulate_click(card.origin + point(px(dx), px(dy)), gpui::Modifiers::none());
+            let at = card.origin + point(px(dx), px(dy));
+            cx.simulate_click(at, gpui::Modifiers::none());
             cx.run_until_parked();
-            ws.read_with(cx, |w, _| {
+            let menu = more.contains(&at);
+            ws.update(cx, |w, _| {
                 assert_eq!(
                     w.entries.iter().count(),
                     notes,
                     "a note was made at {dx},{dy}"
                 );
-                assert!(w.row_menu.is_none(), "a menu opened at {dx},{dy}");
+                assert_eq!(w.row_menu.take().is_some(), menu, "a menu at {dx},{dy}");
                 assert_eq!(
                     w.folder_current.as_ref(),
-                    Some(&drafts),
-                    "the folder did not open at {dx},{dy}"
+                    Some(if menu { &essays } else { &drafts }),
+                    "the folder at {dx},{dy}"
                 );
             });
+            menus += usize::from(menu);
         }
     }
+    assert!(menus > 0, "the … was pressed");
 }

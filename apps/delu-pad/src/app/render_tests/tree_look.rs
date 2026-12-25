@@ -297,14 +297,19 @@ fn the_ring_in_a_folders_path_is_whole(cx: &mut TestAppContext) {
             continue;
         }
         let ring = crate::design::color::focus_ring();
-        let cut = cx.update(|window, _| {
+        // one ring is painted as strips, each the whole ring behind a mask of its own
+        let strips = cx.update(|window, _| {
             let quads = window.painted_quads().into_iter();
             quads
                 .filter(|q| q.border_color == ring && q.border_widths.top.0 > 0.)
-                .filter(|q| q.bounds.intersect(&q.content_mask.bounds) != q.bounds)
-                .count()
+                .map(|q| (q.bounds, q.bounds.intersect(&q.content_mask.bounds)))
+                .collect::<Vec<_>>()
         });
-        assert_eq!(cut, 0, "a ring is cut off");
+        let whole = strips.first().expect("the ring is painted").0;
+        assert!(strips.iter().all(|(ring, _)| *ring == whole), "one ring");
+        let seen = strips.iter().map(|(_, seen)| *seen);
+        let seen = seen.reduce(|a, b| a.union(&b));
+        assert_eq!(seen, Some(whole), "the ring is cut off");
         return;
     }
     panic!("Tab never reached the path");
