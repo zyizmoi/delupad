@@ -2748,6 +2748,8 @@ impl Workspace {
             .action(
                 if wants_key {
                     "Add key"
+                } else if why == crate::delu_egress::CONNECT_AI {
+                    "Set up"
                 } else {
                     "Open settings"
                 },

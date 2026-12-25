@@ -9,7 +9,7 @@
 //!
 //! ```ignore
 //! toast::show(window, Toast::new(ToastTone::Success, "已删除").action("撤销", |w, cx| …), cx);
-//! toast::toaster(window, cx)   // in a window's root, over everything
+//! toast::toaster(false, window, cx)   // in a window's root, over everything
 //! ```
 
 use super::base::icon;
@@ -613,6 +613,26 @@ pub fn dismiss_where(
     wake(window, cx);
 }
 
+/// The page under the toasts has gone: what they said of it goes too. One with a button (Undo)
+/// stays its time, and so does one not drawn yet, which is about the new page.
+pub(crate) fn page_changed(window: AnyWindowHandle, cx: &mut App) {
+    let Some(s) = cx
+        .default_global::<Toaster>()
+        .stacks
+        .get_mut(&window.window_id())
+    else {
+        return;
+    };
+    for l in s
+        .live
+        .iter_mut()
+        .filter(|l| l.toast.action.is_none() && l.clock.started && !l.clock.closing)
+    {
+        l.clock.close();
+    }
+    wake(window, cx);
+}
+
 /// The ✕, or the action once it has run.
 fn close(window: &mut Window, id: u64, cx: &mut App) {
     let handle = window.window_handle();
@@ -671,8 +691,9 @@ fn arriving(id: u64, card: Stateful<Div>) -> super::motion::Arrive {
         .pop()
 }
 
-/// This window's stack, over everything, bottom centre, 40pt above the bottom edge; None when it is empty.
-pub fn toaster(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+/// This window's stack, over everything, bottom centre, 40pt above the bottom edge; None when it is
+/// empty. `under`: the palette is open, and the toasts lie under its dimmed layer.
+pub fn toaster(under: bool, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
     let handle = window.window_handle();
     let id = handle.window_id();
     let s = cx.default_global::<Toaster>().stacks.get_mut(&id)?;
@@ -815,7 +836,7 @@ pub fn toaster(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
     } else {
         crate::delu_mobile::insets::foot(BOTTOM)
     };
-    let (anchor, pos) = if super::focus::layer_open(window) {
+    let (anchor, pos) = if super::focus::layer_open(window) && !under {
         (
             Anchor::TopLeft,
             crate::window_frame::at(window, 0., TOP + crate::delu_mobile::insets::safe().top),
@@ -844,7 +865,8 @@ pub fn toaster(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
                         .child(area),
                 ),
         )
-        .with_priority(20)
+        // the palette's own layer is 3
+        .with_priority(if under { 2 } else { 20 })
         .into_any_element(),
     )
 }

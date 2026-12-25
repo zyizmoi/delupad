@@ -788,7 +788,8 @@ impl Style {
         })
     }
     /// The named colour this style draws: its own, else its base's.
-    pub fn named(&self, kind: &str, name: &str) -> Option<Hsla> {
+    #[cfg(test)]
+    fn named(&self, kind: &str, name: &str) -> Option<Hsla> {
         self.palette(kind, name)
             .or_else(|| base_named(kind, name, self.feishu))
     }
@@ -2122,6 +2123,7 @@ fn css_num(n: f32) -> String {
 }
 
 /// The base style's named colour.
+#[cfg(test)]
 fn base_named(kind: &str, name: &str, feishu: bool) -> Option<Hsla> {
     match (kind, feishu) {
         ("color", false) => crate::theme::text_color(name),

@@ -7921,10 +7921,7 @@ fn a_fresh_workspace_with_no_provider_makes_no_read(cx: &mut TestAppContext) {
     });
     draw(cx, &ws, (1280., 900.));
     let refusal = ws.read_with(cx, |w, _| w.reader.refusal.clone());
-    assert_eq!(
-        refusal.as_deref(),
-        Some("Set up an AI in Settings › Delu AI")
-    );
+    assert_eq!(refusal.as_deref(), Some("Delu needs an AI."));
     assert!(!ws.read_with(cx, |w, _| w.reader.test_double));
     ws.update(cx, |w, cx| w.reader_check_me(cx));
     for _ in 0..6 {
@@ -7938,9 +7935,7 @@ fn a_fresh_workspace_with_no_provider_makes_no_read(cx: &mut TestAppContext) {
     );
     let titles = cx.update(|_, cx| crate::design::toast::titles(cx));
     assert!(
-        titles
-            .iter()
-            .any(|t| t == "Set up an AI in Settings › Delu AI"),
+        titles.iter().any(|t| t == "Delu needs an AI."),
         "Check me shows the connect state: {titles:?}"
     );
 }
@@ -7964,9 +7959,7 @@ fn argue_back_with_no_provider_toasts_the_refusal(cx: &mut TestAppContext) {
     assert!(!sent, "the reply cannot start without a provider");
     let titles = cx.update(|_, cx| crate::design::toast::titles(cx));
     assert!(
-        titles
-            .iter()
-            .any(|t| t == "Set up an AI in Settings › Delu AI"),
+        titles.iter().any(|t| t == "Delu needs an AI."),
         "Argue back shows the refusal: {titles:?}"
     );
     assert!(
@@ -11443,9 +11436,7 @@ fn a_refused_press_with_no_ai_never_says_reading(cx: &mut TestAppContext) {
     pump_clock(cx, 20);
     let titles = cx.update(|_, cx| crate::design::toast::titles(cx));
     assert!(
-        titles
-            .iter()
-            .any(|t| t == "Set up an AI in Settings › Delu AI"),
+        titles.iter().any(|t| t == "Delu needs an AI."),
         "the toast says it: {titles:?}"
     );
     let shown = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {

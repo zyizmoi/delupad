@@ -781,6 +781,6 @@ impl Render for Gallery {
                 d.child(pages::dialog(self, which, window, cx))
             })
             .children(toast)
-            .children(crate::design::toast::toaster(window, cx))
+            .children(crate::design::toast::toaster(false, window, cx))
     }
 }

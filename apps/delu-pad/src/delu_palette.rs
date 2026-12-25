@@ -875,7 +875,7 @@ pub(crate) fn hits(text: &str, q: &str) -> Vec<Range<usize>> {
 /// body's match, cut at 56 chars. None when the title itself matched (the
 /// row shows the folder instead) or the body does not.
 fn note_snippet(e: &crate::store::Entry, q: &str) -> Option<String> {
-    if !hits(&display_title(&e.title), q).is_empty() {
+    if !hits(&crate::note_name::of(e).text, q).is_empty() {
         return None;
     }
     let (t, _) = crate::search::snippet(&e.body, q, Default::default())?;
@@ -1843,16 +1843,17 @@ impl Workspace {
                 .justify_center()
                 .child(crate::design::icon(name, pm.icon, ink(Token::Ink3)))
         };
-        let text = |s: String, marks: Vec<Range<usize>>| {
+        let text_in = |s: String, marks: Vec<Range<usize>>, colour: Token| {
             div().text_size(px(pm.title)).child(marked(
                 s,
                 &marks,
                 theme::UI_FONT,
                 400.,
-                ink(Token::Ink),
+                ink(colour),
                 window,
             ))
         };
+        let text = |s: String, marks: Vec<Range<usize>>| text_in(s, marks, Token::Ink);
         // phone rows put the grey words under the title; the others run on after it
         let lay = |d: Div| {
             if pm.stack {
@@ -2036,7 +2037,14 @@ impl Workspace {
                 let Some(e) = self.entries.get(i) else {
                     return base.into_any_element();
                 };
-                let title = display_title(&e.title);
+                // as every list names it: a note without a title goes by its first words, in grey
+                let name = crate::note_name::of(e);
+                let title = name.text.to_string();
+                let title_ink = if name.by == crate::note_name::Named::Title {
+                    Token::Ink
+                } else {
+                    Token::Ink3
+                };
                 let title_hits = hits(&title, q);
                 // Memoized with the rows (A13-06); computed here only if a
                 // caller built the row without the memo.
@@ -2118,7 +2126,7 @@ impl Workspace {
                                     .max_w_full()
                                     .overflow_hidden()
                                     .text_ellipsis()
-                                    .child(text(title, title_hits))
+                                    .child(text_in(title, title_hits, title_ink))
                                     .child(
                                         canvas(
                                             {
@@ -2547,10 +2555,12 @@ mod tests {
             ("Ctrl", "Shift")
         };
         assert_eq!(caps("Open settings", None), [cmd, ","]);
-        assert_eq!(caps("Open graph", None), [cmd, shift, "G"]);
+        // the Mac's order is ⇧⌘, everyone else's Ctrl+Shift
+        let both = if mac { [shift, cmd] } else { [cmd, shift] };
+        assert_eq!(caps("Open graph", None), [both[0], both[1], "G"]);
         // a shortcut changed in settings › Shortcuts, stored as the platform writes it
         let mine = if mac { "cmd-shift-p" } else { "ctrl-shift-p" };
-        assert_eq!(caps("Open settings", Some(mine)), [cmd, shift, "P"]);
+        assert_eq!(caps("Open settings", Some(mine)), [both[0], both[1], "P"]);
         // cleared, the row shows nothing rather than a key it no longer has
         assert!(caps("Open settings", Some("")).is_empty());
         // no binding at all: blank, never invented

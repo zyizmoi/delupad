@@ -2531,6 +2531,7 @@ fn sample_page(t: &themes::Theme, s: f32) -> Div {
     let heading = |l: u8, s: &'static str| {
         let h = format!("h{l}");
         div()
+            .font_family(themes::doc_font_in(st, &format!("{h}.font")))
             .text_size(sc(dl(st.num(&format!("{h}.size")))))
             .line_height(sc(dl(st.num(&format!("{h}.line")))))
             .font_weight(FontWeight(st.num(&format!("{h}.weight"))))
@@ -2721,22 +2722,27 @@ fn sample_page(t: &themes::Theme, s: f32) -> Div {
         .px(sc(st.num("callout.pad-x")))
         .py(sc(st.num("callout.pad-y")))
         .rounded(sc(st.num("callout.radius")))
-        .bg(st
-            .named("callout", "light-yellow")
-            .unwrap_or_else(|| st.token("code_chip")))
-        .when(st.num("callout.border") > 0., |d| {
-            d.border(sc(st.num("callout.border")).max(px(1.)))
-                .border_color(
-                    st.named("border", "yellow")
-                        .unwrap_or_else(|| st.token("code_chip_border")),
-                )
-        })
+        .bg(crate::theme::Theme::callout_fill())
         // The text is a column that takes the callout's width, so it wraps inside it: as two
         // text runs on one flex row its longest line was laid out at full width and clipped at
         // the window's edge (QA 58). The editor's own callout keeps the same shape.
         .child(
             p(div().flex().gap(px(6.)))
-                .child(div().flex_none().child("💡"))
+                // the editor's own: a plain callout's well and its "!" tile (editor/render.rs)
+                .child(
+                    div()
+                        .debug_selector(|| "settings-callout-tile".into())
+                        .flex_none()
+                        .size(sc(24.))
+                        .rounded(sc(4.))
+                        .bg(crate::theme::Theme::callout_glyph())
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_size(sc(20.))
+                        .line_height(sc(24.))
+                        .child("!"),
+                )
                 .child(
                     div()
                         .debug_selector(|| "settings-callout-text".into())
@@ -2788,7 +2794,7 @@ fn sample_page(t: &themes::Theme, s: f32) -> Div {
             false,
         ))
         .child(row(
-            crate::shortcuts::keys("⌘ J"),
+            crate::shortcuts::keys("⌘ K"),
             tr("搜索所有文档", "Search notes"),
             false,
             true,
@@ -4360,6 +4366,9 @@ impl Workspace {
                 .reset_recheck();
         }
         self.cancel_shortcut_recording(cx);
+        if self.settings_page != page {
+            crate::design::toast::page_changed(self.window, cx);
+        }
         #[cfg(not(target_family = "wasm"))]
         if page == Page::Sharing {
             self.share_page_opened(cx);
@@ -4553,7 +4562,7 @@ impl Workspace {
         let p = prefs();
         let key = crate::shortcuts::hint("workspace::TogglePerfHud", "⌘⇧P");
         // A browser may keep the first stroke for itself, so dev builds also take ⌥⇧⌘P.
-        let alt = crate::shortcuts::keys("cmd-alt-shift-p");
+        let alt = crate::shortcuts::keys("⌥⇧⌘P");
         div().w_full().flex().flex_col().gap(px(SECTION_GAP))
             .child(group("group-developer", Some(tr("开发", "Developer")), vec![
                 row(tr("开发者模式", "Developer mode"),

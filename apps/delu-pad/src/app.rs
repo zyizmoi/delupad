@@ -4375,6 +4375,9 @@ impl Workspace {
         // the place being left keeps its position on its history entry (a note's scroll and
         // caret, the Graph's focus and camera)
         if view != self.view {
+            if view == View::Settings {
+                crate::design::toast::page_changed(self.window, cx);
+            }
             self.nav_capture(cx);
             // Settings opens on the phone as its list of pages
             if view == View::Settings {
@@ -7018,7 +7021,7 @@ impl Workspace {
         let theme_menu = self.render_theme_menu(window, cx);
         let pref_menu = self.render_pref_menu(window, cx);
         let font_menu = self.render_font_menu(window, cx);
-        let toast = crate::design::toast::toaster(window, cx);
+        let toast = crate::design::toast::toaster(self.search_open, window, cx);
         // delu_mobile hook: selection bar, handles, note sheet and keyboard toolbar over the editor
         let mobile_layer = if self.view == View::Doc {
             self.mobile_layer(cx)

@@ -216,3 +216,52 @@ fn the_library_menu_ends_with_the_trash(cx: &mut TestAppContext) {
         assert!(w.view == View::Trash && !w.shell.lib_open);
     });
 }
+
+/// Choosing says what to do while nothing is chosen, then how many are.
+#[test]
+fn the_choosing_bar_says_what_to_do_and_then_how_many() {
+    assert_eq!(crate::sidebar::chosen_words(0), "Choose notes");
+    assert_eq!(crate::sidebar::chosen_words(1), "1 selected");
+    assert_eq!(crate::sidebar::chosen_words(3), "3 selected");
+}
+
+/// A plain message goes when Settings opens over what it was about. One with Undo stays its time.
+#[gpui::test]
+fn settings_puts_a_plain_message_away_and_keeps_undo(cx: &mut TestAppContext) {
+    for undo in [false, true] {
+        let (ws, cx) = library(cx, &[("Alpha", "# Alpha\n\nx\n")]);
+        let mut toast = crate::design::Toast::new(crate::design::ToastTone::Success, "Moved");
+        if undo {
+            toast = toast.action("Undo", |_, _| {});
+        }
+        ws.update(cx, |w, cx| w.show_toast_with(toast, cx));
+        draw(cx, &ws, DESK);
+        draw(cx, &ws, DESK);
+        assert!(cx.debug_bounds("toaster").is_some(), "the message is up");
+        ws.update(cx, |w, cx| {
+            w.open_settings(crate::settings::Page::General, cx)
+        });
+        for _ in 0..4 {
+            draw(cx, &ws, DESK);
+            crate::clock::advance(std::time::Duration::from_millis(300));
+            cx.run_until_parked();
+        }
+        assert_eq!(cx.debug_bounds("toaster").is_some(), undo, "undo: {undo}");
+    }
+}
+
+/// The palette's row of a note without a title says its first words, as every list does.
+#[gpui::test]
+fn the_palette_names_an_untitled_note_by_its_words(cx: &mut TestAppContext) {
+    let (ws, cx) = library(cx, &[("Untitled", "Parking quotas are copied.\n")]);
+    cx.update(|window, cx| ws.update(cx, |w, cx| w.open_search(window, cx)));
+    draw(cx, &ws, DESK);
+    draw(cx, &ws, DESK);
+    let shown = ws.read_with(cx, |w, _| {
+        let e = w.entries.iter().find(|e| e.meta.rel == "Untitled.md");
+        let id = e.expect("listed").id.clone();
+        let labels = w.title_labels.borrow();
+        labels.get(&id).map(|(_, text, _)| text.to_string())
+    });
+    assert_eq!(shown.as_deref(), Some("Parking quotas are copied."));
+}

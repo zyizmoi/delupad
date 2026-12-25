@@ -388,6 +388,9 @@ pub mod text {
     pub const SM_LINE: f32 = 20.;
     pub const XS: f32 = 12.;
     pub const XS_LINE: f32 = 16.;
+    /// Menus: the UI's 13 (DESIGN.md §4).
+    pub const MENU: f32 = 13.;
+    pub const MENU_LINE: f32 = 18.;
 }
 
 /// The geometry every component sizes itself by.

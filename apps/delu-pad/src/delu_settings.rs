@@ -5122,7 +5122,6 @@ impl Workspace {
             );
         let rows = crate::settings::NAV.iter().flatten().map(|&page| {
             let on = page == current;
-            let reader = page == crate::settings::Page::Reader;
             div()
                 .id(SharedString::from(format!("settings-nav-{page:?}")))
                 .debug_selector(move || format!("settings-nav-{page:?}"))
@@ -5130,7 +5129,6 @@ impl Workspace {
                 .px(px(if t { 12. } else { 8. }))
                 .flex()
                 .items_center()
-                .gap(px(8.))
                 .rounded(px(if t { 10. } else { 6. }))
                 .font_family(theme::UI_FONT)
                 .text_size(px(if t { 15. } else { 13. }))
@@ -5146,9 +5144,6 @@ impl Workspace {
                     d.bg(ink(Token::Paper3)).font_weight(FontWeight(650.))
                 })
                 .when(!on, |d| d.hover(|s| s.bg(ink(Token::Paper3))))
-                .when(reader, |d| {
-                    d.child(glyph("delu-mark", 16., ink(Token::Ink3)))
-                })
                 .child(page.title_en())
                 .on_click(cx.listener(move |w, _, _, cx| w.open_settings(page, cx)))
         });
@@ -5416,10 +5411,9 @@ impl Workspace {
         } else {
             chrome::leading(self, toggle, !phone, true, group_dx, cx).into_any_element()
         };
-        let title = if phone && !list {
+        // a phone's screens have their name as the heading below, once
+        let title = if phone {
             div().flex_1()
-        } else if phone {
-            chrome::title("Settings")
         } else {
             chrome::crumb()
                 .child(chrome::crumb_word("Settings"))
