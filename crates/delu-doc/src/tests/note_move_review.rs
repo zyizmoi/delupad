@@ -599,3 +599,66 @@ fn a_stop_during_the_recovery_loses_nothing() {
         }
     }
 }
+
+// Beta 5's record, finished by this build.
+
+/// What beta 5 left when it died (its one file, without what this build added, at its own steps),
+/// with each original still there or already deleted: no word is lost and the start is clean.
+#[test]
+fn a_move_record_beta_5_left_is_finished_without_losing_a_note() {
+    let mut wrong = vec![];
+    for (other, step, gone) in [
+        (false, "carried", 0),
+        (false, "arrived", 0),
+        (true, "arrived", 0),
+        (true, "leaving", 1),
+        (true, "leaving", 2),
+    ] {
+        let case = format!("other disk {other}, step {step}, originals deleted {gone}");
+        let (la, lb) = (Lib::new("beta-a"), Lib::new("beta-b"));
+        put_file(&la, "日/甲.md", "words of 甲\n");
+        put_file(&la, "日/乙.md", "words of 乙\n");
+        let (mut a, mut b) = (la.open(), lb.open());
+        let folder = entry_at(&mut a, "日");
+        let _ = b.list();
+        // Beta 5 let the originals go last; here that is the step `let go`.
+        let at = if other { "let go" } else { "history" };
+        stopped_at(at, || drop(over(&mut a, &mut b, &folder, other)));
+        OTHER_DISK.with(|o| o.set(false));
+        drop((a, b));
+        let dir = la.0.join(".delu/moves");
+        let at = crate::vfs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .next()
+            .unwrap()
+            .path();
+        let mut record: serde_json::Value =
+            serde_json::from_slice(&crate::vfs::read(&at).unwrap()).unwrap();
+        let fields = record.as_object_mut().unwrap();
+        for added in ["moves", "sums", "pages", "back"] {
+            fields.remove(added);
+        }
+        fields.insert("step".into(), step.into());
+        crate::vfs::write(
+            la.0.join(".delu/move-journal.json"),
+            serde_json::to_vec(&record).unwrap(),
+        )
+        .unwrap();
+        crate::vfs::remove_file(&at).unwrap();
+        for name in ["日/甲.md", "日/乙.md"].iter().take(gone) {
+            crate::vfs::remove_file(la.0.join(name)).unwrap();
+        }
+        let (mut a, mut b) = (la.open(), lb.open());
+        let _ = (a.list(), b.list());
+        for name in ["words of 甲", "words of 乙"] {
+            if !visible(&la, name) && !visible(&lb, name) {
+                wrong.push(format!("{case}: {name} lost"));
+            }
+        }
+        if la.0.join(".delu/move-journal.json").fs_exists() {
+            wrong.push(format!("{case}: record left"));
+        }
+    }
+    assert_eq!(wrong, Vec::<String>::new());
+}
