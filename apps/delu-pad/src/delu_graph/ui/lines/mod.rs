@@ -17,7 +17,7 @@ use delu_graph::NoteKey;
 use gpui::prelude::FluentBuilder as _;
 use gpui::*;
 
-use super::atoms::{btn, c};
+use super::atoms::{btn, c, icon_btn};
 use super::page::chips_h;
 use super::panel::entry_by_rel;
 use super::scene::{Filter, hidden_words, word_filter};
@@ -268,7 +268,8 @@ impl Workspace {
                 main < crate::delu_mobile::size_class::BATCH_BAR_MIN,
                 cx,
             ));
-        let header = crate::trash::page_header_with(self, crumbs, true, window, cx);
+        let header = crate::trash::page_header_with(self, crumbs, true, window, cx)
+            .children(self.lines_graph_button(cx));
         let say = |words: String| {
             div()
                 .flex_1()
@@ -318,6 +319,40 @@ impl Workspace {
             .when(content.is_some(), |d| d.children(self.lines_kinds(cx)))
             .child(body)
             .into_any_element()
+    }
+
+    /// "Show in graph", the picture alone on a phone.
+    fn lines_graph_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        self.lines.as_ref().filter(|p| p.content.is_some())?;
+        const WORDS: &str = "Show in graph";
+        let button = if self.gx_touch_phone() {
+            icon_btn("lines-graph", "dl-graph")
+                .size(px(48.))
+                .aria_label(WORDS)
+        } else {
+            btn("lines-graph", WORDS)
+                .when(self.gx_touch(), |d| d.h(px(44.)))
+                .flex_none()
+        };
+        Some(
+            crate::design::focus::focusable(button.debug_selector(|| "lines-graph".into()), 6.)
+                .on_click(cx.listener(|w, _, _, cx| w.lines_in_graph(cx)))
+                .into_any_element(),
+        )
+    }
+
+    /// The Graph with the held note picked. A kind of this note is on or off there as it was here;
+    /// the kinds it does not have stay as the Graph had them.
+    pub(crate) fn lines_in_graph(&mut self, cx: &mut Context<Self>) {
+        let Some(page) = &self.lines else { return };
+        let Some(held) = self.entry_at(&page.held) else {
+            return;
+        };
+        let has = page.kinds.iter().fold(0, |m, (f, _)| m | f.bit());
+        let mask = self.gx.mask & !has | has & !page.off;
+        let rel = held.meta.rel.clone();
+        self.gx.mask = mask;
+        self.gx_show_in_graph(Some(rel), None, cx);
     }
 
     /// While the Graph is being made: how far it is, in the Graph's words.

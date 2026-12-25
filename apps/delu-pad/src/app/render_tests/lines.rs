@@ -165,3 +165,35 @@ fn a_page_whose_note_is_gone_says_so(cx: &mut TestAppContext) {
     draw(cx, &ws, DESK);
     assert!(cx.debug_bounds("lines-held").is_none());
 }
+
+/// "Show in graph" picks the held note there and carries the switched kinds over; Back returns to
+/// the page as far down as it was left.
+#[gpui::test]
+fn show_in_graph_carries_the_note_and_the_kinds_over(cx: &mut TestAppContext) {
+    use crate::delu_graph::ui::scene::Filter;
+    let (ws, cx) = page(cx, DESK);
+    // the Graph's own choice for a kind this note does not have
+    ws.update(cx, |w, _| w.gx.mask &= !Filter::Tags.bit());
+    ws.update(cx, |w, cx| {
+        let page = w.lines.as_ref().expect("the page");
+        page.scroll.set_offset(gpui::point(px(0.), px(-90.)));
+        cx.notify();
+    });
+    draw(cx, &ws, DESK);
+    let button = cx.debug_bounds("lines-graph").expect("the button");
+    cx.simulate_click(button.center(), Modifiers::none());
+    cx.run_until_parked();
+    let (view, picked, mask) = ws.read_with(cx, |w, _| (w.view, w.gx.selected.clone(), w.gx.mask));
+    assert_eq!(view, View::Graph);
+    assert_eq!(picked.as_deref(), Some("Trees.md"));
+    assert_ne!(mask & Filter::Links.bit(), 0, "links were on");
+    assert_eq!(
+        mask & Filter::Tags.bit(),
+        0,
+        "the Graph's own choice stands"
+    );
+
+    go(&ws, cx, Dir::Back, DESK);
+    assert_eq!(ws.read_with(cx, |w, _| w.view), View::Lines);
+    assert_eq!(scroll(&ws, cx), -90.);
+}
