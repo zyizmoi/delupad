@@ -3018,11 +3018,12 @@ fn link_at(s: &str) -> Option<(&str, &str, usize)> {
     let url = if let Some(inner) = target.strip_prefix('<').and_then(|s| s.split_once('>')) {
         inner.0
     } else {
-        target
-            .split_whitespace()
-            .next()
-            .unwrap_or("")
-            .trim_matches(['<', '>'])
+        let first = target.split_whitespace().next().unwrap_or("");
+        // (one opened and not closed is no part of it; a `<x>` further on is, CommonMark)
+        match first.strip_prefix('<') {
+            Some(rest) => rest.trim_end_matches('>'),
+            None => first,
+        }
     };
     if url.is_empty() || !(link_ok(url) || relative_link(url) || url.starts_with("www.")) {
         return None;

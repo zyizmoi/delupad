@@ -5625,6 +5625,19 @@ mod tests {
         assert_eq!(write_file(&doc, "", None), "http://a.cn/x\n");
     }
 
+    /// An address may hold `<` and `>` past its start, as CommonMark has it.
+    #[test]
+    fn a_link_address_keeps_its_angle_brackets() {
+        let xml = r#"<title></title><p><a href="http://a.cn/?a=&lt;x&gt;">n</a></p>"#;
+        let md = write_file(&crate::docxml::parse(xml).unwrap(), "", None);
+        assert_eq!(md, "[n](http://a.cn/?a=<x>)\n");
+        let text = &parse_file(&md, "", None).blocks[0].text;
+        assert_eq!(
+            text.runs[0].marks.link.as_deref(),
+            Some("http://a.cn/?a=<x>")
+        );
+    }
+
     /// A picture in a cell reads back as the picture it was, with its width, and turns no other
     /// cell of its column.
     #[test]
