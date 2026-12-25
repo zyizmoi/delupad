@@ -13402,6 +13402,48 @@ mod tests {
         assert_eq!(in_order(&mut s, Some(&f)), [sub, b, a]);
     }
 
+    /// Undo puts what moved out of a hand-ordered folder back in its place, and Redo moves it
+    /// again, although the places of its siblings were counted anew without it.
+    #[test]
+    fn undo_puts_moved_notes_back_in_their_places_and_redo_moves_them_again() {
+        let lib = Lib::new("undo-places");
+        let mut s = lib.open();
+        for name in ["A", "B", "C", "D", "E"] {
+            crate::vfs::write(lib.0.join(format!("{name}.md")), "x\n").unwrap();
+        }
+        let dest = s.create_folder("Dest", None).unwrap();
+        s.list();
+        s.initialize_manual_order().unwrap();
+        let first = in_order(&mut s, None);
+        let notes: Vec<String> = first.iter().filter(|id| **id != dest).cloned().collect();
+        let mut sets: Vec<Vec<String>> = notes.iter().map(|id| vec![id.clone()]).collect();
+        sets.push([0, 1, 3].map(|i| notes[i].clone()).to_vec());
+        sets.push([4, 2, 1].map(|i| notes[i].clone()).to_vec());
+        for moved in sets {
+            let mut changes = vec![];
+            let was: Vec<_> = moved.iter().map(|id| s.file_state(id)).collect();
+            for (id, was) in moved.iter().zip(was) {
+                let journal = s.track_file_changes();
+                s.move_in_tree(id, Some(&dest), None).unwrap();
+                s.list();
+                changes.extend(journal.take().into_iter().map(|mut c| {
+                    // as before the first of them left
+                    c.before = was.clone();
+                    c
+                }));
+            }
+            assert_eq!(changes.len(), moved.len());
+            for _ in 0..2 {
+                assert_eq!(in_order(&mut s, Some(&dest)), moved);
+                s.apply_file_history(&changes, false).unwrap();
+                assert_eq!(in_order(&mut s, None), first, "{moved:?}");
+                assert_eq!(in_order(&mut lib.open(), None), first, "reopened");
+                s.apply_file_history(&changes, true).unwrap();
+            }
+            s.apply_file_history(&changes, false).unwrap();
+        }
+    }
+
     /// Moved beside a namesake, a note or folder is numbered and both are kept; Undo gives it its
     /// own name back, and Redo moves it beside the namesake again.
     #[test]

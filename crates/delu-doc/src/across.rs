@@ -1041,6 +1041,7 @@ impl Store {
                 if let Some(c) = to.index.get_mut(id) {
                     (c.order, c.top_order) = (*order, *top_order);
                 }
+                to.make_room(&[id]);
             }
             Place::Before(before) => {
                 let mut siblings: Vec<String> = to
@@ -1351,7 +1352,7 @@ impl Store {
                     s
                 })
             });
-            to.record_file_change(id, before);
+            to.record_arrival(id, before);
             for (k, _) in numbers(to)
                 .into_iter()
                 .filter(|(k, n)| was_numbered.get(k) != Some(n))
@@ -2765,6 +2766,24 @@ mod tests {
         );
         assert!(la.0.join("夹/页.xml").fs_is_file() && !lb.0.join("页.xml").fs_exists());
         assert!(entry(&mut lb.open(), &p).is_none());
+    }
+
+    /// A page with the same place number in both folders has still moved: without a record of it
+    /// there would be nothing to undo.
+    #[test]
+    fn a_move_to_the_same_place_number_is_recorded() {
+        let (la, lb) = (Lib::new("a"), Lib::new("b"));
+        put_file(&la, "One.md", "one\n");
+        let (mut a, mut b) = (la.open(), lb.open());
+        let one = entry_at(&mut a, "One.md");
+        a.initialize_manual_order().unwrap();
+        let journal = b.track_file_changes();
+        a.move_across(&mut b, &one, None, Place::Before(None))
+            .unwrap();
+        let changes = journal.take();
+        assert_eq!(changes.len(), 1);
+        assert_eq!(changes[0].id, one);
+        assert_eq!(changes[0].before, changes[0].after, "the same number");
     }
 
     /// A step that fails leaves both libraries as they were.

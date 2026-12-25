@@ -610,7 +610,6 @@ fn ticked_cards_move_together_with_one_message_and_both_namesakes_kept(cx: &mut 
     assert!(says("Project/Gamma.md", "the one moved\n"), "its own name");
     assert!(says("Project/Sub/Gamma.md", "the one there\n"));
     assert!(!root.join("Project/Sub/Gamma (2).md").exists());
-    none_missed();
 }
 
 /// Esc puts a carried card back too, and takes nothing else with it: the ticks stay.
@@ -693,55 +692,8 @@ fn move_to(
 fn history(ws: &Entity<Workspace>, cx: &mut VisualTestContext, keys: &str) {
     cx.run_until_parked();
     cx.update(|window, cx| ws.update(cx, |w, cx| window.focus(&w.focus, cx)));
-    // DRAG-TRACE (temporary)
-    let redo = keys == "cmd-shift-z";
-    let state = |cx: &mut VisualTestContext, when: &str| {
-        let (held, can) = cx.update(|window, cx| {
-            let held = ws.read(cx).focus.is_focused(window);
-            let can = [
-                window.is_action_available(&crate::editor::keymap::Undo, cx),
-                window.is_action_available(&crate::editor::keymap::Redo, cx),
-            ];
-            (held, can)
-        });
-        let said = toasts(cx);
-        ws.read_with(cx, |w, _| {
-            eprintln!(
-                "DRAG-TRACE {when} {keys}: focus {held} undo/redo reach {can:?} toasts {said:?} {}",
-                w.file_history.trace()
-            );
-            for e in w.entries.iter() {
-                eprintln!(
-                    "    row {} {} at {:?} in {:?} {} {:?}",
-                    e.top, e.id, e.meta.rel, e.meta.parent, e.meta.order, e.meta.top_order
-                );
-            }
-            w.file_history.lens()
-        })
-    };
-    let before = state(cx, "before");
     cx.simulate_keystrokes(keys);
     cx.run_until_parked();
-    let after = state(cx, "after");
-    if before == after {
-        MISSED.with(|m| m.set(m.get() + 1));
-        eprintln!("DRAG-TRACE MISSED: {keys} did nothing, asked again without the key");
-        cx.update(|window, cx| {
-            ws.update(cx, |w, cx| w.file_history_unkeyed(redo, window, cx));
-        });
-        cx.run_until_parked();
-        state(cx, "unkeyed");
-    }
-}
-
-thread_local! {
-    /// DRAG-TRACE (temporary): the presses that did nothing.
-    static MISSED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
-}
-
-/// DRAG-TRACE (temporary): last in a test, so its other steps are seen too.
-fn none_missed() {
-    assert_eq!(MISSED.with(|m| m.replace(0)), 0, "presses that did nothing");
 }
 
 /// Which of `files` are on disk under `root`.
@@ -751,6 +703,49 @@ fn there<'a>(root: &std::path::Path, files: &[&'a str]) -> Vec<&'a str> {
         .copied()
         .filter(|f| root.join(f).exists())
         .collect()
+}
+
+/// What is at the top level of main folder `top`, in the sidebar's order.
+fn at_top(ws: &Entity<Workspace>, cx: &mut VisualTestContext, top: &str) -> Vec<String> {
+    ws.read_with(cx, |w, _| {
+        let row = crate::shared_store::top_row(top);
+        let mut rows: Vec<_> = w
+            .entries
+            .iter()
+            .filter(|e| e.meta.parent.as_ref() == Some(&row))
+            .collect();
+        rows.sort_by_key(|e| (e.meta.place(), &e.id));
+        rows.iter().map(|e| e.meta.rel.clone()).collect()
+    })
+}
+
+/// None is refused: they go back to where they were among the others, and again after a Redo.
+#[gpui::test]
+fn several_notes_of_a_main_folder_come_back_to_their_places(cx: &mut TestAppContext) {
+    let (ws, cx) = library(cx, &["Alpha", "Beta", "Gamma", "Delta", "Dest/Keep"]);
+    let root = dir(&ws, cx);
+    let [alpha, gamma, delta, dest] =
+        ["Alpha.md", "Gamma.md", "Delta.md", "Dest"].map(|rel| key(&ws, cx, rel));
+    let first = at_top(&ws, cx, dest.folder());
+    move_to(&ws, cx, &[&delta, &alpha, &gamma], &dest);
+    cx.run_until_parked();
+
+    let all = [
+        "Alpha.md",
+        "Gamma.md",
+        "Delta.md",
+        "Dest/Alpha.md",
+        "Dest/Gamma.md",
+        "Dest/Delta.md",
+    ];
+    for _ in 0..2 {
+        assert_eq!(there(&root, &all), all[3..]);
+        history(&ws, cx, "cmd-z");
+        assert_eq!(there(&root, &all), all[..3]);
+        assert_eq!(at_top(&ws, cx, dest.folder()), first);
+        history(&ws, cx, "cmd-shift-z");
+    }
+    assert_eq!(there(&root, &all), all[3..]);
 }
 
 /// Beta is in a folder that cannot be changed, so it cannot leave it.
@@ -763,6 +758,7 @@ fn undo_after_a_refusal_takes_back_the_notes_that_moved_and_redo_moves_them_agai
     let root = dir(&ws, cx);
     let [alpha, beta, gamma, delta, dest] =
         ["Alpha.md", "Held/Beta.md", "Gamma.md", "Delta.md", "Dest"].map(|rel| key(&ws, cx, rel));
+    let first = at_top(&ws, cx, dest.folder());
     let mut guard = PermGuard::new();
     guard.freeze(&root.join("Held"), 0o555);
     move_to(&ws, cx, &[&alpha, &beta, &gamma, &delta], &dest);
@@ -789,9 +785,9 @@ fn undo_after_a_refusal_takes_back_the_notes_that_moved_and_redo_moves_them_agai
 
     history(&ws, cx, "cmd-z");
     assert_eq!(there(&root, &all), all[..4]);
+    assert_eq!(at_top(&ws, cx, dest.folder()), first);
     history(&ws, cx, "cmd-shift-z");
     assert_eq!(there(&root, &all), moved);
-    none_missed();
 }
 
 #[cfg(unix)]
@@ -819,6 +815,7 @@ fn between_two_main_folders_undo_takes_back_what_went_with_a_folders_contents(
     let main_b = key_in(&ws, cx, "b", "");
     let [note, one, sub, two] =
         ["Note.md", "One.md", "Sub", "Two.md"].map(|rel| key_in(&ws, cx, "a", rel));
+    let first = at_top(&ws, cx, note.folder());
     move_to(&ws, cx, &[&note, &one, &sub, &two], &main_b);
     cx.run_until_parked();
 
@@ -832,12 +829,12 @@ fn between_two_main_folders_undo_takes_back_what_went_with_a_folders_contents(
     history(&ws, cx, "cmd-z");
     assert_eq!(there(&a, &all), all);
     assert_eq!(there(&b, &all), ["Note.md"]);
+    assert_eq!(at_top(&ws, cx, note.folder()), first);
     history(&ws, cx, "cmd-shift-z");
     assert_eq!(there(&a, &all), ["Note.md"]);
     assert_eq!(there(&b, &all[1..]), gone);
     assert!(read(&a).ends_with("from a\n"));
     assert!(read(&b).ends_with("from b\n"));
-    none_missed();
 }
 
 /// Beta's folder cannot be changed while the first move is made, and can by the second.
