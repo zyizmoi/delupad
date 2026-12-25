@@ -41,7 +41,8 @@ pub(crate) struct Shell {
     /// The number of entries `listed` was read for (new notes are looked at again, a rename is not).
     listed_for: usize,
     /// The open folders as last restored or written to the preferences (`sidebar_model::open_key`).
-    pub(crate) open_seen: Option<(usize, u64)>,
+    /// The main folders folded shut, the second.
+    pub(crate) open_seen: Option<[(usize, u64); 2]>,
     /// The lists that still have to bring the chosen library's row to their top ([`LibraryList`] bits).
     reveal: u8,
     /// The library switcher's menu is open, and where its button is (the sidebar's name, the drawer's, the phone's).
@@ -796,6 +797,8 @@ impl Workspace {
         // the row the keys are on while the keyboard moved last (`tree_keys`)
         let ringed = (key == "doc" || key == "refused") && self.tree_ringed(top, id);
         let is_doc = key == "doc";
+        // the buttons stand where the number does
+        let held = ringed || is_doc && self.row_popup(key, top, id) != (false, false);
         let buttons = (key == "doc" && field.is_none() && self.batch.is_none())
             .then(|| self.shell_row_buttons(group.clone(), &open_key, key, &label, folder, cx));
         // Title travels: this row's label box, recorded at prepaint for the seed.
@@ -875,7 +878,7 @@ impl Workspace {
                     .when(is_doc, |d| {
                         d.group_hover(group.clone(), |s| s.pr(px(ROW_MORE_GAP)))
                     })
-                    .when(ringed, |d| d.pr(px(ROW_MORE_GAP)))
+                    .when(held, |d| d.pr(px(ROW_MORE_GAP)))
                     // the title is a path, so it is mono ("Mono is the file")
                     .when(is_refused, |d| d.font_family(crate::theme::MONO_FONT))
                     .child(
@@ -918,6 +921,10 @@ impl Workspace {
                 None => count.map(|n| {
                     div()
                         .flex_none()
+                        .when(held, |d| d.opacity(0.))
+                        .when(cfg!(test) && !held, |d| {
+                            d.debug_selector(|| "row-count".into())
+                        })
                         // the hover buttons take the row's right end
                         .when_some(count_group, |d, g| d.group_hover(g, |s| s.opacity(0.)))
                         .font_family(crate::theme::MONO_FONT)
@@ -992,6 +999,21 @@ impl Workspace {
             )
     }
 
+    /// Whether the menu of a library row's "…", and of its "+", is open.
+    fn row_popup(&self, key: &str, top: &str, id: &str) -> (bool, bool) {
+        let tag = self.row_tag(top, id);
+        let more = self.row_menu.as_ref().is_some_and(|m| {
+            m.id == id
+                && m.top == top
+                && m.from.as_deref() == Some(format!("sidebar:{key}-{tag}").as_str())
+        });
+        let add = self
+            .create_menu
+            .as_ref()
+            .is_some_and(|m| m.2.as_ref() == format!("add-{key}-{tag}").as_str());
+        (more, add)
+    }
+
     /// The buttons a library row shows on hover (and while the keys are on it or its menu is open): a folder's
     /// "+" opens the New menu hung from it, every row's "…" the row's menu. They float over the row's right end,
     /// so at rest the name runs to the edge; the hover is the style's (`group_hover`), no state and no frames.
@@ -1009,15 +1031,8 @@ impl Workspace {
         let tag = self.row_tag(top, id);
         let lit = self.tree_ringed(top, id);
         let from = format!("sidebar:{key}-{tag}");
-        let more_open = self
-            .row_menu
-            .as_ref()
-            .is_some_and(|m| m.id == id && m.top == top && m.from.as_ref() == Some(&from));
         let add_slot = format!("add-{key}-{tag}");
-        let add_open = self
-            .create_menu
-            .as_ref()
-            .is_some_and(|m| m.2.as_ref() == add_slot.as_str());
+        let (more_open, add_open) = self.row_popup(key, top, id);
         let reveal = move |b: Button, open: bool| {
             if open || lit {
                 b
@@ -1199,8 +1214,7 @@ impl Workspace {
         let open = self.current.as_deref().map(|id| self.store.key(id));
         if self.shell.revealed != open {
             if let Some(id) = self.current.clone() {
-                let up: Vec<EntryKey> = self.ancestors(&id).iter().map(|e| e.key()).collect();
-                self.expanded.extend(up);
+                self.unfold_above(&id);
             }
             self.shell.revealed = open;
             self.shell.linked = self.shell_backlinks();
@@ -1250,8 +1264,15 @@ impl Workspace {
 
     /// The sidebar's open folders survive a reload (Preferences::open_folders, by path in the library, so
     /// a move or a rename keeps them). The first call opens the saved ones; after that the list is
-    /// written only when the open folders changed.
+    /// written only when the open folders changed. Main folders are open unless folded, so theirs is
+    /// the list of the folded (Preferences::folded_tops).
     fn sync_open_folders(&mut self, cx: &mut Context<Self>) {
+        let keys = |w: &Self| {
+            [
+                crate::sidebar_model::open_key(&w.expanded),
+                crate::sidebar_model::open_key(&w.folded_tops),
+            ]
+        };
         let lib = self
             .store
             .shown_tops()
@@ -1276,11 +1297,19 @@ impl Workspace {
                     .map(Entry::key)
                     .collect();
                 self.expanded.extend(ids);
-                self.shell.open_seen = Some(crate::sidebar_model::open_key(&self.expanded));
+                // the main folder of the note just opened stays open: its row was brought into view
+                let shown = self.shell.revealed.as_ref().map(|k| k.folder().to_string());
+                self.folded_tops.extend(
+                    crate::settings::prefs()
+                        .folded_tops
+                        .into_iter()
+                        .filter(|top| shown.as_ref() != Some(top)),
+                );
+                self.shell.open_seen = Some(keys(self));
             }
             return;
         };
-        let now = crate::sidebar_model::open_key(&self.expanded);
+        let now = keys(self);
         if now == seen {
             return;
         }
@@ -1303,8 +1332,11 @@ impl Workspace {
                 (top, rels)
             })
             .collect();
-        let saved = crate::settings::prefs().open_folders;
-        if open.iter().all(|list| saved.contains(list)) {
+        let mut folded: Vec<String> = self.folded_tops.iter().cloned().collect();
+        folded.sort();
+        let saved = crate::settings::prefs();
+        if saved.folded_tops == folded && open.iter().all(|list| saved.open_folders.contains(list))
+        {
             return;
         }
         let write = |p: &mut crate::settings::Preferences| {
@@ -1312,6 +1344,7 @@ impl Workspace {
                 .retain(|(k, _)| !open.iter().any(|(top, _)| top == k));
             p.open_folders.splice(0..0, open);
             p.open_folders.truncate(16);
+            p.folded_tops = folded;
         };
         // a test window keeps it in memory: it must not write the owner's settings
         #[cfg(test)]
@@ -1824,9 +1857,7 @@ impl Workspace {
                                         .on_click(cx.listener(move |w, _, window, cx| {
                                             cx.stop_propagation();
                                             let fold = EntryKey::new(&fold_top, &fold_id);
-                                            if !w.expanded.remove(&fold) {
-                                                w.expanded.insert(fold);
-                                            }
+                                            w.set_unfolded(&fold, !w.unfolded(&fold));
                                             w.set_tree_cursor(&fold_top, &fold_id);
                                             w.focus_tree(window, cx);
                                             cx.notify();

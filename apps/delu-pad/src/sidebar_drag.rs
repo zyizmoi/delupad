@@ -380,9 +380,8 @@ impl Workspace {
         cx.notify();
     }
 
-    /// A click on a row. A folder opens its page and unfolds, like a page does;
-    /// clicking the folder already shown only folds and unfolds it. Exactly this row's: a namesake
-    /// in another folder is not it.
+    /// A click on a row goes there. A folder opens its page and unfolds, and a second click leaves
+    /// it so: only its arrow folds it. Exactly this row's: a namesake in another folder is not it.
     pub(crate) fn sidebar_click_row(
         &mut self,
         row: &EntryKey,
@@ -395,21 +394,14 @@ impl Workspace {
         } else if self.entry_at(row).is_some_and(|e| e.meta.folder.is_some()) {
             let shown = self.view == crate::app::View::Folder
                 && self.folder_page_key().as_ref() == Some(row);
-            if shown {
-                if self.expanded.remove(row) {
-                    // folded: nothing to release
-                } else {
-                    // Unfolded again: what was opened in it moves to its latest visit (`HELD`).
-                    crate::folder_page::release_visits(Some(row.id()));
-                    self.expanded.insert(row.clone());
-                }
-            } else if !self.open_folder(row, window, cx) {
+            if shown && !self.unfolded(row) {
+                // Unfolded again: what was opened in it moves to its latest visit (`HELD`).
+                crate::folder_page::release_visits(Some(row.id()));
+            } else if !shown && !self.open_folder(row, window, cx) {
                 return;
             }
             // Its own row clicked: opened and unfolded (opening a folder elsewhere leaves the tree, #556).
-            else {
-                self.expanded.insert(row.clone());
-            }
+            self.set_unfolded(row, true);
             cx.notify();
         } else {
             self.seed_title(row.id(), row.id(), window);

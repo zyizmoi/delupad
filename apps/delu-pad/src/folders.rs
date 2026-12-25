@@ -274,7 +274,7 @@ impl Workspace {
                 self.entries.set(self.store.list());
                 self.sort();
                 if let Some(p) = parent {
-                    self.expanded.insert(self.store.key(&p));
+                    self.set_unfolded(&self.store.key(&p), true);
                 }
                 // Select and open the new folder (like 新建文档), then focus its name
                 // field. open_folder focuses the pane, so start_rename must follow it.
@@ -589,9 +589,9 @@ impl Workspace {
         // it is the secondary part, and left unsqueezed it starved this folder's name to
         // nothing at phone widths (QA 45/46: "Umbr" and no folder). The "…" still opens it.
         let mut shown = !own && !fold;
+        // not clipped here: the header's clip leaves room for a crumb's focus ring
         let mut crumbs = div()
             .min_w_0()
-            .overflow_hidden()
             .flex()
             .items_center()
             .text_size(px(crate::ui::crumb_size()))

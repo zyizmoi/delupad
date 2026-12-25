@@ -514,6 +514,9 @@ pub struct Preferences {
     /// folders as they are now).
     #[serde(default)]
     pub open_folders: Vec<(String, Vec<String>)>,
+    /// The main folders folded shut in the sidebar, by key: one is open until its arrow folds it.
+    #[serde(default)]
+    pub folded_tops: Vec<String>,
     /// The library last in front on this device, by key: the start shows it again
     /// ([`restore_front`]). Empty until one has been chosen or opened.
     #[serde(default)]
@@ -605,6 +608,7 @@ impl Default for Preferences {
         Preferences {
             prefs_schema: PREFS_SCHEMA,
             open_folders: Vec::new(),
+            folded_tops: Vec::new(),
             front_library: String::new(),
             theme: String::new(),
             feishu: true,

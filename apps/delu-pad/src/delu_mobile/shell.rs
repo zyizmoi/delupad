@@ -1167,9 +1167,7 @@ impl Workspace {
                             ))
                             .on_click(cx.listener(move |w, _, window, cx| {
                                 cx.stop_propagation();
-                                if !w.expanded.remove(&fold_id) {
-                                    w.expanded.insert(fold_id.clone());
-                                }
+                                w.set_unfolded(&fold_id, !w.unfolded(&fold_id));
                                 w.focus_tree(window, cx);
                                 cx.notify();
                             }));
@@ -2070,12 +2068,7 @@ impl Workspace {
             if self.view == View::Doc
                 && let Some(id) = self.current.clone()
             {
-                let up: Vec<EntryKey> = self
-                    .ancestors(&id)
-                    .into_iter()
-                    .map(crate::store::Entry::key)
-                    .collect();
-                self.expanded.extend(up);
+                self.unfold_above(&id);
             }
             self.mobile.kept = self.editor.as_ref().map(|ed| {
                 let e = ed.read(cx);

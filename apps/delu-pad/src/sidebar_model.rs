@@ -56,6 +56,8 @@ struct StatsKey {
 struct RowsKey {
     generation: u64,
     open: (usize, u64),
+    /// The main folders folded shut.
+    folded: (usize, u64),
     order: Option<usize>,
     single: bool,
     /// The folders whose "Show n more" was pressed (B2-23).
@@ -258,6 +260,7 @@ impl Workspace {
         let key = RowsKey {
             generation,
             open: open_key(&self.expanded),
+            folded: open_key(&self.folded_tops),
             order: self
                 .shell
                 .order()
@@ -281,6 +284,41 @@ impl Workspace {
         self.sidebar_model.rebuilds += 1;
     }
 
+    /// Whether the folder at `row` shows what is in it. A main folder does until it is folded, any
+    /// other once it is unfolded.
+    pub(crate) fn unfolded(&self, row: &EntryKey) -> bool {
+        match crate::shared_store::top_of_row(row.id()) {
+            Some(top) => !self.folded_tops.contains(top),
+            None => self.expanded.contains(row),
+        }
+    }
+
+    /// Folds or unfolds the folder at `row`: every arrow, key and drag goes through here.
+    pub(crate) fn set_unfolded(&mut self, row: &EntryKey, open: bool) {
+        match crate::shared_store::top_of_row(row.id()) {
+            Some(top) if open => {
+                self.folded_tops.remove(top);
+            }
+            Some(top) => {
+                self.folded_tops.insert(top.to_string());
+            }
+            None if open => {
+                self.expanded.insert(row.clone());
+            }
+            None => {
+                self.expanded.remove(row);
+            }
+        }
+    }
+
+    /// Unfolds every folder above the entry `id`, so its row shows.
+    pub(crate) fn unfold_above(&mut self, id: &str) {
+        let up: Vec<EntryKey> = self.ancestors(id).iter().map(|e| e.key()).collect();
+        for row in up {
+            self.set_unfolded(&row, true);
+        }
+    }
+
     /// The name of a row's elements: its id, and its folder too when another row has the id.
     pub(crate) fn row_tag(&self, folder: &str, id: &str) -> String {
         if self.sidebar_model.twice.contains(id) {
@@ -291,8 +329,9 @@ impl Workspace {
     }
 
     fn build_tree_rows(&self, single: bool, counts: &HashMap<EntryKey, usize>) -> Vec<TreeRow> {
+        // one main folder has no row here, so nothing could unfold it again
         let is_open = |e: &crate::store::Entry| {
-            self.expanded.contains(&e.key()) || crate::shared_store::top_of_row(&e.id).is_some()
+            self.unfolded(&e.key()) || (single && crate::shared_store::top_of_row(&e.id).is_some())
         };
         let tree = crate::tree::Tree::new(&self.entries);
         let rows: Vec<(&crate::store::Entry, usize)> = tree

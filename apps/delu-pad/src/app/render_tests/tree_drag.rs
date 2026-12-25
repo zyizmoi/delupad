@@ -28,7 +28,9 @@ fn library<'a>(
 
 /// A window over main folders "a" and "b", each with a "Note.md" saying which it is, and "a" with
 /// a subfolder "Sub".
-fn two_mains(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext, [PathBuf; 2]) {
+pub(super) fn two_mains(
+    cx: &mut TestAppContext,
+) -> (Entity<Workspace>, &mut VisualTestContext, [PathBuf; 2]) {
     crate::test_state::fresh(cx);
     let root = delu_doc::test_dir::test_dir("delu-tree-drag");
     let dirs = [root.join("a"), root.join("b")];

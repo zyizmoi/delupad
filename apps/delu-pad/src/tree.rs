@@ -370,8 +370,7 @@ impl Workspace {
     /// Expand the sidebar down to `id`. Only where the row was just made or changed (renamed,
     /// imported, created) and for 在侧栏中显示: opening a page leaves the folders as they are (#556).
     pub(crate) fn reveal_in_tree(&mut self, id: &str) {
-        let keys: Vec<EntryKey> = self.ancestors(id).iter().map(|e| e.key()).collect();
-        self.expanded.extend(keys);
+        self.unfold_above(id);
     }
 
     /// 在侧栏中显示: the open page's row, its folders unfolded, the sidebar shown and
@@ -471,8 +470,7 @@ impl Workspace {
                 self.entries.set(self.store.list());
                 self.sort();
                 if let Some(folder) = self.entry_at(&made).and_then(|e| e.meta.parent.clone()) {
-                    self.expanded
-                        .insert(EntryKey::new(parent.folder(), &folder));
+                    self.set_unfolded(&EntryKey::new(parent.folder(), &folder), true);
                     self.reveal_in_tree(&folder);
                 }
                 self.open_entry(&made, window, cx);
@@ -575,7 +573,7 @@ impl Workspace {
                 self.entries.set(self.store.list());
                 self.sort();
                 if let Some(p) = &parent {
-                    self.expanded.insert(p.clone());
+                    self.set_unfolded(p, true);
                 }
                 if let Some(d) = self.move_dlg.as_mut() {
                     if let Some(p) = &parent {
@@ -681,7 +679,7 @@ impl Workspace {
             self.queue_tree_write(TreeWrite::Move(m), cx);
         }
         if let Some(t) = &target {
-            self.expanded.insert(t.clone());
+            self.set_unfolded(t, true);
             self.reveal_in_tree(t.id());
         }
         self.sync_sub_pages(cx);

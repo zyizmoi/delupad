@@ -1475,7 +1475,7 @@ pub struct Workspace {
     pub trash_menu: Option<(EntryKey, Point<Pixels>, Anchor)>,
     /// 回收站's 自动删除 dropdown is open.
     pub trash_days_menu: bool,
-    /// Top-level folder folders folded shut in the sidebar, by key.
+    /// Main folders folded shut in the sidebar, by key (`Workspace::set_unfolded`).
     pub folded_tops: std::collections::HashSet<String>,
     /// Expanded pages of the 我的文档 tree.
     pub expanded: HashSet<EntryKey>,
@@ -4566,6 +4566,8 @@ impl Workspace {
         }
         // the keys back to the sidebar, as VS Code's Explorer keeps them: ⌘Z right away undoes the rename
         if refocus {
+            // on the row that was named, a new folder's too, not where the keys last were
+            self.set_tree_cursor(r.row.folder(), r.row.id());
             self.focus_tree(window, cx);
         }
         self.sync_sub_pages(cx);
@@ -6586,7 +6588,6 @@ impl Workspace {
         {
             self.folder_current = Some(row.clone());
             self.view = View::Folder;
-            self.expanded.insert(self.store.key(&row));
         }
         crate::design::menu::set_viewport(window);
         self.sync_note_rows();

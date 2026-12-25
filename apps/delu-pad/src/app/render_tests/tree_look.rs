@@ -4,7 +4,10 @@
 use super::{draw, open_files};
 use crate::app::{View, Workspace};
 use crate::sidebar_model::{INDENT, TreeRow};
-use gpui::{Entity, FontWeight, Modifiers, TestAppContext, VisualTestContext};
+use crate::store::EntryKey;
+use gpui::{
+    Entity, FontWeight, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px,
+};
 
 const DESK: (f32, f32) = (1440., 900.);
 const PHONE: (f32, f32) = (390., 844.);
@@ -132,6 +135,179 @@ fn an_empty_folder_says_so_and_has_no_chevron(cx: &mut TestAppContext) {
     });
     assert!(cx.debug_bounds("folder-row").is_some());
     assert!(cx.debug_bounds("folder-fold").is_none(), "no chevron");
+}
+
+fn click_row(cx: &mut VisualTestContext, ws: &Entity<Workspace>, row: &EntryKey, dx: Option<f32>) {
+    let at = ws.read_with(cx, |w, _| {
+        let mut rows = w.sidebar_model.rows.iter();
+        let i = rows.position(|r| r.id == row.id() && r.top == row.folder());
+        let b = w.tree_row_at(i.expect("its row")).expect("drawn");
+        dx.map_or(b.center(), |dx| point(b.left() + px(dx), b.center().y))
+    });
+    cx.simulate_click(at, Modifiers::none());
+    cx.run_until_parked();
+    draw(cx, ws, DESK);
+}
+
+/// The arrow of a main folder folds it, as any folder's, and it stays folded after a reload. The
+/// row always counted as open, so its arrow and the ← key did nothing.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn a_main_folders_arrow_folds_it_and_it_stays_folded(cx: &mut TestAppContext) {
+    let (ws, cx, _dirs) = super::tree_drag::two_mains(cx);
+    // the main folder that does not hold the open note, whose folders unfold for it
+    let main = ws.read_with(cx, |w, _| {
+        let open = w.open_note_key().map(|k| k.folder().to_string());
+        let mut tops = w.store.shown_tops().into_iter().map(|t| t.0);
+        let top = tops.find(|t| open.as_ref() != Some(t)).expect("another");
+        EntryKey::new(&top, &crate::shared_store::top_row(&top))
+    });
+    let inside = |cx: &mut VisualTestContext| {
+        ws.read_with(cx, |w, _| {
+            let rows = w.sidebar_model.rows.iter();
+            rows.filter(|r| r.top == main.folder() && r.depth > 0)
+                .count()
+        })
+    };
+    assert!(inside(cx) > 0, "open at first");
+    let arrow = Some(16.);
+    click_row(cx, &ws, &main, arrow);
+    assert_eq!(inside(cx), 0, "folded");
+    // a reload: nothing the window remembers
+    ws.update(cx, |w, cx| {
+        w.folded_tops.clear();
+        w.shell.open_seen = None;
+        cx.notify();
+    });
+    draw(cx, &ws, DESK);
+    assert_eq!(inside(cx), 0, "still folded");
+    click_row(cx, &ws, &main, arrow);
+    assert!(inside(cx) > 0, "unfolded");
+    // and from the keys: the arrow left them on this row
+    for (key, open) in [("left", false), ("right", true)] {
+        cx.simulate_keystrokes(key);
+        draw(cx, &ws, DESK);
+        assert_eq!(inside(cx) > 0, open, "{key}");
+    }
+}
+
+/// A click on a folder's name goes there, once or twice: only its arrow folds it.
+#[gpui::test]
+fn a_second_click_on_a_folders_name_leaves_it_open(cx: &mut TestAppContext) {
+    let (ws, cx) = nested(cx);
+    draw(cx, &ws, DESK);
+    let main = ws.read_with(cx, |w, _| w.store.key(&id_at(w, "Main")));
+    for _ in 0..2 {
+        click_row(cx, &ws, &main, None);
+        ws.read_with(cx, |w, _| {
+            assert_eq!(w.shown_folder().as_ref(), Some(&main));
+            assert!(w.unfolded(&main));
+        });
+    }
+}
+
+/// The number gives way to the buttons while the keys are on the row, as it does to the pointer.
+#[gpui::test]
+fn the_number_gives_way_to_the_buttons_for_the_keyboard(cx: &mut TestAppContext) {
+    let (ws, cx) = open_files(cx, &[("Main/Inside".to_owned(), "# Inside\n".to_owned())]);
+    ws.update(cx, |w, _| {
+        w.sidebar_open = true;
+        w.sidebar_auto_hidden = false;
+    });
+    draw(cx, &ws, DESK);
+    assert!(cx.debug_bounds("row-count").is_some(), "Main says 1");
+    ws.update_in(cx, |w, window, cx| {
+        let main = w.store.key(&id_at(w, "Main"));
+        w.set_tree_cursor(main.folder(), main.id());
+        w.focus_tree(window, cx);
+        crate::design::focus::show(window);
+        cx.notify();
+    });
+    draw(cx, &ws, DESK);
+    assert!(cx.debug_bounds("row-count").is_none(), "under the buttons");
+}
+
+/// After a new folder is named the ring is on its row, wherever the keys were before.
+#[gpui::test]
+fn the_ring_is_on_a_new_folder_once_it_is_named(cx: &mut TestAppContext) {
+    let (ws, cx) = nested(cx);
+    draw(cx, &ws, DESK);
+    let made = ws.update_in(cx, |w, window, cx| {
+        let main = w.store.key(&id_at(w, "Main"));
+        w.set_tree_cursor(main.folder(), main.id());
+        w.new_folder(None, window, cx);
+        w.rename.as_ref().expect("its name is asked").row.clone()
+    });
+    draw(cx, &ws, DESK);
+    cx.simulate_input("Plans");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    draw(cx, &ws, DESK);
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.tree_lit.as_deref(), Some(made.id()));
+        assert_eq!(row(w, "Plans").id, made.id());
+    });
+}
+
+/// Esc in a card's menu that the pointer opened leaves the keys on the card. They went to the row
+/// of the sidebar that had them before.
+#[gpui::test]
+fn esc_in_a_cards_menu_leaves_the_keys_on_the_card(cx: &mut TestAppContext) {
+    let (ws, cx) = nested(cx);
+    draw(cx, &ws, DESK);
+    let main = ws.read_with(cx, |w, _| w.store.key(&id_at(w, "Main")));
+    click_row(cx, &ws, &main, None);
+    let (card, at) = ws.read_with(cx, |w, _| {
+        let id = id_at(w, "Main/Inside.md");
+        let slots = w.folder_page.folders.slots.borrow();
+        let b = *slots.get(&id).expect("the card is drawn");
+        (id, b.center())
+    });
+    cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
+    cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
+    draw(cx, &ws, DESK);
+    assert!(ws.read_with(cx, |w, _| w.row_menu.is_some()), "the menu");
+    cx.simulate_keystrokes("escape");
+    draw(cx, &ws, DESK);
+    draw(cx, &ws, DESK);
+    ws.read_with(cx, |w, _| {
+        assert!(w.row_menu.is_none());
+        assert_eq!(w.page_nav.lit.borrow().as_deref(), Some(card.as_str()));
+        assert_eq!(w.tree_lit, None, "no ring in the sidebar");
+    });
+}
+
+/// The ring round a folder in a page's path is drawn whole. The path clipped it to a bracket.
+#[gpui::test]
+fn the_ring_in_a_folders_path_is_whole(cx: &mut TestAppContext) {
+    let (ws, cx) = nested(cx);
+    draw(cx, &ws, DESK);
+    let sub = ws.read_with(cx, |w, _| w.store.key(&id_at(w, "Main/Sub")));
+    click_row(cx, &ws, &sub, None);
+    let title = cx.debug_bounds("folder-crumb-title").expect("the path");
+    for _ in 0..40 {
+        cx.simulate_keystrokes("tab");
+        draw(cx, &ws, DESK);
+        let in_path = cx.debug_bounds("focus-ring").is_some_and(|r| {
+            r.right() <= title.left() + px(4.)
+                && (r.center().y - title.center().y).abs() < px(4.)
+                && r.left() > px(248.)
+        });
+        if !in_path {
+            continue;
+        }
+        let ring = crate::design::color::focus_ring();
+        let cut = cx.update(|window, _| {
+            let quads = window.painted_quads().into_iter();
+            quads
+                .filter(|q| q.border_color == ring && q.border_widths.top.0 > 0.)
+                .filter(|q| q.bounds.intersect(&q.content_mask.bounds) != q.bounds)
+                .count()
+        });
+        assert_eq!(cut, 0, "a ring is cut off");
+        return;
+    }
+    panic!("Tab never reached the path");
 }
 
 #[test]

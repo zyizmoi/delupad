@@ -929,7 +929,8 @@ impl Workspace {
             .when(self.batch.is_none(), |d| {
                 d.on_mouse_down(
                     MouseButton::Right,
-                    cx.listener(move |w, ev: &MouseDownEvent, _, cx| {
+                    cx.listener(move |w, ev: &MouseDownEvent, window, cx| {
+                        w.page_keys_to(&menu_id, window, cx);
                         w.row_menu = Some(RowMenu {
                             top: menu_top.clone(),
                             id: menu_id.clone(),
@@ -1215,7 +1216,7 @@ impl Workspace {
             .is_some_and(|(_, since)| crate::clock::since(*since) >= DWELL)
             && let Some((folder, _)) = d.hold.take()
         {
-            self.expanded.insert(folder);
+            self.set_unfolded(&folder, true);
         }
         let Some(list) = self
             .tree_list()

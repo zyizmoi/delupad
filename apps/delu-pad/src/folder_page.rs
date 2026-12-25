@@ -1795,8 +1795,12 @@ impl Workspace {
                 .inset_0(),
             )
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(cx.listener(move |w, _, _, cx| {
+            .on_click(cx.listener(move |w, ev: &ClickEvent, window, cx| {
                 cx.stop_propagation();
+                // from the keyboard this button has the keys, and gets them back
+                if !matches!(ev, ClickEvent::Keyboard(_)) {
+                    w.page_keys_to(row.id(), window, cx);
+                }
                 w.toggle_row_menu(&row, &k2, cx);
             }))
     }
@@ -2049,7 +2053,8 @@ impl Workspace {
                                 .when(check.is_none(), |d| {
                                     d.on_mouse_down(
                                         MouseButton::Right,
-                                        cx.listener(move |w, ev: &MouseDownEvent, _, cx| {
+                                        cx.listener(move |w, ev: &MouseDownEvent, window, cx| {
+                                            w.page_keys_to(&id2, window, cx);
                                             w.row_menu = Some(RowMenu {
                                                 top: top2.clone(),
                                                 id: id2.clone(),
@@ -2388,7 +2393,8 @@ impl Workspace {
             .when(check.is_none(), |d| {
                 d.on_mouse_down(
                     MouseButton::Right,
-                    cx.listener(move |w, ev: &MouseDownEvent, _, cx| {
+                    cx.listener(move |w, ev: &MouseDownEvent, window, cx| {
+                        w.page_keys_to(&id2, window, cx);
                         w.row_menu = Some(RowMenu {
                             top: top2.clone(),
                             id: id2.clone(),
