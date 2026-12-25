@@ -2751,7 +2751,8 @@ fn preserve(
                 let text = opts.opened.filter(|t| opts.original != Some(*t))?;
                 let layout = delu_md::locate(text);
                 let norm = body_of(&layout).replace("\r\n", "\n").replace('\r', "\n");
-                Some((file_blocks(&norm, opts)?, norm))
+                let blocks = file_blocks(&norm, opts, layout.front_matter.is_some())?;
+                Some((blocks, norm))
             })
             .as_ref()?;
         let pair = blocks.windows(2).find_map(|w| match w {
