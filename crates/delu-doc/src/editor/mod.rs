@@ -5,6 +5,7 @@
 // find what it expects does nothing (C07-10, X01-01). Tests may unwrap.
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
 
+pub mod arrive;
 pub mod closed;
 pub mod core;
 #[cfg(test)]

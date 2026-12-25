@@ -1,4 +1,5 @@
 pub(crate) mod a11y;
+mod arrive;
 pub(crate) mod bidi;
 mod button;
 mod caption;

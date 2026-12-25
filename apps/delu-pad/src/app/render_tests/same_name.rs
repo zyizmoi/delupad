@@ -75,6 +75,31 @@ fn type_at_end(ws: &Entity<Workspace>, cx: &mut VisualTestContext, text: &str) {
     cx.run_until_parked();
 }
 
+/// A change to the open note of one folder lands there and nowhere near the other folder's note
+/// of the same name.
+#[gpui::test]
+fn a_change_arriving_in_one_note_of_a_name_leaves_the_other_alone(cx: &mut TestAppContext) {
+    let (ws, cx, [a, b]) = two_folders(cx, |_| {});
+    let in_a = row(&ws, cx, 0, "Note 00.md");
+    click(&ws, cx, &in_a);
+    type_at_end(&ws, cx, " typed");
+    save(&ws, cx);
+    std::fs::write(b.join("Note 00.md"), "from b, changed\n").expect("another program");
+    std::fs::write(a.join("Note 00.md"), "a new top\n\nfrom a typed\n").expect("another program");
+    ws.update_in(cx, |w, window, cx| {
+        let on = window.window_handle().window_id();
+        w.refresh_external(Some(on), cx);
+    });
+    cx.run_until_parked();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(1500));
+    cx.run_until_parked();
+    type_at_end(&ws, cx, " more");
+    save(&ws, cx);
+    assert_eq!(file(&a), "a new top\n\nfrom a typed more\n");
+    assert_eq!(file(&b), "from b, changed\n");
+}
+
 fn save(ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
     ws.update(cx, |w, cx| assert!(w.flush(cx), "saved"));
     cx.run_until_parked();
@@ -291,6 +316,9 @@ fn a_merge_after_a_background_save_stays_in_its_folder(cx: &mut TestAppContext) 
     });
     relist(&ws, cx);
     std::fs::write(dirs[1].join("Note 00.md"), "changed outside\n").expect("written");
+    // Past the pause a change to the paragraph being written waits for.
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(2));
     cx.run_until_parked();
     assert_eq!(file(&dirs[0]), "from a\n");
     assert!(file(&dirs[1]).contains("outside"), "{}", file(&dirs[1]));

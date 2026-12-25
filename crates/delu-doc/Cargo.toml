@@ -36,6 +36,8 @@ unicode-segmentation.workspace = true
 unicode-width.workspace = true
 uuid.workspace = true
 rustc-hash.workspace = true
+# A change that arrives in an open note is compared word by word (`editor::arrive`), as the merge does.
+similar.workspace = true
 web-time.workspace = true
 html5ever.workspace = true
 icu_provider.workspace = true
@@ -74,6 +76,10 @@ proptest.workspace = true
 # The benchmarks take their own arguments: cargo bench -p delu-doc --bench store_bench -- <library> [n]
 [[bench]]
 name = "add_folder_bench"
+harness = false
+
+[[bench]]
+name = "arrive_bench"
 harness = false
 
 [[bench]]
