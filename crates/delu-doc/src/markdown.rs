@@ -1006,7 +1006,7 @@ impl<'a> Writer<'a> {
             let words = std::mem::take(text);
             // (a cell is one line: `$$` lines of a formula's own would end the table)
             let words = one_line_equations(&words);
-            lines.push(inline(&words, "<br>", &mut |k| self.object_link(k)));
+            lines.push(inline_in_cell(&words, &mut |k| self.object_link(k)));
         }
     }
 
@@ -2861,8 +2861,8 @@ fn preserve(
     // The file as the note was opened, read once and only when asked: the line breaks it had
     // between a block ending in `above`'s last line and one starting with `below`'s first.
     let opened = std::cell::OnceCell::new();
-    let opened_gap = |above: &str, below: &str| -> Option<String> {
-        let (blocks, norm) = opened
+    let opened_blocks = || {
+        opened
             .get_or_init(|| {
                 let text = opts.opened.filter(|t| opts.original != Some(*t))?;
                 let layout = delu_md::locate(text);
@@ -2870,7 +2870,10 @@ fn preserve(
                 let blocks = file_blocks(&norm, opts, layout.front_matter.is_some())?;
                 Some((blocks, norm))
             })
-            .as_ref()?;
+            .as_ref()
+    };
+    let opened_gap = |above: &str, below: &str| -> Option<String> {
+        let (blocks, norm) = opened_blocks()?;
         let pair = blocks.windows(2).find_map(|w| match w {
             [a, b]
                 if a.0.lines().next_back() == above.lines().next_back()
@@ -2953,6 +2956,48 @@ fn preserve(
             }
         }
     }
+    // What the file's blocks with tables hold, for the cells of a table written again: the blocks
+    // the piece replaced first, then the other changed or removed ones, the rest, and last the
+    // tables as the note was opened (Undo brings back what a save since has written otherwise).
+    let source = |raw: String, written: &str| {
+        (raw.contains('|') && written.contains('|')).then(|| crate::table_lines::Source {
+            raw: raw.replace("\r\n", "\n").replace('\r', "\n"),
+            written: written.to_string(),
+        })
+    };
+    // (a table kept so must read back as the writer's: as the piece says it, or, where a piece
+    // reads another way alone, an item numbered by its place, as the text it takes the place of)
+    let keep_cells = |written: String, j: usize| -> String {
+        if !written.contains('|') {
+            return written;
+        }
+        let here = matched[j].or(at[j]);
+        let near = (0..old.len()).filter(|&k| Some(k) == here);
+        let changed = (0..old.len()).filter(|k| Some(*k) != here && !used.contains(k));
+        let kept = (0..old.len()).filter(|k| Some(*k) != here && used.contains(k));
+        let mut sources: Vec<crate::table_lines::Source> = near
+            .chain(changed)
+            .chain(kept)
+            .filter_map(|k| source(text_of(old[k].1), &old[k].0))
+            .collect();
+        if let Some((blocks, norm)) = opened_blocks() {
+            sources.extend(blocks.iter().filter_map(|o| {
+                let lines: Vec<&str> = norm.split('\n').take(o.1.1).skip(o.1.0).collect();
+                source(lines.join("\n"), &o.0)
+            }));
+        }
+        // (a picture read from where it no longer should be is written again, as ever)
+        let usable = |cell: &str| !stale_cell(cell, opts);
+        match crate::table_lines::keep(&pieces[j].text, &written, &sources, &usable) {
+            Some(next)
+                if reads_as(&next, &format!("{}\n", pieces[j].text.trim_end()), opts)
+                    || read_alike(&next, &written, opts) =>
+            {
+                next
+            }
+            _ => written,
+        }
+    };
     let mut last_eol = default_eol;
     for (j, p) in pieces.iter().enumerate() {
         let m = matched[j];
@@ -3057,7 +3102,7 @@ fn preserve(
                     default_eol
                 };
             }
-            Some(_) => out.push_str(&p.text.replace('\n', written_eol)),
+            Some(_) => out.push_str(&keep_cells(p.text.clone(), j).replace('\n', written_eol)),
             None if least => {
                 // A piece can group several of the file's blocks (a list's
                 // items are one piece, one block each in the file): `was`
@@ -3080,12 +3125,10 @@ fn preserve(
                     // (read line by line below, whatever ends them)
                     .replace("\r\n", "\n")
                     .replace('\r', "\n");
-                out.push_str(
-                    &least_escaped(&as_written(&p.text, &was, opts), &p.text, &was, opts)
-                        .replace('\n', written_eol),
-                );
+                let text = least_escaped(&as_written(&p.text, &was, opts), &p.text, &was, opts);
+                out.push_str(&keep_cells(text, j).replace('\n', written_eol));
             }
-            None => out.push_str(&p.text.replace('\n', written_eol)),
+            None => out.push_str(&keep_cells(p.text.clone(), j).replace('\n', written_eol)),
         }
     }
     // The file's own ending (its blank lines too), whichever block is last now.
@@ -3500,8 +3543,29 @@ fn kept_apart(mut body: String, canonical: &str, opts: &Options) -> String {
     body
 }
 
+/// Whether `a` and `b` read back as the same blocks.
+fn read_alike(a: &str, b: &str, opts: &Options) -> bool {
+    read_again(a, opts) == read_again(b, opts)
+}
+
+/// Whether a table's cell of the file holds a picture that is written elsewhere now (`stale`).
+fn stale_cell(cell: &str, opts: &Options) -> bool {
+    if opts.dir.is_none() && !opts.absolute {
+        return false;
+    }
+    crate::paste::cell_lines(cell).into_iter().any(|(_, line)| {
+        crate::paste::picture_block(line, file_words())
+            .is_some_and(|b| opts.dir.is_some() && stale(&b, opts, true) || stale(&b, opts, false))
+    })
+}
+
 /// Whether `body` reads back as the blocks that were written as `canonical`.
 pub(crate) fn reads_as(body: &str, canonical: &str, opts: &Options) -> bool {
+    read_again(body, opts) == canonical
+}
+
+/// `body` read as the file it goes into is, and written again.
+fn read_again(body: &str, opts: &Options) -> String {
     let mut blocks = crate::paste::markdown_to_blocks(
         body,
         crate::paste::Off {
@@ -3525,7 +3589,7 @@ pub(crate) fn reads_as(body: &str, canonical: &str, opts: &Options) -> bool {
         wiki_images(&mut blocks, dir, vault);
     }
     let mut w = Writer::new(opts);
-    joined(&w.pieces(&blocks)) == canonical
+    joined(&w.pieces(&blocks))
 }
 
 /// Longest increasing subsequence of `new_idx` (the anchors arrive sorted by
@@ -3895,10 +3959,35 @@ struct Md {
     link: Option<String>,
     /// An equation: its own run, written as it is (escaping would change the LaTeX).
     math: bool,
+    chip: bool,
+}
+
+/// How a file's line is asked whether it is a picture.
+fn file_words() -> crate::paste::Off {
+    crate::paste::Off {
+        file: true,
+        alt: true,
+        ..Default::default()
+    }
+}
+
+/// The words of a table cell: `[^1]` typed there stays words, where a footnote mark is the
+/// chip it was read as.
+fn inline_in_cell(t: &RichText, files: &mut impl FnMut(&InlineKind) -> Option<String>) -> String {
+    inline_as(t, "<br>", true, files)
 }
 
 /// `br`: what a line break in the words is written as.
 fn inline(t: &RichText, br: &str, files: &mut impl FnMut(&InlineKind) -> Option<String>) -> String {
+    inline_as(t, br, false, files)
+}
+
+fn inline_as(
+    t: &RichText,
+    br: &str,
+    cell: bool,
+    files: &mut impl FnMut(&InlineKind) -> Option<String>,
+) -> String {
     // Merge runs that only differ in marks Markdown can't express (colors).
     let mut runs: Vec<(Md, String)> = vec![];
     let mut display_math = false;
@@ -3967,6 +4056,8 @@ fn inline(t: &RichText, br: &str, files: &mut impl FnMut(&InlineKind) -> Option<
                 })
             }),
             math: m.inline.as_ref().and_then(Inline::equation).is_some(),
+            // (in a cell, a chip's own words apart from typed ones: its `[^1]` is a mark)
+            chip: cell && m.inline.is_some(),
         };
         match runs.last_mut() {
             Some((last, text)) if *last == md && !md.math => text.push_str(&s),
@@ -4104,10 +4195,24 @@ fn inline(t: &RichText, br: &str, files: &mut impl FnMut(&InlineKind) -> Option<
             let mut escaped = String::new();
             let mut end = 0;
             // `[^1](x)` would read back as a link: that one is escaped.
-            for span in EMBED
-                .find_iter(body)
-                .filter(|m| !(m.as_str().starts_with("[^") && body[m.end()..].starts_with('(')))
-            {
+            // Typed in a cell, so are a footnote mark and a picture alone on its line: a file's
+            // own are a chip and a block there, never words.
+            let start_of_body = at + lead.len();
+            let typed = |f: &regex::Match| {
+                let (before, after) = (
+                    &line[..start_of_body + f.start()],
+                    &line[start_of_body + f.end()..],
+                );
+                let alone = (before.is_empty() || before.ends_with('\n'))
+                    && (after.is_empty() || after.starts_with('\n'));
+                let s = f.as_str();
+                cell && !m.chip
+                    && (s.starts_with("[^")
+                        || alone && s.starts_with("![") && !s.starts_with("![["))
+            };
+            for span in EMBED.find_iter(body).filter(|f| {
+                !(f.as_str().starts_with("[^") && body[f.end()..].starts_with('(') || typed(f))
+            }) {
                 escaped.push_str(&escape_in(
                     &line,
                     at + lead.len() + end..at + lead.len() + span.start(),
@@ -4389,7 +4494,8 @@ fn hard_breaks(text: String, indent: &str) -> String {
     let mut lines = lines.into_iter().rev();
     let mut out = lines.next().unwrap_or_default();
     for line in lines {
-        out = if crate::paste::continues_paragraph(out.lines().next().unwrap_or_default()) {
+        let next = out.lines().next().unwrap_or_default();
+        out = if crate::paste::continues_paragraph(next) && !older_reader_starts_a_block(next) {
             // (a reader trims the spaces before the backslash)
             format!("{}\\\n{indent}{out}", hold_end(line))
         } else {
@@ -4397,6 +4503,33 @@ fn hard_breaks(text: String, indent: &str) -> String {
         };
     }
     out
+}
+
+/// Whether an older version reads `line`, by itself, as the start of a block: up to 0.2.0-beta.5
+/// the full-width marks a Chinese input method types were Markdown's own, and a `\` break was not
+/// read. A break before such a line stays `<br>`, for notes read by an older version: there the
+/// mark is part of the paragraph, and editing the line does not lose it.
+fn older_reader_starts_a_block(line: &str) -> bool {
+    let line = line.trim_start();
+    let spaced = |rest: &str| rest.starts_with([' ', '\t']);
+    let digits = line.bytes().take_while(u8::is_ascii_digit).count();
+    let numbered = (1..=9).contains(&digits)
+        && line[digits..]
+            .strip_prefix(['。', '．'])
+            .is_some_and(|rest| {
+                // (`1。item` needs no space; `2024。` and `3．14` start no list)
+                spaced(rest)
+                    || digits <= 2
+                        && rest.starts_with(|c: char| !c.is_whitespace() && !c.is_ascii_digit())
+            });
+    let heading = line.trim_start_matches('＃');
+    numbered
+        || line.starts_with(['＞', '｜'])
+        || heading.len() < line.len() && (heading.is_empty() || spaced(heading))
+        || line.strip_prefix(['－', '＊']).is_some_and(spaced)
+        || ["》 ", "【】 ", "【x】 "]
+            .iter()
+            .any(|m| line.starts_with(m))
 }
 
 /// A line after a hard break: nothing it opens with may start a block of its own.
@@ -5619,6 +5752,77 @@ mod tests {
     }
 
     /// A formula of several lines is written on one in a cell too: the table stays a table.
+    #[test]
+    fn words_typed_in_a_cell_that_look_like_markdown_stay_words() {
+        for (typed, written) in [
+            (
+                "![my words](http://a.com/page)",
+                r"!\[my words\](http://a.com/page)",
+            ),
+            ("![a](b.png)", r"!\[a\](b.png)"),
+            ("![a](<b c.png>)", r"!\[a\](\<b c.png>)"),
+            ("x\n![a](b.png)", r"x<br>!\[a\](b.png)"),
+            ("see ![a](b.png) here", "see ![a](b.png) here"),
+            ("[label](http://a.com)", r"\[label\](http://a.com)"),
+            ("$x+y$", r"\$x+y$"),
+            ("[^1]", r"\[^1\]"),
+            ("a[^1] b", r"a\[^1\] b"),
+            ("<b>x</b>", r"\<b>x\</b>"),
+            (r#"<img src="a.png">"#, r#"\<img src="a.png">"#),
+        ] {
+            let mut doc = parse_file("| a |\n| --- |\n", "t", None);
+            let BlockKind::Table(t) = &mut doc.blocks[0].kind else {
+                panic!("no table");
+            };
+            t.rows[0][0].blocks[0].text = RichText::plain(typed);
+            let md = write_file(&doc, "", None);
+            assert_eq!(md, format!("| {written} |\n| --- |\n"), "{typed:?}");
+            let back = parse_file(&md, "t", None);
+            let BlockKind::Table(t) = &back.blocks[0].kind else {
+                panic!("no table: {md}");
+            };
+            let cell = &t.rows[0][0].blocks;
+            assert_eq!(cell.len(), 1, "{md}");
+            assert_eq!(cell[0].kind, BlockKind::Text, "{md}");
+            assert_eq!(cell[0].text.text, typed, "{md}");
+            assert!(
+                cell[0].text.spans().all(|(_, m)| m.inline.is_none()),
+                "{md}"
+            );
+        }
+        // What a file already holds bare is what every Markdown reader makes of it.
+        let bare = "| ![a](b.png) | x[^1] |\n| --- | --- |\n";
+        assert_eq!(write_file(&parse_file(bare, "t", None), "", None), bare);
+    }
+
+    /// Notes are read by older versions too, which take these as the start of a block.
+    #[test]
+    fn a_break_before_a_mark_an_older_version_reads_is_a_br() {
+        let saved = |line: &str| {
+            let doc = crate::docxml::parse(&format!("<title></title><p>a<br/>{line}</p>")).unwrap();
+            write_file(&doc, "", None)
+        };
+        for line in [
+            "＊ x",
+            "－ x",
+            "【】 x",
+            "【x】 x",
+            "2．x",
+            "1。x",
+            "12。 x",
+            "＞x",
+            "》 x",
+            "＃ x",
+            "＃＃",
+            "｜a｜",
+        ] {
+            assert_eq!(saved(line), format!("a<br>{line}\n"));
+        }
+        for line in ["＊x", "－－", "【链接】", "2024。今", "3．14", "》x", "＃x"] {
+            assert_eq!(saved(line), format!("a\\\n{line}\n"));
+        }
+    }
+
     #[test]
     fn a_formula_of_two_lines_stays_in_its_cell() {
         let doc = crate::docxml::parse(

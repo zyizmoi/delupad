@@ -1997,9 +1997,9 @@ fn seen_picture(src: &str, caption: &str) -> String {
 }
 
 /// Taken out of the note before it is written, as what reads back differently on purpose:
-/// - `[[page]]`, `![words](address)`, `[^1]` and `$x$` typed as words are Obsidian's and
-///   Markdown's own, and are written as typed, to read as the link, picture, footnote and
-///   formula they spell;
+/// - `[[page]]` and `$x$` typed as words, and outside a table `![words](address)` and `[^1]`,
+///   are Obsidian's and Markdown's own, and are written as typed, to read as the link, formula,
+///   picture and footnote they spell;
 /// - a typed `^abc` ending a callout's title is Obsidian's block id, and the title's bold leaves it;
 /// - a formula inside a link to a note reads back as its `$…$` words: `[[…]]` holds words alone;
 /// - a formula whose source holds `$$`, or begins or ends with a `$`, cannot be told from the
@@ -2031,9 +2031,14 @@ fn left_out(blocks: &mut [Block], in_cell: bool) {
             let len = title.text.len();
             title.text.update_marks(at..len, |m| m.bold = false);
         }
-        // (code outside a cell stays code; in a cell it is words like any other)
+        // (code outside a cell stays code; in a cell it is words like any other, and `![…` and
+        // `[^1]` typed there stay words)
         if in_cell || !matches!(b.kind, BlockKind::Code { .. }) {
-            for (from, part) in [("[[", "["), ("![", "!"), ("[^", "[")] {
+            let typed: &[_] = match in_cell {
+                true => &[("[[", "[")],
+                false => &[("[[", "["), ("![", "!"), ("[^", "[")],
+            };
+            for &(from, part) in typed {
                 while let Some(at) = b.text.text.find(from) {
                     let at = at + part.len();
                     b.text.replace(at..at, &RichText::plain(" "));
@@ -2195,7 +2200,9 @@ fn seen(blocks: &[Block], depth: usize, out: &mut Vec<String>) {
         // Nothing to see: an empty line, a quote with nothing in it, and a line of `^abc` alone,
         // which names the block above it.
         let nothing = match b.kind {
-            BlockKind::Text => words.is_empty() || words.starts_with('^'),
+            BlockKind::Text => {
+                words.is_empty() && !kind.starts_with("picture ") || words.starts_with('^')
+            }
             BlockKind::Quote => {
                 let mut inside = vec![];
                 seen(&b.children, 0, &mut inside);
@@ -2212,12 +2219,41 @@ fn seen(blocks: &[Block], depth: usize, out: &mut Vec<String>) {
     }
 }
 
+/// A line of words that look like Markdown's own, typed into each table cell: in turn a picture,
+/// a footnote mark, a link, a formula and HTML. They must read back as words.
+fn typed_in_cells(blocks: &mut [Block], n: &mut usize) {
+    const TYPED: &[&str] = &[
+        "![图](a.png)",
+        "[^1]",
+        "[链](a.png)",
+        "$x+y$",
+        "<b>x</b><br>",
+    ];
+    for b in blocks {
+        typed_in_cells(&mut b.children, n);
+        let BlockKind::Table(t) = &mut b.kind else {
+            continue;
+        };
+        for cell in t.rows.iter_mut().flatten() {
+            let Some(words) = cell.blocks.iter_mut().find(|b| b.kind == BlockKind::Text) else {
+                continue;
+            };
+            if !words.text.is_empty() {
+                words.text.push("\n", Default::default());
+            }
+            words.text.push(TYPED[*n % TYPED.len()], Default::default());
+            *n += 1;
+        }
+    }
+}
+
 fn saved_as_markdown(c: &Core) -> Result<(), String> {
     let mut note = Document {
         blocks: crate::markdown::keepable(c.doc.blocks.clone()),
         ..Default::default()
     };
     left_out(&mut note.blocks, false);
+    typed_in_cells(&mut note.blocks, &mut 0);
     let page = |id: &str| Some(format!("{id}.md"));
     let opts = crate::markdown::Options {
         mentions: Some(&page),
@@ -3161,6 +3197,15 @@ fn move_range_seeds_20_and_24_keep_the_model_valid() {
     // destination offset inside a multi-byte character.
     run(20, 300);
     run(24, 300);
+}
+
+/// Seeds that fail with their fix taken out, which the seeds below miss: a block emptied of its
+/// words keeps its id (3494), and a formula that reads as money stays one (8324).
+#[test]
+fn random_edits_that_once_read_back_differently() {
+    for seed in [3494, 8324] {
+        run(seed, 300);
+    }
 }
 
 #[test]

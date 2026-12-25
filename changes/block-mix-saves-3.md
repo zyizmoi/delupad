@@ -1,3 +1,3 @@
 Fixed 0.2.0-beta.5
 
-**Lines that start with ＃, ＞ and other full-width marks stay as you wrote them.** You may notice that such a line in an old note is no longer a heading, quote or list.
+**Full-width marks such as ＃ and ＞ stay as you typed them.** Old notes lose any headings, lists, to-dos, quotes, tables, bold, italic and links made with them. A stray ] keeps a picture as words.

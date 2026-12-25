@@ -2027,7 +2027,7 @@ fn raw_id(words: &str, off: Off) -> Option<(&str, String)> {
 }
 
 /// The picture a file's line is, where it is one and no more: `![alt](src)` or `<img>`.
-fn picture_block(line: &str, off: Off) -> Option<Block> {
+pub(crate) fn picture_block(line: &str, off: Off) -> Option<Block> {
     let (alt, src, width) = image_line(line)
         .map(|(a, s)| {
             let (a, w) = alt_width(a);
@@ -2293,33 +2293,47 @@ fn quote_line(s: &str) -> Option<&str> {
     Some(r.strip_prefix(' ').unwrap_or(r))
 }
 
-fn table_cells(line: &str) -> Vec<String> {
-    let t = line.trim();
-    let t = t.strip_prefix('|').unwrap_or(t);
-    let t = t
+pub(crate) fn table_cells(line: &str) -> Vec<String> {
+    row_parts(line)
+        .1
+        .into_iter()
+        .map(|c| c.replace("\\|", "|").trim().to_string())
+        .collect()
+}
+
+/// A table row's line in parts: the bar it opens with and the space before it, the text between
+/// the bars (padding and escapes as written), and the closing bar and what follows.
+pub(crate) fn row_parts(line: &str) -> (&str, Vec<&str>, &str) {
+    let start = line.len() - line.trim_start().len();
+    let open = start + usize::from(line[start..].starts_with('|'));
+    let mut end = line.trim_end().len().max(open);
+    if let Some(t) = line[open..end]
         .strip_suffix('|')
-        .filter(|x| !x.ends_with('\\'))
-        .unwrap_or(t);
-    let mut cells = vec![];
-    let mut cur = String::new();
-    let mut chars = t.chars().peekable();
-    while let Some(c) = chars.next() {
-        match c {
-            '\\' if chars.peek() == Some(&'|') => {
-                cur.push('|');
-                chars.next();
-            }
-            '|' => cells.push(std::mem::take(&mut cur).trim().to_string()),
-            _ => cur.push(c),
-        }
+        .filter(|t| !t.ends_with('\\'))
+    {
+        end = open + t.len();
     }
-    cells.push(cur.trim().to_string());
-    cells
+    let inner = &line[open..end];
+    let bytes = inner.as_bytes();
+    let (mut cells, mut from, mut i) = (vec![], 0, 0);
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' if bytes.get(i + 1) == Some(&b'|') => i += 1,
+            b'|' => {
+                cells.push(&inner[from..i]);
+                from = i + 1;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    cells.push(&inner[from..]);
+    (&line[..open], cells, &line[end..])
 }
 
 /// The lines of a table cell, each with where it starts: split at every `<br>` that is not
 /// escaped or part of a code span.
-fn cell_lines(s: &str) -> Vec<(usize, &str)> {
+pub(crate) fn cell_lines(s: &str) -> Vec<(usize, &str)> {
     let b = s.as_bytes();
     let (mut out, mut from, mut i) = (vec![], 0, 0);
     while i < b.len() {
