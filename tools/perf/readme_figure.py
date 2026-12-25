@@ -20,7 +20,7 @@ FONTS = ROOT / "apps/delu-pad/assets/fonts/delu"
 OUT = ROOT / "docs/screenshots/readme"
 
 STATS = [  # number, unit, what it is, the conditions
-    ("55", "MB", "installed on a Mac", "17.7 MB download"),
+    ("64", "MB", "installed on a Mac", "21.4 MB download"),
     ("129", "MB", "RAM usage", "all features enabled"),
     ("10.9", "ms", "to open a note", "in a library of 5,000"),
 ]
