@@ -3845,8 +3845,14 @@ fn inline(t: &RichText, br: &str, files: &mut impl FnMut(&InlineKind) -> Option<
             }
             // (spaces at its ends would stop `$…$` being read as an equation)
             Some(src) => {
-                // (a `$` in the formula itself would close `$…$` early: `$$…$$` holds it)
-                let d = if dollar_inside(src) { "$$" } else { "$" };
+                // (a `$` in the formula itself would close `$…$` early, and one that looks like an
+                // amount, `2026-12-`, is read as money between them: `$$…$$` holds both)
+                let money = crate::paste::is_money(src.trim());
+                let d = if dollar_inside(src) || money {
+                    "$$"
+                } else {
+                    "$"
+                };
                 t.text[r]
                     .chars()
                     .map(|_| format!("{d}{}{d}", src.trim()))
@@ -5767,6 +5773,27 @@ mod tests {
             crate::docxml::serialize(&back),
             crate::docxml::serialize(&beside)
         );
+    }
+
+    /// A formula that would read as money between single `$` (`2026-12-`) is written between
+    /// two, and stays the formula it was. (Alone in its paragraph it reads back centred, as
+    /// `$$…$$` on a line of its own is.)
+    #[test]
+    fn a_formula_that_looks_like_money_stays_a_formula() {
+        for xml in [
+            "<p>a <latex>2026-12-</latex> b</p>",
+            "<p align=\"center\"><latex>2026-12-</latex></p>",
+            "<ul><li><latex>5-</latex></li></ul>",
+        ] {
+            let doc = crate::docxml::parse(xml).unwrap();
+            let md = write_file(&doc, "", None);
+            let back = parse_file(&md, "", None);
+            assert_eq!(
+                crate::docxml::serialize(&back),
+                crate::docxml::serialize(&doc),
+                "{md}"
+            );
+        }
     }
 
     /// A space typed at the end of a block with a block id is held as `&#32;`, and the id after it
