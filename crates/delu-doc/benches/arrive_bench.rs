@@ -11,7 +11,8 @@ use delu_doc::markdown::parse_file;
 use delu_doc::model::Document;
 
 const RUNS: usize = 50;
-const STEPS: usize = 100;
+/// More than the history keeps of this note, so it is full.
+const STEPS: usize = 500;
 
 /// 200 paragraphs of 50 words.
 fn note() -> Vec<String> {
@@ -68,7 +69,16 @@ fn time(name: &str, old: &[String], new: &[String]) {
         core.break_coalescing();
         core.insert_text("x ");
     }
-    let new = parse(new);
+    // The change keeps what was typed, so the steps still have something to take back.
+    let typed = "x ".repeat(STEPS);
+    let new: Vec<String> = new
+        .iter()
+        .map(|p| match p.contains("Paragraph 100 ") {
+            true => format!("{typed}{p}"),
+            false => p.clone(),
+        })
+        .collect();
+    let new = parse(&new);
     let run = |arrive: fn(&mut Core, Document)| {
         let mut times: Vec<Duration> = (0..RUNS)
             .map(|_| {
@@ -85,9 +95,24 @@ fn time(name: &str, old: &[String], new: &[String]) {
         )
     };
     let (was, is) = (run(before), run(after));
+    // The first Undo after it brings one step up to date.
+    let mut undos: Vec<Duration> = (0..RUNS)
+        .map(|_| {
+            let mut core = core.clone();
+            after(&mut core, new.clone());
+            let t = Instant::now();
+            core.undo();
+            t.elapsed()
+        })
+        .collect();
+    undos.sort_unstable();
     println!(
-        "{name}: before median {:.2} ms, worst {:.2} ms; after median {:.2} ms, worst {:.2} ms",
-        was.0, was.1, is.0, is.1
+        "{name}: before median {:.2} ms, worst {:.2} ms; after median {:.2} ms, worst {:.2} ms; Undo after it median {:.2} ms",
+        was.0,
+        was.1,
+        is.0,
+        is.1,
+        undos[RUNS / 2].as_secs_f64() * 1e3
     );
 }
 

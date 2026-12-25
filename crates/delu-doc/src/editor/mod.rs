@@ -10,6 +10,7 @@ pub mod closed;
 pub mod core;
 #[cfg(test)]
 pub(crate) mod fuzz_tests;
+mod rebase;
 pub mod table_ops;
 pub mod vim;
 pub mod words;

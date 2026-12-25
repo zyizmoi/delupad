@@ -158,10 +158,11 @@ On the screen yours comes first, whatever the order in the file. If not known, t
 
 ### 2.6 Undo
 
-Until slice 4 is built, a change that arrives empties Undo and Redo: nothing can take the other side's words out, and your own earlier typing cannot be undone either. A picture's caption being typed in keeps its own steps. From slice 4:
-
 - Undo steps through your own edits, before and after the arrival, and leaves the other device's words alone. So does redo.
 - Where your edit and the other device's touched the same words, the other device's stay, and that step does nothing. Steps that do nothing are removed, so Undo never seems dead.
+- A paragraph you deleted and the other device changed comes back once, with their words.
+- A paragraph the other device removed stays removed, also where you had moved it or typed in it; what you typed is in History. A paragraph the merge keeps because you typed in it, Undo keeps too.
+- Where the other device split, joined or removed paragraphs you had moved, the move is not undone: their words are never doubled or lost to get it back.
 - Undo does not unmake a clash. Undo after settling one does bring it back.
 - "Merged changes made outside Delupad · Undo" keeps its own Undo. There the person asks for exactly that.
 
@@ -248,7 +249,7 @@ The editor takes the arrived document whole, with the live ids on the blocks tha
 2. Compares the rest by words (`similar`, as the merge does), so a place follows its words through an edit, a paragraph split in two or two joined. A lone word that two rewrites share does not carry a place across. A large stretch is compared a pair of blocks at a time, and a block of thousands of words sentence by sentence.
 3. A block that is paired keeps its id. Untouched blocks keep their positions as they were.
 
-`arrive` maps the selection, extra carets and block selection, and empties the history (slice 4 carries it across instead). The view maps the composed range and the scroll anchor, a block id and the distance from the top of the view, instead of a row number.
+`arrive` maps the selection, extra carets and block selection, and carries the history across (4.3). The view maps the composed range and the scroll anchor, a block id and the distance from the top of the view, instead of a row number.
 
 **Several windows.** `Arrival` is worked out once and given to each window that shows the note, new block ids included. A window that has drifted has its own worked out, after a version is kept, as today.
 
@@ -256,18 +257,24 @@ The editor takes the arrived document whole, with the live ids on the blocks tha
 
 ### 4.3 The history
 
-History is a list of whole-note snapshots that share block ids with the live note. `arrive` writes the change into each, as `relink` and `receive_file_title` already do for links and titles:
+History is a list of whole-note snapshots that share block ids with the live note: each is the note one edit back. A change that arrives is carried down them one step at a time. A step is merged, three ways, with the step above it as that one was before the change (`editor/rebase.rs`), and where both touch the same words the arrived ones win. So a merge only ever spans one edit, and Undo takes back that edit and nothing else. Merging each step with the live note was tried and dropped: an old step is many edits away, and one of yours could fall into the same splice as one of theirs and take their words with it.
 
-| In the snapshot | Do |
+A step is brought up to date when it is reached, not when the change arrives: the change is kept beside the history until then. So an arrival costs the same however long the history is, and no step is dropped for being slow. Redo is the same.
+
+| In the step | Do |
 |---|---|
-| The block is as it was live | Take the new block |
-| The block differs from the live one | Map the splices over that difference. Where both touch, the other device's words stay |
+| The block is as it was | Take the new block |
+| The block differs | Merge word by word. Where both touch, the other device's words stay. Heading level, colour, alignment, marks and table cells follow the same rule, each by itself |
 | The block is not there: you added it later | Nothing |
-| The block is only there: you deleted it since | Nothing. Undo still brings it back |
-| Inserted by the arrival | After the nearest earlier neighbour the snapshot has |
+| The block is only there: you deleted it since | Nothing, or their words if they changed it. Undo still brings it back |
+| Inserted by the arrival | After the nearest earlier neighbour the step has |
 | Removed by the arrival | Removed |
+| Moved, by you or by them | Merged by itself, and put where the one who moved it has it |
+| Words went from one block to another: a split, a join | That stretch is merged as one |
 
-Then each snapshot's selection is mapped, equal neighbours are dropped, and sizes are counted again for the 32 MiB limit.
+Then the step's selection is mapped. A step with nothing left to do is dropped, on Undo and on Redo. Kept changes count toward the 32 MiB limit, and only that limit drops the oldest steps.
+
+For this a block keeps its id wherever it is the same block: `replace_document` (settling a clash, restoring a version) keeps the ids of the blocks that stay, and a history given back to a note opened again takes the new ids.
 
 ### 4.4 The app
 
@@ -286,11 +293,12 @@ The merge could write a badly formed pair: with two paragraphs changed on one de
 |---|---|
 | Per key | Nothing added. The clash checks that run in edit paths today go |
 | Memory at rest | None in a note without a clash. With one, its bytes once, instead of three marker blocks and the versions' blocks |
-| When a change arrives | One comparison over the note, then one pass over the snapshots, at most 500 and 32 MiB. Only changed blocks are copied. Under 4 ms for an ordinary change to a 10,000-word note with 100 steps (measured in slice 3: 0.2 ms); if a full history goes over one frame, the oldest steps are dropped, not the frame. A change that rewrites every paragraph takes about 6 ms and is let through: it is one frame, once, for a whole-note rewrite, and simpler code is worth more there than the difference |
+| When a change arrives | One comparison over the note. The history is brought up to date a step at a time, as Undo reaches it, so its length adds nothing. On 10,000 words with a full history (about 230 steps in 32 MiB), release build, 25 December 2026: one paragraph changed 0.5 ms, every paragraph 3 ms, 50 paragraphs removed 3 ms |
+| Undo after a change | The merge of one step: 0.2 to 3 ms in the same note. If the change left many steps with nothing to do (it removed or rewrote a paragraph typed in for a long while), the first Undo goes through them all, once: 0.3 to 1.2 s measured with about 230 such steps on a loaded Mac |
 | Battery | One timer, only while a change waits |
 | Network, tokens | None |
 
-The numbers are targets. Only the arrival of a change has been measured (`benches/arrive_bench.rs`, slice 3).
+The numbers are targets. The arrival of a change and the Undo after it have been measured (`benches/arrive_bench.rs`).
 
 ## 6. Slices
 
