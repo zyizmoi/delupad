@@ -110,7 +110,11 @@ fn every_shipped_builds_library_opens_whole_and_unchanged(cx: &mut TestAppContex
         });
         cx.run_until_parked();
         for (id, rel) in &ids {
-            let path = ws.read_with(cx, |w, _| w.store.file_path(id).expect("the note's file"));
+            let path = ws.read_with(cx, |w, _| {
+                w.store
+                    .file_path(&w.store.key(id))
+                    .expect("the note's file")
+            });
             let want = &notes
                 .iter()
                 .find(|(k, _)| format!("{k}.md") == *rel)

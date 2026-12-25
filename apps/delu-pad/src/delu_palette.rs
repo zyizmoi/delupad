@@ -621,7 +621,8 @@ fn build_tag_index(parsed: impl Iterator<Item = (usize, Vec<String>)>) -> TagInd
 /// only the entries that changed instead of every note's body.
 pub(crate) struct TagCache {
     generation: u64,
-    per_entry: std::collections::HashMap<String, ((u64, usize, usize), Vec<String>)>,
+    per_entry:
+        std::collections::HashMap<crate::store::EntryKey, ((u64, usize, usize), Vec<String>)>,
     index: std::rc::Rc<TagIndex>,
 }
 
@@ -1176,14 +1177,16 @@ impl Workspace {
             // The body Arc's identity: an unchanged entry keeps its Arc when
             // the list is rebuilt around it, a changed one gets a new one.
             let key = (e.meta.modified, e.body.as_ptr() as usize, e.body.len());
-            let names = match old.remove(&e.id) {
+            let row = e.key();
+            let names = match old.remove(&row) {
                 Some((k, names)) if k == key => names,
                 _ => {
-                    let text = format!("{}{}", self.store.front_matter_of(&e.id), e.body);
+                    let front = self.store.front_matter_of(&row);
+                    let text = format!("{front}{}", e.body);
                     delu_md::tags(&text).into_iter().map(|t| t.name).collect()
                 }
             };
-            per_entry.insert(e.id.clone(), (key, names.clone()));
+            per_entry.insert(row, (key, names.clone()));
             parsed.push((i, names));
         }
         let index = std::rc::Rc::new(build_tag_index(parsed.into_iter()));
@@ -1232,11 +1235,11 @@ impl Workspace {
         match rows.get(ix).copied() {
             Some(Row::Note(i)) => self.open_found_note(i, window, cx),
             Some(Row::Folder(i)) => {
-                let Some(id) = self.entries.get(i).map(|e| e.id.clone()) else {
+                let Some(row) = self.entries.get(i).map(|e| e.key()) else {
                     return;
                 };
                 self.close_search(window, cx);
-                self.open_folder(&id, window, cx);
+                self.open_key(&row, window, cx);
             }
             // a tag row fills the query in: that tag's notes come under it
             Some(Row::Tag(i)) => {
@@ -1342,7 +1345,8 @@ impl Workspace {
                     Act::CopyMd => self.copy_as_markdown(cx),
                     Act::Print => {
                         if let Some(id) = self.current.clone() {
-                            self.print_doc(&id, window, cx);
+                            let row = self.store.key(&id);
+                            self.print_doc(&row, window, cx);
                         }
                     }
                     Act::Shortcuts => {
@@ -1918,7 +1922,12 @@ impl Workspace {
                 };
                 let title = display_title(&e.title);
                 let title_hits = hits(&title, q);
-                let n = self.sidebar_model.counts.get(&e.id).copied().unwrap_or(0);
+                let n = self
+                    .sidebar_model
+                    .counts
+                    .get(&e.key())
+                    .copied()
+                    .unwrap_or(0);
                 // a folder is not a note: the folder glyph, "Folder" and how many notes it holds
                 base.child(icon_cell("folder"))
                     .child(

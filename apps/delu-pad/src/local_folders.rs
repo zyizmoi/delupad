@@ -637,11 +637,10 @@ impl Workspace {
                             w.row_menu = None;
                             w.batch = Some(vec![]);
                             w.folder_page.view_menu = false;
-                            if page {
-                                w.batch_top = None
-                            } else {
-                                w.batch_top = Some(k3.clone());
-                                w.expanded.insert(top_row.clone());
+                            w.batch_top = Some(k3.clone());
+                            if !page {
+                                w.expanded
+                                    .insert(crate::store::EntryKey::new(&k3, &top_row));
                             }
                             cx.notify();
                         }),
@@ -652,7 +651,7 @@ impl Workspace {
                     m.child(
                         row("rr-window", "copy", crate::settings::text("在新窗口中打开")).on_click(
                             cx.listener(move |w, _, window, cx| {
-                                w.open_in_new_window(win.clone(), window, cx)
+                                w.open_row_in_new_window(&w.store.key(&win), window, cx)
                             }),
                         ),
                     )
@@ -688,7 +687,8 @@ impl Workspace {
                 })
                 // the top-level folder itself: no path from it to copy
                 .when(paths_readable(), |menu| {
-                    menu.children(crate::copy_path::items(&m.id, false, cx))
+                    let row = crate::store::EntryKey::new(key, &m.id);
+                    menu.children(crate::copy_path::items(&row, false, cx))
                 })
                 .child(crate::design::MenuSeparator::new());
         }

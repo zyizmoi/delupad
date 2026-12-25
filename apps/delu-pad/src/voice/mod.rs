@@ -153,6 +153,8 @@ pub(crate) struct Card {
 pub(crate) struct Undo {
     /// The note's entry id.
     pub(crate) id: String,
+    /// The folder it was filed in: another may hold the same id.
+    pub(crate) top: Option<String>,
     /// The voice note that was filed, so its log says Undone and not the one on screen now.
     pub(crate) voice: Option<VoiceNoteId>,
     /// What was inserted, kept here so a new capture starting inside the toast's window (which

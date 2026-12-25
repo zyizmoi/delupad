@@ -335,7 +335,7 @@ fn go_to(place: Place, ws: &Entity<Workspace>, cx: &mut VisualTestContext, card:
             ws.update(cx, |w, cx| {
                 let note = w.current.clone().expect("a note");
                 w.confirm = Some(crate::app::Confirm::Delete {
-                    ids: vec![note],
+                    rows: vec![w.store.key(&note)],
                     batch: false,
                 });
                 cx.notify();

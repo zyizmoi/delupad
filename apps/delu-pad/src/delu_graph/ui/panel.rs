@@ -380,15 +380,23 @@ struct PreviewData {
 /// The entry at `rel`: an exact path match first, then case-insensitive. Two notes
 /// whose paths differ only by case are distinct files on most stores; resolving
 /// case-insensitively first would open the wrong one.
+/// The note at `rel` in the Graph's folder `top`: another folder may have one at the same path.
 fn entry_by_rel<'a>(
     entries: &'a crate::entries::Entries,
+    top: Option<&str>,
     rel: &str,
 ) -> Option<&'a crate::store::Entry> {
-    entries.iter().find(|e| e.meta.rel == rel).or_else(|| {
-        entries
-            .iter()
-            .find(|e| e.meta.rel.eq_ignore_ascii_case(rel))
-    })
+    let here = |e: &&crate::store::Entry| top.is_none_or(|t| e.top == t);
+    entries
+        .iter()
+        .filter(here)
+        .find(|e| e.meta.rel == rel)
+        .or_else(|| {
+            entries
+                .iter()
+                .filter(here)
+                .find(|e| e.meta.rel.eq_ignore_ascii_case(rel))
+        })
 }
 /// A panel button: a tab stop with the focus ring.
 fn keyed(button: gpui::Stateful<gpui::Div>) -> crate::design::focus::Focusable {
@@ -398,10 +406,11 @@ fn keyed(button: gpui::Stateful<gpui::Div>) -> crate::design::focus::Focusable {
 impl Workspace {
     /// Opens a note by its library-relative path (exact match first, then case-insensitive).
     pub(crate) fn gx_open_note(&mut self, rel: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let id = entry_by_rel(&self.entries, rel).map(|e| e.id.clone());
-        if let Some(id) = id {
-            self.seed_title_from_graph_label(&id, window);
-            self.open(&id, window, cx);
+        let row = entry_by_rel(&self.entries, self.working_top().as_deref(), rel)
+            .map(crate::store::Entry::key);
+        if let Some(row) = row {
+            self.seed_title_from_graph_label(row.id(), window);
+            self.open_key(&row, window, cx);
         }
     }
 
@@ -469,12 +478,13 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let id = entry_by_rel(&self.entries, rel).map(|e| e.id.clone());
-        let Some(id) = id else {
+        let row = entry_by_rel(&self.entries, self.working_top().as_deref(), rel)
+            .map(crate::store::Entry::key);
+        let Some(row) = row else {
             return;
         };
-        self.seed_title_from_graph_label(&id, window);
-        if !self.try_open(&id, window, cx) {
+        self.seed_title_from_graph_label(row.id(), window);
+        if !self.try_open_entry(&row, window, cx) {
             return;
         }
         self.gx.expanded = None;
@@ -509,8 +519,10 @@ impl Workspace {
                 .trim()
                 .to_owned()
         };
-        let entry =
-            |rel: &str| entry_by_rel(&self.entries, rel).map(|e| (e.id.clone(), e.title.clone()));
+        let entry = |rel: &str| {
+            entry_by_rel(&self.entries, self.working_top().as_deref(), rel)
+                .map(|e| (e.id.clone(), e.title.clone()))
+        };
         let (other_id, _) = entry(other_rel)?;
         if let Some((me_id, _)) = entry(me) {
             let outgoing = self
@@ -543,8 +555,9 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Option<PreviewData> {
         let me = self.reader.path.clone()?;
+        let top = self.working_top();
         let title_for = |entries: &crate::entries::Entries, rel: &str| {
-            entry_by_rel(entries, rel)
+            entry_by_rel(entries, top.as_deref(), rel)
                 .map(|e| e.title.clone())
                 .unwrap_or_else(|| {
                     rel.rsplit('/')
@@ -907,8 +920,8 @@ impl Workspace {
         let theirs_q = h.edge.quotes.iter().find(|q| q.note.as_str() != me);
         let mine_block = mine_q.map_or(0, |q| q.block as usize);
         let theirs_block = theirs_q.map_or(0, |q| q.block as usize);
-        let me_title =
-            entry_by_rel(&self.entries, &me).map_or_else(|| me.clone(), |e| e.title.clone());
+        let me_title = entry_by_rel(&self.entries, self.working_top().as_deref(), &me)
+            .map_or_else(|| me.clone(), |e| e.title.clone());
         let this_who = match self.note_date(&me) {
             d if d.is_empty() => format!("This note \u{b7} {me_title}"),
             d => format!("This note \u{b7} {d}"),
@@ -1206,11 +1219,13 @@ impl Workspace {
             self.gx_open_at_quote(other, q.block as usize, &q.exact, window, cx);
             return;
         }
-        let Some(id) = entry_by_rel(&self.entries, other).map(|e| e.id.clone()) else {
+        let Some(row) = entry_by_rel(&self.entries, self.working_top().as_deref(), other)
+            .map(crate::store::Entry::key)
+        else {
             return;
         };
-        self.seed_title_from_graph_label(&id, window);
-        if !self.try_open(&id, window, cx) {
+        self.seed_title_from_graph_label(row.id(), window);
+        if !self.try_open_entry(&row, window, cx) {
             return;
         }
         self.gx.expanded = None;
@@ -1243,7 +1258,7 @@ impl Workspace {
         let source = cite.source.clone();
         let sel = format!("gx-cite-card-{source}");
         let title_of_rel = |rel: &str| {
-            entry_by_rel(&self.entries, rel)
+            entry_by_rel(&self.entries, self.working_top().as_deref(), rel)
                 .map(|e| e.title.clone())
                 .unwrap_or_else(|| {
                     rel.rsplit('/')
@@ -1863,10 +1878,9 @@ impl Workspace {
             if linker == id {
                 continue;
             }
-            let Ok(doc) = self
-                .store
-                .with(Some(&linker), |s| s.load_for_edit(&linker, true))
-            else {
+            let Ok(doc) = self.store.with(Some(&self.store.key(&linker)), |s| {
+                s.load_for_edit(&linker, true)
+            }) else {
                 continue;
             };
             let mut lines: Vec<crate::model::DocLink> = Vec::new();
@@ -1984,7 +1998,8 @@ impl Workspace {
                 } else {
                     out[i].incoming = true;
                 }
-                let other_id = entry_by_rel(&self.entries, &rel).map(|e| e.id.clone());
+                let other_id = entry_by_rel(&self.entries, self.working_top().as_deref(), &rel)
+                    .map(|e| e.id.clone());
                 let text = if mine {
                     other_id
                         .as_deref()
@@ -3413,7 +3428,7 @@ impl Workspace {
         ];
         for (j, hit) in hits.iter().enumerate() {
             let rel = hit.key.as_str().to_owned();
-            let title = entry_by_rel(&self.entries, &rel)
+            let title = entry_by_rel(&self.entries, self.working_top().as_deref(), &rel)
                 .map(|e| e.title.clone())
                 .unwrap_or_else(|| hit.key.title_hint().to_owned());
             let row_ref = ExpandedRow::Live {

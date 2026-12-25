@@ -9,6 +9,7 @@ use crate::app::Workspace;
 use crate::delu_theme::{self as delu, Token};
 use crate::design::{MenuItem, MenuLabel, Popover};
 use crate::nav_history::{Dir, MENU_ROWS, Place};
+use crate::store::EntryKey;
 use crate::ui::{TipExt, TitleBarExt, icon};
 use gpui::{prelude::FluentBuilder, *};
 use std::time::Duration;
@@ -330,7 +331,7 @@ impl Workspace {
             }));
         for (i, place) in rows.iter().enumerate() {
             let (ic, folder) = match place {
-                Place::Note(id) => ("doc", self.folder_of(id)),
+                Place::Note(key) => ("doc", self.folder_of(key)),
                 Place::Folder(_) => ("folder", String::new()),
                 Place::Default => ("file-text", String::new()),
                 Place::Graph | Place::Tensions | Place::Table => ("dl-graph", String::new()),
@@ -367,8 +368,8 @@ impl Workspace {
     }
 
     /// The top-level folder a note sits in, as the top bar's crumb names it.
-    pub(crate) fn folder_of(&self, id: &str) -> String {
-        self.ancestors(id)
+    pub(crate) fn folder_of(&self, key: &EntryKey) -> String {
+        self.ancestors_at(key)
             .into_iter()
             .find(|e| crate::shared_store::top_of_row(&e.id).is_none())
             .map(|e| crate::settings::display_title(&e.title))

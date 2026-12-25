@@ -760,7 +760,7 @@ impl Workspace {
         // notes has none: the card shows as it is, and nothing is created.
         let note = if self.view == View::Settings {
             match self.nav_dest(crate::nav_history::Dir::Back) {
-                Some(crate::nav_history::Place::Note(id)) => Some(id),
+                Some(crate::nav_history::Place::Note(key)) => Some(key),
                 _ => self.shell_latest(),
             }
         } else if self.view != View::Doc || self.editor.is_none() {
@@ -768,8 +768,8 @@ impl Workspace {
         } else {
             None
         };
-        if let Some(id) = note {
-            self.open(&id, window, cx);
+        if let Some(key) = note {
+            self.open_key(&key, window, cx);
         }
         self.gs_open_at(0, false, cx);
     }
@@ -1150,22 +1150,18 @@ impl Workspace {
         };
         #[cfg(target_family = "wasm")]
         let seeded: Option<String> = None;
-        self.add_folders(&[dir], window, cx);
+        self.add_folders(std::slice::from_ref(&dir), window, cx);
         self.getting_started.awaiting_create = false;
         self.getting_started.materializing = true;
         self.gs_refresh_folder_line();
         if let Some(id) = seeded.as_deref() {
-            self.open(id, window, cx);
+            let top = self.store.folder_of_path(&dir);
+            self.gs_open_in(top.as_deref(), Some(id), window, cx);
         }
         #[cfg(target_family = "wasm")]
-        if seeded.is_none()
-            && let Some(id) = self
-                .entries
-                .iter()
-                .find(|e| e.meta.folder.is_none())
-                .map(|e| e.id.clone())
-        {
-            self.open(&id, window, cx);
+        if seeded.is_none() {
+            let top = self.store.folder_of_path(&dir);
+            self.gs_open_in(top.as_deref(), None, window, cx);
         }
         cx.notify();
     }
@@ -1202,6 +1198,32 @@ impl Workspace {
             });
         })
         .detach();
+    }
+
+    /// Opens note `id` of top-level folder `top`, or without one its first note.
+    fn gs_open_in(
+        &mut self,
+        top: Option<&str>,
+        id: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let row = match (top, id) {
+            (Some(top), Some(id)) => Some(crate::store::EntryKey::new(top, id)),
+            _ => self
+                .entries
+                .iter()
+                .find(|e| e.meta.folder.is_none() && top.is_none_or(|t| e.top == t))
+                .map(crate::store::Entry::key),
+        };
+        match row {
+            Some(row) => self.open_key(&row, window, cx),
+            None => {
+                if let Some(id) = id {
+                    self.open(id, window, cx);
+                }
+            }
+        }
     }
 
     /// Creates the first library on a beta first run: the chosen place's notes folder,
@@ -1244,13 +1266,16 @@ impl Workspace {
             }
             Err(e) => Err(delu_doc::top_folders::AddError::Other(e.to_string())),
         };
+        let mut top = String::new();
         let ok = match added {
             Ok(key) => {
                 self.folder_added(&key, window, cx);
+                top = key;
                 true
             }
             Err(delu_doc::top_folders::AddError::Open(key)) => {
                 self.folder_added(&key, window, cx);
+                top = key;
                 true
             }
             Err(e) => {
@@ -1267,28 +1292,14 @@ impl Workspace {
         self.getting_started.create_error = None;
         #[cfg(not(target_family = "wasm"))]
         if let Some(id) = seeded.as_deref() {
-            self.open(id, window, cx);
+            self.gs_open_in(Some(&top), Some(id), window, cx);
         } else if !seed_failed {
             // An existing library kept its own notes: land on its first page.
             // A failed seed opened nothing rather than a note from another library.
-            if let Some(id) = self
-                .entries
-                .iter()
-                .find(|e| e.meta.folder.is_none())
-                .map(|e| e.id.clone())
-            {
-                self.open(&id, window, cx);
-            }
+            self.gs_open_in(Some(&top), None, window, cx);
         }
         #[cfg(target_family = "wasm")]
-        if let Some(id) = self
-            .entries
-            .iter()
-            .find(|e| e.meta.folder.is_none())
-            .map(|e| e.id.clone())
-        {
-            self.open(&id, window, cx);
-        }
+        self.gs_open_in(Some(&top), None, window, cx);
         self.gs_refresh_folder_line();
         cx.notify();
         true

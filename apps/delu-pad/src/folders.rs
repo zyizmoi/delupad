@@ -1,5 +1,6 @@
 use crate::app::{View, Workspace};
 use crate::settings::{display_title, tr};
+use crate::store::EntryKey;
 use crate::ui::{TipExt, TitleBarExt, icon, ui_text};
 use gpui::{prelude::FluentBuilder, *};
 
@@ -59,7 +60,11 @@ impl Workspace {
             ..Default::default()
         };
         // In a folder it is written into that folder's top-level folder at once.
-        let made = self.store.create_markdown_in(&doc, "", parent.as_deref());
+        let made = self.store.create_markdown_in(
+            &doc,
+            "",
+            parent.as_deref().map(|p| self.store.key(p)).as_ref(),
+        );
         match made {
             Ok(id) => {
                 self.search_open = false;
@@ -110,7 +115,12 @@ impl Workspace {
     /// Where a new note goes: beside what is on screen, as long as that is in the library in
     /// front. One picked in the sidebar since (the page left on screen is another's) takes the
     /// note at its own top level.
-    pub(crate) fn creation_parent(&self) -> Option<String> {
+    pub(crate) fn creation_parent(&self) -> Option<EntryKey> {
+        let shown = match self.view {
+            View::Folder => self.folder_current.as_deref(),
+            View::Doc => self.current.as_deref(),
+            _ => None,
+        };
         let beside = if self.view == View::Folder {
             self.folder_current.clone()
         }
@@ -119,32 +129,49 @@ impl Workspace {
             self.current
                 .as_ref()
                 .map(|id| self.row_of(id))
-                .and_then(|id| self.entries.iter().find(|e| e.id == id))
+                .and_then(|id| self.listed(&id))
                 .and_then(|e| e.meta.parent.clone())
         } else {
             None
         };
-        beside.filter(|p| self.store.top_of(p) == self.store.active_top())
+        // In the folder of what is on screen: another may hold a folder of the same name.
+        let top = self.store.top_of(shown?)?;
+        beside
+            .filter(|_| Some(&top) == self.store.active_top().as_ref())
+            .map(|p| EntryKey::new(&top, &p))
     }
 
+    /// A crumb: a folder above what is shown, so in the same top-level folder.
+    pub(crate) fn open_above(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let shown = match self.view {
+            View::Folder => self.folder_current.as_deref(),
+            _ => self.current.as_deref(),
+        };
+        match shown.map(|s| self.store.key(s)) {
+            // A top-level folder's own row is one of a kind.
+            Some(k) if crate::shared_store::top_of_row(id).is_none() => {
+                self.open_key(&EntryKey::new(k.folder(), id), window, cx)
+            }
+            _ => self.open(id, window, cx),
+        }
+    }
+
+    /// The page of exactly this folder: two top-level folders can each have a subfolder of its id.
     pub(crate) fn open_folder(
         &mut self,
-        id: &str,
+        key: &EntryKey,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
         #[cfg(feature = "perf-hud")]
         gpui::render_counts::set_trigger("folder:open");
         // A folder with a 正文 has no page of its own: it is that document (#357).
-        if let Some(note) = self
-            .entries
-            .iter()
-            .find(|e| e.id == id)
-            .and_then(|e| e.note.clone())
-        {
-            return self.try_open(&note, window, cx);
+        if let Some(note) = self.entry_at(key).and_then(|e| e.note.clone()) {
+            let note = EntryKey::new(key.folder(), &note);
+            return self.try_open_entry(&note, window, cx);
         }
-        let target = id.to_string();
+        let id = key.id();
+        let target = key.clone();
         if !self.save_before(cx, move |w, window, cx| {
             w.open_folder(&target, window, cx);
         }) {
@@ -169,8 +196,7 @@ impl Workspace {
         }
         // Before the path is forgotten: leaving writes the deletions whose Undo it ends.
         self.reader_reset_note(cx);
-        self.reader.path = None;
-        self.reader.doc = None;
+        self.reader.set_note(None, None);
         self.reader.margin = None;
         // Left as when another page opens: what was written last stays a version (#488).
         if let Some(previous) = self.current.take()
@@ -183,11 +209,13 @@ impl Workspace {
                 self.forget_loaded(&previous, cx);
             }
         }
-        if self.folder_current.as_deref() != Some(id) {
+        if self.folder_page_key().as_ref() != Some(key) {
             self.reset_folder_scroll();
         }
+        // What is done on its page is done in this folder from here on.
+        self.store.choose(key);
         // A folder page of another library brings that library to the front, as its notes do.
-        if self.store.set_active(id) {
+        if self.store.set_active(key) {
             cx.defer(crate::settings::top_switched);
         }
         // Shown again: what was opened in it sorts by its latest visit; the folder itself holds its place.
@@ -195,8 +223,8 @@ impl Workspace {
         self.hold_visit(id);
         if let Some(meta) = {
             let _s = crate::devtools::span("folder-touch");
-            self.store.touch(id)
-        } && let Some(entry) = self.entries.edit().iter_mut().find(|e| e.id == id)
+            self.store.touch(key)
+        } && let Some(entry) = self.row_at(id).and_then(|i| self.entries.edit().get_mut(i))
         {
             entry.meta = meta;
         }
@@ -212,7 +240,7 @@ impl Workspace {
         self.create_menu = None;
         self.doc_menu = false;
         self.outline_sheet = false;
-        // The sidebar's folders stay as they are (#556); a click on the folder's own row unfolds it (`sidebar_click`).
+        // The sidebar's folders stay as they are (#556); a click on the folder's own row unfolds it (`sidebar_click_row`).
         window.focus(&self.focus, cx);
         // An empty folder lands with its New note button focused:
         // creating is the page's one action, so the keys start there. Scheduled a frame on,
@@ -238,20 +266,20 @@ impl Workspace {
         }
         let file_before = self.store.track_file_changes();
         self.create_menu = None;
-        match self
-            .store
-            .create_folder(tr("未命名文件夹", "Untitled folder"), parent.as_deref())
-        {
+        match self.store.create_folder(
+            tr("未命名文件夹", "Untitled folder"),
+            parent.as_deref().map(|p| self.store.key(p)).as_ref(),
+        ) {
             Ok(id) => {
                 self.entries.set(self.store.list());
                 self.sort();
                 if let Some(p) = parent {
-                    self.expanded.insert(p);
+                    self.expanded.insert(self.store.key(&p));
                 }
                 // Select and open the new folder (like 新建文档), then focus its name
                 // field. open_folder focuses the pane, so start_rename must follow it.
                 self.empty_focus_suppressed = true;
-                let opened = self.open_folder(&id, window, cx);
+                let opened = self.open_folder(&self.store.key(&id), window, cx);
                 self.empty_focus_suppressed = false;
                 if opened {
                     self.start_rename(&id, window, cx);
@@ -410,7 +438,7 @@ impl Workspace {
         match m.from.as_deref() {
             Some(slot) => self.trigger_bounds(slot),
             None if crate::delu_mobile::touch_targets() => {
-                self.trigger_bounds(&format!("touch-more-{}", m.id))
+                self.trigger_bounds(&format!("touch-more-{}/{}", m.top, m.id))
             }
             None => None,
         }
@@ -486,9 +514,7 @@ impl Workspace {
     pub(crate) fn folder_crumbs(&self, id: &str, fold: bool, cx: &mut Context<Self>) -> Div {
         let id = id.to_string();
         let title = self
-            .entries
-            .iter()
-            .find(|e| e.id == id)
+            .listed(&id)
             .map(|e| display_title(&e.title))
             .unwrap_or_else(|| tr("文件夹", "Folder").to_string());
         // 我的文档 › … › parent › this folder; a long path folds its middle into "…".
@@ -548,17 +574,12 @@ impl Workspace {
                 6.,
             )
             .on_click(cx.listener(move |w, _, window, cx| match &target {
-                Some(t) => w.open(t, window, cx),
+                Some(t) => w.open_above(t, window, cx),
                 None => w.show_view(View::Default, cx),
             }))
         };
         // The path starts at its top-level folder, by that folder's name (W5).
-        let root = self
-            .entries
-            .iter()
-            .find(|e| e.id == id)
-            .map(|e| e.top.clone())
-            .unwrap_or_default();
+        let root = self.listed(&id).map(|e| e.top.clone()).unwrap_or_default();
         // The path starts at its top-level folder (W5).
         let first =
             link("top".into(), self.folder_name(&root), self.top_crumb(&root)).into_any_element();
@@ -848,13 +869,7 @@ impl Workspace {
         let rel = match crate::shared_store::top_of_row(folder) {
             // a top-level folder's own page: its files are at its top level
             Some(_) => String::new(),
-            None => self
-                .entries
-                .iter()
-                .find(|e| e.id == folder)?
-                .meta
-                .rel
-                .clone(),
+            None => self.listed(folder)?.meta.rel.clone(),
         };
         let here: Vec<&delu_doc::not_utf8::NotUtf8File> = self
             .refused
@@ -934,14 +949,16 @@ impl Workspace {
         m: crate::app::RowMenu,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
+        // Exactly the row that was asked: two folders can hold one id.
+        let key = EntryKey::new(&m.top, &m.id);
         let (doc, folder, rename, dup, mv, del, win) = (
-            m.id.clone(),
-            m.id.clone(),
-            m.id.clone(),
-            m.id.clone(),
-            m.id.clone(),
-            m.id.clone(),
-            m.id.clone(),
+            key.clone(),
+            key.clone(),
+            key.clone(),
+            key.clone(),
+            key.clone(),
+            key.clone(),
+            key.clone(),
         );
         let row = |id: &'static str, glyph: &'static str, label: &'static str| {
             crate::design::MenuItem::new(id).icon(glyph).label(label)
@@ -982,7 +999,8 @@ impl Workspace {
                                         .on_click(cx.listener(|w, _, _, cx| {
                                             w.row_menu = None;
                                             w.batch = Some(vec![]);
-                                            w.batch_top = None;
+                                            let shown = w.folder_current.as_deref();
+                                            w.batch_top = shown.and_then(|f| w.store.top_of(f));
                                             w.folder_page.view_menu = false;
                                             cx.notify();
                                         })),
@@ -1019,7 +1037,7 @@ impl Workspace {
                                     row("fr-new-doc", "doc", tr("新建文档", "New note")).on_click(
                                         cx.listener(move |w, _, window, cx| {
                                             w.row_menu = None;
-                                            w.new_child(&doc, window, cx);
+                                            w.new_child_at(&doc, window, cx);
                                         }),
                                     ),
                                 )
@@ -1027,7 +1045,8 @@ impl Workspace {
                                     row("fr-new-folder", "folder", tr("新建文件夹", "New folder"))
                                         .on_click(cx.listener(move |w, _, window, cx| {
                                             w.row_menu = None;
-                                            w.new_folder(Some(folder.clone()), window, cx);
+                                            w.store.choose(&folder);
+                                            w.new_folder(Some(folder.id().to_string()), window, cx);
                                         })),
                                 )
                             })
@@ -1041,7 +1060,7 @@ impl Workspace {
                                     )
                                     .on_click(cx.listener(
                                         move |w, _, window, cx| {
-                                            w.open_in_new_window(win.clone(), window, cx)
+                                            w.open_row_in_new_window(&win, window, cx)
                                         },
                                     )),
                                 )
@@ -1049,7 +1068,7 @@ impl Workspace {
                             .child(
                                 row("fr-rename", "pen-line", tr("重命名", "Rename")).on_click(
                                     cx.listener(move |w, _, window, cx| {
-                                        w.start_rename(&rename, window, cx)
+                                        w.start_rename_row(&rename, window, cx)
                                     }),
                                 ),
                             )
@@ -1057,41 +1076,42 @@ impl Workspace {
                             .child(
                                 row("fr-copy", "copy", tr("创建副本", "Duplicate")).on_click(
                                     cx.listener(move |w, _, window, cx| {
-                                        w.duplicate_doc(&dup, window, cx)
+                                        w.duplicate_row(&dup, window, cx)
                                     }),
                                 ),
                             )
                             .child(
                                 row("fr-move", "folder-input", tr("移动到", "Move to")).on_click(
                                     cx.listener(move |w, _, window, cx| {
-                                        w.open_move(vec![mv.clone()], window, cx)
+                                        w.open_move_rows(vec![mv.clone()], window, cx)
                                     }),
                                 ),
                             )
                             .when(crate::local_folders::paths_readable(), |d| {
-                                d.when_some(self.store.folder_dir(Some(&m.id)), |d, dir| {
-                                    d.child(
-                                        row(
-                                            "fr-reveal",
-                                            "folder",
-                                            crate::local_folders::show_in_files(),
+                                d.when_some(
+                                    self.store.folder_dir(Some(&self.store.at(&key).key(&m.id))),
+                                    |d, dir| {
+                                        d.child(
+                                            row(
+                                                "fr-reveal",
+                                                "folder",
+                                                crate::local_folders::show_in_files(),
+                                            )
+                                            .on_click(
+                                                cx.listener(move |w, _, _, cx| {
+                                                    w.row_menu = None;
+                                                    cx.reveal_path(&dir);
+                                                    cx.notify();
+                                                }),
+                                            ),
                                         )
-                                        .on_click(
-                                            cx.listener(move |w, _, _, cx| {
-                                                w.row_menu = None;
-                                                cx.reveal_path(&dir);
-                                                cx.notify();
-                                            }),
-                                        ),
-                                    )
-                                })
-                                .children(crate::copy_path::items(&m.id, true, cx))
+                                    },
+                                )
+                                .children(crate::copy_path::items(&key, true, cx))
                             })
-                            .child(
-                                row("fr-delete", "bin", tr("删除", "Delete")).on_click(
-                                    cx.listener(move |w, _, _, cx| w.ask_delete(&del, cx)),
-                                ),
-                            ),
+                            .child(row("fr-delete", "bin", tr("删除", "Delete")).on_click(
+                                cx.listener(move |w, _, _, cx| w.ask_delete_row(&del, cx)),
+                            )),
                     ),
             )
             .with_priority(2)
@@ -1199,7 +1219,7 @@ impl Workspace {
                             w.crumb_menu = None;
                             match &target {
                                 Some(t) => {
-                                    w.open(t, window, cx);
+                                    w.open_above(t, window, cx);
                                 }
                                 None => w.show_view(View::Default, cx),
                             }

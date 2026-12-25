@@ -352,7 +352,7 @@ impl Scene {
                     ws.update(cx, |ws, cx| {
                         let sub = ws.entries.iter().find(|e| e.title == "Sub");
                         let sub = sub.expect("the folder").id.clone();
-                        assert!(ws.open_folder(&sub, window, cx));
+                        assert!(ws.open_folder(&ws.store.key(&sub), window, cx));
                     })
                 });
                 asked(&mut w.cx);

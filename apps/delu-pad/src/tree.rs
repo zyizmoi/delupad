@@ -8,6 +8,7 @@ use crate::editor::view::SubPage;
 use crate::input::{TextField, TextFieldEvent};
 use crate::settings::display_title;
 use crate::store::Entry;
+use crate::store::EntryKey;
 use crate::theme::{self, Theme};
 use crate::ui::{ROW_RADIUS, icon, ui_text};
 use gpui::{prelude::FluentBuilder, *};
@@ -18,9 +19,10 @@ use std::collections::{HashMap, HashSet};
 /// in a parent cycle, is shown at the top level.
 pub(crate) struct Tree<'a> {
     roots: Vec<&'a Entry>,
-    kids: HashMap<&'a str, Vec<&'a Entry>>,
+    /// Children by (top-level folder, id): two folders can each hold a subfolder "Daily".
+    kids: HashMap<(&'a str, &'a str), Vec<&'a Entry>>,
     /// Folder → its 正文 (#357), shown as the folder's own row, not among its children.
-    notes: HashMap<&'a str, &'a str>,
+    notes: HashMap<(&'a str, &'a str), &'a str>,
 }
 
 impl<'a> Tree<'a> {
@@ -34,11 +36,12 @@ impl<'a> Tree<'a> {
         // Only folders take children. Every step over all entries is one lookup in
         // this small table, not a set of every id: the tree is rebuilt each frame
         // the sidebar draws, and a vault of 15,000 notes made that 5 ms a frame.
-        let mut fids: Vec<&str> = vec![];
-        let mut folder: rustc_hash::FxHashMap<&str, usize> = Default::default();
+        let mut fids: Vec<(&str, &str)> = vec![];
+        let mut folder: rustc_hash::FxHashMap<(&str, &str), usize> = Default::default();
         for e in entries.iter().filter(|e| e.meta.folder.is_some()) {
-            folder.entry(e.id.as_str()).or_insert_with(|| {
-                fids.push(e.id.as_str());
+            let at = (e.top.as_str(), e.id.as_str());
+            folder.entry(at).or_insert_with(|| {
+                fids.push(at);
                 fids.len() - 1
             });
         }
@@ -47,16 +50,17 @@ impl<'a> Tree<'a> {
                 .parent
                 .as_deref()
                 .filter(|p| *p != e.id)
-                .and_then(|p| folder.get(p).copied())
+                .and_then(|p| folder.get(&(e.top.as_str(), p)).copied())
         };
-        let notes: HashMap<&str, &str> = entries
+        let notes: HashMap<(&str, &str), &str> = entries
             .iter()
-            .filter_map(|e| Some((e.id.as_str(), e.note.as_deref()?)))
+            .filter_map(|e| Some(((e.top.as_str(), e.id.as_str()), e.note.as_deref()?)))
             .collect();
-        let is_note: HashSet<&str> = notes.values().copied().collect();
+        let is_note: HashSet<(&str, &str)> = notes.iter().map(|((top, _), n)| (*top, *n)).collect();
         // 本机文件 are not in 我的文档: the sidebar lists them on their own.
         let shown = |e: &&'a Entry| {
-            !e.meta.local() && (is_note.is_empty() || !is_note.contains(e.id.as_str()))
+            !e.meta.local()
+                && (is_note.is_empty() || !is_note.contains(&(e.top.as_str(), e.id.as_str())))
         };
         let mut roots: Vec<&Entry> = vec![];
         let mut kids: Vec<Vec<&Entry>> = vec![vec![]; fids.len()];
@@ -74,14 +78,14 @@ impl<'a> Tree<'a> {
         let mut seen = vec![false; fids.len()];
         let mut stack: Vec<usize> = roots
             .iter()
-            .filter_map(|e| folder.get(e.id.as_str()).copied())
+            .filter_map(|e| folder.get(&(e.top.as_str(), e.id.as_str())).copied())
             .collect();
         while let Some(f) = stack.pop() {
             if !std::mem::replace(&mut seen[f], true) {
                 stack.extend(
                     kids[f]
                         .iter()
-                        .filter_map(|e| folder.get(e.id.as_str()).copied()),
+                        .filter_map(|e| folder.get(&(e.top.as_str(), e.id.as_str())).copied()),
                 );
             }
         }
@@ -112,22 +116,35 @@ impl<'a> Tree<'a> {
         Tree { roots, kids, notes }
     }
 
+    /// The children of folder `id`, for entries of one top-level folder (`None`: the top level).
+    /// With several folders' entries use [`Self::children_of`].
     pub fn children(&self, id: Option<&str>) -> &[&'a Entry] {
         match id {
             None => &self.roots,
-            Some(id) => self.kids.get(id).map_or(&[], |v| v.as_slice()),
+            Some(id) => self
+                .kids
+                .iter()
+                .find(|((_, k), _)| *k == id)
+                .map_or(&[], |(_, v)| v.as_slice()),
         }
     }
 
+    /// The children of exactly this folder.
+    pub fn children_of<'s>(&'s self, e: &'s Entry) -> &'s [&'a Entry] {
+        self.kids
+            .get(&(e.top.as_str(), e.id.as_str()))
+            .map_or(&[], |v| v.as_slice())
+    }
+
     /// Pre-order rows with their depth, descending into pages `open` says yes to.
-    pub fn rows(&self, open: impl Fn(&str) -> bool) -> Vec<(&'a Entry, usize)> {
+    pub fn rows(&self, open: impl Fn(&Entry) -> bool) -> Vec<(&'a Entry, usize)> {
         let mut out = vec![];
         let mut stack: Vec<(&Entry, usize)> =
             self.children(None).iter().rev().map(|e| (*e, 0)).collect();
         while let Some((e, d)) = stack.pop() {
             out.push((e, d));
-            if open(&e.id) {
-                stack.extend(self.children(Some(&e.id)).iter().rev().map(|c| (*c, d + 1)));
+            if open(e) {
+                stack.extend(self.children_of(e).iter().rev().map(|c| (*c, d + 1)));
             }
         }
         out
@@ -159,10 +176,11 @@ impl<'a> Tree<'a> {
             .collect();
         let mut n = 0;
         while let Some(e) = stack.pop() {
-            if e.meta.folder.is_none() || self.notes.contains_key(e.id.as_str()) {
+            if e.meta.folder.is_none() || self.notes.contains_key(&(e.top.as_str(), e.id.as_str()))
+            {
                 n += 1;
             }
-            stack.extend(self.children(Some(&e.id)).iter().copied());
+            stack.extend(self.children_of(e).iter().copied());
         }
         n
     }
@@ -174,8 +192,9 @@ impl<'a> Tree<'a> {
         while i < out.len() {
             let mut kids: Vec<String> = self
                 .notes
-                .get(out[i].as_str())
-                .map(|n| n.to_string())
+                .iter()
+                .find(|((_, k), _)| *k == out[i].as_str())
+                .map(|(_, n)| n.to_string())
                 .into_iter()
                 .collect();
             kids.extend(self.children(Some(&out[i])).iter().map(|e| e.id.clone()));
@@ -213,10 +232,10 @@ fn one_top(mut keys: impl Iterator<Item = Option<String>>) -> Option<String> {
 /// set change, not every frame the dialog renders.
 struct MoveCache {
     generation: u64,
-    expanded: HashSet<String>,
-    hidden: HashSet<String>,
+    expanded: HashSet<EntryKey>,
+    hidden: HashSet<EntryKey>,
     /// Parents with at least one child the dialog does not hide (a chevron).
-    has_kids: HashSet<String>,
+    has_kids: HashSet<EntryKey>,
     /// [`Workspace::move_rows`] as (entry index, depth).
     rows: Vec<(usize, usize)>,
     /// Folder entries as (entry index, lowercase display title), for the
@@ -227,11 +246,11 @@ struct MoveCache {
 /// The 移动到 dialog.
 pub struct MoveDialog {
     /// Pages being moved (each with its subtree).
-    pub ids: Vec<String>,
+    pub rows: Vec<EntryKey>,
     /// Chosen destination: a folder, or a top-level folder's row (`top_row`, its top level).
     /// Never `Some(None)`: there is no 我的文档 above the top-level folders to move to.
-    pub target: Option<Option<String>>,
-    pub expanded: HashSet<String>,
+    pub target: Option<Option<EntryKey>>,
+    pub expanded: HashSet<EntryKey>,
     pub search: Entity<TextField>,
     pub scroll: ScrollHandle,
     _subs: Vec<Subscription>,
@@ -241,9 +260,19 @@ pub struct MoveDialog {
 impl Workspace {
     /// Ancestors of `id`, top level first.
     pub(crate) fn ancestors(&self, id: &str) -> Vec<&Entry> {
-        let mut out: Vec<&Entry> = vec![];
         // of two folders' notes or subfolders under one id, the ones in the opened note's folder
-        let mut cur = self.row_at(id).and_then(|i| self.entries.get(i));
+        self.ancestors_of(self.row_at(id).and_then(|i| self.entries.get(i)))
+    }
+
+    /// The folders above exactly `key`'s row, outermost first.
+    pub(crate) fn ancestors_at(&self, key: &EntryKey) -> Vec<&Entry> {
+        self.ancestors_of(self.entry_at(key))
+    }
+
+    fn ancestors_of<'a>(&'a self, start: Option<&'a Entry>) -> Vec<&'a Entry> {
+        let id = start.map_or("", |e| e.id.as_str());
+        let mut out: Vec<&Entry> = vec![];
+        let mut cur = start;
         while let Some(p) = cur.and_then(|c| {
             let p = c.meta.parent.as_deref()?;
             let mut named = self.entries.iter().filter(|e| e.id == p);
@@ -276,35 +305,26 @@ impl Workspace {
             .map_or_else(|| id.to_string(), |f| f.id.clone())
     }
 
-    /// The document row `id` opens: a folder's 正文, or itself.
-    pub(crate) fn note_or(&self, id: &str) -> String {
-        self.entries
-            .iter()
-            .find(|e| e.id == id)
-            .and_then(|e| e.note.clone())
-            .unwrap_or_else(|| id.to_string())
-    }
-
     /// Whether 新建子文档 is offered on `id`'s row: a document of the library, or one with children.
     pub(crate) fn takes_children(&self, id: &str) -> bool {
-        self.entries
-            .iter()
-            .find(|e| e.id == id)
-            .is_some_and(|e| match e.meta.folder {
-                // a folder with a 正文 page takes pages under it; one a 数据库 lives in (with its 笔记) doesn't
-                Some(_) => e.note.as_ref().is_some_and(|n| {
-                    self.entries
-                        .iter()
-                        .find(|x| &x.id == n)
-                        .is_none_or(|x| x.meta.kind.is_doc())
-                }),
-                None => {
-                    !e.meta.local()
-                        && e.meta.kind.is_doc()
-                        && !e.meta.markdown
-                        && self.store.can_have_children(id)
-                }
-            })
+        self.takes_children_at(&self.store.key(id))
+    }
+
+    /// `takes_children` of exactly this row.
+    pub(crate) fn takes_children_at(&self, row: &EntryKey) -> bool {
+        self.entry_at(row).is_some_and(|e| match e.meta.folder {
+            // a folder with a 正文 page takes pages under it; one a 数据库 lives in (with its 笔记) doesn't
+            Some(_) => e.note.as_ref().is_some_and(|n| {
+                self.entry_at(&EntryKey::new(row.folder(), n))
+                    .is_none_or(|x| x.meta.kind.is_doc())
+            }),
+            None => {
+                !e.meta.local()
+                    && e.meta.kind.is_doc()
+                    && !e.meta.markdown
+                    && self.store.can_have_children(row)
+            }
+        })
     }
 
     /// The folder rows show their 正文's title and icon, also while it is typed.
@@ -350,8 +370,8 @@ impl Workspace {
     /// Expand the sidebar down to `id`. Only where the row was just made or changed (renamed,
     /// imported, created) and for 在侧栏中显示: opening a page leaves the folders as they are (#556).
     pub(crate) fn reveal_in_tree(&mut self, id: &str) {
-        let ids: Vec<String> = self.ancestors(id).iter().map(|e| e.id.clone()).collect();
-        self.expanded.extend(ids);
+        let keys: Vec<EntryKey> = self.ancestors(id).iter().map(|e| e.key()).collect();
+        self.expanded.extend(keys);
     }
 
     /// 在侧栏中显示: the open page's row, its folders unfolded, the sidebar shown and
@@ -388,13 +408,13 @@ impl Workspace {
         let (Some(id), Some(ed)) = (self.current.clone(), self.editor.clone()) else {
             return;
         };
-        let pages = Tree::new(&self.entries)
-            .children(
-                self.entries
-                    .iter()
-                    .find(|e| e.id == id)
-                    .and_then(|e| e.meta.parent.as_deref()),
-            )
+        let tree = Tree::new(&self.entries);
+        let parent = self.current_entry().and_then(|e| {
+            let parent = e.meta.parent.as_deref()?;
+            self.entry_at(&EntryKey::new(&e.top, parent))
+        });
+        let pages = parent
+            .map_or_else(|| tree.children(None), |p| tree.children_of(p))
             .iter()
             .filter(|e| e.id != id)
             .map(|e| SubPage {
@@ -411,42 +431,51 @@ impl Workspace {
     /// 文档), or 新建子文档 under a document or a document with children (#357),
     /// which puts a document without children in a folder of its name first.
     pub fn new_child(&mut self, parent: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let parent = self.store.key(parent);
+        self.new_child_at(&parent, window, cx)
+    }
+
+    /// `new_child` under exactly this row.
+    pub(crate) fn new_child_at(
+        &mut self,
+        parent: &EntryKey,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.tab_refuses(cx) {
             return;
         }
-        let Some(e) = self.entries.iter().find(|e| e.id == parent) else {
+        let Some(e) = self.entry_at(parent) else {
             return;
         };
         let plain_folder = e.meta.folder.is_some() && e.note.is_none();
-        if !plain_folder && !self.takes_children(parent) {
+        if !plain_folder && !self.takes_children_at(parent) {
             return;
         }
         // In a folder it is a new note like any other.
         if plain_folder {
-            return self.create_doc(Some(parent.to_string()), window, cx);
+            self.store.choose(parent);
+            return self.create_doc(Some(parent.id().to_string()), window, cx);
         }
-        let p = parent.to_string();
-        if !self.save_before(cx, move |w, window, cx| w.new_child(&p, window, cx)) {
+        let p = parent.clone();
+        if !self.save_before(cx, move |w, window, cx| w.new_child_at(&p, window, cx)) {
             return;
         }
         let file_before = self.store.track_file_changes();
-        match self
+        let made = self
             .store
-            .create_child(parent, &crate::model::Document::default())
-        {
+            .create_child(parent, &crate::model::Document::default());
+        match made {
             Ok(id) => {
+                let made = EntryKey::new(parent.folder(), &id);
                 self.entries.set(self.store.list());
                 self.sort();
-                if let Some(folder) = self
-                    .entries
-                    .iter()
-                    .find(|e| e.id == id)
-                    .and_then(|e| e.meta.parent.clone())
-                {
-                    self.expanded.insert(folder.clone());
+                if let Some(folder) = self.entry_at(&made).and_then(|e| e.meta.parent.clone()) {
+                    self.expanded
+                        .insert(EntryKey::new(parent.folder(), &folder));
                     self.reveal_in_tree(&folder);
                 }
-                self.open(&id, window, cx);
+                self.open_entry(&made, window, cx);
                 if let Some(ed) = &self.editor {
                     let f = ed.read(cx).focus.clone();
                     window.focus(&f, cx);
@@ -467,8 +496,18 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let rows = ids.iter().map(|id| self.store.key(id)).collect();
+        self.open_move_rows(rows, window, cx)
+    }
+
+    pub(crate) fn open_move_rows(
+        &mut self,
+        rows: Vec<EntryKey>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.row_menu = None;
-        let ids: Vec<String> = ids.iter().map(|id| self.row_of(id)).collect();
+        let rows: Vec<EntryKey> = rows.iter().map(|k| self.row_of_key(k)).collect();
         let search = cx.new(|cx| {
             let mut f = TextField::new(
                 crate::settings::tr("搜索目标位置", "Search destinations"),
@@ -489,12 +528,12 @@ impl Workspace {
         window.focus(&search.focus_handle(cx), cx);
         // the top-level folder the pages are from starts open, as its tree was under 我的文档
         let expanded = self
-            .move_source(&ids)
-            .map(|k| crate::shared_store::top_row(&k))
+            .move_source(&rows)
+            .map(|k| EntryKey::new(&k, &crate::shared_store::top_row(&k)))
             .into_iter()
             .collect();
         self.move_dlg = Some(MoveDialog {
-            ids,
+            rows,
             target: None,
             expanded,
             search,
@@ -516,11 +555,23 @@ impl Workspace {
             return;
         };
         let file_before = self.store.track_file_changes();
-        match self.store.create_folder(
+        let mut store = match &parent {
+            Some(key) => self.store.at(key),
+            None => self.store.clone(),
+        };
+        match store.create_folder(
             crate::settings::tr("未命名文件夹", "Untitled folder"),
-            parent.as_deref(),
+            parent
+                .as_ref()
+                .map(EntryKey::id)
+                .map(|p| store.key(p))
+                .as_ref(),
         ) {
             Ok(id) => {
+                let folder = parent.as_ref().map_or_else(
+                    || self.store.top_of(&id).unwrap_or_default(),
+                    |p| p.folder().to_string(),
+                );
                 self.entries.set(self.store.list());
                 self.sort();
                 if let Some(p) = &parent {
@@ -530,7 +581,7 @@ impl Workspace {
                     if let Some(p) = &parent {
                         d.expanded.insert(p.clone());
                     }
-                    d.target = Some(Some(id));
+                    d.target = Some(Some(EntryKey::new(&folder, &id)));
                 }
             }
             Err(e) => self.show_toast_kind(crate::ui::ToastKind::Error, &e.to_string(), cx),
@@ -546,35 +597,54 @@ impl Workspace {
         cx.notify();
     }
 
-    /// 移动到: hang each page under `target` (`None`: top level), skipping
-    /// moves into its own subtree.
-    /// Shown at once and written off the window's thread, as a drop in the
-    /// sidebar is (`tree_writes.rs`): moving a folder rewrites the links across
-    /// its edge. One that fails goes back where it was, with a toast saying why.
+    /// `move_keys` by id, of the notes this window means by them.
+    #[cfg(test)]
     pub(crate) fn move_docs(
         &mut self,
         ids: &[String],
         target: Option<String>,
         cx: &mut Context<Self>,
     ) {
+        let rows: Vec<EntryKey> = ids.iter().map(|id| self.store.key(id)).collect();
+        let target = target.map(|t| self.store.key(&t));
+        self.move_keys(&rows, target, cx)
+    }
+
+    /// 移动到: hang each page under `target` (`None`: top level), skipping
+    /// moves into its own subtree.
+    /// Shown at once and written off the window's thread, as a drop in the
+    /// sidebar is (`tree_writes.rs`): moving a folder rewrites the links across
+    /// its edge. One that fails goes back where it was, with a toast saying why.
+    pub(crate) fn move_keys(
+        &mut self,
+        rows: &[EntryKey],
+        target: Option<EntryKey>,
+        cx: &mut Context<Self>,
+    ) {
         if self.tab_refuses(cx) {
             return;
         }
         use crate::tree_writes::{PendingMove, TreeWrite};
-        let ids: Vec<String> = ids.iter().map(|id| self.row_of(id)).collect();
-        let tree = Tree::new(&self.entries);
+        let rows: Vec<EntryKey> = rows.iter().map(|k| self.row_of_key(k)).collect();
         // 上层优先: what a moved folder holds goes with it, not out of it.
-        let picked = tree.outermost(&ids);
-        let ids: Vec<String> = picked
+        let all = self.subtrees(&rows);
+        let picked: Vec<&EntryKey> = all
             .iter()
-            .filter(|id| {
-                !target
-                    .as_ref()
-                    .is_some_and(|t| tree.subtree(id).contains(t))
-            })
-            .cloned()
+            .filter(|(_, root)| root.is_none())
+            .map(|(k, _)| k)
             .collect();
-        if ids.is_empty() {
+        let inside = |row: &EntryKey, t: &EntryKey| {
+            t == row
+                || all.iter().any(|(k, root)| {
+                    k == t && k.folder() == row.folder() && root.as_deref() == Some(row.id())
+                })
+        };
+        let moved: Vec<EntryKey> = picked
+            .iter()
+            .filter(|row| !target.as_ref().is_some_and(|t| inside(row, t)))
+            .map(|row| (*row).clone())
+            .collect();
+        if moved.is_empty() {
             // The dialog hides the picked folders; this is its safety net.
             if !picked.is_empty() {
                 self.show_toast_kind(
@@ -589,14 +659,16 @@ impl Workspace {
             return;
         }
         let file_before = self.entries.to_vec();
-        let mut moves: Vec<PendingMove> = ids
+        let mut moves: Vec<PendingMove> = moved
             .iter()
-            .map(|id| PendingMove {
-                id: id.clone(),
-                parent: target.clone(),
+            .map(|row| PendingMove {
+                id: row.id().to_string(),
+                top: Some(row.folder().to_string()),
+                parent: target.as_ref().map(|t| t.id().to_string()),
+                into: target.as_ref().map(|t| t.folder().to_string()),
                 before: None,
                 history: 0,
-                joined: ids.len() > 1,
+                joined: moved.len() > 1,
             })
             .collect();
         for m in &moves {
@@ -610,7 +682,7 @@ impl Workspace {
         }
         if let Some(t) = &target {
             self.expanded.insert(t.clone());
-            self.reveal_in_tree(&t.clone());
+            self.reveal_in_tree(t.id());
         }
         self.sync_sub_pages(cx);
         self.sort();
@@ -625,9 +697,9 @@ impl Workspace {
     pub(crate) fn move_rows<'a>(
         &self,
         tree: &Tree<'a>,
-        expanded: &HashSet<String>,
+        expanded: &HashSet<EntryKey>,
     ) -> Vec<(&'a Entry, usize)> {
-        let rows = tree.rows(|id| expanded.contains(id));
+        let rows = tree.rows(|e| expanded.contains(&e.key()));
         match self.shell.order() {
             Some(order) if !order.is_empty() => {
                 crate::delu_shell::reorder(rows, order, self.shell.listed(), &self.show_all_folders)
@@ -636,9 +708,9 @@ impl Workspace {
         }
     }
 
-    /// The top-level folder the pages `ids` are all in; `None` when they are in several.
-    pub(crate) fn move_source(&self, ids: &[String]) -> Option<String> {
-        one_top(ids.iter().map(|id| self.store.top_of(id)))
+    /// The top-level folder the pages `rows` are all in; `None` when they are in several.
+    pub(crate) fn move_source(&self, rows: &[EntryKey]) -> Option<String> {
+        one_top(rows.iter().map(|k| Some(k.folder().to_string())))
     }
 
     /// The 移动到 dialog: where the pages are from on the left, the top-level folders' trees
@@ -648,27 +720,34 @@ impl Workspace {
     /// expanded set (A13-05): one tree build per change, not per frame.
     fn build_move_cache(&self, dlg: &MoveDialog, generation: u64) -> MoveCache {
         let tree = Tree::new(&self.entries);
-        let hidden: HashSet<String> = dlg.ids.iter().flat_map(|id| tree.subtree(id)).collect();
-        let by_id: HashMap<&str, usize> = self
+        let hidden: HashSet<EntryKey> = self
+            .subtrees(&dlg.rows)
+            .into_iter()
+            .map(|(k, _)| k)
+            .collect();
+        let by_name: HashMap<(&str, &str), usize> = self
             .entries
             .iter()
             .enumerate()
-            .map(|(i, e)| (e.id.as_str(), i))
+            .map(|(i, e)| ((e.top.as_str(), e.id.as_str()), i))
             .collect();
         let rows = self
             .move_rows(&tree, &dlg.expanded)
             .into_iter()
-            .filter_map(|(e, depth)| by_id.get(e.id.as_str()).map(|&ix| (ix, depth)))
+            .filter_map(|(e, depth)| {
+                let ix = by_name.get(&(e.top.as_str(), e.id.as_str()));
+                ix.map(|&ix| (ix, depth))
+            })
             .collect();
-        let has_kids: HashSet<String> = self
+        let has_kids: HashSet<EntryKey> = self
             .entries
             .iter()
             .filter(|e| {
-                tree.children(Some(&e.id))
+                tree.children_of(e)
                     .iter()
-                    .any(|c| !hidden.contains(&c.id))
+                    .any(|c| !hidden.contains(&c.key()))
             })
-            .map(|e| e.id.clone())
+            .map(Entry::key)
             .collect();
         let lowered = self
             .entries
@@ -702,7 +781,7 @@ impl Workspace {
         let dlg = self.move_dlg.as_ref()?;
         let cache = dlg.cache.borrow();
         let cache = cache.as_ref()?;
-        let from = self.move_source(&dlg.ids).map(|k| self.folder_name(&k));
+        let from = self.move_source(&dlg.rows).map(|k| self.folder_name(&k));
         let hidden = &cache.hidden;
         let q = dlg.search.read(cx).text.trim().to_lowercase();
         let border = crate::design::color::border();
@@ -806,76 +885,72 @@ impl Workspace {
                 let Some(e) = self.entries.get(ix) else {
                     continue;
                 };
-                if hidden.contains(&e.id) || e.meta.folder.is_none() {
+                if hidden.contains(&e.key()) || e.meta.folder.is_none() {
                     continue;
                 }
-                let kids = cache.has_kids.contains(&e.id);
-                let open = dlg.expanded.contains(&e.id);
-                let (pick, toggle) = (e.id.clone(), e.id.clone());
+                let kids = cache.has_kids.contains(&e.key());
+                let open = dlg.expanded.contains(&e.key());
+                let (pick, toggle) = (e.key(), e.key());
+                let tag = self.row_tag(&e.top, &e.id);
                 list = list.child(
-                    row(
-                        format!("move-{}", e.id),
-                        dlg.target
-                            .as_ref()
-                            .is_some_and(|t| t.as_deref() == Some(e.id.as_str())),
-                    )
-                    .pl(px(16. + 20. * depth as f32))
-                    .child(
-                        div()
-                            .id(SharedString::from(format!("move-arrow-{}", e.id)))
-                            .size(px(match (touch, compact) {
-                                (_, true) => 48.,
-                                (true, false) => 44.,
-                                (false, false) => 20.,
-                            }))
-                            .when(touch || compact, |d| {
-                                d.flex().items_center().justify_center()
-                            })
-                            .when(!touch && !compact, |d| d.p(px(5.)))
-                            .mr(px(8.))
-                            .flex_none()
-                            .rounded(px(5.))
-                            .when(kids, |d| {
-                                d.aria_label(format!(
-                                    "{} {}",
-                                    if open { "Fold" } else { "Unfold" },
-                                    display_title(&e.title)
-                                ))
-                                .hover(|s| s.bg(Theme::fill_hover_strong()))
-                                .child(icon("tree-triangle", 10., Theme::icon_muted()).when(
-                                    open,
-                                    |s| {
-                                        s.with_transformation(Transformation::rotate(radians(
-                                            std::f32::consts::FRAC_PI_2,
-                                        )))
-                                    },
-                                ))
-                                .on_click(cx.listener(
-                                    move |w, _, _, cx| {
-                                        cx.stop_propagation();
-                                        if let Some(d) = w.move_dlg.as_mut()
-                                            && !d.expanded.remove(&toggle)
-                                        {
-                                            d.expanded.insert(toggle.clone());
-                                        }
-                                        cx.notify();
-                                    },
-                                ))
-                            }),
-                    )
-                    .child(page_icon(e))
-                    .child(title(display_title(&e.title)))
-                    .relative()
-                    .children(crate::devtools::anchor_probe(format!(
-                        "move:{}",
-                        display_title(&e.title)
-                    )))
-                    .on_click(cx.listener(move |w, _, _, cx| {
-                        if let Some(d) = w.move_dlg.as_mut() {
-                            d.target = Some(Some(pick.clone()));
-                        }
-                        cx.notify();
-                    })),
+                    row(format!("move-{tag}"), dlg.target == Some(Some(e.key())))
+                        .pl(px(16. + 20. * depth as f32))
+                        .child(
+                            div()
+                                .id(SharedString::from(format!("move-arrow-{tag}")))
+                                .size(px(match (touch, compact) {
+                                    (_, true) => 48.,
+                                    (true, false) => 44.,
+                                    (false, false) => 20.,
+                                }))
+                                .when(touch || compact, |d| {
+                                    d.flex().items_center().justify_center()
+                                })
+                                .when(!touch && !compact, |d| d.p(px(5.)))
+                                .mr(px(8.))
+                                .flex_none()
+                                .rounded(px(5.))
+                                .when(kids, |d| {
+                                    d.aria_label(format!(
+                                        "{} {}",
+                                        if open { "Fold" } else { "Unfold" },
+                                        display_title(&e.title)
+                                    ))
+                                    .hover(|s| s.bg(Theme::fill_hover_strong()))
+                                    .child(icon("tree-triangle", 10., Theme::icon_muted()).when(
+                                        open,
+                                        |s| {
+                                            s.with_transformation(Transformation::rotate(radians(
+                                                std::f32::consts::FRAC_PI_2,
+                                            )))
+                                        },
+                                    ))
+                                    .on_click(cx.listener(
+                                        move |w, _, _, cx| {
+                                            cx.stop_propagation();
+                                            if let Some(d) = w.move_dlg.as_mut()
+                                                && !d.expanded.remove(&toggle)
+                                            {
+                                                d.expanded.insert(toggle.clone());
+                                            }
+                                            cx.notify();
+                                        },
+                                    ))
+                                }),
+                        )
+                        .child(page_icon(e))
+                        .child(title(display_title(&e.title)))
+                        .relative()
+                        .children(crate::devtools::anchor_probe(format!(
+                            "move:{}",
+                            display_title(&e.title)
+                        )))
+                        .on_click(cx.listener(move |w, _, _, cx| {
+                            if let Some(d) = w.move_dlg.as_mut() {
+                                d.target = Some(Some(pick.clone()));
+                            }
+                            cx.notify();
+                        })),
                 );
             }
         } else {
@@ -884,7 +959,7 @@ impl Workspace {
                 .iter()
                 .filter(|(_, lower)| lower.contains(&q))
                 .filter_map(|&(ix, _)| self.entries.get(ix))
-                .filter(|e| !hidden.contains(&e.id))
+                .filter(|e| !hidden.contains(&e.key()))
                 .collect();
             if hits.is_empty() {
                 list = list.child(
@@ -898,13 +973,11 @@ impl Workspace {
                 );
             }
             for e in hits {
-                let pick = e.id.clone();
+                let pick = e.key();
                 list = list.child(
                     row(
-                        format!("move-hit-{}", e.id),
-                        dlg.target
-                            .as_ref()
-                            .is_some_and(|t| t.as_deref() == Some(e.id.as_str())),
+                        format!("move-hit-{}", self.row_tag(&e.top, &e.id)),
+                        dlg.target == Some(Some(e.key())),
                     )
                     .pl(px(16.))
                     .child(page_icon(e))
@@ -1001,9 +1074,9 @@ impl Workspace {
                         let Some(target) = d.target.clone() else {
                             return;
                         };
-                        let ids = d.ids.clone();
+                        let rows = d.rows.clone();
                         w.batch = None;
-                        w.move_docs(&ids, target, cx);
+                        w.move_keys(&rows, target, cx);
                         w.close_move(window, cx);
                     }))),
             );
@@ -1116,6 +1189,8 @@ mod tests {
             for v in kids.values_mut() {
                 v.sort_by(cmp);
             }
+            let kids = kids.into_iter().map(|(k, v)| (("", k), v)).collect();
+            let notes = notes.into_iter().map(|(k, n)| (("", k), n)).collect();
             Tree { roots, kids, notes }
         }
     }

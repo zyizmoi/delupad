@@ -356,7 +356,7 @@ fn probe_keystore() {
     let got = crate::delu_reader::bridge::drive(store.get(key))
         .and_then(|r| r.ok())
         .flatten();
-    let _ = crate::delu_reader::bridge::drive(store.delete(key));
+    let _ = crate::delu_reader::bridge::drive(store.delete(&store.key(key)));
     log::info!(
         "android: keystore round trip: set {:?}, read back {}",
         set.map(|r| r.is_ok()),

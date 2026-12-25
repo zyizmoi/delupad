@@ -17,7 +17,7 @@
 
 use crate::{
     app::Workspace,
-    store::{Entry, FileDelta, Store},
+    store::{Entry, EntryKey, FileDelta, Store},
     ui::ToastKind,
 };
 use gpui::*;
@@ -28,6 +28,10 @@ use std::time::Duration;
 #[derive(Clone)]
 pub(crate) struct PendingMove {
     pub id: String,
+    /// The top-level folder the page is in, and the one `parent` is in: two folders can hold
+    /// one id. `None`: wherever the id answers.
+    pub top: Option<String>,
+    pub into: Option<String>,
     pub parent: Option<String>,
     pub before: Option<String>,
     pub history: u64,
@@ -43,14 +47,14 @@ pub(crate) struct PendingRename {
     /// 重命名 in the sidebar: what to go back to when it fails. `None`: a
     /// title typed in the editor and saved already, whose file name follows.
     pub gesture: Option<RenameGesture>,
-    /// A typed title's: the top-level folder its note was read from, so that another folder's
-    /// note with the same id is never renamed. `None` (重命名): wherever the id answers.
+    /// The top-level folder of the note renamed, so that another folder's note with the same
+    /// id is never renamed. `None`: wherever the id answers.
     pub top: Option<String>,
 }
 
 #[derive(Clone)]
 pub(crate) struct RenameGesture {
-    pub row: String,
+    pub row: EntryKey,
     pub was: String,
     pub history: u64,
 }
@@ -315,9 +319,8 @@ impl Workspace {
         self.save_next_tree_write(cx);
     }
 
-    /// 重命名 from the sidebar: the row, the pages showing it and the open
-    /// document take `title` now, the library when the write lands. `row` is
-    /// the row that was edited, `id` what it names in the library.
+    /// `rename_row_ahead` by id, of the notes this window means by them.
+    #[cfg(test)]
     pub(crate) fn rename_ahead(
         &mut self,
         row: &str,
@@ -325,25 +328,40 @@ impl Workspace {
         title: &str,
         cx: &mut Context<Self>,
     ) {
-        let Some(old) = self.entries.iter().find(|e| e.id == id).cloned() else {
+        let (row, id) = (self.store.key(row), self.store.key(id));
+        self.rename_row_ahead(&row, &id, title, cx)
+    }
+
+    /// 重命名 from the sidebar: the row, the pages showing it and the open
+    /// document take `title` now, the library when the write lands. `row` is
+    /// the row that was edited, `note` what it names in the library.
+    pub(crate) fn rename_row_ahead(
+        &mut self,
+        row: &EntryKey,
+        note: &EntryKey,
+        title: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let id = note.id();
+        let Some(old) = self.entry_at(note).cloned() else {
             return;
         };
         let mut rename = PendingRename {
             id: id.to_string(),
             title: title.to_string(),
             gesture: None,
-            top: None,
+            top: Some(note.folder().to_string()),
         };
         self.apply_tree_rename(&rename);
-        let new = self.entries.iter().find(|e| e.id == id).cloned();
+        let new = self.entry_at(note).cloned();
         let history =
             self.remember_title(old.clone(), new, crate::settings::tr("重命名", "Rename"));
         rename.gesture = Some(RenameGesture {
-            row: row.to_string(),
+            row: row.clone(),
             was: old.title.trim().to_string(),
             history,
         });
-        if self.current.as_deref() == Some(id) {
+        if self.is_open_key(note) {
             self.take_file_title(title, cx);
         }
         self.queue_tree_write(TreeWrite::Rename(rename), cx);
@@ -360,23 +378,45 @@ impl Workspace {
         }
     }
 
+    /// The top-level folders a move is from and into.
+    fn move_folders(&self, m: &PendingMove) -> (Option<String>, Option<String>) {
+        let from = m.top.clone().or_else(|| self.store.top_of(&m.id));
+        let into = m.into.clone();
+        (
+            from,
+            into.or_else(|| self.store.top_of(m.parent.as_deref()?)),
+        )
+    }
+
+    /// `Some((from, to))` when the move is between two top-level folders.
+    fn move_crossing(&self, m: &PendingMove) -> Option<(String, String)> {
+        if crate::shared_store::top_of_row(&m.id).is_some() {
+            return None;
+        }
+        let (from, to) = self.move_folders(m);
+        let (from, to) = (from?, to?);
+        (from != to).then_some((from, to))
+    }
+
     pub(crate) fn apply_tree_move(&mut self, movement: &PendingMove) {
         // Into another top-level folder: the row and all under it are that one's from now on.
-        if let Some((_, to)) = self
-            .store
-            .crossing(&movement.id, movement.parent.as_deref())
-        {
-            let moved = crate::tree::Tree::new(&self.entries).subtree(&movement.id);
+        let (from, into) = self.move_folders(movement);
+        if let Some((from, to)) = self.move_crossing(movement) {
+            let moved = crate::tree::Tree::new(&self.entries_in(&from)).subtree(&movement.id);
             for e in self
                 .entries
                 .edit()
                 .iter_mut()
-                .filter(|e| moved.contains(&e.id))
+                .filter(|e| e.top == from && moved.contains(&e.id))
             {
                 e.top = to.clone();
             }
         }
-        let tree = crate::tree::Tree::new(&self.entries);
+        // The folder the page is in now: a namesake's rows elsewhere stay as they are.
+        let folder = into.or(from);
+        let there = |e: &Entry| folder.as_ref().is_none_or(|f| e.top == *f);
+        let listed: Vec<Entry> = self.entries.iter().filter(|e| there(e)).cloned().collect();
+        let tree = crate::tree::Tree::new(&listed);
         let mut siblings: Vec<String> = tree
             .children(movement.parent.as_deref())
             .iter()
@@ -389,7 +429,7 @@ impl Workspace {
             .and_then(|id| siblings.iter().position(|key| key == id))
             .unwrap_or(siblings.len());
         siblings.insert(pos, movement.id.clone());
-        for e in self.entries.edit().iter_mut() {
+        for e in self.entries.edit().iter_mut().filter(|e| there(e)) {
             if e.id == movement.id {
                 e.meta.parent = movement.parent.clone();
             }
@@ -404,9 +444,17 @@ impl Workspace {
         }
     }
 
+    /// Whether the open note is the one `r` renames.
+    fn is_renamed_note(&self, r: &PendingRename) -> bool {
+        match &r.top {
+            Some(top) => self.is_open_key(&EntryKey::new(top, &r.id)),
+            None => self.current.as_deref() == Some(r.id.as_str()),
+        }
+    }
+
     fn apply_tree_rename(&mut self, r: &PendingRename) {
         // The open document's title is the editor's, typed on since this was queued.
-        if r.gesture.is_none() && self.current.as_deref() == Some(r.id.as_str()) {
+        if r.gesture.is_none() && self.is_renamed_note(r) {
             return;
         }
         let Some(e) = self
@@ -450,8 +498,13 @@ impl Workspace {
         let TreeWrite::Move(m) = write else {
             return Ok((None, None));
         };
-        if self.store.crossing(&m.id, m.parent.as_deref()).is_none() {
-            self.store.same_top(&m.id, m.parent.as_deref())?;
+        let (from, into) = self.move_folders(m);
+        // The very top of no top-level folder, or a destination that is nowhere.
+        if m.parent.is_none() || from.is_none() || from != into {
+            self.store.same_top(
+                &self.store.key(&m.id),
+                m.parent.as_deref().map(|p| self.store.key(p)).as_ref(),
+            )?;
         }
         Ok((
             self.store
@@ -472,15 +525,16 @@ impl Workspace {
         };
         // Asked as it starts: a move queued behind one into another top-level folder finds its pages there.
         if let TreeWrite::Move(m) = &write
-            && let Some((from, to)) = self.store.crossing(&m.id, m.parent.as_deref())
+            && let Some((from, to)) = self.move_crossing(m)
         {
             return self.save_cross_write(m.clone(), from, to, cx);
         }
         let writer = match &write {
-            TreeWrite::Rename(PendingRename { top: Some(top), .. }) => {
+            TreeWrite::Rename(PendingRename { top: Some(top), .. })
+            | TreeWrite::Move(PendingMove { top: Some(top), .. }) => {
                 self.store.tree_writer_in(top.clone())
             }
-            _ => self.store.tree_writer_at(write.id()),
+            _ => self.store.tree_writer_at(&self.store.key(write.id())),
         };
         let Some((key, n, mut writer)) = writer else {
             self.tree_writes.pending.pop_front();
@@ -701,25 +755,35 @@ impl Workspace {
     ) {
         // Every window's note, not only this one's: without its text in `to`, another window's save
         // would be refused. Notes no window shows are found in `to` from here on too.
-        let mut notes: Vec<(String, bool)> = Self::other_workspaces(cx)
+        let open_in = |w: &Workspace| {
+            let c = w.current.as_deref()?;
+            Some((w.store.opened_key(c), w.unsaved))
+        };
+        let mut notes: Vec<(EntryKey, bool)> = Self::other_workspaces(cx)
             .iter()
-            .filter_map(|w| {
-                let w = w.read(cx);
-                Some((w.current.clone()?, w.unsaved))
-            })
+            .filter_map(|w| open_in(w.read(cx)))
             .collect();
-        notes.extend(self.current.clone().map(|c| (c, self.unsaved)));
+        notes.extend(open_in(self));
         self.store.follow_across(from, to);
         // Those with edits first: the text handed over is taken once.
         notes.sort_by_key(|(_, unsaved)| !unsaved);
-        let moved = crate::tree::Tree::new(&self.entries).subtree(id);
+        let listed = self.entries_in(to);
+        let moved = crate::tree::Tree::new(&listed).subtree(id);
         for (open, unsaved) in notes {
+            // A namesake open in a third folder stays where it is.
+            if open.folder() != from && open.folder() != to {
+                continue;
+            }
+            let open = open.id();
             let gone = match went {
-                Some(went) => went.contains(&open),
-                None => moved.contains(&self.row_of(&open)),
+                Some(went) => went.iter().any(|id| id == open),
+                None => {
+                    let row = self.row_of_key(&EntryKey::new(to, open));
+                    moved.iter().any(|m| m == row.id())
+                }
             };
             if gone {
-                self.store.hand_loaded(from, to, &open, unsaved);
+                self.store.hand_loaded(from, to, open, unsaved);
             }
         }
     }
@@ -762,7 +826,8 @@ impl Workspace {
                 // Restore only hierarchy, preserving edits made while the write was pending.
                 if let Some(restored) = entries.map(|r| self.store.merge_entries(key, r)) {
                     for entry in self.entries.edit().iter_mut() {
-                        if let Some(saved) = restored.iter().find(|e| e.id == entry.id) {
+                        let same = |e: &&Entry| e.id == entry.id && e.top == entry.top;
+                        if let Some(saved) = restored.iter().find(same) {
                             entry.meta.parent = saved.meta.parent.clone();
                             entry.meta.order = saved.meta.order;
                             entry.meta.top_order = saved.meta.top_order;
@@ -784,7 +849,7 @@ impl Workspace {
                         .set(self.store.adopt_written(key, n, writer, entries));
                     self.tops_moved(cx);
                 }
-                let open = self.current.as_deref() == Some(r.id.as_str());
+                let open = self.is_open_key(&EntryKey::new(key, &r.id));
                 if open && result.is_ok() {
                     // The open note was renamed on disk: the reader's mirror takes the
                     // new name now, from the entry list (the one owner), not at the
@@ -796,19 +861,18 @@ impl Workspace {
                         self.confirm_tree_history(g.history, changes);
                         // The open document's file has the new title now: its next save is against that.
                         if open {
-                            let _ = self.store.accept_file_title(&r.id, &r.title);
+                            let _ = self
+                                .store
+                                .accept_file_title(&self.store.key(&r.id), &r.title);
                         }
                     }
                     (Some(g), Err(e)) => {
                         self.forget_file_change(g.history);
                         self.rename_undone(r, g, cx);
                         // Back to the field with what was typed, unless the row was renamed again since.
-                        let again = self.tree_writes.pending.iter().any(|w| matches!(w, TreeWrite::Rename(next) if next.id == r.id && next.gesture.is_some()));
-                        if !again
-                            && self.rename.is_none()
-                            && self.entries.iter().any(|e| e.id == g.row)
-                        {
-                            self.start_rename(&g.row, window, cx);
+                        let again = self.tree_writes.pending.iter().any(|w| matches!(w, TreeWrite::Rename(next) if next.id == r.id && next.top == r.top && next.gesture.is_some()));
+                        if !again && self.rename.is_none() && self.entry_at(&g.row).is_some() {
+                            self.start_rename_row(&g.row, window, cx);
                             if let Some(field) = self.rename.as_ref().map(|n| n.field.clone()) {
                                 field.update(cx, |f, cx| {
                                     f.set_text(&r.title, cx);
@@ -844,7 +908,7 @@ impl Workspace {
 
     /// A 重命名 that failed: the open document shows its old title again (the rows are the library's already).
     fn rename_undone(&mut self, r: &PendingRename, g: &RenameGesture, cx: &mut Context<Self>) {
-        if self.current.as_deref() == Some(r.id.as_str()) {
+        if self.is_renamed_note(r) {
             self.take_file_title(&g.was, cx);
         }
     }
@@ -868,7 +932,7 @@ impl Workspace {
         for write in std::mem::take(&mut self.tree_writes.pending) {
             let journal = self.store.track_file_changes();
             if let TreeWrite::Move(m) = &write
-                && let Some((from, to)) = self.store.crossing(&m.id, m.parent.as_deref())
+                && let Some((from, to)) = self.move_crossing(m)
             {
                 let (parent, before) = (
                     self.store
@@ -919,10 +983,11 @@ impl Workspace {
                     Self::write_tree(s, &write, parent.as_deref(), before.as_deref())
                 };
                 match &write {
-                    TreeWrite::Rename(PendingRename { top: Some(top), .. }) => {
+                    TreeWrite::Rename(PendingRename { top: Some(top), .. })
+                    | TreeWrite::Move(PendingMove { top: Some(top), .. }) => {
                         self.store.with_top(top, made)
                     }
-                    _ => self.store.with(Some(write.id()), made),
+                    _ => self.store.with(Some(&self.store.key(write.id())), made),
                 }
             });
             let changes = journal.take();
@@ -937,7 +1002,7 @@ impl Workspace {
                     if !changes.is_empty() {
                         self.confirm_tree_history(write.history(), changes);
                     }
-                    if self.current.as_deref() == Some(r.id.as_str()) {
+                    if self.is_renamed_note(r) {
                         self.reader_name_landed(&r.id);
                     }
                 }

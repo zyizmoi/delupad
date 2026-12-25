@@ -148,6 +148,7 @@ fn return_opens_a_sidebar_row_menu_submenu(cx: &mut TestAppContext) {
     let note = ws.read_with(cx, |w, _| w.current.clone().expect("a note"));
     ws.update(cx, |w, _| {
         w.row_menu = Some(RowMenu {
+            top: w.store.key(&note).folder().to_string(),
             id: note,
             pos: point(px(300.), px(300.)),
             corner: Anchor::TopLeft,
