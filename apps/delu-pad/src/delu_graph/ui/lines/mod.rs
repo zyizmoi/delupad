@@ -6,6 +6,7 @@
 
 mod content;
 mod curve;
+mod grow;
 mod plan;
 mod text;
 mod view;
@@ -23,10 +24,12 @@ use super::panel::entry_by_rel;
 use super::scene::{Filter, card_bits, hidden_words, word_filter};
 use crate::app::{View, Workspace};
 use crate::delu_theme::Token;
-use crate::nav_history::Pos;
+use crate::design::motion;
+use crate::nav_history::{Dir, Place, Pos};
 use crate::settings::display_title;
 use crate::store::{Entry, EntryKey};
 use content::{Content, Face};
+use grow::{Found, Grow};
 use view::{Laid, Shown, Under};
 
 /// What is pointed at: lines of the page, and the one line to the whole list.
@@ -52,6 +55,8 @@ pub(crate) struct Page {
     fresh: bool,
     /// The held note's library was asked for its graph.
     asked: bool,
+    /// The Graph was being brought up to date when the page was read: it is read once more after.
+    early: bool,
     /// Every kind the note has, and how many lines of it.
     kinds: Vec<(Filter, usize)>,
     /// What is on the page; none until it is read, and after a kind is switched.
@@ -66,6 +71,9 @@ pub(crate) struct Page {
     /// The pane's top left in the window.
     at: Point<Pixels>,
     bar: Rc<crate::design::ScrollBar>,
+    /// Opened from a card on the folder page: it grows out of the cards there and goes back
+    /// into them. A page that is come back to has none.
+    grow: Option<Grow>,
 }
 
 impl Page {
@@ -76,6 +84,7 @@ impl Page {
             off: 0,
             fresh: true,
             asked: false,
+            early: false,
             kinds: Vec::new(),
             content: None,
             laid: None,
@@ -85,6 +94,7 @@ impl Page {
             followed: None,
             at: Point::default(),
             bar: Rc::default(),
+            grow: None,
         }
     }
 
@@ -108,8 +118,114 @@ impl Workspace {
             self.mobile.drawer = false;
             self.mobile.notify_layer(cx);
         }
-        self.lines = Some(Page::new(held.clone()));
+        let mut page = Page::new(held.clone());
+        let row = self.row_of_key(held);
+        let from_card = self.view == View::Folder
+            && self.folder_page.grid
+            && self
+                .folder_page_key()
+                .is_some_and(|k| k.folder() == row.folder())
+            && self.folder_page.folders.card_bounds(row.id()).is_some();
+        if from_card && motion::animating() {
+            page.grow = Some(Grow::new(!motion::playful()));
+        }
+        self.lines = Some(page);
         self.show_view(View::Lines, cx);
+    }
+
+    /// Back from the page to the folder it opened from: its sheets go into their cards first, and
+    /// the step follows. False when there is nothing to show, or the way back is asked for again.
+    pub(crate) fn lines_shut(&mut self, cx: &mut Context<Self>) -> bool {
+        let home = match self.nav_dest(Dir::Back) {
+            Some(Place::Folder(k)) => self.folder_current.as_deref() == Some(k.id()),
+            _ => false,
+        };
+        let Some(page) = self
+            .lines
+            .as_mut()
+            .filter(|_| self.view == View::Lines && home)
+        else {
+            return false;
+        };
+        let goes = motion::animating() && page.grow.as_mut().is_some_and(Grow::shut);
+        if goes {
+            page.hot = Hot::default();
+            cx.notify();
+        }
+        goes
+    }
+
+    /// Whether the card of `e` is a sheet of the page just now.
+    pub(crate) fn lines_took(&self, row: &EntryKey) -> bool {
+        let grow = self.lines.as_ref().and_then(|p| p.grow.as_ref());
+        grow.is_some_and(|g| g.took(row))
+    }
+
+    /// One frame of the way out of the cards or back into them.
+    fn lines_grow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let now = crate::clock::now();
+        let Some(page) = &self.lines else { return };
+        let rows = match (&page.grow, &page.content) {
+            (Some(grow), Some(content)) if grow.read => {
+                let top = page.held.folder();
+                let row = |key: &NoteKey| {
+                    let e = entry_by_rel(&self.entries, Some(top), key.as_str())?;
+                    Some(self.row_of_key(&e.key()))
+                };
+                let all = std::iter::once(&content.held).chain(&content.notes);
+                Some(all.map(|n| row(&n.key)).collect())
+            }
+            _ => None,
+        };
+        let Some(page) = &mut self.lines else { return };
+        let read = page.content.is_some();
+        let Some(grow) = &mut page.grow else { return };
+        if !read {
+            if grow.waits(now) {
+                window.request_animation_frame();
+            } else {
+                page.grow = None;
+            }
+            return;
+        }
+        if let Some(rows) = rows {
+            grow.fit(rows);
+        }
+        if grow.step(now) {
+            window.request_animation_frame();
+            if grow.left() {
+                cx.defer_in(window, |w, window, cx| w.go_nth(Dir::Back, 0, window, cx));
+            }
+        }
+    }
+
+    /// Where the notes of the page stand on the folder page under it.
+    fn lines_cards(&self) -> Vec<Option<Found>> {
+        let grow = self.lines.as_ref().and_then(|p| p.grow.as_ref());
+        let Some(grow) = grow.filter(|g| g.flight().is_some()) else {
+            return Vec::new();
+        };
+        let at = |id: &str| self.folder_page.folders.card_bounds(id);
+        let find = |row: &EntryKey| {
+            if let Some((bounds, e)) = at(row.id()).zip(self.entry_at(row)) {
+                let title = Some(self.card_title(e, bounds.size.width.into()));
+                return Some(Found { bounds, title });
+            }
+            let above = self.ancestors_at(row);
+            let bounds = above.iter().rev().find_map(|f| at(&f.id))?;
+            Some(Found {
+                bounds,
+                title: None,
+            })
+        };
+        grow.rows.iter().map(|r| find(r.as_ref()?)).collect()
+    }
+
+    /// The words that stood on the card of the `i`th sheet, the held note's first.
+    fn lines_card_words(&self, i: usize, size: (f32, f32), window: &Window) -> Option<Div> {
+        let grow = self.lines.as_ref()?.grow.as_ref()?;
+        let e = self.entry_at(grow.rows.get(i)?.as_ref()?)?;
+        Some(self.card_text(e, size, window))
     }
 
     /// Where the page was left, for its history entry.
@@ -184,8 +300,15 @@ impl Workspace {
         }
     }
 
-    /// Reads the page, once: the notes and lines of the kinds that are on. Nothing changes while
-    /// the Graph has not been built yet.
+    /// Whether the Graph is still being brought up to date. Just after a start it does not know the
+    /// open tensions yet.
+    fn lines_early(&self, cx: &App) -> bool {
+        use crate::delu_graph::model::Phase;
+        matches!(self.graph.read(cx).status().phase, Phase::Building { .. })
+    }
+
+    /// Reads the page: the notes and lines of the kinds that are on. It stays so then, whatever
+    /// changes in the library. Nothing changes while the Graph has not been built yet.
     fn lines_read(&mut self, cx: &mut Context<Self>) {
         let Some(page) = &self.lines else { return };
         let (off, fresh, top) = (page.off, page.fresh, page.held.folder().to_owned());
@@ -241,11 +364,20 @@ impl Workspace {
             self.lines_face(&top, key.as_str(), (*key != me).then_some(&held))
         });
         let count = content.notes.len() + 1;
+        let early = self.lines_early(cx);
         if let Some(page) = &mut self.lines {
             page.off = off;
             page.fresh = false;
+            page.early = early;
             page.kinds = kinds;
+            if page.content.as_deref() == Some(&content) {
+                return;
+            }
+            page.again();
             page.content = Some(Rc::new(content));
+            if let Some(grow) = &mut page.grow {
+                grow.read = true;
+            }
             page.keys
                 .resize_with(count, || cx.focus_handle().tab_stop(true));
         }
@@ -258,9 +390,10 @@ impl Workspace {
         let held = page.held.clone();
         if !std::mem::replace(&mut page.asked, true) {
             cx.defer_in(window, |w, window, cx| w.lines_library(window, cx));
-        } else if page.content.is_none() {
+        } else if page.content.is_none() || page.early && !self.lines_early(cx) {
             self.lines_read(cx);
         }
+        self.lines_grow(window, cx);
         let main = self.main_w(window);
         let crumbs = div()
             .flex_grow(1.)
@@ -287,6 +420,20 @@ impl Workspace {
                 .into_any_element()
         };
         let content = self.lines.as_ref().and_then(|p| p.content.clone());
+        let grow = self.lines.as_ref().and_then(|p| p.grow.as_ref());
+        let under = grow.and_then(Grow::under);
+        let seen = grow.map_or(1., Grow::seen);
+        let plain = grow.is_some_and(Grow::plain);
+        let waits = under.is_some() && content.is_none();
+        let under = under.map(|seen| {
+            motion::inert(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .child(self.folder_cards(window, cx)),
+            )
+            .seen(seen)
+        });
         let body = if self.entry_at(&held).is_none() {
             say("This note is no longer here.".to_owned())
         } else if let Some(content) = &content {
@@ -314,13 +461,28 @@ impl Workspace {
         } else {
             say(self.lines_wait(cx))
         };
+        let kinds = content.as_ref().and_then(|_| self.lines_kinds(cx));
+        let page = div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .when(plain, |d| d.opacity(seen))
+            .children(kinds.map(|k| div().flex_none().when(!plain, |d| d.opacity(seen)).child(k)))
+            .child(body);
         div()
             .size_full()
             .flex()
             .flex_col()
             .child(header)
-            .when(content.is_some(), |d| d.children(self.lines_kinds(cx)))
-            .child(body)
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_hidden()
+                    .children(under)
+                    .when(!waits, |d| d.child(page)),
+            )
             .into_any_element()
     }
 
@@ -512,6 +674,13 @@ impl Workspace {
     pub(crate) fn lines_first(&self, i: usize) -> Option<usize> {
         let content = self.lines.as_ref()?.content.as_ref()?;
         content.notes.get(i)?.lines.first().copied()
+    }
+
+    /// Whether the page is on its way out of the cards or back into them.
+    #[cfg(test)]
+    pub(crate) fn lines_move(&self) -> bool {
+        let grow = self.lines.as_ref().and_then(|p| p.grow.as_ref());
+        grow.is_some_and(|g| g.under().is_some())
     }
 
     #[cfg(test)]

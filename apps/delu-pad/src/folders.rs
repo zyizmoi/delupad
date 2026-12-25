@@ -850,7 +850,11 @@ impl Workspace {
 
     /// The files the library cannot read that live directly in `folder` (owner decision): a folder's page says so, as the library tree
     /// does, even when the folder holds nothing else.
-    fn folder_refusals(&self, folder: &str, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(crate) fn folder_refusals(
+        &self,
+        folder: &str,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         if self.refused.is_empty() {
             return None;
         }

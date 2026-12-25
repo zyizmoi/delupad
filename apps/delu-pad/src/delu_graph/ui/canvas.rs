@@ -1145,12 +1145,11 @@ impl GraphCanvas {
             // there, and the current note's area is the one that is open. Opening zoomed on the
             // note left the rest far off screen ("I don't see the graph").
             let fit = self.fit_for(&scene, size);
-            // Show in graph (item 20) asked for its note: that note in the middle, with the
-            // notes it is connected with, instead of wherever the fit of them all leaves it.
+            // Show in graph (item 20) asked for its note: that note in the middle and clear of its
+            // neighbours, instead of wherever the fit of them all leaves it.
             let cam = if inp.centre_selected {
-                inp.selected.map_or(fit, |ix| {
-                    scene.around(ix, inp.mask, size, self.usable(size))
-                })
+                inp.selected
+                    .map_or(fit, |ix| scene.around(ix, size, self.usable(size)))
             } else {
                 fit
             };
@@ -1165,7 +1164,7 @@ impl GraphCanvas {
         let cam = if inp.centre_selected && !self.cells.touched.get() && self.cam_move.is_none() {
             match inp.selected {
                 Some(ix) => {
-                    let cam = scene.centre_in(ix, cam.zoom, size, self.usable(size));
+                    let cam = scene.around(ix, size, self.usable(size));
                     self.cells.cam.set(Some(cam));
                     self.fitted = Some((cam, size));
                     cam

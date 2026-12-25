@@ -15,6 +15,7 @@ use super::super::paint::{self, stroke_of, tile_look, tile_quad};
 use super::super::scene::{EdgeStyle, Filter, Tile};
 use super::content::{Content, End, Sheet};
 use super::curve::{self, P, Tip};
+use super::grow::{self, Flight, Leg, lerp};
 use super::plan::{self, CardSize, Columns, HeldSize, Placed, Rect, Stage};
 use super::text::{Look, Part};
 use super::{Hot, Page};
@@ -52,6 +53,8 @@ struct Meas {
     head: f32,
     /// The title's first line.
     title: Rect,
+    /// Each word of the title; none for one that is cut off.
+    words: Vec<Option<Rect>>,
     /// Each part's top in the text, and its height.
     parts: Vec<[f32; 2]>,
     text: f32,
@@ -119,7 +122,22 @@ struct Wire {
     /// Where its sign may stand, best place first.
     signs: Vec<P>,
     fade: f32,
+    /// How much of its sign is seen.
+    sign: f32,
     wide: f32,
+}
+
+impl Wire {
+    /// Only its first part is drawn yet, 0 to 1; its arrowhead and sign come at the end.
+    fn grown(mut self, t: f32) -> Self {
+        self.path = curve::cut(&self.path, curve::length(&self.path) * grow::smooth(t));
+        for u in &mut self.under {
+            u[1][0] = lerp(u[0][0], u[1][0], t);
+        }
+        self.arrow = self.arrow.filter(|_| t >= 1.);
+        self.sign = ((t - 0.6) / 0.4).clamp(0., 1.);
+        self
+    }
 }
 
 fn style(kind: Filter) -> (EdgeStyle, Option<Tile>) {
@@ -463,7 +481,7 @@ fn title_view(title: &str, row: bool) -> (Div, TextLayout) {
 }
 
 /// Each line of text that `r` touches, from the text's top left, to its last letter there.
-fn boxes(layout: &TextLayout, text: &str, r: Range<usize>) -> Vec<Rect> {
+pub(super) fn boxes(layout: &TextLayout, text: &str, r: Range<usize>) -> Vec<Rect> {
     let Some(line) = layout.line_layout_for_index(0) else {
         return Vec::new();
     };
@@ -506,9 +524,17 @@ fn pads(kind: Kind, phone: bool) -> (f32, f32) {
 }
 
 /// A related note's title block: how it is related, and its title.
-fn head_view(content: &Content, sheet: &Sheet, kind: Kind, phone: bool) -> (Div, TextLayout) {
+/// `leg`: on its way, when its title may be drawn apart ([`Leg::title`]).
+fn head_view(
+    content: &Content,
+    sheet: &Sheet,
+    kind: Kind,
+    phone: bool,
+    leg: Option<Leg<'_>>,
+) -> (Div, TextLayout) {
     let (left, right) = pads(kind, phone);
     let (title, layout) = title_view(&sheet.title, kind == Kind::Row);
+    let title = title.when(leg.is_some_and(|l| l.card.own), |d| d.opacity(0.));
     let kinds = kinds_of(content, sheet);
     let head = div().pl(px(left)).pr(px(right));
     let head = match kind {
@@ -564,7 +590,7 @@ fn kinds_of(content: &Content, sheet: &Sheet) -> Vec<Filter> {
     kinds
 }
 
-fn tall(el: impl IntoElement, w: f32, window: &mut Window, cx: &mut App) -> f32 {
+pub(super) fn tall(el: impl IntoElement, w: f32, window: &mut Window, cx: &mut App) -> f32 {
     let room = size(AvailableSpace::Definite(px(w)), AvailableSpace::MinContent);
     let size = div()
         .w(px(w))
@@ -586,7 +612,7 @@ fn measure(
     let (left, right) = pads(kind, phone);
     let inner = (w - left - right).max(1.);
     let mine = kind == Kind::Held;
-    let (head, title) = head_view(content, sheet, kind, phone);
+    let (head, title) = head_view(content, sheet, kind, phone, None);
     let head = tall(head, w, window, cx);
     let first = boxes(&title, &sheet.title, 0..sheet.title.len())
         .first()
@@ -616,6 +642,16 @@ fn measure(
         marks: vec![Vec::new(); sheet.lines.len()],
         ..Meas::default()
     };
+    out.words = grow::words_of(&sheet.title)
+        .map(|r| {
+            let b = *boxes(&title, &sheet.title, r).first()?;
+            Some(Rect {
+                x: out.title.x + b.x,
+                y: out.title.y + b.y,
+                ..b
+            })
+        })
+        .collect();
     for (i, part) in sheet.parts.iter().enumerate() {
         let (el, inset, air, words) = part_of(content, sheet, i, mine, &Hot::default());
         let el = el.when(kind == Kind::Row, |d| {
@@ -882,6 +918,27 @@ impl Laid {
         }
     }
 
+    /// The sheets between their cards and their places.
+    fn on_the_way(&self, shown: &mut Shown, flight: &Flight) {
+        let held = shown.held;
+        shown.held = flight.at(0, held);
+        for (i, r) in shown.notes.iter_mut().enumerate() {
+            *r = if self.stage.phone {
+                flight.unfold(i + 1, *r, shown.held, held)
+            } else {
+                flight.at(i + 1, *r)
+            };
+        }
+        let i = shown.notes.len() + 1;
+        shown.list = shown.list.map(|r| {
+            if self.stage.phone {
+                flight.unfold(i, r, shown.held, held)
+            } else {
+                flight.at(i, r)
+            }
+        });
+    }
+
     /// A part's top in the held note's text or in another's.
     fn top(&self, m: &Meas, part: usize, mine: bool) -> f32 {
         if mine {
@@ -1041,6 +1098,7 @@ impl Laid {
                     arrow,
                     signs,
                     fade,
+                    sign: 1.,
                     wide,
                 },
             ));
@@ -1075,6 +1133,7 @@ impl Laid {
                     under: Vec::new(),
                     signs: Vec::new(),
                     fade,
+                    sign: 1.,
                     wide,
                 },
             ));
@@ -1260,7 +1319,7 @@ fn head_of(path: &[P], back: bool) -> Option<[P; 2]> {
 fn paint_wires(wires: &[Wire], b: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
     let at = |p: P| point(b.origin.x + px(p[0]), b.origin.y + px(p[1]));
     let mut taken: Vec<P> = Vec::new();
-    let mut signs: Vec<(P, Tile, f32)> = Vec::new();
+    let mut signs: Vec<(P, Tile, f32, f32)> = Vec::new();
     // the ones on top choose the place of their sign first
     for w in wires.iter().rev() {
         let Some(tile) = style(w.kind).1 else {
@@ -1275,7 +1334,7 @@ fn paint_wires(wires: &[Wire], b: Bounds<Pixels>, window: &mut Window, cx: &mut 
         });
         if let Some(p) = free {
             taken.push(*p);
-            signs.push((*p, tile, w.fade));
+            signs.push((*p, tile, w.fade, w.sign));
         }
     }
     for w in wires {
@@ -1313,14 +1372,14 @@ fn paint_wires(wires: &[Wire], b: Bounds<Pixels>, window: &mut Window, cx: &mut 
             }
         }
     }
-    for (p, tile, fade) in signs {
+    for (p, tile, fade, seen) in signs.into_iter().filter(|s| s.3 > 0.) {
         let s = if tile == Tile::NotEqual { 20. } else { 16. };
         let (sign, hue) = tile_look(tile);
         let ink = hue.map_or(c(Token::Ink2), |h| h.ink);
         let place = Bounds::new(at([p[0] - s / 2., p[1] - s / 2.]), size(px(s), px(s)));
         // the line passes behind the sign, also where it is pale
-        window.paint_quad(fill(place, c(Token::Paper)).corner_radii(px(5.)));
-        window.with_element_opacity(Some(fade), |window| {
+        window.paint_quad(fill(place, c(Token::Paper).opacity(seen)).corner_radii(px(5.)));
+        window.with_element_opacity(Some(fade * seen), |window| {
             window.paint_quad(tile_quad(place, hue, c(Token::Paper)));
         });
         paint::text(
@@ -1332,7 +1391,7 @@ fn paint_wires(wires: &[Wire], b: Bounds<Pixels>, window: &mut Window, cx: &mut 
             if s > 16. { 13. } else { 11. },
             600.,
             false,
-            ink.opacity(fade),
+            ink.opacity(fade * seen),
             true,
             false,
         );
@@ -1391,6 +1450,7 @@ impl Workspace {
             foot: crate::delu_mobile::insets::page_foot(if phone { 12. } else { 16. }),
         };
         let scale = crate::themes::system_text_scale();
+        let cards = self.lines_cards();
         let page = self.lines.as_mut()?;
         let content = page.content.clone()?;
         page.at = b.origin;
@@ -1413,16 +1473,45 @@ impl Workspace {
         }
         let hot = page.pointed(&content, window);
         let mut shown = laid.shown(&content, by);
-        let pinned = phone && by > 30.;
-        let wires = laid.wires(&content, &mut shown, &hot, pinned);
+        let flight = page.grow.as_mut().and_then(|g| {
+            g.flight()?;
+            let titles: Vec<&str> = std::iter::once(&content.held)
+                .chain(&content.notes)
+                .map(|n| n.title.as_str())
+                .collect();
+            g.find(&cards, &titles, b.origin, window, cx);
+            g.flight()
+        });
+        if let Some(f) = &flight {
+            laid.on_the_way(&mut shown, f);
+        }
+        // between the folder page and here the sheets go over the whole pane and do not scroll
+        let flies = flight.as_ref().is_some_and(|f| !f.ready);
+        let pinned = phone && by > 30. && !flies;
+        let mut wires = laid.wires(&content, &mut shown, &hot, pinned);
+        if let Some(f) = flight.as_ref().filter(|f| f.lines < 1.) {
+            wires = if f.lines > 0. {
+                wires.into_iter().map(|w| w.grown(f.lines)).collect()
+            } else {
+                Vec::new()
+            };
+        }
         // the page scrolls as one box; what stands still in the pane goes down with it
-        let down = |r: &Rect| Rect { y: r.y + by, ..*r };
+        let down = |r: &Rect| Rect {
+            y: r.y + if flies { 0. } else { by },
+            ..*r
+        };
         let in_sight = |r: &Rect| r.y < stage.h && r.y + r.h > 0.;
+        let leg = |i: usize| flight.as_ref().and_then(|f| f.leg(i));
+        let r = down(&shown.held);
+        let mut held = Some(self.lines_held(&content, &laid, &shown, r, &hot, leg(0), window, cx));
+        // on its way the held note is over the others; on a phone they are in its text
+        let over = held.take_if(|_| flight.is_some() && !phone);
         let mut body = div()
             .relative()
             .w_full()
-            .h(px(stage.h + laid.over()))
-            .child(self.lines_held(&content, &laid, &shown, down(&shown.held), &hot, cx));
+            .h(px(stage.h + if flies { 0. } else { laid.over() }))
+            .children(held);
         if let Some(list) = shown.list.filter(|l| in_sight(l)) {
             let pale = hot.on()
                 && !hot.list
@@ -1433,6 +1522,9 @@ impl Workspace {
             body = body.child(
                 sheet_box("lines-list".into(), &down(&list), false)
                     .bg(theme::Theme::bg_body())
+                    .when_some(leg(content.notes.len() + 1), |d, l| {
+                        d.overflow_hidden().opacity(l.seen() * l.text)
+                    })
                     .child(
                         div()
                             .absolute()
@@ -1446,129 +1538,134 @@ impl Workspace {
         }
         for (i, r) in shown.notes.iter().enumerate() {
             if in_sight(r) {
-                body = body.child(self.lines_note(&content, &laid, i, down(r), &hot, window, cx));
+                let leg = leg(i + 1);
+                body =
+                    body.child(self.lines_note(&content, &laid, i, down(r), &hot, leg, window, cx));
             } else if let Some(keys) = self.lines.as_ref().and_then(|p| p.keys.get(i + 1)) {
                 // out of sight: only a place for Tab to go to
                 body = body.child(div().id(("lines-note", i)).absolute().holds(keys));
             }
         }
+        let body = body.children(over);
         let below = shown
             .list
-            .filter(|l| content.cards > 0 && l.y > stage.h - LIST_HEAD * scale - 6.);
+            .filter(|l| !flies && content.cards > 0 && l.y > stage.h - LIST_HEAD * scale - 6.);
         let page = self.lines.as_mut()?;
         page.shown = Rc::new(shown);
         let scroll = page.scroll.clone();
         let bar = page.bar.render(&scroll);
         let to_list = laid.list_at();
-        Some(
-            div()
-                .relative()
-                .size_full()
-                .child(
+        let stage = div()
+            .relative()
+            .size_full()
+            .child(
+                div()
+                    .id("lines-scroll")
+                    .debug_selector(|| "lines-scroll".into())
+                    .size_full()
+                    .when(!flies, |d| d.overflow_y_scroll().track_scroll(&scroll))
+                    .on_mouse_move(cx.listener(|w, ev: &MouseMoveEvent, _, cx| {
+                        // a finger points with a tap
+                        if !crate::delu_mobile::touch_targets() {
+                            let under = w.lines_under(ev.position);
+                            w.lines_point(under.hot, cx);
+                        }
+                    }))
+                    .on_hover(cx.listener(|w, over: &bool, _, cx| {
+                        if !over && !crate::delu_mobile::touch_targets() {
+                            w.lines_point(Hot::default(), cx);
+                        }
+                    }))
+                    .on_click(cx.listener(|w, ev: &ClickEvent, window, cx| {
+                        w.lines_click(ev.position(), window, cx);
+                    }))
+                    .child(body),
+            )
+            .child(
+                canvas(
+                    |_, _, _| (),
+                    move |b, (), window, cx| {
+                        window.with_content_mask(Some(ContentMask { bounds: b }), |window| {
+                            paint_wires(&wires, b, window, cx);
+                        });
+                    },
+                )
+                .absolute()
+                .inset_0(),
+            )
+            .when(pinned, |d| {
+                d.child(
                     div()
-                        .id("lines-scroll")
-                        .debug_selector(|| "lines-scroll".into())
-                        .size_full()
-                        .overflow_y_scroll()
-                        .track_scroll(&scroll)
-                        .on_mouse_move(cx.listener(|w, ev: &MouseMoveEvent, _, cx| {
-                            // a finger points with a tap
-                            if !crate::delu_mobile::touch_targets() {
-                                let under = w.lines_under(ev.position);
-                                w.lines_point(under.hot, cx);
-                            }
-                        }))
-                        .on_hover(cx.listener(|w, over: &bool, _, cx| {
-                            if !over && !crate::delu_mobile::touch_targets() {
-                                w.lines_point(Hot::default(), cx);
-                            }
-                        }))
-                        .on_click(cx.listener(|w, ev: &ClickEvent, window, cx| {
-                            w.lines_click(ev.position(), window, cx);
-                        }))
-                        .child(body),
+                        .absolute()
+                        .left(px(laid.placed.held.x))
+                        .w(px(laid.placed.held.w))
+                        .top_0()
+                        .h(px(PINNED))
+                        .occlude()
+                        .pl(px(plan::INSET))
+                        .pr(px(14.))
+                        .flex()
+                        .items_center()
+                        .bg(theme::Theme::bg_body())
+                        .border_b_1()
+                        .border_color(c(Token::Rule))
+                        .child(title_view(&content.held.title, true).0.min_w_0()),
                 )
-                .child(
-                    canvas(
-                        |_, _, _| (),
-                        move |b, (), window, cx| {
-                            window.with_content_mask(Some(ContentMask { bounds: b }), |window| {
-                                paint_wires(&wires, b, window, cx);
-                            });
-                        },
-                    )
-                    .absolute()
-                    .inset_0(),
+            })
+            .when_some(below, |d, list| {
+                d.child(
+                    div()
+                        .absolute()
+                        .left(px(list.x))
+                        .w(px(list.w))
+                        .bottom(px(stage.foot - 2.))
+                        .flex()
+                        .justify_center()
+                        .child(
+                            focus::focusable(
+                                div()
+                                    .id("lines-below")
+                                    .debug_selector(|| "lines-below".into())
+                                    .occlude()
+                                    .h(px(if phone { 36. } else { 30. }))
+                                    .px(px(12.))
+                                    .rounded_full()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.))
+                                    .bg(c(Token::Raised))
+                                    .border_1()
+                                    .border_color(c(Token::Rule2))
+                                    .shadow(crate::design::shadow::sheet())
+                                    .child(list_title(&content.list_words()))
+                                    .child(crate::design::icon(
+                                        "chevron-down",
+                                        14.,
+                                        c(Token::Ink3),
+                                    )),
+                                15.,
+                            )
+                            .on_click(cx.listener(
+                                move |w, _, _, cx| {
+                                    if let Some(page) = &w.lines {
+                                        page.scroll.set_offset(point(px(0.), px(-to_list)));
+                                        cx.notify();
+                                    }
+                                },
+                            )),
+                        ),
                 )
-                .when(pinned, |d| {
-                    d.child(
-                        div()
-                            .absolute()
-                            .left(px(laid.placed.held.x))
-                            .w(px(laid.placed.held.w))
-                            .top_0()
-                            .h(px(PINNED))
-                            .occlude()
-                            .pl(px(plan::INSET))
-                            .pr(px(14.))
-                            .flex()
-                            .items_center()
-                            .bg(theme::Theme::bg_body())
-                            .border_b_1()
-                            .border_color(c(Token::Rule))
-                            .child(title_view(&content.held.title, true).0.min_w_0()),
-                    )
-                })
-                .when_some(below, |d, list| {
-                    d.child(
-                        div()
-                            .absolute()
-                            .left(px(list.x))
-                            .w(px(list.w))
-                            .bottom(px(stage.foot - 2.))
-                            .flex()
-                            .justify_center()
-                            .child(
-                                focus::focusable(
-                                    div()
-                                        .id("lines-below")
-                                        .debug_selector(|| "lines-below".into())
-                                        .occlude()
-                                        .h(px(if phone { 36. } else { 30. }))
-                                        .px(px(12.))
-                                        .rounded_full()
-                                        .flex()
-                                        .items_center()
-                                        .gap(px(6.))
-                                        .bg(c(Token::Raised))
-                                        .border_1()
-                                        .border_color(c(Token::Rule2))
-                                        .shadow(crate::design::shadow::sheet())
-                                        .child(list_title(&content.list_words()))
-                                        .child(crate::design::icon(
-                                            "chevron-down",
-                                            14.,
-                                            c(Token::Ink3),
-                                        )),
-                                    15.,
-                                )
-                                .on_click(cx.listener(
-                                    move |w, _, _, cx| {
-                                        if let Some(page) = &w.lines {
-                                            page.scroll.set_offset(point(px(0.), px(-to_list)));
-                                            cx.notify();
-                                        }
-                                    },
-                                )),
-                            ),
-                    )
-                })
-                .child(bar)
-                .into_any_element(),
-        )
+            })
+            .when(!flies, |d| d.child(bar));
+        Some(if flies {
+            crate::design::motion::inert(stage).into_any_element()
+        } else {
+            stage.into_any_element()
+        })
     }
 
     /// The held note, with its own text scrolled so that its words stay beside the others'.
+    #[allow(clippy::too_many_arguments, reason = "one frame's facts, passed once")]
     fn lines_held(
         &self,
         content: &Content,
@@ -1576,6 +1673,8 @@ impl Workspace {
         shown: &Shown,
         r: Rect,
         hot: &Hot,
+        leg: Option<Leg<'_>>,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let phone = laid.stage.phone;
@@ -1616,7 +1715,18 @@ impl Workspace {
         let left_over = m.head + m.text + foot - r.h - shown.deep;
         let page = self.lines.as_ref();
         let id: ElementId = "lines-held".into();
+        // the text keeps its width while the sheet grows round it
+        let inner = div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .w(px(laid.placed.held.w))
+            .h_full()
+            .when_some(leg, |d, l| d.opacity(l.text))
+            .child(head_view(content, &content.held, Kind::Held, phone, leg).0)
+            .child(text);
         sheet_box(id, &r, true)
+            .when(leg.is_some(), |d| d.overflow_hidden())
             .debug_selector(|| "lines-held".into())
             .bg(theme::Theme::bg_body())
             .when_some(page.and_then(|p| p.keys.first()), |d, keys| {
@@ -1626,8 +1736,15 @@ impl Workspace {
             .on_click(focus::keyboard_click(cx.listener(|w, _, window, cx| {
                 w.lines_go(None, None, window, cx);
             })))
-            .child(head_view(content, &content.held, Kind::Held, phone).0)
-            .child(text)
+            .child(inner)
+            .when_some(leg, |d, l| {
+                let words = self.lines_card_words(0, l.size(), window);
+                d.children(l.old_words(words, m.head)).children(l.title(
+                    &content.held.title,
+                    &m.words,
+                    false,
+                ))
+            })
             .when(more && shown.deep > 2., |d| {
                 d.child(rule(div()).top(px(m.head)))
             })
@@ -1637,7 +1754,7 @@ impl Workspace {
             .child(
                 foot_view(&content.held.foot)
                     .absolute()
-                    .left(px(left))
+                    .left(px(leg.map_or(left, |l| l.left(left))))
                     .right(px(right))
                     .bottom(px(14.)),
             )
@@ -1654,6 +1771,7 @@ impl Workspace {
         i: usize,
         r: Rect,
         hot: &Hot,
+        leg: Option<Leg<'_>>,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -1668,6 +1786,16 @@ impl Workspace {
         let ringed = keys.is_some_and(|k| focus::visible() && k.is_focused(window));
         let id: ElementId = ("lines-note", i).into();
         let base = if row {
+            // a card lies down in the list: its sheet and its line go
+            let sheet = leg.filter(|l| l.card.own).map(|l| {
+                div()
+                    .absolute()
+                    .inset_0()
+                    .rounded(px(R))
+                    .bg(theme::Theme::bg_body())
+                    .opacity(1. - (l.u - 0.8) / 0.2)
+                    .child(sheet_line(false).opacity(1. - l.u * l.u))
+            });
             div()
                 .id(id)
                 .absolute()
@@ -1676,6 +1804,7 @@ impl Workspace {
                 .w(px(r.w))
                 .h(px(r.h))
                 .when(lit, |d| d.bg(c(Token::Paper3).opacity(0.5)))
+                .children(sheet)
                 .child(
                     div()
                         .absolute()
@@ -1683,6 +1812,7 @@ impl Workspace {
                         .right(px(right))
                         .top_0()
                         .h(px(1.))
+                        .when_some(leg, |d, l| d.opacity(l.text))
                         .bg(c(Token::Rule)),
                 )
         } else {
@@ -1691,10 +1821,12 @@ impl Workspace {
         let kinds: Vec<&str> = kinds_of(content, sheet).into_iter().map(word).collect();
         let pale = hot.on() && !lit && !(row && hot.list);
         let mut inner = div()
-            .size_full()
+            .w(px(laid.columns.other))
+            .h_full()
             .overflow_hidden()
             .when(pale, |d| d.opacity(0.42))
-            .child(head_view(content, sheet, kind, phone).0);
+            .when_some(leg, |d, l| d.opacity(l.text))
+            .child(head_view(content, sheet, kind, phone, leg).0);
         for p in 0..sheet.parts.len() {
             let el = part_of(content, sheet, p, false, hot).0;
             inner = inner.child(
@@ -1723,12 +1855,20 @@ impl Workspace {
                 },
             )))
             .child(inner)
+            .when_some(leg, |d, l| {
+                let words = self.lines_card_words(i + 1, l.size(), window);
+                d.overflow_hidden()
+                    .opacity(l.seen())
+                    .children(l.old_words(words, m.head))
+                    .children(l.title(&sheet.title, &m.words, row))
+            })
             .when(!row, |d| {
                 d.child(
                     foot_view(&sheet.foot)
                         .when(pale, |d| d.opacity(0.42))
+                        .when_some(leg.filter(|l| !l.card.own), |d, l| d.opacity(l.text))
                         .absolute()
-                        .left(px(left))
+                        .left(px(leg.map_or(left, |l| l.left(left))))
                         .right(px(right))
                         .bottom(px(14.)),
                 )

@@ -68,7 +68,7 @@ pub(crate) struct FolderCards {
 }
 
 impl FolderCards {
-    /// The list draws only the rows in view: forget the places of rows scrolled away.
+    /// A page draws only the rows in view: forget the places of those scrolled away.
     pub(crate) fn clear_row_bounds(&self) {
         self.bounds.borrow_mut().clear();
         self.slots.borrow_mut().clear();
@@ -150,14 +150,19 @@ pub(crate) struct CardDrag {
     /// Carried as a row's face rather than a paper: a folder card, or any row of the list.
     chip: bool,
     list: bool,
+    /// Held still, a note's card opens its Connections page: dropped with the press.
+    still: Option<Task<()>>,
 }
 
 /// How long the pointer rests on a closed folder's row before it opens.
 pub(crate) const DWELL: Duration = Duration::from_millis(450);
 
-#[cfg(test)]
+/// How long a note's card is held before its Connections page opens out of it. Shorter, a slow
+/// click would open it; longer, nothing would seem to happen.
+pub(crate) const HOLD: Duration = Duration::from_millis(320);
+
 impl FolderCards {
-    /// Where `id`'s card or list row was last drawn (tests).
+    /// Where `id`'s card or list row was last drawn.
     pub(crate) fn card_bounds(&self, id: &str) -> Option<Bounds<Pixels>> {
         self.bounds.borrow().get(id).copied()
     }
@@ -899,6 +904,7 @@ impl Workspace {
         drag.target = slots.iter().position(|(k, _)| k == id).unwrap_or(0);
         drag.slots = slots;
         drag.chip = chip;
+        drag.still = self.arm_card_hold(&drag.picked, cx);
         self.folder_page.folders.drag = Some(drag);
     }
 
@@ -949,7 +955,78 @@ impl Workspace {
             target: 0,
             chip: true,
             list: !self.folder_page.grid,
+            still: None,
         }
+    }
+
+    /// The press on a card goes on without moving: after [`HOLD`] its Connections page opens. A
+    /// finger has the long press for it.
+    fn arm_card_hold(&self, picked: &EntryKey, cx: &mut Context<Self>) -> Option<Task<()>> {
+        let waits = self.folder_page.grid
+            && self.batch.is_none()
+            && self.holds_card(picked)
+            && !crate::delu_mobile::touch_targets();
+        waits.then(|| {
+            cx.spawn(async move |w, cx| {
+                cx.background_executor().timer(HOLD).await;
+                let _ = w.update(cx, |w, cx| {
+                    let drag = &mut w.folder_page.folders.drag;
+                    // moved meanwhile, it is a drag
+                    if let Some(d) = drag.take_if(|d| !d.started) {
+                        let note = w.note_key(&d.picked);
+                        w.lines_open(&note, cx);
+                    }
+                });
+            })
+        })
+    }
+
+    /// Whether `row` is a note with a Connections page.
+    fn holds_card(&self, row: &EntryKey) -> bool {
+        let e = self.entry_at(&self.note_key(row));
+        e.is_some_and(|e| e.meta.folder.is_none() && e.meta.kind.is_doc())
+    }
+
+    /// A finger that rests on a note's card opens its Connections page. One listener for all the
+    /// cards, as the drawer has for its rows.
+    pub(crate) fn card_long_press(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let ws = cx.entity();
+        canvas(
+            |b, window, _| (b, window.content_mask().bounds),
+            move |_, (b, seen), window, _| {
+                let here = b.intersect(&seen);
+                window.on_mouse_event(move |ev: &LongPressEvent, phase, window, cx| {
+                    let at = ev.start_position;
+                    if !phase.bubble() || ev.phase != TouchPhase::Started || !here.contains(&at) {
+                        return;
+                    }
+                    let opens = ws.update(cx, |w, cx| {
+                        // a press on what lies over the page is not a card's
+                        if w.nav_layer_open() {
+                            return false;
+                        }
+                        let folders = &w.folder_page.folders;
+                        let id = {
+                            let all = folders.bounds.borrow();
+                            let on = all.iter().find(|(_, b)| b.contains(&at));
+                            on.map(|(id, _)| id.clone())
+                        };
+                        let row = id.map(|id| w.shown_key(&id));
+                        let row = row.filter(|r| w.batch.is_none() && w.holds_card(r));
+                        let Some(row) = row else { return false };
+                        let note = w.note_key(&row);
+                        w.lines_open(&note, cx);
+                        true
+                    });
+                    if opens {
+                        window.prevent_default();
+                        cx.stop_propagation();
+                    }
+                });
+            },
+        )
+        .absolute()
+        .inset_0()
     }
 
     /// How far `id` stands from its own place in the drag's order (0 when nothing is reordered).
@@ -1064,6 +1141,7 @@ impl Workspace {
         d.at = ev.position;
         if f32::from(d.at.x - d.start.x).hypot(f32::from(d.at.y - d.start.y)) >= 5. {
             d.started = true;
+            d.still = None;
             self.row_menu = None;
             cx.notify();
         }
@@ -2303,6 +2381,7 @@ mod tests {
             from_tree: false,
             at_tree: false,
             hold: None,
+            still: None,
             start: point(px(50.), px(60.)),
             at: point(px(50.), px(60.)),
             started: true,

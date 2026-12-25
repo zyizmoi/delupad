@@ -1,10 +1,14 @@
 //! The lines page: a note with its connected notes beside it, opened, pointed at and left.
 
-use super::{draw, draw_until_graph_built, open_files};
+use super::{draw, draw_frames, draw_until_graph_built, open_files};
 use crate::app::{View, Workspace};
+use crate::design::motion;
+use crate::folder_card::HOLD;
 use crate::nav_history::Dir;
 use crate::store::EntryKey;
-use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, px};
+use gpui::{
+    Bounds, Entity, Modifiers, MouseButton, Pixels, TestAppContext, VisualTestContext, point, px,
+};
 
 const DESK: (f32, f32) = (1360., 900.);
 const PHONE: (f32, f32) = (390., 844.);
@@ -272,6 +276,236 @@ fn an_agreement_nobody_linked_keeps_its_line_in_the_graph(cx: &mut TestAppContex
         let line = Filter::Similar.bit() | Filter::Backs.bit();
         assert!(line_shown(line, w.gx.mask));
     });
+}
+
+/// A plain link is one object in the text: it is the object that is selected.
+#[gpui::test]
+fn a_note_opens_at_a_plain_link_to_the_held_note(cx: &mut TestAppContext) {
+    let files = [
+        ("Trees".to_owned(), "# Trees\n\nThey stand.\n".to_owned()),
+        (
+            "Air".to_owned(),
+            "# Air\n\nIt is cleaned by [[Trees]] in towns.\n".to_owned(),
+        ),
+    ];
+    let (ws, cx) = open_files(cx, &files);
+    let trees = key(&ws, cx, "Trees");
+    ws.update(cx, |w, cx| w.lines_open(&trees, cx));
+    draw_until_graph_built(cx, &ws, DESK);
+    draw(cx, &ws, DESK);
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| {
+            let i = w.lines_index("Air").expect("beside it");
+            let line = w.lines_first(i);
+            w.lines_go(Some(i), line, window, cx);
+        });
+    });
+    cx.run_until_parked();
+    let words = ws.read_with(cx, |w, cx| {
+        selected(w.editor.as_ref().expect("open").read(cx))
+    });
+    assert_eq!(words, "\u{fffc}");
+}
+
+/// The folder "Box" as cards, with its graph built: Trees is linked with Shade and Water beside it,
+/// and with Far in another folder.
+fn cards(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext) {
+    let note = |name: &str, text: &str| (name.to_owned(), format!("{text}\n"));
+    let files = [
+        note(
+            "Box/Trees",
+            "They give [[Shade]] in July.\n\nSee [[Far]] too.",
+        ),
+        note("Box/Shade", "Shade is cooler than sun."),
+        note("Box/Water", "The roots of [[Trees]] need it."),
+        note("Else/Far", "Far away."),
+    ];
+    let (ws, cx) = open_files(cx, &files);
+    motion::set_test_level(Some(motion::Level::Playful));
+    ws.update(cx, |w, cx| {
+        w.graph_open(cx);
+        w.folder_page.grid = true;
+    });
+    let folder = key(&ws, cx, "Box").id().to_owned();
+    cx.update(|window, cx| ws.update(cx, |w, cx| w.open(&folder, window, cx)));
+    draw_until_graph_built(cx, &ws, DESK);
+    draw(cx, &ws, DESK);
+    (ws, cx)
+}
+
+fn card(ws: &Entity<Workspace>, cx: &mut VisualTestContext, title: &str) -> Bounds<Pixels> {
+    let key = key(ws, cx, title);
+    ws.read_with(cx, |w, _| w.folder_page.folders.card_bounds(key.id()))
+        .expect("a card")
+}
+
+fn frames(ws: &Entity<Workspace>, cx: &mut VisualTestContext, n: usize) {
+    for _ in 0..n {
+        draw_frames(cx, ws, DESK, 1);
+    }
+}
+
+/// Presses on a card and holds still until its page opens.
+fn hold(ws: &Entity<Workspace>, cx: &mut VisualTestContext, title: &str) {
+    let at = card(ws, cx, title).center();
+    cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+    draw(cx, ws, DESK);
+    crate::clock::advance(HOLD);
+    cx.run_until_parked();
+}
+
+fn settle(ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
+    for _ in 0..200 {
+        if !ws.read_with(cx, |w, _| w.lines_move()) {
+            return;
+        }
+        frames(ws, cx, 1);
+    }
+    panic!("it comes to rest");
+}
+
+/// A card held still becomes its page: the sheet starts at the card and grows into its place. Back
+/// takes it to the card again, and the folder page is there. At rest neither asks for a frame.
+#[gpui::test]
+fn a_card_held_still_opens_its_page_and_back_closes_it(cx: &mut TestAppContext) {
+    let (ws, cx) = cards(cx);
+    let from = card(&ws, cx, "Trees");
+    hold(&ws, cx, "Trees");
+    assert_eq!(ws.read_with(cx, |w, _| w.view), View::Lines);
+    frames(&ws, cx, 3);
+    let near = cx.debug_bounds("lines-held").expect("its sheet");
+    assert!(
+        (near.left() - from.left()).abs() < px(60.),
+        "{near:?} from {from:?}"
+    );
+    // let go on the way: nothing is opened by it
+    cx.simulate_mouse_up(from.center(), MouseButton::Left, Modifiers::none());
+    settle(&ws, cx);
+    assert_eq!(ws.read_with(cx, |w, _| w.view), View::Lines);
+    let there = cx.debug_bounds("lines-held").expect("its sheet");
+    assert!(there.size.width > from.size.width);
+    draw(cx, &ws, DESK);
+    let asked = cx.update(|window, cx| window.simulate_next_frame(cx));
+    assert_eq!(asked, 0, "a page at rest draws nothing");
+
+    cx.update(|window, cx| ws.update(cx, |w, cx| w.go(Dir::Back, window, cx)));
+    frames(&ws, cx, 2);
+    assert_eq!(ws.read_with(cx, |w, _| w.view), View::Lines, "on its way");
+    settle_back(&ws, cx);
+    assert_eq!(card(&ws, cx, "Trees"), from);
+}
+
+fn settle_back(ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
+    for _ in 0..200 {
+        if ws.read_with(cx, |w, _| w.view) == View::Folder {
+            draw(cx, ws, DESK);
+            return;
+        }
+        frames(ws, cx, 1);
+    }
+    panic!("back in the folder");
+}
+
+/// Turned round on the way in, it goes back from where it is; asked again, it is there at once.
+#[gpui::test]
+fn back_on_the_way_turns_round_and_again_ends_it(cx: &mut TestAppContext) {
+    let (ws, cx) = cards(cx);
+    hold(&ws, cx, "Trees");
+    frames(&ws, cx, 8);
+    let back = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| ws.update(cx, |w, cx| w.go(Dir::Back, window, cx)));
+        cx.run_until_parked();
+        ws.read_with(cx, |w, _| w.view)
+    };
+    assert_eq!(back(cx), View::Lines);
+    frames(&ws, cx, 2);
+    assert_eq!(back(cx), View::Folder);
+}
+
+/// The press moves at once: the card is dragged as before, however long it is held then.
+#[gpui::test]
+fn a_card_that_moves_is_dragged(cx: &mut TestAppContext) {
+    let (ws, cx) = cards(cx);
+    let at = card(&ws, cx, "Trees").center();
+    cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+    draw(cx, &ws, DESK);
+    let to = at + point(px(12.), px(3.));
+    cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::none());
+    crate::clock::advance(HOLD * 3);
+    cx.run_until_parked();
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.view, View::Folder);
+        assert!(w.has_card_drag());
+    });
+}
+
+/// A click is still a click, and a folder's card has nothing to hold for.
+#[gpui::test]
+fn a_click_opens_the_note_and_a_folder_is_not_held(cx: &mut TestAppContext) {
+    let (ws, cx) = cards(cx);
+    let at = card(&ws, cx, "Trees").center();
+    cx.simulate_click(at, Modifiers::none());
+    crate::clock::advance(HOLD * 2);
+    cx.run_until_parked();
+    assert_eq!(ws.read_with(cx, |w, _| w.view), View::Doc);
+}
+
+/// With less motion the page fades and no sheet travels; with none it is there at once.
+#[gpui::test]
+fn less_motion_opens_the_page_without_travel(cx: &mut TestAppContext) {
+    let (ws, cx) = cards(cx);
+    let from = card(&ws, cx, "Trees");
+    motion::set_test_level(Some(motion::Level::Gentle));
+    hold(&ws, cx, "Trees");
+    frames(&ws, cx, 3);
+    let first = cx.debug_bounds("lines-held").expect("its sheet");
+    assert_ne!(first.origin, from.origin);
+    settle(&ws, cx);
+    assert_eq!(cx.debug_bounds("lines-held"), Some(first));
+
+    motion::set_test_level(Some(motion::Level::Off));
+    cx.update(|window, cx| ws.update(cx, |w, cx| w.go(Dir::Back, window, cx)));
+    cx.run_until_parked();
+    draw(cx, &ws, DESK);
+    assert_eq!(ws.read_with(cx, |w, _| w.view), View::Folder);
+    hold(&ws, cx, "Trees");
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.view, View::Lines);
+        assert!(!w.lines_move());
+    });
+}
+
+/// Opened while the Graph is being brought up to date, the page has what that brings. After that it
+/// stays as it is.
+#[gpui::test]
+fn a_page_opened_early_has_what_the_graph_was_about_to_know(cx: &mut TestAppContext) {
+    let (ws, cx) = cards(cx);
+    motion::set_test_level(Some(motion::Level::Off));
+    let write = |cx: &mut VisualTestContext, name: &str| {
+        let path = format!("Box/{name}.md");
+        let dir = crate::store::Store::active_dir();
+        std::fs::write(dir.join(&path), "It grows on [[Trees]].\n").expect("written");
+        ws.update(cx, |w, cx| {
+            let g = w.graph.clone();
+            g.update(cx, |g, cx| g.note_saved(path, cx));
+        });
+    };
+    let on = |cx: &mut VisualTestContext, name: &str| {
+        ws.read_with(cx, |w, _| w.lines_index(name)).is_some()
+    };
+    write(cx, "Moss");
+    let trees = key(&ws, cx, "Trees");
+    ws.update(cx, |w, cx| w.lines_open(&trees, cx));
+    draw_until_graph_built(cx, &ws, DESK);
+    draw(cx, &ws, DESK);
+    assert!(on(cx, "Moss"));
+
+    write(cx, "Fern");
+    for _ in 0..20 {
+        crate::clock::advance(std::time::Duration::from_secs(1));
+        draw_until_graph_built(cx, &ws, DESK);
+    }
+    assert!(!on(cx, "Fern"));
 }
 
 /// Esc in the Graph goes back to the page while its note is the one picked. Once another is picked,

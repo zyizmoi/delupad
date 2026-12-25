@@ -17,6 +17,7 @@ use crate::trash::{row_hover, row_line};
 use crate::ui::{ROW_RADIUS, TipExt as _, icon, ui_text};
 use gpui::{prelude::FluentBuilder, *};
 use note_card::Shown;
+pub(crate) use note_card::TITLE_AIR as CARD_TITLE_AIR;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -39,6 +40,29 @@ pub(crate) const CARD_GROUP: &str = "page-card";
 /// and note cards"). The least height grows with the system's text.
 fn card_height(w: f32) -> f32 {
     (w * (5. / 6.)).max(196. * crate::themes::system_text_scale())
+}
+
+/// The date's line at a note card's foot.
+const CARD_DATE: f32 = 16.;
+
+/// The air at a note card's edges, over its date and under it.
+pub(crate) fn card_air(w: f32) -> (f32, f32, f32) {
+    if tight_card(w) {
+        (14., 6., 12.)
+    } else {
+        (18., 8., 14.)
+    }
+}
+
+/// The height of a note card's date, with its air.
+pub(crate) fn card_foot(w: f32) -> f32 {
+    let (_, over, under) = card_air(w);
+    over + CARD_DATE * crate::themes::system_text_scale() + under
+}
+
+/// What is left for the words of a note card, over its date.
+fn card_room(w: f32, h: f32) -> f32 {
+    h - card_air(w).0 - card_foot(w)
 }
 
 /// A card narrower than this, as on a phone, has less air at its edges.
@@ -1281,6 +1305,7 @@ impl Workspace {
             rows,
             cx.processor(
                 move |workspace, range: std::ops::Range<usize>, window, cx| {
+                    workspace.folder_page.folders.clear_row_bounds();
                     let cards: Vec<AnyElement> = range
                         .map(|row| {
                             let start = row * n;
@@ -1333,12 +1358,46 @@ impl Workspace {
             .flex_col()
             .child(grid)
             .child(self.folder_page.grid_scrollbar.render(&scroll))
+            .when(self.view == crate::app::View::Folder, |d| {
+                d.child(self.card_long_press(cx))
+            })
             .into_any_element()
     }
 
     /// A note's title and first words, `w` wide in `room`: the paper in a folder (`folder_card.rs`).
     pub(crate) fn note_paper(&self, e: &Entry, w: f32, room: f32, window: &Window) -> Div {
         self.thumb(e).face(e, (w, room), (0., 0.), false, window)
+    }
+
+    /// The words of a note's card as they stand on it, `w` by `h` the card.
+    pub(crate) fn card_text(&self, e: &Entry, (w, h): (f32, f32), window: &Window) -> Div {
+        let wide = w - 2. * card_air(w).0;
+        self.thumb(e).face(
+            e,
+            (wide, card_room(w, h)),
+            (0., CARD_TOOLS_ROOM),
+            true,
+            window,
+        )
+    }
+
+    /// Where the title of a note's card stands on it, `w` the card's width: left, top and width.
+    pub(crate) fn card_title(&self, e: &Entry, w: f32) -> [f32; 3] {
+        let (pad, icon) = (card_air(w).0, note_card::icon_room(e));
+        let wide = w - 2. * pad - icon - CARD_TOOLS_ROOM;
+        [pad + icon, pad, wide.max(1.)]
+    }
+
+    /// The cards of the folder page alone, for the page that opens out of them.
+    pub(crate) fn folder_cards(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+        let id = self.folder_current.clone().unwrap_or_default();
+        let children = self.level_entries(Some(&id));
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .children(self.folder_refusals(&id, cx))
+            .child(self.render_page_grid(&children, window, cx))
     }
 
     fn render_doc_card(
@@ -1349,7 +1408,6 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         const RING: f32 = 3.;
-        const DATE: f32 = 16.;
         let id2 = e.id.clone();
         let top2 = e.top.clone();
         let on = self.is_chosen(e);
@@ -1363,13 +1421,9 @@ impl Workspace {
             Some(_) => (CHECK_ROOM, 0.),
             None => (0., CARD_TOOLS_ROOM),
         };
-        let (pad, over, under) = if tight_card(w) {
-            (14., 6., 12.)
-        } else {
-            (18., 8., 14.)
-        };
-        let date = DATE * crate::themes::system_text_scale();
-        let room = card_h - pad - over - date - under;
+        let (pad, over, under) = card_air(w);
+        let date = CARD_DATE * crate::themes::system_text_scale();
+        let room = card_room(w, card_h);
         let note = e.note.as_deref().unwrap_or(&e.id);
         let comments = self.folder_page.comments.of(&e.top, note);
         let foot = div()
@@ -1380,7 +1434,7 @@ impl Workspace {
             .pb(px(under))
             .font_family(theme::MONO_FONT)
             .text_size(px(11.))
-            .line_height(px(DATE))
+            .line_height(px(CARD_DATE))
             .text_color(delu::color(Token::Ink3))
             .flex()
             .items_center()
@@ -1416,8 +1470,10 @@ impl Workspace {
             .child(foot);
         let arm = e.id.clone();
         // Carried away as a paper: its place stays as an empty slot of the
-        // card's shape (no page, no cover), so nothing half-shows through.
-        if self.card_dragging(&e.id) {
+        // card's shape (no page, no cover), so nothing half-shows through. A card that opens out
+        // into its Connections page leaves nothing at all.
+        let sheet = self.lines_took(&e.key());
+        if sheet || self.card_dragging(&e.id) {
             return div()
                 .id(SharedString::from(format!("page-card-{}", e.id)))
                 .w_full()
@@ -1425,12 +1481,14 @@ impl Workspace {
                 .h(px(card_h))
                 .relative()
                 .child(self.record_card(&e.id))
-                .child(
-                    div()
-                        .size_full()
-                        .rounded(px(CARD_R))
-                        .bg(Theme::fill_hover()),
-                )
+                .when(!sheet, |d| {
+                    d.child(
+                        div()
+                            .size_full()
+                            .rounded(px(CARD_R))
+                            .bg(Theme::fill_hover()),
+                    )
+                })
                 .into_any_element();
         }
         div()

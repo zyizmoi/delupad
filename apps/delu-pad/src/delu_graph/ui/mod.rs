@@ -884,8 +884,7 @@ impl Workspace {
     /// The model changed: the scene is rebuilt on the next draw.
     pub(crate) fn gx_changed(&mut self, cx: &mut Context<Self>) {
         self.gx.dirty = true;
-        *self.gx.memo.borrow_mut() = Memo::default();
-        // The peek card indexes the scene by position; a rebuilt scene may have
+        *self.gx.memo.borrow_mut() = Memo::default(); // The peek card indexes the scene by position; a rebuilt scene may have
         // reordered or shrunk since the click that set it, so it does not survive
         // a model change (the bounds checks in `gx_peek`/`gx_click` are the second line).
         self.gx.peek = None;

@@ -1285,6 +1285,9 @@ impl Workspace {
             self.leave_zoomed_note(window, cx);
             return;
         }
+        if dir == Dir::Back && self.lines_shut(cx) {
+            return;
+        }
         self.go_nth(dir, 0, window, cx);
     }
 
