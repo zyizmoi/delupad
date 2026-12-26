@@ -1780,3 +1780,55 @@ fn a_double_click_on_a_clash_only_rings_it(cx: &mut TestAppContext) {
     }
     set_test_level(None);
 }
+
+/// A review opened from a clash is the whole page: no drawer lies over its buttons, at a
+/// phone's size or in a narrow window, also when it was opened from inside History.
+#[gpui::test]
+fn a_clash_review_has_no_drawer_over_its_buttons(cx: &mut TestAppContext) {
+    set_test_level(Some(Level::Playful));
+    let (ws, cx, id, _v1) = clash_fixture(cx);
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| {
+            w.open_history(&id, window, cx);
+            w.sync_review_merge(window, cx);
+        });
+    });
+    for size in [(390., 844.), (1000., 700.)] {
+        draw(cx, &ws, size);
+        assert!(cx.debug_bounds("history-drawer").is_none(), "at {size:?}");
+        let save = cx.debug_bounds("pick-save").expect("Apply is drawn");
+        assert!(save.right() <= gpui::px(size.0), "at {size:?}: {save:?}");
+        assert!(save.bottom() <= gpui::px(size.1), "at {size:?}: {save:?}");
+    }
+    set_test_level(None);
+}
+
+/// A change that arrives while an old version is on the page shows when the preview closes.
+#[gpui::test]
+fn closing_a_preview_shows_what_arrived_meanwhile(cx: &mut TestAppContext) {
+    let (ws, cx, id, v1, _v2) = two_versions(cx, OLD, NEW);
+    cx.update(|window, cx| ws.update(cx, |w, cx| w.preview_version(&v1, window, cx)));
+    let path = ws.read_with(cx, |w, _| {
+        w.store
+            .file_path(&w.store.key(&id))
+            .expect("the note's file")
+    });
+    std::fs::write(&path, format!("{NEW}\nFrom the other device.\n")).expect("write");
+    cx.update(|_, cx| ws.update(cx, |w, cx| w.refresh_external(None, cx)));
+    cx.update(|_, cx| ws.update(cx, |w, cx| w.exit_preview(cx)));
+    cx.run_until_parked();
+    draw(cx, &ws, (1280., 800.));
+    let shown = ws.read_with(cx, |w, cx| {
+        let editor = w.editor.as_ref().expect("editor").read(cx);
+        let mut words = Vec::new();
+        editor
+            .core
+            .doc
+            .for_each_block(|b| words.push(b.text.text.clone()));
+        words
+    });
+    assert!(
+        shown.iter().any(|line| line == "From the other device."),
+        "{shown:?}"
+    );
+}

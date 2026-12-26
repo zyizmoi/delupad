@@ -49,8 +49,10 @@ fn safety_code(fingerprint: &[u8; 16]) -> AnyElement {
     div()
         .id("delu-safety-code")
         .debug_selector(|| "delu-safety-code".into())
+        // A label is read out from its value, on Android and the Mac.
         .role(Role::Label)
         .aria_label(code.clone())
+        .aria_value(code.clone())
         .w_full()
         .rounded(px(10.))
         .border_1()
@@ -84,6 +86,7 @@ fn with_bold(words: String, bold: std::ops::Range<usize>) -> AnyElement {
         .id("delu-sheet-says")
         .role(Role::Label)
         .aria_label(words.clone())
+        .aria_value(words.clone())
         .text_size(px(13.))
         .text_color(delu::color(Token::Ink))
         .child(StyledText::new(words).with_highlights([(bold, strong)]))
@@ -195,6 +198,9 @@ impl Workspace {
         let shared = ui
             .join_preview
             .and_then(|p| super::model::shared_notes(p.same, p.differ));
+        let arriving = ui
+            .join_preview
+            .and_then(|p| super::model::arriving_notes(p.only_there));
         let notes = match shared {
             Some((head, counts)) => Some(
                 div()
@@ -210,7 +216,11 @@ impl Workspace {
                 dim("Comparing the notes here with the synced copy\u{2026}").into_any_element()
             }),
         };
-        let mut body: Vec<AnyElement> = notes.into_iter().collect();
+        let mut body: Vec<AnyElement> = arriving
+            .map(|words| ink(words).into_any_element())
+            .into_iter()
+            .chain(notes)
+            .collect();
         body.push(what_is_sent().into_any_element());
         let counted = ui.join_preview.is_some();
         let after = ui.consent_return;

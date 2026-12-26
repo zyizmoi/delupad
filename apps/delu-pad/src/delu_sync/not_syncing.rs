@@ -143,7 +143,7 @@ fn words(why: &DeluFailure, host: &str, synced: Option<&str>, back: &[&str]) -> 
         F::MassDeletePaused(gone) => format!(
             "{gone} synced files are gone from this folder. Nothing was deleted anywhere else."
         ),
-        F::VaultGone => "Another device deleted the synced copy. Your notes here are unchanged. If you made a new copy there, join it.".to_owned(),
+        F::VaultGone => "The synced copy was deleted. Your notes here are unchanged. If you made a new one on another device, join it.".to_owned(),
         F::VaultDeleting {
             purge_after_ms,
             by_key,
@@ -291,7 +291,7 @@ mod tests {
             ),
             (
                 F::VaultGone,
-                "Another device deleted the synced copy.",
+                "The synced copy was deleted.",
                 &[Join, TurnOff],
             ),
             (

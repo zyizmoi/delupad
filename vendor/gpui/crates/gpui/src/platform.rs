@@ -2878,6 +2878,8 @@ pub struct TextInputConfiguration {
     pub suggestions: bool,
     /// The action advertised on a software keyboard's confirm ("enter") key.
     pub input_action: TextInputAction,
+    /// Only digits are typed here: a software keyboard shows its number keys.
+    pub digits: bool,
     /// The field is secret (a key, a password): its handler reads its text back as one mask
     /// character per character, so a platform that compares its own buffer with the handler's
     /// text must compare lengths only.
