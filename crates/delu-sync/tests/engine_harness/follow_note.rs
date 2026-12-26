@@ -375,3 +375,223 @@ proptest! {
         run.settled()?;
     }
 }
+
+fn delete(w: &World, device: usize, path: &str) {
+    let at = VaultPath::new(path).expect("a path");
+    futures::executor::block_on(w.devices[device].vault.remove(&at)).expect("deleted");
+}
+
+/// Two devices with `files`, written on the first and synced.
+fn shared(files: &[(&str, &str)]) -> World {
+    let mut w = world(2, 0);
+    w.ballast();
+    for (path, text) in files {
+        w.write(0, path, text);
+    }
+    for device in [0, 1, 0, 1] {
+        w.round(device).expect("syncs");
+    }
+    w
+}
+
+fn sync_from(w: &mut World, first: usize) {
+    for device in [first, 1 - first, first, 1 - first] {
+        w.round(device).expect("syncs");
+    }
+}
+
+#[test]
+fn a_note_put_into_another_leaves_that_one_its_name() {
+    let mut w = shared(&[("a.md", "a1\n\na2\n"), ("c.md", "c1\nc2\nc3\nc4\n")]);
+    w.write(0, "a.md", "a1\n\na2\n\nc1\nc2\nc3\nc4\n");
+    delete(&w, 0, "c.md");
+    w.write(1, "a.md", "phone\n\na1\n\na2\n");
+    sync_from(&mut w, 1);
+    for device in 0..2 {
+        assert!(w.devices[device].vault.get_string("a (2).md").is_none());
+        let a = w.read(device, "a.md");
+        assert!(a.contains("phone") && a.contains("c4"), "{a}");
+    }
+}
+
+const TEMPLATE: &str = "## Done\n## Doing\n## Blocked\n## Asks\n## News\n## Next\n";
+
+#[test]
+fn a_note_from_a_template_is_not_the_deleted_one() {
+    let used = format!("{TEMPLATE}did x\n");
+    let mut w = shared(&[("s25.md", &used)]);
+    delete(&w, 0, "s25.md");
+    w.write(0, "s26.md", TEMPLATE);
+    w.write(1, "s25.md", &format!("{used}phone\n"));
+    sync_from(&mut w, 1);
+    for device in 0..2 {
+        let kept = w.devices[device].vault.get_string("s25.md");
+        assert!(
+            kept.is_some_and(|text| text.contains("phone")),
+            "device {device}"
+        );
+        assert_eq!(w.read(device, "s26.md"), TEMPLATE, "device {device}");
+    }
+}
+
+const NOTE: &str = "alpha\n\nbeta\n\ngamma\n";
+const MORE: &str = "alpha\n\nbeta\n\ngamma\n\nmore\n";
+
+fn rename(vault: &MemoryVault, from: &str, to: &str) {
+    let name = |name| VaultPath::new(name).expect("a path");
+    // Also while a round runs, where no other executor may start.
+    let renamed = futures::FutureExt::now_or_never(vault.rename(&name(from), &name(to)));
+    renamed.expect("in memory").expect("renamed");
+}
+
+/// Every device's notes, by path, but the ones nothing happens to.
+fn notes(w: &World) -> Vec<(String, String)> {
+    let of = |device: usize| -> Vec<(String, String)> {
+        files_in(&w.devices[device].vault)
+            .into_iter()
+            .filter(|path| !path.starts_with(".delu/") && !path.starts_with("still"))
+            // The notes every world starts with.
+            .filter(|path| !["dir/second.md", "dir/trial.md", "z.md"].contains(&path.as_str()))
+            .map(|path| (path.clone(), w.read(device, &path)))
+            .collect()
+    };
+    let first = of(0);
+    for device in 1..w.devices.len() {
+        assert_eq!(of(device), first, "device {device}");
+    }
+    first
+}
+
+fn held(files: &[(&str, &str)]) -> Vec<(String, String)> {
+    files
+        .iter()
+        .map(|&(path, text)| (path.to_owned(), text.to_owned()))
+        .collect()
+}
+
+#[test]
+fn a_note_written_at_the_name_of_one_moved_aside_is_new() {
+    let mut w = shared(&[("a.md", NOTE)]);
+    rename(&w.devices[0].vault, "a.md", "b.md");
+    w.write(0, "a.md", "new\n");
+    w.write(1, "a.md", MORE);
+    sync_from(&mut w, 0);
+    assert_eq!(notes(&w), held(&[("a.md", "new\n"), ("b.md", MORE)]));
+}
+
+#[test]
+fn a_note_that_just_arrived_is_followed_when_renamed() {
+    let mut w = shared(&[]);
+    w.write(0, "a.md", NOTE);
+    w.round(0).expect("sends");
+    w.round(1).expect("takes");
+    rename(&w.devices[1].vault, "a.md", "b.md");
+    w.write(0, "a.md", MORE);
+    sync_from(&mut w, 0);
+    assert_eq!(notes(&w), held(&[("b.md", MORE)]));
+}
+
+#[test]
+fn a_note_just_sent_for_the_first_time_is_followed_when_renamed() {
+    let mut w = shared(&[]);
+    w.write(0, "a.md", NOTE);
+    w.round(0).expect("sends");
+    w.round(1).expect("takes");
+    rename(&w.devices[0].vault, "a.md", "b.md");
+    w.write(1, "a.md", MORE);
+    sync_from(&mut w, 1);
+    assert_eq!(notes(&w), held(&[("b.md", MORE)]));
+}
+
+#[test]
+fn a_host_id_that_changes_in_place_changes_nothing() {
+    let mut w = shared(&[("a.md", NOTE)]);
+    let was = w.devices[0].vault.numbers()["a.md"].clone();
+    let history = &w.devices[0].history;
+    history
+        .renamed_ids
+        .lock()
+        .unwrap()
+        .insert(was, "another".to_owned());
+    w.write(0, "a.md", MORE);
+    sync_from(&mut w, 0);
+    assert_eq!(notes(&w), held(&[("a.md", MORE)]));
+    // The new id is the one a rename is told by now.
+    rename(&w.devices[0].vault, "a.md", "b.md");
+    w.write(1, "a.md", "first\n\nalpha\n\nbeta\n\ngamma\n\nmore\n");
+    sync_from(&mut w, 0);
+    assert_eq!(
+        notes(&w),
+        held(&[("b.md", "first\n\nalpha\n\nbeta\n\ngamma\n\nmore\n")])
+    );
+}
+
+#[test]
+fn a_rename_between_the_scan_and_the_answer_waits() {
+    for swap in [false, true] {
+        let mut w = shared(&[("a.md", NOTE), ("c.md", "see\n")]);
+        w.write(0, "d.md", "something to tell\n");
+        let vault = w.devices[0].vault.clone();
+        *w.devices[0].history.meanwhile.lock().unwrap() = Some(Box::new(move || {
+            if swap {
+                rename(&vault, "a.md", "aside.md");
+                rename(&vault, "c.md", "a.md");
+                rename(&vault, "aside.md", "c.md");
+            } else {
+                rename(&vault, "a.md", "b.md");
+            }
+        }));
+        sync_from(&mut w, 0);
+        let expected: &[(&str, &str)] = if swap {
+            &[
+                ("a.md", "see\n"),
+                ("c.md", NOTE),
+                ("d.md", "something to tell\n"),
+            ]
+        } else {
+            &[
+                ("b.md", NOTE),
+                ("c.md", "see\n"),
+                ("d.md", "something to tell\n"),
+            ]
+        };
+        assert_eq!(notes(&w), held(expected), "swap: {swap}");
+    }
+}
+
+#[test]
+fn a_host_that_does_not_know_goes_by_path() {
+    let mut w = shared(&[("a.md", NOTE)]);
+    for device in &mut w.devices {
+        device.history.numbers = None;
+        device.history.unknowing = true;
+    }
+    rename(&w.devices[0].vault, "a.md", "b.md");
+    w.write(1, "a.md", MORE);
+    sync_from(&mut w, 0);
+    assert_eq!(notes(&w), held(&[("a.md", MORE), ("b.md", NOTE)]));
+}
+
+/// Git or iCloud brought the rename too.
+#[test]
+fn a_file_that_came_another_way_is_their_note() {
+    for renamer_last in [false, true] {
+        let mut w = shared(&[("a.md", NOTE)]);
+        rename(&w.devices[0].vault, "a.md", "b.md");
+        rename(&w.devices[1].vault, "a.md", "b.md");
+        sync_from(&mut w, usize::from(renamer_last));
+        assert_eq!(notes(&w), held(&[("b.md", NOTE)]), "{renamer_last}");
+    }
+}
+
+#[test]
+fn a_round_with_no_change_does_not_ask() {
+    let mut w = shared(&[("a.md", NOTE)]);
+    let asked = |w: &World| *w.devices[0].history.asked.lock().unwrap();
+    let was = asked(&w);
+    w.round(0).expect("syncs");
+    assert_eq!(asked(&w), was);
+    w.write(0, "a.md", MORE);
+    w.round(0).expect("syncs");
+    assert!(asked(&w) > was);
+}

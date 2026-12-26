@@ -723,11 +723,45 @@ struct RecordingHistory {
     /// The disk whose file numbers answer which note each file is. Unset: a host that does
     /// not know.
     numbers: Option<MemoryVault>,
+    /// Keeps [`Self::numbers`] unset: this device's host does not know.
+    unknowing: bool,
+    /// How often the engine asked which note each file is.
+    asked: Arc<Mutex<usize>>,
+    /// Done once, after the scan and before the next answer.
+    meanwhile: Arc<Mutex<Option<Meanwhile>>>,
+    /// The host's ids that are another now, as when the library changes a note's id.
+    renamed_ids: Arc<Mutex<std::collections::BTreeMap<String, String>>>,
+}
+
+type Meanwhile = Box<dyn FnOnce() + Send>;
+
+/// The memory disk under a test's vault, whose file numbers the test host answers with.
+trait Disk {
+    fn disk(&self) -> &MemoryVault;
+}
+
+impl Disk for MemoryVault {
+    fn disk(&self) -> &MemoryVault {
+        self
+    }
 }
 
 impl HistoryHook for RecordingHistory {
     fn note_ids(&mut self) -> Result<Option<std::collections::BTreeMap<String, String>>, String> {
-        Ok(self.numbers.as_ref().map(MemoryVault::numbers))
+        *self.asked.lock().unwrap() += 1;
+        if let Some(meanwhile) = self.meanwhile.lock().unwrap().take() {
+            meanwhile();
+        }
+        let renamed = self.renamed_ids.lock().unwrap();
+        Ok(self.numbers.as_ref().map(|vault| {
+            let mut ids = vault.numbers();
+            for id in ids.values_mut() {
+                if let Some(now) = renamed.get(id) {
+                    id.clone_from(now);
+                }
+            }
+            ids
+        }))
     }
 
     fn after_rename(&mut self, from: &str, to: &str, renamed: bool) {
@@ -824,7 +858,7 @@ fn round<V: Vault + Sync, R: RandomSource + Send>(
     futures::executor::block_on(engine.sync_round()).expect("round")
 }
 #[allow(clippy::too_many_arguments)]
-fn engine<'a, V: Vault + Sync, R: RandomSource + Send>(
+fn engine<'a, V: Vault + Sync + Disk, R: RandomSource + Send>(
     h: &'a Harness,
     secrets: &'a MemorySecretStore,
     vault: &'a V,
@@ -834,6 +868,10 @@ fn engine<'a, V: Vault + Sync, R: RandomSource + Send>(
     name: &str,
     session: VaultSession,
 ) -> SyncEngine<'a, V, R, RecordingHistory> {
+    let mut history = history;
+    if !history.unknowing && history.numbers.is_none() {
+        history.numbers = Some(vault.disk().clone());
+    }
     SyncEngine::new(
         &h.http,
         secrets,

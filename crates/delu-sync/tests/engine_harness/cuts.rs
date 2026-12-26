@@ -205,6 +205,7 @@ fn world(devices: usize, folding: usize) -> World {
             let bytes = read(&device.vault, path.as_str()).expect("reads");
             seed(&disk, path.as_str(), &bytes);
         }
+        device.history.numbers = Some(disk.clone());
         device.vault = disk;
     }
     w.write(0, "dir/trial.md", "one\n\ntwo\n\nthree\n");

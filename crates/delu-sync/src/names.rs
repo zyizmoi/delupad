@@ -8,7 +8,6 @@
 //! devices that settle the same lists write the same names, and settling the result again
 //! changes nothing. No clock, device name or random number.
 
-use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use unicase::UniCase;
@@ -696,279 +695,76 @@ fn choose<'a>([base, ours, theirs]: &Spellings<'a>) -> &'a str {
     chosen.or_else(|| base.first().copied()).unwrap_or_default()
 }
 
-/// A note of the last synced list: the version it had and, where this device still stores it,
-/// that version's text.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct Known<'a> {
-    pub(crate) hash: &'a str,
-    pub(crate) ids: &'a BTreeSet<NoteId>,
-    pub(crate) text: Option<&'a str>,
-}
-
-/// A file on this disk. Its text is read only where it is not as last synced.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct Here<'a> {
-    pub(crate) hash: &'a str,
-    pub(crate) text: Option<&'a str>,
-}
-
-/// A line that more loose notes than this have says little, and is counted only for the note
-/// at the file's own path.
-const COMMON_LINE: usize = 8;
-
 #[cfg(test)]
 std::thread_local! {
     static FOLDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    static LOOKUPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// How much of a note a file holds: all of it byte for byte, or so many lines.
-type Shared = (bool, usize);
+/// The note a file at a path with a hash is, as one rule tells it.
+type Rule<'a> = &'a dyn Fn(&str, &str) -> Option<BTreeSet<NoteId>>;
 
-/// How often each line that is not blank stands in `text`, and how many there are.
-fn lines_of(text: Option<&str>) -> (HashMap<&str, usize>, usize) {
-    let mut counts = HashMap::new();
-    let mut all = 0;
-    for line in text
-        .into_iter()
-        .flat_map(str::lines)
-        .filter(|line| !line.trim().is_empty())
-    {
-        *counts.entry(line).or_default() += 1;
-        all += 1;
-    }
-    (counts, all)
-}
-
-/// Which note each file here is (design "Which note a file on this disk is"), as the ids of
-/// the note at the file's path. A file that is not named is new.
-///
-/// A file at a path of the last synced list with its bytes is that note. The others are told
-/// by the lines they share with the notes that have no such file: a note renamed, or renamed
-/// and edited, keeps its ids. A round that was cut left two records of it: `written`, the
-/// files it was about to write, each with the hash and the note, and `theirs`, which has a note
-/// at the path it was renamed to.
-pub(crate) fn own_notes(
-    base: &BTreeMap<&str, Known<'_>>,
-    here: &BTreeMap<&str, Here<'_>>,
+/// Which note each file here is (sync-protocol section 4, "Which note a file is"), as the ids of
+/// the note at the file's path. A file that is not named is new. `tied` has the host's id for
+/// each note of the last synced list, and `hosted` what the host now says each path is: empty
+/// where the host does not know, or there was nothing to ask it.
+pub(crate) fn known_notes(
+    base: &Files<'_>,
+    here: &BTreeMap<&str, &str>,
     theirs: &Files<'_>,
-    written: &Files<'_>,
+    tied: &BTreeMap<NoteId, String>,
+    hosted: &BTreeMap<String, String>,
 ) -> BTreeMap<String, BTreeSet<NoteId>> {
-    let mut found: BTreeMap<String, BTreeSet<NoteId>> = BTreeMap::new();
-    let mut loose = Vec::new();
-    for (&path, file) in here.iter().filter(|(path, _)| !is_own_file(path)) {
-        match base.get(path).filter(|note| note.hash == file.hash) {
-            Some(note) => {
-                found.insert(path.to_owned(), note.ids.clone());
-            }
-            None => loose.push((path, *file)),
-        }
-    }
-    let mut present = present_in(&found);
-    as_written(&mut found, &mut present, &mut loose, base, written);
-    let notes: Vec<(&str, Known<'_>)> = base
-        .iter()
-        .filter(|(path, note)| !is_own_file(path) && free(note.ids, &present))
-        .map(|(path, note)| (*path, *note))
+    // The ids of each note, where this device knows it by more than the one asked about.
+    let whole: HashMap<NoteId, &BTreeSet<NoteId>> = base
+        .values()
+        .flat_map(|note| note.ids.iter().map(move |id| (*id, note.ids)))
         .collect();
-    let picks = picks(&notes, &loose);
-
-    // A note of another path is taken only where no file is at its own, or the file there
-    // took another note: two names swapped.
-    let counts = |file: &str, note: usize| {
-        let path = notes.get(note).map_or("", |(path, _)| path);
-        path == file
-            || !here.contains_key(path)
-            || loose
-                .iter()
-                .zip(&picks)
-                .any(|((at, _), pick)| *at == path && pick.is_some_and(|(other, _)| other != note))
+    let note_of = |file: &File<'_>| {
+        file.ids
+            .iter()
+            .find_map(|id| whole.get(id).copied())
+            .unwrap_or(file.ids)
+            .clone()
     };
-    // Of several files that picked one note, the one at its path, then the most lines, then
-    // the first path.
-    let mut taken: BTreeMap<usize, (bool, Shared, Reverse<&str>)> = BTreeMap::new();
-    for (&(file, _), pick) in loose.iter().zip(&picks) {
-        if let &Some((note, shared)) = pick
-            && counts(file, note)
-        {
-            let own = notes.get(note).is_some_and(|(path, _)| *path == file);
-            let claim = (own, shared, Reverse(file));
-            let held = taken.entry(note).or_insert(claim);
-            *held = (*held).max(claim);
-        }
-    }
-    let mut assigned = vec![false; notes.len()];
-    for (&note, &(_, _, Reverse(file))) in &taken {
-        if let Some(((_, known), taken)) = notes.get(note).zip(assigned.get_mut(note)) {
-            found.insert(file.to_owned(), known.ids.clone());
-            *taken = true;
-        }
-    }
-    typed_since(&mut found, &mut assigned, &notes, &loose, base, written);
-    // Any other file is the note at exactly its own path, if that one is free: a plain edit.
-    for &(file, _) in &loose {
-        if found.contains_key(file) {
-            continue;
-        }
-        if let Ok(note) = notes.binary_search_by_key(&file, |(path, _)| path)
-            && let Some(((_, known), taken)) = notes.get(note).zip(assigned.get_mut(note))
-            && !*taken
-        {
-            found.insert(file.to_owned(), known.ids.clone());
-            *taken = true;
-        }
-    }
-    // Else it may be the note the server has here and no file is: a round was cut after its
-    // rename.
-    present = present_in(&found);
-    for &(file, _) in &loose {
-        if found.contains_key(file) {
-            continue;
-        }
-        if let Some(&File { ids, .. }) = theirs.get(file)
-            && !ids.is_empty()
-            && ids.iter().all(|id| !present.contains(id))
-        {
-            found.insert(file.to_owned(), ids.clone());
-            present.extend(ids.iter().copied());
+    // The synced note of each of the host's ids, and its path.
+    let by_host: HashMap<&str, (&str, &File<'_>)> = base
+        .iter()
+        .filter_map(|(path, note)| {
+            let host = note.ids.iter().find_map(|id| tied.get(id))?;
+            (!host.is_empty()).then_some((host.as_str(), (*path, note)))
+        })
+        .collect();
+    // It came another way, or a cut round wrote it: nothing is left to send or take.
+    let already_theirs = |path: &str, hash: &str| {
+        let changed = base.get(path).is_none_or(|note| note.hash != hash);
+        let theirs = theirs.get(path).filter(|file| file.hash == hash)?;
+        changed.then(|| note_of(theirs))
+    };
+    let moved = |path: &str, _: &str| {
+        let (at, note) = by_host.get(hosted.get(path)?.as_str())?;
+        (*at != path).then(|| note.ids.clone())
+    };
+    let same_path = |path: &str, _: &str| base.get(path).map(|note| note.ids.clone());
+    // A cut round renamed it on a host that does not know, or it is no note.
+    let their_path = |path: &str, _: &str| theirs.get(path).map(note_of);
+    let rules: [Rule<'_>; 4] = [&already_theirs, &moved, &same_path, &their_path];
+    let mut found: BTreeMap<String, BTreeSet<NoteId>> = BTreeMap::new();
+    let mut given: BTreeSet<NoteId> = BTreeSet::new();
+    for rule in rules {
+        for (&path, &hash) in here.iter().filter(|(path, _)| !is_own_file(path)) {
+            if found.contains_key(path) {
+                continue;
+            }
+            if let Some(ids) = rule(path, hash)
+                && !ids.is_empty()
+                && ids.is_disjoint(&given)
+            {
+                given.extend(ids.iter().copied());
+                found.insert(path.to_owned(), ids);
+            }
         }
     }
     found
-}
-
-/// Whether a note has no file yet.
-fn free(ids: &BTreeSet<NoteId>, present: &BTreeSet<NoteId>) -> bool {
-    !ids.is_empty() && ids.iter().all(|id| !present.contains(id))
-}
-
-/// The ids of the note a record names: their entry's, or all of them where this device knows
-/// the note by one more.
-fn note_of(ids: &BTreeSet<NoteId>, base: &BTreeMap<&str, Known<'_>>) -> BTreeSet<NoteId> {
-    base.values()
-        .find(|note| !note.ids.is_disjoint(ids))
-        .map_or_else(|| ids.clone(), |note| note.ids.clone())
-}
-
-/// A file just as a cut round was writing it is the note it was writing (step 0). Takes those
-/// out of `loose`.
-fn as_written(
-    found: &mut BTreeMap<String, BTreeSet<NoteId>>,
-    present: &mut BTreeSet<NoteId>,
-    loose: &mut Vec<(&str, Here<'_>)>,
-    base: &BTreeMap<&str, Known<'_>>,
-    written: &Files<'_>,
-) {
-    loose.retain(|&(path, file)| {
-        let Some(record) = written.get(path).filter(|record| record.hash == file.hash) else {
-            return true;
-        };
-        let ids = note_of(record.ids, base);
-        if !free(&ids, present) {
-            return true;
-        }
-        present.extend(ids.iter().copied());
-        found.insert(path.to_owned(), ids);
-        false
-    });
-}
-
-/// A file a cut round was writing, typed into since, is still that note where its text picked
-/// none and no other file has it.
-fn typed_since(
-    found: &mut BTreeMap<String, BTreeSet<NoteId>>,
-    assigned: &mut [bool],
-    notes: &[(&str, Known<'_>)],
-    loose: &[(&str, Here<'_>)],
-    base: &BTreeMap<&str, Known<'_>>,
-    written: &Files<'_>,
-) {
-    let mut present = present_in(found);
-    for &(file, _) in loose {
-        let Some(record) = written.get(file).filter(|_| !found.contains_key(file)) else {
-            continue;
-        };
-        let ids = note_of(record.ids, base);
-        let taken = notes
-            .iter()
-            .position(|(_, note)| !note.ids.is_disjoint(&ids))
-            .and_then(|note| assigned.get_mut(note));
-        if !free(&ids, &present) || taken.as_deref() == Some(&true) {
-            continue;
-        }
-        if let Some(taken) = taken {
-            *taken = true;
-        }
-        present.extend(ids.iter().copied());
-        found.insert(file.to_owned(), ids);
-    }
-}
-
-/// The ids of the notes that have a file.
-fn present_in(found: &BTreeMap<String, BTreeSet<NoteId>>) -> BTreeSet<NoteId> {
-    found.values().flatten().copied().collect()
-}
-
-/// The note each loose file picks, by index, with what it shares with it.
-fn picks(notes: &[(&str, Known<'_>)], loose: &[(&str, Here<'_>)]) -> Vec<Option<(usize, Shared)>> {
-    if notes.is_empty() {
-        return vec![None; loose.len()];
-    }
-    let texts: Vec<(HashMap<&str, usize>, usize)> =
-        notes.iter().map(|(_, note)| lines_of(note.text)).collect();
-    let mut holders: HashMap<&str, Vec<(usize, usize)>> = HashMap::new();
-    let mut by_hash: HashMap<&str, Vec<usize>> = HashMap::new();
-    for (note, ((_, known), (lines, _))) in notes.iter().zip(&texts).enumerate() {
-        by_hash.entry(known.hash).or_default().push(note);
-        for (&line, &count) in lines {
-            holders.entry(line).or_default().push((note, count));
-        }
-    }
-    loose
-        .iter()
-        .map(|&(path, file)| {
-            let own = notes.binary_search_by_key(&path, |(path, _)| path).ok();
-            let (lines, all) = lines_of(file.text);
-            let mut shared: BTreeMap<usize, usize> = BTreeMap::new();
-            for (&line, &count) in &lines {
-                let Some(held) = holders.get(line) else {
-                    continue;
-                };
-                let common = held.len() > COMMON_LINE;
-                let own_only = own.filter(|_| common).and_then(|own| {
-                    let count = texts.get(own)?.0.get(line)?;
-                    Some((own, *count))
-                });
-                for &(note, there) in if common {
-                    own_only.as_slice()
-                } else {
-                    held.as_slice()
-                } {
-                    #[cfg(test)]
-                    LOOKUPS.set(LOOKUPS.get() + 1);
-                    *shared.entry(note).or_default() += count.min(there);
-                }
-            }
-            let mut with: BTreeMap<usize, Shared> = shared
-                .into_iter()
-                .map(|(note, lines)| (note, (false, lines)))
-                .collect();
-            for &note in by_hash.get(file.hash).into_iter().flatten() {
-                with.insert(note, (true, all));
-            }
-            // The most, then the note at this path, then the first path.
-            let (note, most) = with
-                .iter()
-                .map(|(&note, &shared)| (note, shared))
-                .max_by_key(|&(note, shared)| (shared, Some(note) == own, Reverse(note)))?;
-            let far_enough = match own {
-                Some(own) if own == note => true,
-                Some(own) => most > with.get(&own).copied().unwrap_or_default(),
-                // At a path the list does not have, at least half of the longer text.
-                None => most.0 || most.1 * 2 >= all.max(texts.get(note)?.1),
-            };
-            far_enough.then_some((note, most))
-        })
-        .collect()
 }
 
 #[cfg(test)]
@@ -1028,68 +824,29 @@ mod tests {
         assert_eq!(turns, ["b.md", "B.md"]);
     }
 
-    /// Which note each file of `here` is, by number. A version is its own hash, and a note's
-    /// text is stored unless its path ends in `.png`.
-    fn owned(
+    /// Which note each file of `here` is, by number. A version is its own hash, the synced
+    /// list's note `n` has the host's id `hn`, and the host says `hosted` of the files.
+    fn known(
         base: &[(&str, &str, u8)],
         here: &[(&str, &str)],
         theirs: &[(&str, &str, u8)],
+        hosted: &[(&str, &str)],
     ) -> Vec<(String, u8)> {
-        owned_after(base, here, theirs, &[])
-    }
-
-    /// [`owned`], after a round cut while it was writing the files of `written`.
-    fn owned_after(
-        base: &[(&str, &str, u8)],
-        here: &[(&str, &str)],
-        theirs: &[(&str, &str, u8)],
-        written: &[(&str, &str, u8)],
-    ) -> Vec<(String, u8)> {
-        let id = |n: u8| BTreeSet::from([NoteId::from_bytes([0, 0, 0, 0, 0, 0, 0, n])]);
-        let ids: Vec<_> = base.iter().map(|&(_, _, n)| id(n)).collect();
-        let their_ids: Vec<_> = theirs.iter().map(|&(_, _, n)| id(n)).collect();
-        let base = base
-            .iter()
-            .zip(&ids)
-            .map(|(&(path, text, _), ids)| {
-                let known = Known {
-                    hash: text,
-                    ids,
-                    text: (path.rsplit('.').next() != Some("png")).then_some(text),
-                };
-                (path, known)
-            })
+        let base = list(base);
+        let theirs = list(theirs);
+        let tied = (1..10)
+            .flat_map(|n| note(n).into_iter().map(move |id| (id, format!("h{n}"))))
             .collect();
-        let here = here
+        let hosted = hosted
             .iter()
-            .map(|&(path, text)| {
-                let text_here = (path.rsplit('.').next() != Some("png")).then_some(text);
-                (
-                    path,
-                    Here {
-                        hash: text,
-                        text: text_here,
-                    },
-                )
-            })
+            .map(|&(path, host)| (path.to_owned(), host.to_owned()))
             .collect();
-        let theirs = theirs
-            .iter()
-            .zip(&their_ids)
-            .map(|(&(path, hash, _), ids)| (path, File { hash, ids }))
-            .collect();
-        let written_ids: Vec<_> = written.iter().map(|&(_, _, n)| id(n)).collect();
-        let written = written
-            .iter()
-            .zip(&written_ids)
-            .map(|(&(path, hash, _), ids)| (path, File { hash, ids }))
-            .collect();
-        own_notes(&base, &here, &theirs, &written)
+        let here = here.iter().copied().collect();
+        known_notes(&view(&base), &here, &view(&theirs), &tied, &hosted)
             .into_iter()
             .map(|(path, ids)| {
-                let n = ids.iter().next().and_then(|i| i.to_string().pop());
-                let n = n.and_then(|c| c.to_digit(32)).unwrap_or_default();
-                (path, u8::try_from(n).unwrap_or_default())
+                let n = (1..10).find(|&n| note(n) == ids).unwrap_or_default();
+                (path, n)
             })
             .collect()
     }
@@ -1103,147 +860,70 @@ mod tests {
         files
     }
 
-    const A: &str = "# A\n\none\ntwo\nthree\n";
-    const B: &str = "# B\nfour\nfive\nsix\n";
-
     #[test]
-    fn a_note_is_the_same_where_it_stands_or_where_its_lines_went() {
-        let base = [("a.md", A, 1), ("b.md", B, 2)];
-        // Untouched, and edited out of all likeness at its own path.
+    fn a_file_just_as_theirs_is_their_note() {
+        let base = [("a.md", "1", 1)];
+        // It came another way: their note, also where the host says it is the synced one.
+        let theirs = [("b.md", "1", 1), ("a.md", "2", 2)];
         assert_eq!(
-            owned(&base, &[("a.md", A), ("b.md", "new\n")], &[]),
-            are(&[("a.md", 1), ("b.md", 2)])
-        );
-        // Renamed, renamed in its capitals, and renamed and edited.
-        for (path, text) in [("c.md", A), ("A.md", A), ("c.md", "# A\none\ntwo\nmore\n")] {
-            assert_eq!(
-                owned(&base, &[(path, text), ("b.md", B)], &[]),
-                are(&[(path, 1), ("b.md", 2)]),
-                "{path} {text}"
-            );
-        }
-        // Onto the name of a deleted note, edited on the way.
-        let moved = "# A\none\ntwo\nthree\nmore\n";
-        assert_eq!(owned(&base, &[("b.md", moved)], &[]), are(&[("b.md", 1)]));
-        // More than half replaced under a new name: a new note.
-        let other = "# A\nx\ny\nz\n";
-        assert_eq!(
-            owned(&base, &[("c.md", other), ("b.md", B)], &[]),
-            are(&[("b.md", 2)])
-        );
-    }
-
-    #[test]
-    fn two_names_swapped_here() {
-        let base = [("a.md", A, 1), ("b.md", B, 2)];
-        assert_eq!(
-            owned(&base, &[("a.md", B), ("b.md", A)], &[]),
+            known(
+                &base,
+                &[("a.md", "2"), ("b.md", "1")],
+                &theirs,
+                &[("a.md", "h1")]
+            ),
             are(&[("a.md", 2), ("b.md", 1)])
         );
     }
 
     #[test]
-    fn a_copy_is_a_new_note() {
-        let base = [("a.md", A, 1)];
+    fn a_tied_id_at_another_path_is_a_move() {
+        let base = [("a.md", "1", 1), ("b.md", "2", 2)];
+        let hosted = [("a.md", "h2"), ("c.md", "h1")];
         assert_eq!(
-            owned(&base, &[("a.md", A), ("a copy.md", A)], &[]),
-            are(&[("a.md", 1)])
+            known(&base, &[("a.md", "2"), ("c.md", "new")], &base, &hosted),
+            are(&[("a.md", 2), ("c.md", 1)])
         );
-        // Also where the note was edited after.
-        let edited = "# A\n\none\ntwo\nthree\nfour\n";
+        // A new file at the name it left is new.
         assert_eq!(
-            owned(&base, &[("a.md", edited), ("a copy.md", A)], &[]),
-            are(&[("a.md", 1)])
-        );
-    }
-
-    #[test]
-    fn text_moved_between_two_notes_moves_no_note() {
-        let base = [("a.md", A, 1), ("b.md", B, 2)];
-        let all = "# A\n# B\none\ntwo\nthree\nfour\nfive\nsix\n";
-        assert_eq!(
-            owned(&base, &[("a.md", "# A\n"), ("b.md", all)], &[]),
-            are(&[("a.md", 1), ("b.md", 2)])
-        );
-    }
-
-    #[test]
-    fn a_picture_is_told_by_its_bytes() {
-        let base = [("a.png", "1", 1), ("b.png", "2", 2)];
-        assert_eq!(
-            owned(&base, &[("c.png", "1"), ("b.png", "3")], &[]),
-            are(&[("b.png", 2), ("c.png", 1)])
-        );
-    }
-
-    #[test]
-    fn a_rename_cut_short_is_found_in_their_list() {
-        // The file has its new name and text, the last synced list still the old.
-        let base = [("a.md", A, 1)];
-        let theirs = [("c.md", "x", 1)];
-        assert_eq!(
-            owned(&base, &[("c.md", "other\n")], &theirs),
+            known(
+                &base,
+                &[("a.md", "new"), ("c.md", "1")],
+                &base,
+                &[("c.md", "h1")]
+            ),
             are(&[("c.md", 1)])
         );
-        // Not where a file here is that note already.
-        assert_eq!(
-            owned(&base, &[("a.md", A), ("c.md", "other\n")], &theirs),
-            are(&[("a.md", 1)])
-        );
     }
 
     #[test]
-    fn a_file_a_cut_round_wrote_is_told_by_its_record() {
-        // The round wrote a merged text into the renamed file and was cut: no list has the
-        // text, and the old one is no longer stored.
-        let base = [("a.md", "old\n", 1), ("b.md", B, 2)];
-        let written = [("A.md", "merged\n", 1)];
-        let with = |here: &[(&str, &str)]| owned_after(&base, here, &[], &written);
-        assert_eq!(
-            with(&[("A.md", "merged\n"), ("b.md", B)]),
-            are(&[("A.md", 1), ("b.md", 2)])
-        );
-        // Typed into since: still that note.
-        assert_eq!(
-            with(&[("A.md", "typed\n"), ("b.md", B)]),
-            are(&[("A.md", 1), ("b.md", 2)])
-        );
-        // The record beats the text, where what was written is what another note held.
-        assert_eq!(
-            owned_after(&base, &[("A.md", B)], &[], &[("A.md", B, 1)]),
-            are(&[("A.md", 1)])
-        );
-        // Not where its text says another note, or the note is in another file.
-        assert_eq!(with(&[("A.md", B)]), are(&[("A.md", 2)]));
-        assert_eq!(
-            with(&[("a.md", "old\n"), ("A.md", "typed\n")]),
-            are(&[("a.md", 1)])
-        );
+    fn a_path_of_the_synced_list_is_its_note_however_it_reads() {
+        let base = [("a.md", "1", 1), ("p.png", "2", 2)];
+        // Also where the host has another id for it now, or one of a deleted note.
+        for hosted in [&[][..], &[("a.md", "h7")], &[("a.md", "h1'")]] {
+            assert_eq!(
+                known(&base, &[("a.md", "new"), ("p.png", "2")], &[], hosted),
+                are(&[("a.md", 1), ("p.png", 2)]),
+                "{hosted:?}"
+            );
+        }
+        // Without the host's word, equal bytes elsewhere are no move.
+        assert_eq!(known(&base, &[("c.md", "1")], &base, &[]), are(&[]));
     }
 
     #[test]
-    fn finding_notes_is_one_pass_over_their_lines() {
-        let texts: Vec<(String, String)> = (0..200)
-            .map(|i| {
-                (
-                    format!("{i:03}.md"),
-                    format!("# Day\n- [ ]\nnote {i}\nend\n"),
-                )
-            })
-            .collect();
-        let base: Vec<(&str, &str, u8)> = texts
-            .iter()
-            .map(|(path, text)| (path.as_str(), text.as_str(), 1))
-            .collect();
-        let edited: Vec<(&str, String)> = texts
-            .iter()
-            .map(|(path, text)| (path.as_str(), format!("{text}more\n")))
-            .collect();
-        let here: Vec<(&str, &str)> = edited.iter().map(|(p, t)| (*p, t.as_str())).collect();
-        LOOKUPS.set(0);
-        assert_eq!(owned(&base, &here, &[]).len(), 200);
-        // Four lines of each edited note, those that every note has for its own only.
-        assert!(LOOKUPS.get() <= 200 * 4, "{}", LOOKUPS.get());
+    fn a_path_of_their_list_with_no_file_elsewhere_is_their_note() {
+        let base = [("a.md", "1", 1)];
+        let theirs = [("b.md", "1", 1)];
+        assert_eq!(
+            known(&base, &[("b.md", "typed")], &theirs, &[]),
+            are(&[("b.md", 1)])
+        );
+        // Not where the note has its file.
+        assert_eq!(
+            known(&base, &[("a.md", "1"), ("b.md", "typed")], &theirs, &[]),
+            are(&[("a.md", 1)])
+        );
     }
 
     #[test]

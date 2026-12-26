@@ -337,6 +337,39 @@ pub struct FolderMark {
     pub place: Option<String>,
 }
 
+/// Ties each note of `list` to the host's id of its file, where the file at its path is as
+/// the list says. One id of the host's to a note, the newest; a note it has none for is tied to
+/// none, so it is not asked for again. A tie whose note has left the list goes.
+fn tie(
+    known: &mut BTreeMap<NoteId, String>,
+    list: &BTreeMap<String, ManifestEntry>,
+    hosted: &BTreeMap<String, String>,
+    files: &BTreeMap<String, LocalFile>,
+) {
+    let tie_of = |entry: &ManifestEntry| entry.n.iter().find_map(|id| known.get(id));
+    let taken: BTreeSet<&str> = list
+        .values()
+        .filter_map(tie_of)
+        .map(String::as_str)
+        .collect();
+    let mut tied = BTreeMap::new();
+    for (path, entry) in list {
+        let Some(&id) = entry.n.first() else {
+            continue;
+        };
+        let was = tie_of(entry);
+        let here = files.get(path).is_some_and(|file| file.hash == entry.h);
+        let now = hosted
+            .get(path)
+            .filter(|host| here && (was == Some(*host) || !taken.contains(host.as_str())));
+        let none = here.then(String::new);
+        if let Some(host) = now.or(was).cloned().or(none) {
+            tied.insert(id, host);
+        }
+    }
+    *known = tied;
+}
+
 /// Persisted per-vault engine state (`state/<vault>` in the state store).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SyncState {
@@ -359,6 +392,11 @@ pub struct SyncState {
     pub applied: Option<String>,
     /// Last-synced snapshot map (the merge base).
     pub snapshot: BTreeMap<String, ManifestEntry>,
+    /// The host's id of each note of the last synced list
+    /// ([`HistoryHook::note_ids`]), under one of the note's ids; empty where it has none. It
+    /// says where a note went, and is never sent.
+    #[serde(default)]
+    pub known: BTreeMap<NoteId, String>,
     /// Paths the last round could not take, with the hash of the file then
     /// there (empty: none). Until that changes, only a later round's try can
     /// help, so it is not something waiting to be sent.
@@ -421,6 +459,7 @@ impl Default for SyncState {
             head: None,
             applied: None,
             snapshot: BTreeMap::new(),
+            known: BTreeMap::new(),
             refused: BTreeMap::new(),
             roster: Vec::new(),
             epoch: 0,
@@ -3299,86 +3338,52 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         }
     }
 
-    /// Which note each file here is (`names::own_notes`). Texts come from this device's store,
-    /// and are read only where a file is not as last synced.
-    async fn notes_here(
+    /// Which note the host says each file is. None where it does not know.
+    fn note_ids(&mut self) -> Result<BTreeMap<String, String>, EngineError> {
+        self.history
+            .note_ids()
+            .map(Option::unwrap_or_default)
+            .map_err(|e| EngineError::Port(PortError::Io(e)))
+    }
+
+    /// Whether the host's answer is newer than the scan: a tied note at a file the scan did not
+    /// see, or a file it moved, or new at a synced path, that changed since. Typing into a note
+    /// that stayed is not that.
+    async fn moved_since_scan(
         &self,
-        base: &BTreeMap<String, ManifestEntry>,
-        local: &BTreeMap<String, LocalFile>,
-        theirs: &BTreeMap<String, ManifestEntry>,
-        intents: &[ApplyIntent],
-    ) -> Result<BTreeMap<String, BTreeSet<NoteId>>, EngineError> {
-        let is_note = |path: &str| {
-            !is_own_file(path)
-                && crate::strategy::classify(path) == crate::strategy::MergeStrategy::Markdown3Way
-        };
-        let as_synced =
-            |path: &str, file: &LocalFile| base.get(path).is_some_and(|e| e.h == file.hash);
-        let loose: Vec<&String> = local
+        state: &SyncState,
+        scanned: &BTreeMap<String, LocalIndex>,
+        hosted: &BTreeMap<String, String>,
+    ) -> Result<bool, EngineError> {
+        let tied: HashMap<&str, &str> = state
+            .snapshot
             .iter()
-            .filter(|(path, file)| !is_own_file(path) && !as_synced(path, file))
-            .map(|(path, _)| path)
+            .filter_map(|(path, entry)| {
+                let host = entry.n.iter().find_map(|id| state.known.get(id))?;
+                (!host.is_empty()).then_some((host.as_str(), path.as_str()))
+            })
             .collect();
-        let mut files: BTreeMap<&str, String> = BTreeMap::new();
-        let mut notes: BTreeMap<&str, String> = BTreeMap::new();
-        if !loose.is_empty() {
-            for path in loose.into_iter().filter(|path| is_note(path)) {
-                match self.local_bytes(path).await {
-                    Ok(bytes) => {
-                        let text = String::from_utf8(bytes).ok();
-                        files.extend(text.map(|text| (path.as_str(), text)));
-                    }
-                    Err(EngineError::Port(PortError::NotFound(_))) => {}
-                    Err(error) => return Err(error),
+        for (path, host) in hosted {
+            let at = tied.get(host.as_str()).copied();
+            let Some(seen) = scanned.get(path) else {
+                if at.is_some() && is_synced(path) {
+                    return Ok(true);
                 }
+                continue;
+            };
+            let moved = at.is_some_and(|at| at != path);
+            let new_here = state.snapshot.contains_key(path) && at != Some(path);
+            if !moved && !new_here {
+                continue;
             }
-            for (path, entry) in base {
-                if !is_note(path)
-                    || entry.h.is_empty()
-                    || local.get(path).is_some_and(|file| file.hash == entry.h)
-                {
-                    continue;
-                }
-                if let Some(bytes) = self.base_text(&entry.h).await? {
-                    let text = String::from_utf8(bytes).ok();
-                    notes.extend(text.map(|text| (path.as_str(), text)));
-                }
+            let file = VaultPath::new(path).map_err(|_| EngineError::BadState)?;
+            match self.vault.stat(&file).await {
+                Ok(meta) if meta.len == seen.size && meta.modified_ms == seen.modified_ms => {}
+                Ok(_) | Err(PortError::NotFound(_)) => return Ok(true),
+                Err(error) => return Err(error.into()),
             }
         }
-        let known = base
-            .iter()
-            .map(|(path, entry)| {
-                let known = names::Known {
-                    hash: &entry.h,
-                    ids: &entry.n,
-                    text: notes.get(path.as_str()).map(String::as_str),
-                };
-                (path.as_str(), known)
-            })
-            .collect();
-        let here = local
-            .iter()
-            .map(|(path, file)| {
-                let file = names::Here {
-                    hash: &file.hash,
-                    text: files.get(path.as_str()).map(String::as_str),
-                };
-                (path.as_str(), file)
-            })
-            .collect();
-        // What a cut round was writing: one record to a path, the last.
-        let written = intents
-            .iter()
-            .filter(|intent| !intent.committed && !intent.hash.is_empty())
-            .filter_map(|intent| {
-                let file = names::File {
-                    hash: &intent.hash,
-                    ids: &intent.remote.as_ref()?.n,
-                };
-                Some((intent.path.as_str(), file))
-            })
-            .collect();
-        Ok(names::own_notes(&known, &here, &listed(theirs), &written))
+        Ok(false)
     }
 
     /// Gives a file the other spelling of its name, with its version kept first as before an
@@ -5421,20 +5426,42 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                 }
             }
         }
-        let (mut local, mut new_index, scan1_ms) = self
+        let (mut local, mut new_index, mut scan1_ms) = self
             .scan_local(&state.local_index, state.last_scan_ms)
             .await?;
         // One name is one name (sync-protocol section 4): the three lists are settled
         // before anything is matched by path. What is done on this disk is done first, so a
         // round cut short finds each file at its new name.
-        let mut mine = self
-            .notes_here(
-                &state.snapshot,
-                &local,
-                &remote.files,
-                &journal.apply_intents,
-            )
-            .await?;
+        // The host is asked which note each file is only where there is something to tell.
+        let mut hosted = BTreeMap::new();
+        let to_tell = local.len() != state.snapshot.len()
+            || state.snapshot.iter().any(|(path, entry)| {
+                local.get(path).is_none_or(|file| file.hash != entry.h)
+                    || !entry.n.is_empty() && !entry.n.iter().any(|id| state.known.contains_key(id))
+            });
+        if to_tell {
+            hosted = self.note_ids()?;
+            if self.moved_since_scan(&state, &new_index, &hosted).await? {
+                (local, new_index, scan1_ms) = self.scan_local(&new_index, scan1_ms).await?;
+                hosted = self.note_ids()?;
+                if self.moved_since_scan(&state, &new_index, &hosted).await? {
+                    return Err(EngineError::Port(PortError::Io(
+                        "a note moved while sync was reading the folder".into(),
+                    )));
+                }
+            }
+        }
+        let here = local
+            .iter()
+            .map(|(path, file)| (path.as_str(), file.hash.as_str()))
+            .collect();
+        let mut mine = names::known_notes(
+            &listed(&state.snapshot),
+            &here,
+            &listed(&remote.files),
+            &state.known,
+            &hosted,
+        );
         let seen = descends(&graph, &folded.heads, &state.synced);
         let mut settled = names::settle(
             &listed(&state.snapshot),
@@ -5493,7 +5520,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                 continue;
             }
             let hash = local.get(was).map_or("", |f| f.hash.as_str());
-            // What a cut round left to say which note this file is goes with it, first.
+            // What a cut round left of the file it was writing, for its base, goes with it first.
             let record = journal
                 .apply_intents
                 .iter()
@@ -6340,6 +6367,12 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                 }
             }
         }
+        // A note that has just arrived, or has just been given its id, is tied at once, so that
+        // renaming it before the next round is a rename.
+        if !self.written.is_empty() {
+            hosted = self.note_ids()?;
+        }
+        tie(&mut state.known, &pull_snapshot, &hosted, &post_local);
         state.snapshot = as_sent(&pull_snapshot);
         state.roster = remote.roster.clone();
         state.epoch = state.epoch.max(folded.epoch);
@@ -6761,6 +6794,8 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             state.roster = remote.roster.clone();
             state.since_snapshot = folded.since_snapshot;
         }
+        // What this round published for the first time is tied too.
+        tie(&mut state.known, &state.snapshot, &hosted, &post_local);
         report.more = deferred;
         state.local_index = post_index;
         self.take_notes(&mut state, &mut report, again);
