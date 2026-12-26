@@ -45,7 +45,7 @@ pub(crate) fn show_in_files() -> &'static str {
     } else if cfg!(target_os = "windows") {
         tr("在文件资源管理器中显示", "Show in File Explorer")
     } else {
-        tr("在文件管理器中显示", "Show in File Manager")
+        tr("在文件管理器中显示", "Show in file manager")
     }
 }
 

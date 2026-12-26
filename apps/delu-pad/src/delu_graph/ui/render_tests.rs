@@ -111,7 +111,7 @@ fn graph_loose_row_and_list_draw(cx: &mut TestAppContext) {
 
 /// Every pill lies inside its row (the bug: a row of a fixed height holding pills taller than it, in the touch
 /// layouts a narrow window or a zoomed browser falls into). The Graph page's top bar, chip row and notice, and the
-/// app's top bar and status bar, at four window widths and the three text sizes.
+/// app's top bar and status bar, at five window widths and the three text sizes.
 #[gpui::test]
 fn pills_lie_inside_their_rows(cx: &mut TestAppContext) {
     use gpui::{Bounds, Pixels, size};
@@ -139,7 +139,13 @@ fn pills_lie_inside_their_rows(cx: &mut TestAppContext) {
         let mut p = crate::settings::prefs();
         p.ui_font = text.into();
         crate::settings::set_prefs_for_test(p);
-        for (w, h) in [(390., 844.), (768., 1000.), (1000., 800.), (1382., 900.)] {
+        for (w, h) in [
+            (390., 844.),
+            (660., 900.),
+            (768., 1000.),
+            (1000., 800.),
+            (1382., 900.),
+        ] {
             cx.simulate_resize(size(px(w), px(h)));
             for _ in 0..3 {
                 ws.update(cx, |_, cx| cx.notify());
@@ -175,9 +181,11 @@ fn pills_lie_inside_their_rows(cx: &mut TestAppContext) {
                 }
             };
             // the phone (under 600) keeps its view switch in the filters sheet, not the bar.
-            // Where the whole bar does not fit (768 here), Tensions is a row of the
-            // three-dot menu (DESIGN.md §11)
-            let roomy = w >= 1000.;
+            // Where the whole bar does not fit, Tensions is a row of the three-dot menu
+            // (DESIGN.md §11): at 660 everywhere, and at 768 where the Mac's window buttons
+            // take their room at the bar's left
+            let lights = crate::design::chrome::Host::current().lights_drawn();
+            let roomy = w >= if lights { 1000. } else { 768. };
             pair("gx-top", &["gx-layout", "gx-more"], w >= 600.);
             pair("gx-top", &["gx-pill-tb-tens", "gx-pill-tb-props"], roomy);
             pair(

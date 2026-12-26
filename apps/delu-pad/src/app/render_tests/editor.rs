@@ -497,6 +497,8 @@ fn the_bar_in_a_code_block_offers_no_link_highlight_or_formatting(cx: &mut TestA
 fn copy_as_markdown_brings_the_picture_back_here_only(cx: &mut TestAppContext) {
     use crate::model::BlockKind;
     let (ws, cx) = open_with_text(cx, "before\n\n![My cat](.assets/cat.png)\n\nafter\n");
+    // the keys as the app maps them at its start: ⌘ on the Mac, Ctrl elsewhere
+    cx.update(|_, cx| crate::shortcuts::init(cx));
     draw(cx, &ws, (1440., 900.));
     let ed = ws.read_with(cx, |w, _| w.editor.clone().expect("the note is open"));
     let assets = crate::store::Store::assets_in(&crate::store::Store::active_dir());
