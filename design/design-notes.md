@@ -97,7 +97,7 @@ Status is not a colour. "Connected" and "Key works" in Settings are ink with the
 **How it avoids nagging.**
 
 - It never reads mid-sentence. A read starts only at a boundary: paragraph finished and typing paused, the timer while idle, or *Check me* (Cmd+Enter).
-- Budget: one note per paragraph, three per read by default. "Nothing to add" is a normal result and shows nothing.
+- Budget: one note per paragraph, three per read by default. "Nothing to add" is a normal result and shows nothing in the margin. After *Check me* the top bar says "nothing new" until the note changes or the next check; after a read of its own, for a few seconds.
 - Notes arrive closed and silent. No badge, sound, toast or count animation; the underline simply appears.
 - No scores, streaks or "issues found" totals. The top bar states facts: how far it read, how many notes, how many open points.
 - Focus mode (Cmd+.) hides the sidebar, all underlines and all notes except pinned glyphs.

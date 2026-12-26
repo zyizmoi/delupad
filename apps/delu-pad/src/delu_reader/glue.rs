@@ -16,7 +16,9 @@ use super::marks::Mark;
 use super::own::{self, Existing, Portion};
 use super::provider;
 use super::runtime::Sensed;
-use super::state::{Card, CommentsTrouble, Detached, Hl, NOTHING_MS, UNDO_SECS, UndoList};
+use super::state::{
+    Card, CommentsTrouble, Detached, Hl, NOTHING_MS, NOTHING_STAYS, UNDO_SECS, UndoList,
+};
 use crate::app::Workspace;
 use crate::model::BlockKind;
 
@@ -2317,6 +2319,7 @@ impl Workspace {
                 if let Some(key) = self.reader.note_key().map(str::to_owned) {
                     self.reader.clear_hint_at(&key);
                 }
+                self.reader.nothing_until = 0;
                 self.reader_follow_move();
                 self.reader_refresh(cx);
                 self.reader_evaluate(cx);
@@ -3183,6 +3186,10 @@ impl Workspace {
             self.reader_evaluate(cx);
             return;
         }
+        // A new read takes back what the last one said of the open note.
+        if self.note_is_open(&key) {
+            self.reader.nothing_until = 0;
+        }
         if run.plan().manual {
             self.reader_start_streaming(run, cx);
             return;
@@ -3978,7 +3985,9 @@ impl Workspace {
             None if empty_validated.is_some() && streamed_cards == 0 => {
                 self.reader
                     .set_line_at(key, Some("read \u{b7} nothing to ask".into()));
-                if open {
+                if open && manual {
+                    self.reader.nothing_until = NOTHING_STAYS;
+                } else if open {
                     self.reader.nothing_until = super::clock::now_ms() + NOTHING_MS;
                     self.reader_schedule_nothing_repaint(cx);
                 }
