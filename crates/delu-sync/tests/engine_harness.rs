@@ -2189,10 +2189,10 @@ fn rename_duplicate_id_and_epoch_max() {
     round(&mut ea);
     round(&mut eb);
     round(&mut ea);
-    // Both paths exist afterwards with the same id (the known rename case).
-    assert!(read(&vault_a, "renamed.md").is_some());
+    // A person gets one note, renamed.md, with the phone's edit in it, and no note.md.
+    assert!(read(&vault_a, "note.md").is_none());
     assert_eq!(
-        read_text(&vault_a, "note.md"),
+        read_text(&vault_a, "renamed.md"),
         "---\nid: abc\n---\nbody edited by phone\n"
     );
     assert_eq!(read_text(&vault_a, ".delu/format.json"), "{\"epoch\":9}\n");

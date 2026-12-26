@@ -393,9 +393,10 @@ fn a_dropped_base_keeps_the_note() {
     assert!(!files.iter().any(|path| path.contains(" (2)")), "{files:?}");
 }
 
-/// And it is followed to the name another device gives it.
+/// A new name given elsewhere is not followed: after a removal the history was not seen, so a
+/// person finds the old name beside the new one, and no text is lost.
 #[test]
-fn a_dropped_base_follows_its_note_to_a_new_name() {
+fn a_dropped_base_moved_elsewhere_stays_as_two_notes() {
     let mut w = lost_newer_version();
     w.remove(0, 1).expect("removed");
     let name = |name| VaultPath::new(name).expect("a path");
@@ -409,7 +410,9 @@ fn a_dropped_base_follows_its_note_to_a_new_name() {
     settle(&mut w, &[2, 0]);
     let files = files_in(&w.devices[0].vault);
     assert_eq!(files_in(&w.devices[2].vault), files);
-    assert!(!files.iter().any(|path| path == "top.md"), "{files:?}");
+    for name in ["top.md", "renamed.md"] {
+        assert!(files.iter().any(|path| path == name), "{files:?}");
+    }
     assert!(w.all_of(0).contains("second"), "{:?}", w.all_of(0));
 }
 
@@ -620,4 +623,83 @@ fn new_spellings_published_at_once_settle_without_a_bounce() {
         assert_eq!(files_in(&w.devices[device].vault), name);
         assert_eq!(w.read(device, &name[0]), "one\ntwo\nedited\n");
     }
+}
+
+const MINE: &str = "alpha\n\nbeta\n\ngamma\n\ndelta\n";
+const OTHER: &str = "other one\n\nother two\n";
+const ADDED: &str = "alpha\n\nbeta\n\ngamma\n\ndelta\n\ntyped\n";
+
+/// Device 2 adds a line to `top.md` and has not sent it. Device 0 makes `names` of the
+/// library, and removes device 1: the history device 2 meets then was not seen, and its
+/// files are matched by path. Gives device 2's notes after all have synced.
+fn another_note_at_its_name(change: impl Fn(&mut World)) -> BTreeMap<String, String> {
+    let mut w = World::new(3);
+    w.ballast();
+    w.write(0, "top.md", MINE);
+    w.write(0, "side.md", OTHER);
+    for device in [0, 1, 2] {
+        w.round(device).expect("shared");
+    }
+    w.write(2, "top.md", ADDED);
+    change(&mut w);
+    w.remove(0, 1).expect("removed");
+    settle(&mut w, &[2, 0]);
+    files_in(&w.devices[2].vault)
+        .into_iter()
+        .filter(|path| !path.starts_with("still"))
+        .map(|path| {
+            let text = w.read(2, &path);
+            (path, text)
+        })
+        .collect()
+}
+
+fn moved(w: &World, from: &str, to: &str) {
+    let name = |name| VaultPath::new(name).expect("a path");
+    futures::executor::block_on(w.devices[0].vault.rename(&name(from), &name(to)))
+        .expect("renamed");
+}
+
+fn held(files: &[(&str, &str)]) -> BTreeMap<String, String> {
+    files
+        .iter()
+        .map(|(path, text)| ((*path).to_owned(), (*text).to_owned()))
+        .collect()
+}
+
+/// Their list has our note at another path: the line goes with it.
+#[test]
+fn a_line_follows_its_note_where_another_took_its_name() {
+    let files = another_note_at_its_name(|w| {
+        moved(w, "top.md", "aside.md");
+        moved(w, "side.md", "top.md");
+        w.round(0).expect("sends");
+    });
+    assert_eq!(files, held(&[("aside.md", ADDED), ("top.md", OTHER)]));
+}
+
+/// This device synced both notes, so they are two: ours is numbered.
+#[test]
+fn two_known_notes_of_one_name_both_stay() {
+    let files = another_note_at_its_name(|w| {
+        super::super::remove(&w.devices[0].vault, "top.md");
+        moved(w, "side.md", "top.md");
+        w.round(0).expect("sends");
+    });
+    assert_eq!(files, held(&[("top (2).md", ADDED), ("top.md", OTHER)]));
+}
+
+/// Nothing is known of a note made anew at our name, so it is one file by path. The old text
+/// is no ancestor of it, so both texts stand whole, marked.
+#[test]
+fn a_note_made_anew_at_its_name_is_never_merged_unsaid() {
+    let files = another_note_at_its_name(|w| {
+        super::super::remove(&w.devices[0].vault, "top.md");
+        w.round(0).expect("sends the deletion");
+        w.write(0, "top.md", OTHER);
+        w.round(0).expect("sends");
+    });
+    let both = &files["top.md"];
+    assert!(both.contains(ADDED) && both.contains(OTHER), "{both:?}");
+    assert!(both.contains("<!-- delu-clash -->"), "{both:?}");
 }

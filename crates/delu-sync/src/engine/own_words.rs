@@ -253,6 +253,11 @@ pub(super) fn drop_unseen_base(
         if !same && !entry.h.is_empty() {
             dropped.push((path.clone(), entry.h.clone()));
             entry.lose_text();
+            // Nothing at its path in a history this copy had not seen: its id would read
+            // as a move made there.
+            if files.is_none_or(|files| !files.contains_key(path)) {
+                entry.n.clear();
+            }
         }
     }
     dropped

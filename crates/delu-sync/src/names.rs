@@ -180,32 +180,104 @@ struct Note<'a> {
 
 /// The notes of the three lists: entries that share an id are one. An entry with no id (a
 /// copy a merge of two heads made, not yet sent) is one with those at its own path.
-fn notes<'a>(lists: &[Files<'a>; 3]) -> Vec<Note<'a>> {
+fn notes<'a>(lists: &[Files<'a>; 3], told: Ids) -> Vec<Note<'a>> {
     let mut notes: Vec<Note<'a>> = Vec::new();
+    let unseen = Seen::new(lists, told);
+    // The ids of each note.
+    let mut held: Vec<BTreeSet<NoteId>> = Vec::new();
     let mut by_id: HashMap<NoteId, usize> = HashMap::new();
     let mut by_path: HashMap<&str, usize> = HashMap::new();
     for (side, list) in lists.iter().enumerate() {
         for (&path, file) in list {
-            let found = if file.ids.is_empty() {
+            let by_name = file.ids.is_empty()
+                || (told == Ids::Carried && file.ids.is_disjoint(&unseen.moved));
+            let found = if by_name {
                 by_path.get(path).copied()
             } else {
                 file.ids.iter().find_map(|id| by_id.get(id).copied())
             };
-            let found = found.filter(|&note| notes[note].at[side].is_none());
+            let found = found.filter(|&note| {
+                notes[note].at[side].is_none() && !(by_name && unseen.apart(&held[note], file.ids))
+            });
             let note = found.unwrap_or_else(|| {
                 notes.push(Note::default());
+                held.push(BTreeSet::new());
                 notes.len() - 1
             });
             notes[note].at[side] = Some(path);
+            held[note].extend(file.ids.iter().copied());
             for &id in file.ids {
                 by_id.entry(id).or_insert(note);
             }
-            if file.ids.is_empty() {
+            if by_name {
                 by_path.entry(path).or_insert(note);
             }
         }
     }
     notes
+}
+
+/// What is known of the notes where their history was not seen, and files are matched by path.
+/// Two that meet at a path and share no id are two notes when this device synced both, or when
+/// their list has ours at another path. Otherwise nothing is known of them. Where the history
+/// was seen there is nothing to know: ids tell it all.
+#[derive(Default)]
+struct Seen {
+    /// Every id of the last synced list.
+    synced: BTreeSet<NoteId>,
+    /// Ids their list has, at another path than the file here: that note lives there now, so
+    /// its id is followed as where the history was seen.
+    moved: BTreeSet<NoteId>,
+    carried: bool,
+}
+
+impl Seen {
+    fn new(lists: &[Files<'_>; 3], told: Ids) -> Self {
+        if told == Ids::TellMoves {
+            return Self::default();
+        }
+        let ids = |list: &Files<'_>| -> BTreeSet<NoteId> {
+            list.values()
+                .flat_map(|file| file.ids.iter().copied())
+                .collect()
+        };
+        let theirs = ids(&lists[THEIRS]);
+        let mut moved = BTreeSet::new();
+        for (path, ours) in &lists[OURS] {
+            if let Some(there) = lists[THEIRS].get(path)
+                && !there.ids.is_empty()
+                && ours.ids.is_disjoint(there.ids)
+            {
+                moved.extend(ours.ids.intersection(&theirs));
+            }
+        }
+        Self {
+            synced: ids(&lists[BASE]),
+            moved,
+            carried: true,
+        }
+    }
+
+    /// Whether a file with `ids` is known to be another note than the one holding `held`.
+    fn apart(&self, held: &BTreeSet<NoteId>, ids: &BTreeSet<NoteId>) -> bool {
+        let both = !self.synced.is_disjoint(held) && !self.synced.is_disjoint(ids);
+        self.carried
+            && !held.is_empty()
+            && !ids.is_empty()
+            && held.is_disjoint(ids)
+            && (both || !held.is_disjoint(&self.moved))
+    }
+}
+
+/// What the ids of the three lists are good for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Ids {
+    /// Their list descends from the last synced one: an id at another path is that note,
+    /// moved.
+    TellMoves,
+    /// It does not, or not as far as can be seen: files are matched by path, and ids are only
+    /// carried.
+    Carried,
 }
 
 /// Whether a note still wants its name.
@@ -241,6 +313,7 @@ pub(crate) fn settle(
     ours: &Files<'_>,
     theirs: &Files<'_>,
     numbered: Numbered,
+    told: Ids,
 ) -> Settled {
     let lists: [Files<'_>; 3] = [base, ours, theirs].map(|list| {
         list.iter()
@@ -263,7 +336,7 @@ pub(crate) fn settle(
     let mut settled = Settled::default();
     let mut folds = Folds::default();
     let folders = Folders::of(&lists, &mut folds);
-    let mut notes = notes(&lists);
+    let mut notes = notes(&lists, told);
     let fates = place(&mut notes, &lists, &folders, &mut folds, &mut settled);
     let holders = share_names(&mut notes, &fates, &lists, numbered, &mut folds);
     make_way(&mut notes, &fates, &holders, &mut folds, &mut settled);
@@ -517,8 +590,12 @@ pub(crate) fn in_turn<'a>(
         let before = turns.len();
         for (from, to, of) in waiting {
             let (was, is) = (folds.of(&from), folds.of(&to));
-            // A new spelling of its own name is in nobody's way.
-            if was != is && at.get(&is).is_some_and(|files| *files > 0) {
+            // A new spelling of its own name is in nobody's way but that of another file told
+            // apart by case alone, where the disk can hold both.
+            if at
+                .get(&is)
+                .is_some_and(|files| *files > usize::from(was == is))
+            {
                 held.push((from, to, of));
                 continue;
             }
@@ -924,7 +1001,13 @@ mod tests {
     }
 
     fn go(base: &Owned, ours: &Owned, theirs: &Owned) -> Settled {
-        settle(&view(base), &view(ours), &view(theirs), Numbered::Ours)
+        settle(
+            &view(base),
+            &view(ours),
+            &view(theirs),
+            Numbered::Ours,
+            Ids::TellMoves,
+        )
     }
 
     fn moves(moves: &[(&str, &str)]) -> Vec<(String, String)> {
@@ -932,6 +1015,17 @@ mod tests {
             .iter()
             .map(|(from, to)| ((*from).to_owned(), (*to).to_owned()))
             .collect()
+    }
+
+    #[test]
+    fn a_new_spelling_waits_for_the_file_that_stands_there() {
+        let all = moves(&[("B.md", "b.md"), ("b.md", "b (2).md")]);
+        let here = [String::from("B.md"), String::from("b.md")];
+        let turns: Vec<String> = in_turn(&all, here.iter())
+            .into_iter()
+            .map(|(from, _, _)| from)
+            .collect();
+        assert_eq!(turns, ["b.md", "B.md"]);
     }
 
     /// Which note each file of `here` is, by number. A version is its own hash, and a note's
@@ -1319,7 +1413,13 @@ mod tests {
         assert_eq!(s.ours, moves(&[("meeting.md", "meeting (2).md")]));
         assert_eq!(s.theirs, moves(&[]));
         // Between two heads the second takes the number.
-        let s = settle(&view(&none), &view(&ours), &view(&theirs), Numbered::Theirs);
+        let s = settle(
+            &view(&none),
+            &view(&ours),
+            &view(&theirs),
+            Numbered::Theirs,
+            Ids::TellMoves,
+        );
         assert_eq!(s.theirs, moves(&[("Meeting.md", "Meeting (2).md")]));
         assert_eq!(s.ours, moves(&[]));
         // Exactly one path on both is one note with both versions.

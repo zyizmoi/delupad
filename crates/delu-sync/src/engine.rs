@@ -712,6 +712,23 @@ pub struct SkipRecord {
     pub reason: SkipReason,
 }
 
+/// Whether `heads` were made from all this device last `synced`, named by id and hash: only
+/// then does an id at another path mean the note was moved. Where the history is new, restored
+/// or cut off, it cannot be told.
+fn descends(
+    graph: &BTreeMap<String, GraphManifest>,
+    heads: &[String],
+    synced: &[(String, String)],
+) -> bool {
+    let behind = reachable_from(graph, heads);
+    synced.iter().all(|(id, hash)| {
+        behind.contains(id)
+            && graph
+                .get(id)
+                .is_none_or(|node| hex_encode(&node.hash) == *hash)
+    })
+}
+
 /// Each of `heads` with the hash of its envelope, as `synced` keeps them.
 fn named_heads(graph: &BTreeMap<String, GraphManifest>, heads: &[String]) -> Vec<(String, String)> {
     heads
@@ -3144,6 +3161,8 @@ fn settle_heads(
         &listed(acc),
         &listed(head),
         names::Numbered::Theirs,
+        // Heads are merged against their common ancestor, which both descend from.
+        names::Ids::TellMoves,
     );
     let mut base = ancestor.clone();
     for (list, gone, moves) in [
@@ -5407,11 +5426,17 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                 &journal.apply_intents,
             )
             .await?;
+        let seen = descends(&graph, &folded.heads, &state.synced);
         let mut settled = names::settle(
             &listed(&state.snapshot),
             &listed_here(&local, &mine),
             &listed(&remote.files),
             names::Numbered::Ours,
+            if seen {
+                names::Ids::TellMoves
+            } else {
+                names::Ids::Carried
+            },
         );
         // Mass-delete guard: a wiped or unmounted library must not sync
         // as "delete everything". It pauses before anything is applied
@@ -5581,6 +5606,21 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                 loader.insert(Side::Theirs, path, text.clone());
             }
         }
+        // Where the history was not seen, a base that shares no id with their file is no
+        // ancestor of it: an edit made here is joined to theirs, never merged into it unsaid.
+        if !seen {
+            for (path, base) in &state.snapshot {
+                if let (Some(theirs), Some(ours)) = (remote.files.get(path), local.get(path))
+                    && !base.n.is_empty()
+                    && !theirs.n.is_empty()
+                    && base.n.is_disjoint(&theirs.n)
+                    && ours.hash != base.h
+                    && theirs.h != base.h
+                {
+                    base_states.remove(path);
+                }
+            }
+        }
         for path in &refused {
             base_states.remove(path);
             ours_states.remove(path);
@@ -5621,7 +5661,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             let base_entry = state
                 .snapshot
                 .get(path)
-                .filter(|e| !e.h.is_empty())
+                .filter(|e| !e.h.is_empty() && base_states.contains_key(path))
                 .cloned();
             let mut have_base = false;
             if let Some(entry) = &base_entry {
