@@ -36,6 +36,8 @@ We follow Dropbox. A device that may be a phone has nobody to rename files by ha
 
 Rules 1 to 3 (folders, one note with a new spelling, the same bytes with no history) are built: [sync protocol](sync-protocol.md), "One name on every device". `settle` holds them, and takes rules 4 and 5.
 
+The app learns of renames as they are made, through `HistoryHook::after_rename`, not from a list in the round's report: a round that fails later would lose the report, and with it the renamed note's id.
+
 4. **Two notes** *(waits for the owner)*. The texts differ and there is no history: both stay. The one that is not in the synced copy yet becomes "Trial twin (2)", the app's own numbering, with the first free number. Of two on one device, the one that is not in the last synced list is numbered; if neither is, the later in byte order.
 5. **A numbering made elsewhere is followed.** If a synced note here is gone from their list, a twin stands there, and their list has a new numbered name with the text we last synced, this device's note moves to that name, with any edit made since. Without this rule the edit would merge into the other note.
 
