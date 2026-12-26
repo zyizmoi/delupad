@@ -724,6 +724,9 @@ pub struct Store {
     v6: bool,
     /// FORMAT 6: the 回收站 records as last read or written, by id.
     seen_trash: std::cell::RefCell<HashMap<String, serde_json::Value>>,
+    /// Ids of files found with no record, until theirs is written: the times read off such a
+    /// file are stamped `meta::FOUND`.
+    found: std::cell::RefCell<HashSet<String>>,
     /// Pages leaving the 回收站 for good: written as `purged`, not restored.
     purging: std::cell::RefCell<HashSet<String>>,
     /// FORMAT 5: the library as `load_meta` last took it in or `save_meta`
@@ -3372,6 +3375,7 @@ impl Store {
             place_by_hand: true,
             v6,
             seen_trash: Default::default(),
+            found: Default::default(),
             purging: Default::default(),
             synced: Default::default(),
             name_later: Default::default(),
@@ -3765,14 +3769,21 @@ impl Store {
         }
         if !changes.is_empty() {
             let read = self.merged.borrow().read;
-            meta::commit_over(
+            let written: Vec<String> = changes.iter().map(|c| c.0.clone()).collect();
+            meta::commit_found(
                 &self.top_dir,
                 &self.me,
                 &self.clock,
                 &mut self.merged.borrow_mut(),
                 changes,
+                &self.found.borrow(),
                 &mut vec![],
             )?;
+            let mut found = self.found.borrow_mut();
+            for id in written {
+                found.remove(&id);
+            }
+            drop(found);
             let mut seen = self.seen.borrow_mut();
             match gone {
                 Some(gone) => {
@@ -6484,6 +6495,7 @@ impl Store {
             } else {
                 String::new()
             };
+            self.found.get_mut().insert(id.clone());
             disk.insert(
                 key.clone(),
                 Attached {
@@ -6815,6 +6827,7 @@ impl Store {
         self.inodes.extend(std::mem::take(&mut from.inodes));
         from.inodes_due.set(false);
         self.inodes_due.set(true);
+        self.found.get_mut().extend(from.found.take());
         let mut old_meta = (
             replace(&mut self.seen, take(&mut from.seen)),
             replace(&mut self.merged, take(&mut from.merged)),
@@ -16647,6 +16660,59 @@ mod tests {
         }
     }
 
+    /// A date a device recorded stands over any file time: a copy dated 1970 does not make it
+    /// older, one dated ahead does not move it either.
+    #[test]
+    fn a_found_file_never_dates_a_note_its_maker_recorded() {
+        for (name, wrong) in [("from-1970", 0), ("clock-ahead", now() + 400 * 86_400)] {
+            let (x, y) = (Lib::new(name), Lib::new("found-there"));
+            let mut a = Store::open_as(x.0.clone(), &library_key(&x.0), dev("aaaa")).unwrap();
+            let id = a.create_markdown(&doc("甲"), "").unwrap();
+            a.list();
+            let made = a.index[&id].created;
+            let mut b = Store::open_as(y.0.clone(), &library_key(&y.0), dev("bbbb")).unwrap();
+            carry(&x, &y, "no device");
+            let rel = a.index[&id].rel.clone();
+            crate::vfs::set_modified(&y.0.join(&rel), wrong).unwrap();
+            b.list();
+            carry(&x, &y, "aaaa");
+            carry(&y, &x, "bbbb");
+            for s in [&mut a, &mut b] {
+                let list = s.list();
+                assert_eq!(list.len(), 1, "{name}");
+                assert_eq!(list[0].meta.created, made, "{name}");
+            }
+        }
+    }
+
+    /// Two devices that only found a note (git sync, another tool's folder) agree on the earlier
+    /// day, and a file dated before 1990 does not count as the earlier one.
+    #[test]
+    fn of_two_found_dates_the_earlier_real_one_stands() {
+        for (first, second, stands) in [
+            (1_600_000_000, 1_700_000_000, 1_600_000_000),
+            (1_700_000_000, 1_600_000_000, 1_600_000_000),
+            (1_600_000_000, 0, 1_600_000_000),
+        ] {
+            let (x, y) = (Lib::new("found-once"), Lib::new("found-twice"));
+            let found = |lib: &Lib, d: &str, t: u64| {
+                let p = lib.0.join("note.md");
+                crate::vfs::create_dir_all(&lib.0).unwrap();
+                crate::vfs::write(&p, "x\n").unwrap();
+                crate::vfs::set_modified(&p, t).unwrap();
+                let mut s = Store::open_as(lib.0.clone(), &library_key(&lib.0), dev(d)).unwrap();
+                s.list();
+                s
+            };
+            let (mut a, mut b) = (found(&x, "aaaa", first), found(&y, "bbbb", second));
+            carry(&x, &y, "aaaa");
+            carry(&y, &x, "bbbb");
+            for s in [&mut a, &mut b] {
+                assert_eq!(s.list()[0].meta.created, stands, "{first} {second}");
+            }
+        }
+    }
+
     #[test]
     fn look_keeps_each_devices_field() {
         let lib = Lib::new("look");
@@ -18265,6 +18331,7 @@ mod tests {
             place_by_hand: true,
             v6: false,
             seen_trash: Default::default(),
+            found: Default::default(),
             purging: Default::default(),
             synced: Default::default(),
             name_later: Default::default(),

@@ -101,6 +101,7 @@ impl Store {
             } else {
                 self.seen_trash.clone()
             },
+            found: self.found.clone(),
             purging: Default::default(),
             synced: Default::default(),
             name_later: Default::default(),
