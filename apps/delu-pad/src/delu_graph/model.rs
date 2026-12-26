@@ -25,7 +25,8 @@ use delu_annot::Annotation;
 use delu_embed::Embedder;
 use delu_graph::{
     AreaView, EdgeId, EdgeType, GraphEngine, Hop, Layout, LayoutConfig, LayoutPlan, NoteKey,
-    Path as GraphPath, Point, Power, RelationGate, SimilarPassage, Tension, plan_layout,
+    OutsideLink, Path as GraphPath, Point, Power, RelationGate, SimilarPassage, Tension,
+    plan_layout,
 };
 use gpui::{App, AppContext as _, Context, Entity, EntityId, EventEmitter, Task, WeakEntity};
 
@@ -218,6 +219,10 @@ pub(crate) struct GraphModel {
     build_key: Option<(bool, bool, Vec<String>, usize)>,
     embedder: Option<(Arc<dyn Embedder>, String)>,
     annotations: (Vec<Annotation>, HashMap<String, NoteKey>),
+    /// The links to and from other main folders.
+    outside: Vec<OutsideLink>,
+    /// The library and stamp `outside` was read for.
+    outside_stamp: Option<(PathBuf, u64)>,
     phase: Phase,
     building: bool,
     /// The build that runs; it goes with the library it is for.
@@ -408,6 +413,8 @@ impl GraphModel {
             build_key: None,
             embedder: None,
             annotations: (Vec::new(), HashMap::new()),
+            outside: Vec::new(),
+            outside_stamp: None,
             phase: Phase::Off,
             building: false,
             build_task: None,
@@ -530,6 +537,9 @@ impl GraphModel {
             // lands here): they belong to the workspace, not to the library's model, so they stay. Dropped, the
             // first build had no tensions and the same push later looked unchanged.
             annotations: self.annotations.clone(),
+            // set for the library that is about to open, before it does
+            outside: self.outside.clone(),
+            outside_stamp: self.outside_stamp.clone(),
             ..Self::new()
         };
         cx.notify();
@@ -657,6 +667,32 @@ impl GraphModel {
                 self.schedule_build(false, cx);
             }
         }
+    }
+
+    /// The links between the library at `root` and other main folders. Given before the library
+    /// opens, or while it is open, when a change builds it again.
+    pub(crate) fn set_outside(
+        &mut self,
+        root: &Path,
+        stamp: u64,
+        links: Vec<OutsideLink>,
+        cx: &mut Context<Self>,
+    ) {
+        self.outside_stamp = Some((root.to_path_buf(), stamp));
+        if self.outside == links {
+            return;
+        }
+        self.outside = links;
+        if self.core.as_ref().is_some_and(|c| c.root() == root) {
+            // a patch reads only the changed notes: it cannot take a link away
+            self.full_next = true;
+            self.schedule_build(false, cx);
+        }
+    }
+
+    /// Whether the links given last are the ones for `root` at `stamp`.
+    pub(crate) fn has_outside(&self, root: &Path, stamp: u64) -> bool {
+        matches!(&self.outside_stamp, Some((at, had)) if at == root && *had == stamp)
     }
 
     /// Dev builds only: the mockup's proposals, once per library (see `GraphCore::dev_seed`).
@@ -855,6 +891,7 @@ impl GraphModel {
         // web an update runs whole in one task (it is not sliced like a build), so past the inline
         // threshold it falls through to a sliced full build below.
         let wasm_heavy = cfg!(target_family = "wasm") && core.note_count() > INLINE_UPDATE_NOTES;
+        core.outside.clone_from(&self.outside);
         if !self.full_next && !self.links_only_engine && !first && !wasm_heavy {
             let paths: Vec<String> = self.pending.drain().collect();
             let embedder = self.embedder.as_ref().map(|(e, _)| e.clone());

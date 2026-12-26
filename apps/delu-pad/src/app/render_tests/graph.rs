@@ -1210,6 +1210,95 @@ fn a_narrow_graph_bar_keeps_tensions_in_the_menu(cx: &mut TestAppContext) {
 /// Slice 11 (E1), as amended by slices A and B: Linked here stands inside the panel's
 /// Links group — a quoted line previews in place; only its Open button opens the
 /// linking note at its block, with the quoted words selected.
+/// A link between notes in two main folders: the Graph of the one in front has the other note as
+/// a dot with its line, lists it once, offers nothing that would write about it, and opens it.
+#[gpui::test]
+fn a_link_into_another_main_folder_has_its_dot_and_line(cx: &mut TestAppContext) {
+    crate::test_state::fresh(cx);
+    let base = delu_doc::test_dir::test_dir("delu-graph-across");
+    let files = [
+        ("One/Here.md", "See [out](../Two/There.md) and [[Third]].\n"),
+        ("One/Third.md", "Alone.\n"),
+        ("Two/There.md", "Back to [here](../One/Here.md).\n"),
+        ("Two/Apart.md", "No link to the first folder.\n"),
+    ];
+    for (rel, text) in files {
+        let path = base.join(rel);
+        std::fs::create_dir_all(path.parent().expect("a folder")).expect("temp library");
+        std::fs::write(path, text).expect("note");
+    }
+    cx.update(|cx| {
+        crate::input::bind_keys(cx);
+        crate::editor::keymap::bind_keys(cx);
+        crate::app::bind_keys(cx);
+        crate::themes::load(&crate::settings::prefs().theme_id(), false, Vec::new);
+        let folders = delu_doc::top_folders::TopFolders::transient();
+        let store = crate::shared_store::SharedStore::with_top_folders(folders);
+        store.add_folder(&base.join("One")).expect("first");
+        store.add_folder(&base.join("Two")).expect("second");
+        cx.set_global(store);
+    });
+    let (ws, cx) = cx.add_window_view(Workspace::new);
+    cx.run_until_parked();
+    ws.update(cx, |w, cx| {
+        #[cfg(not(target_family = "wasm"))]
+        w.store.end_loading(Vec::new());
+        let listed = w.store.list();
+        w.entries.set(listed);
+        w.sort();
+        cx.notify();
+    });
+    let here = ws.read_with(cx, |w, _| {
+        let e = w.entries.iter().find(|e| e.meta.rel == "Here.md");
+        e.expect("listed").id.clone()
+    });
+    ws.update_in(cx, |w, window, cx| w.open(&here, window, cx));
+    ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
+    draw_graph_until_ready(cx, &ws, (1440., 900.));
+    let there = ".outside/Two/There.md";
+    ws.read_with(cx, |w, cx| {
+        let scene = w.gx.scene.as_ref().expect("drawn");
+        let mut notes: Vec<&str> = scene.by_path.keys().map(String::as_str).collect();
+        notes.sort_unstable();
+        assert_eq!(notes, [there, "Here.md", "Third.md"]);
+        let links = w.gx_link_entries("Here.md", cx);
+        let to: Vec<_> = links.iter().filter(|l| l.rel == there).collect();
+        assert!(
+            matches!(to.as_slice(), [l] if l.incoming && l.outgoing),
+            "one entry, both ways"
+        );
+        let card = w.gx_card_with("Here.md", there, cx).expect("a card");
+        assert!(
+            card.picks().rows().is_empty(),
+            "nothing to write into a note"
+        );
+    });
+    // on screen it has its title and its folder, never the path the Graph knows it by
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.gx_face(there), ("There".to_owned(), None));
+        assert_eq!(
+            crate::delu_graph::outside::outside_place(there).as_deref(),
+            Some("Two")
+        );
+        assert!(
+            w.gx_face("Here.md").1.is_some_and(|words| words > 0),
+            "a note here is counted"
+        );
+    });
+    ws.update(cx, |w, cx| w.gx_select(Some(there.to_owned()), cx));
+    draw(cx, &ws, (1440., 900.));
+    draw(cx, &ws, (1440., 900.));
+    assert!(cx.debug_bounds("gx-side-title").is_some(), "the panel");
+    assert!(cx.debug_bounds("gx-side-place").is_some(), "its folder");
+    ws.update_in(cx, |w, window, cx| w.gx_open_note(there, window, cx));
+    cx.run_until_parked();
+    ws.read_with(cx, |w, _| {
+        let open = w.current.as_ref().expect("a note is open");
+        let e = w.entries.iter().find(|e| &e.id == open).expect("listed");
+        assert_eq!((e.meta.rel.as_str(), w.view), ("There.md", View::Doc));
+    });
+}
+
 #[gpui::test]
 fn linked_here_in_the_panel_opens_the_linking_note_at_its_block(cx: &mut TestAppContext) {
     let files = [

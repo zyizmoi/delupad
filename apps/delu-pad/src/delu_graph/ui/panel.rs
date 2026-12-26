@@ -329,7 +329,8 @@ pub(crate) fn title_of(h: &Hop) -> String {
 
 pub(crate) fn folder_of(path: &str) -> String {
     path.rsplit_once('/')
-        .map(|(d, _)| d.rsplit('/').next().unwrap_or(d).to_owned())
+        .map(|(d, _)| d.rsplit('/').next().unwrap_or(d))
+        .map(|d| crate::delu_graph::outside::shown_folder(d).to_owned())
         .unwrap_or_default()
 }
 
@@ -381,11 +382,23 @@ struct PreviewData {
 /// whose paths differ only by case are distinct files on most stores; resolving
 /// case-insensitively first would open the wrong one.
 /// The note at `rel` in the Graph's folder `top`: another folder may have one at the same path.
-pub(super) fn entry_by_rel<'a>(
+pub(crate) fn entry_by_rel<'a>(
     entries: &'a crate::entries::Entries,
     top: Option<&str>,
     rel: &str,
 ) -> Option<&'a crate::store::Entry> {
+    // a note of another main folder: that folder's own row is named as the key names it
+    if let Some((folder, rel)) = delu_graph::NoteKey::outside_parts(rel) {
+        let rows = entries.iter().filter_map(|e| {
+            let key = crate::shared_store::top_of_row(&e.id)?;
+            Some((key.to_owned(), e.title.clone()))
+        });
+        let labels = crate::delu_graph::outside::folder_labels(rows);
+        let (there, _) = labels.iter().find(|(_, label)| *label == folder)?;
+        return entries
+            .iter()
+            .find(|e| &e.top == there && e.meta.rel == rel);
+    }
     let here = |e: &&crate::store::Entry| top.is_none_or(|t| e.top == t);
     entries
         .iter()
@@ -572,7 +585,8 @@ impl Workspace {
             if let Some(b) = block {
                 parts.push(format!("\u{b6}{}", b + 1));
             }
-            let folder = folder_of(rel);
+            let folder =
+                crate::delu_graph::outside::outside_place(rel).unwrap_or_else(|| folder_of(rel));
             if !folder.is_empty() {
                 parts.push(folder);
             }
@@ -646,7 +660,7 @@ impl Workspace {
             }
             ExpandedRow::Linked { from, block } => {
                 let entry = self.entries.iter().find(|e| &e.id == from)?;
-                let rel = entry.meta.rel.clone();
+                let rel = self.gx_rel(&self.gx_folder_labels(), entry);
                 let quote = self
                     .gx_linked_lines()
                     .iter()
@@ -1955,6 +1969,7 @@ impl Workspace {
     /// a count is always the rows under it.
     pub(crate) fn gx_link_entries(&self, me: &str, cx: &gpui::App) -> Vec<LinkEntry> {
         let mut out: Vec<LinkEntry> = Vec::new();
+        let labels = self.gx_folder_labels();
         let slot = |out: &mut Vec<LinkEntry>, rel: &str| -> usize {
             if let Some(i) = out.iter().position(|e| e.rel == rel) {
                 return i;
@@ -2037,7 +2052,7 @@ impl Workspace {
             let Some(entry) = self.entries.iter().find(|e| e.id == b.id) else {
                 continue;
             };
-            let rel = entry.meta.rel.clone();
+            let rel = self.gx_rel(&labels, entry);
             let i = slot(&mut out, &rel);
             out[i].incoming = true;
             for l in &b.lines {

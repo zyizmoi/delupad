@@ -55,8 +55,12 @@ pub(crate) struct ScopeUi {
     count: Cell<u64>,
 }
 
-/// The first path segment of a note that sits in a folder.
-fn top_of(path: &str) -> Option<&str> {
+/// The first path segment of a note that sits in a folder. A note of another main folder is in
+/// none of this one's.
+pub(super) fn top_of(path: &str) -> Option<&str> {
+    if delu_graph::NoteKey::outside_parts(path).is_some() {
+        return None;
+    }
     path.split_once('/').map(|(t, _)| t)
 }
 

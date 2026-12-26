@@ -15,6 +15,7 @@ pub(crate) mod library;
 #[cfg(test)]
 mod live_tests;
 pub(crate) mod model;
+pub(crate) mod outside;
 pub(crate) mod prefs;
 pub(crate) mod rules;
 pub(crate) mod still;

@@ -367,6 +367,8 @@ Modifiers stand in the Mac's order everywhere, menus, tooltips and caps alike: �
 | Count pill (phone) | 36 high pill, `--paper-3`, Delu mark + number, 14/650 | Text changes to "reading ¶6" while working |
 | Focus chip | 36 high pill, 1 px `--rule-2`, "Focus ×" | Exit by tap |
 
+**Other main folders.** The Graph is one main folder's. A note of another that is linked directly to or from it is a dot like any note, with its title, that link and nothing else: no similar topic, question or tension. Its side panel and its cards name its folder under the title (`Work/Trips`, mono 11), and count no words, since it is not read. It is in none of this folder's folder filters, its card offers no change, and opening it switches folders as Linked here does.
+
 **One home per connection**, the same in the list and in the Graph, so the three homes add up to everything:
 1. **Tensions** if the notes disagree, linked or not.
 2. else **Links** if the person linked the two notes or set the relation by hand.

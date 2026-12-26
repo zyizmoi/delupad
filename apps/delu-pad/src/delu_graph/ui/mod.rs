@@ -670,6 +670,7 @@ pub(crate) fn day_month(ms: i64) -> String {
 impl Workspace {
     /// Opens the Graph (or one of its views), centred on the open note.
     pub(crate) fn gx_open(&mut self, mode: Mode, cx: &mut Context<Self>) {
+        self.graph_push_outside(cx);
         // a step between the Graph's own views leaves its place with where it was
         if self.view == View::Graph {
             self.nav_capture(cx);
@@ -891,14 +892,19 @@ impl Workspace {
     fn gx_note_days(&self) -> HashMap<delu_graph::NoteKey, u32> {
         let root = crate::store::Store::active_dir();
         let off = crate::time::local_offset();
+        let labels = self.gx_folder_labels();
         self.entries
             .iter()
             .filter(|e| e.meta.folder.is_none())
             .filter_map(|e| {
                 let p = self.store.file_path(&e.key())?;
-                let rel = p.strip_prefix(&root).ok()?;
-                let key =
-                    delu_graph::NoteKey::new(rel.to_string_lossy().replace('\\', "/")).ok()?;
+                let key = match p.strip_prefix(&root) {
+                    Ok(rel) => {
+                        delu_graph::NoteKey::new(rel.to_string_lossy().replace('\\', "/")).ok()?
+                    }
+                    // a note of another main folder, when the Graph has it
+                    Err(_) => delu_graph::NoteKey::new(self.gx_rel(&labels, e)).ok()?,
+                };
                 let day = ((e.meta.modified as i64 + off).div_euclid(86_400))
                     .clamp(0, i64::from(u32::MAX)) as u32;
                 Some((key, day))

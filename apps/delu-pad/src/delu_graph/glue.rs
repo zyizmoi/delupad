@@ -1,7 +1,7 @@
 //! The workspace's side of the graph: what feeds the model (the open library, saves, the watcher, power,
 //! the embedder and the reader's provider) and the actions the UI calls. No UI here.
 
-use gpui::Context;
+use gpui::{App, Context};
 
 use super::core::{ActionError, PickUndo};
 use super::model::{GraphEvent, LlmHandle};
@@ -62,7 +62,13 @@ impl Workspace {
         }
         let embedder = self.graph_embedder();
         let spend = self.reader.spend.clone();
+        let outside = top
+            .as_deref()
+            .and_then(|t| self.graph_new_outside(t, &root, cx));
         let (traces, unchosen_off) = self.graph.update(cx, |g, cx| {
+            if let Some((stamp, links)) = outside {
+                g.set_outside(&root, stamp, links, cx);
+            }
             g.set_prefs(prefs, cx);
             g.set_env(sensed, cx);
             g.set_embedder(embedder.map(|e| (e, EMBED_ID.to_owned())), false, cx);
@@ -190,16 +196,48 @@ impl Workspace {
         });
     }
 
+    /// Links to and from other main folders, read again from the listing: a changed set builds the
+    /// graph again.
+    pub(crate) fn graph_push_outside(&mut self, cx: &mut Context<Self>) {
+        let Some(top) = self.working_top() else {
+            return;
+        };
+        let Some(root) = self.store.top_path(&top) else {
+            return;
+        };
+        if self.graph.read(cx).library() != Some(root.as_path()) {
+            return;
+        }
+        if let Some((stamp, links)) = self.graph_new_outside(&top, &root, cx) {
+            self.graph
+                .update(cx, |g, cx| g.set_outside(&root, stamp, links, cx));
+        }
+    }
+
+    /// The links between `top` and the other main folders, when they may differ from what the graph
+    /// of `root` was last given.
+    fn graph_new_outside(
+        &self,
+        top: &str,
+        root: &std::path::Path,
+        cx: &App,
+    ) -> Option<(u64, Vec<delu_graph::OutsideLink>)> {
+        let stamp = self.graph_outside_stamp(top);
+        (!self.graph.read(cx).has_outside(root, stamp)).then(|| (stamp, self.graph_outside(top)))
+    }
+
     /// The open note was saved to disk.
     pub(crate) fn graph_saved(&mut self, cx: &mut Context<Self>) {
         if let Some(p) = self.reader.path.clone() {
             self.graph.update(cx, |g, cx| g.note_saved(p, cx));
         }
+        self.graph_push_outside(cx);
     }
 
     /// A rename or a move of notes landed: the graph checks which notes there are.
     pub(crate) fn graph_paths_changed(&mut self, cx: &mut Context<Self>) {
         self.graph.update(cx, |g, cx| g.paths_changed(cx));
+        self.graph_push_outside(cx);
     }
 
     /// The watcher saw these notes change (paths relative to the library).
@@ -219,6 +257,7 @@ impl Workspace {
     ) {
         self.graph
             .update(cx, |g, cx| g.notes_changed(changed, removed, rescan, cx));
+        self.graph_push_outside(cx);
     }
 
     /// The Markdown notes of the window's list as (id, path), taken before a tree write lands.

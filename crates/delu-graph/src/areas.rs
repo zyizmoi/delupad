@@ -110,7 +110,9 @@ fn folder_candidates(keys: impl Iterator<Item = String>, share: f32) -> Vec<Stri
     let mut total = 0_usize;
     for k in keys {
         total += 1;
-        if let Some((dir, _)) = k.rsplit_once('/')
+        // a note of another main folder says nothing about this one's folders
+        if crate::NoteKey::outside_parts(&k).is_none()
+            && let Some((dir, _)) = k.rsplit_once('/')
             && let Some(last) = dir
                 .rsplit('/')
                 .next()

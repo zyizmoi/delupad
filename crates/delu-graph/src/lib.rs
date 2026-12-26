@@ -96,8 +96,8 @@ pub use excerpt::{EXCERPT_CHARS, excerpt};
 #[cfg(feature = "testing")]
 pub(crate) use extract::extract_find;
 pub use extract::{
-    ExtractConfig, LinkResolver, NoteSource, ParsedNote, Passage, Question, StemResolver,
-    content_hash, ingest, ingest_with_previous,
+    ExtractConfig, LinkResolver, NoteSource, OutsideLink, ParsedNote, Passage, Question,
+    StemResolver, add_outside_links, content_hash, ingest, ingest_with_previous,
 };
 pub use graph::GraphData;
 pub use ideas::{

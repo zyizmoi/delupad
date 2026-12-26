@@ -827,6 +827,15 @@ struct Parsed {
     front: Vec<String>,
 }
 
+/// What a link in a note names ([`Store::note_links`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Named {
+    /// A file, as a whole path.
+    File(PathBuf),
+    /// The page a `[[…]]` link names.
+    Page(String),
+}
+
 /// A file's modified time and size: what an entry of `ParsedMap` is kept by.
 type Stamp = (web_time::SystemTime, u64);
 
@@ -835,18 +844,37 @@ type Stamp = (web_time::SystemTime, u64);
 /// or by another program is never read as it was. The rest of the API only puts entries in, takes them
 /// out, moves them between copies, or lists them for the cache file (read back through `get` too).
 #[derive(Clone, Default)]
-struct ParsedMap(HashMap<String, (web_time::SystemTime, u64, Parsed)>);
+struct ParsedMap {
+    entries: HashMap<String, (web_time::SystemTime, u64, Parsed)>,
+    /// What a note's links name as last written, for one whose entry a write of ours dropped
+    /// (`written`, `stale`), with the number of that write. Never beside an entry.
+    written: HashMap<String, (u64, LinkNames)>,
+    /// Changes whenever any note's link names do (`Store::links_stamp`).
+    stamp: u64,
+    /// The number at which this map was copied from another (`copy`): a write numbered after
+    /// it is one the other has not seen, or one made here since.
+    copied: u64,
+}
+
+/// A note's `Parsed::files` and `Parsed::front`.
+type LinkNames = (Vec<String>, Vec<String>);
+
+/// A number no other change of any library's link names has had.
+fn next_links_stamp() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
 
 impl ParsedMap {
     /// `id`'s entry, when it was parsed from a file stamped `now`.
     fn get(&self, id: &str, now: Option<Stamp>) -> Option<&Parsed> {
-        let (modified, len, parsed) = self.0.get(id)?;
+        let (modified, len, parsed) = self.entries.get(id)?;
         (now == Some((*modified, *len))).then_some(parsed)
     }
 
     /// Every entry whatever its file says now (`Store::listed_note_ids`).
     fn iter(&self) -> impl Iterator<Item = (&str, &Parsed)> {
-        self.0
+        self.entries
             .iter()
             .map(|(id, (_, _, parsed))| (id.as_str(), parsed))
     }
@@ -854,43 +882,97 @@ impl ParsedMap {
     /// `id`'s entry whatever its file says now: for picking candidates only
     /// (`Store::may_carry_note_id`).
     fn listed(&self, id: &str) -> Option<&Parsed> {
-        self.0.get(id).map(|(_, _, parsed)| parsed)
+        self.entries.get(id).map(|(_, _, parsed)| parsed)
+    }
+
+    /// `id`'s link names as they stand, from its entry or its last write.
+    fn names(&self, id: &str) -> (&[String], &[String]) {
+        match (self.entries.get(id), self.written.get(id)) {
+            (Some((_, _, p)), _) => (&p.files, &p.front),
+            (None, Some((_, (files, front)))) => (files, front),
+            (None, None) => (&[], &[]),
+        }
+    }
+
+    /// Every note's link names (`Store::note_links`).
+    fn all_names(&self) -> impl Iterator<Item = (&str, &[String], &[String])> {
+        let read = self.iter().map(|(id, p)| (id, &p.files[..], &p.front[..]));
+        let written = self.written.iter();
+        read.chain(written.map(|(id, (_, (files, front)))| (id.as_str(), &files[..], &front[..])))
+    }
+
+    fn changed_from(&mut self, id: &str, files: &[String], front: &[String]) {
+        if self.names(id) != (files, front) {
+            self.stamp = next_links_stamp();
+        }
     }
 
     fn insert(&mut self, id: String, (modified, len): Stamp, parsed: Parsed) {
-        self.0.insert(id, (modified, len, parsed));
+        self.changed_from(&id, &parsed.files, &parsed.front);
+        self.written.remove(&id);
+        self.entries.insert(id, (modified, len, parsed));
     }
 
+    /// `id` was written by us with links naming `names`: its entry goes, to be read again.
+    fn written(&mut self, id: &str, (files, front): LinkNames) {
+        self.changed_from(id, &files, &front);
+        self.entries.remove(id);
+        self.written
+            .insert(id.to_owned(), (next_links_stamp(), (files, front)));
+    }
+
+    /// `id` was written by us with its links as they were: its entry goes, to be read again.
+    fn stale(&mut self, id: &str) {
+        if let Some((_, _, p)) = self.entries.remove(id) {
+            let names = (p.files, p.front);
+            self.written
+                .insert(id.to_owned(), (next_links_stamp(), names));
+        }
+    }
+
+    /// `id` is gone.
     fn remove(&mut self, id: &str) {
-        self.0.remove(id);
+        self.changed_from(id, &[], &[]);
+        self.entries.remove(id);
+        self.written.remove(id);
     }
 
     fn clear(&mut self) {
-        self.0.clear();
+        self.entries.clear();
+        self.written.clear();
+        self.stamp = next_links_stamp();
     }
 
     #[cfg(test)]
     fn len(&self) -> usize {
-        self.0.len()
+        self.entries.len()
     }
 
     #[cfg(test)]
     fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.entries.is_empty()
     }
 
     /// The ids that have an entry (what was read, not what it says).
     fn ids(&self) -> impl Iterator<Item = &String> {
-        self.0.keys()
+        self.entries.keys()
     }
 
     fn keep(&mut self, mut keep: impl FnMut(&str) -> bool) {
-        self.0.retain(|id, _| keep(id));
+        let gone = self
+            .entries
+            .keys()
+            .chain(self.written.keys())
+            .filter(|id| !keep(id));
+        let gone: Vec<String> = gone.cloned().collect();
+        for id in gone {
+            self.remove(&id);
+        }
     }
 
     /// The ids whose entry says `stale`: for dropping them, never for deciding anything else.
     fn matching(&self, stale: impl Fn(&str, &Parsed) -> bool) -> Vec<String> {
-        self.0
+        self.entries
             .iter()
             .filter(|(id, (_, _, p))| stale(id, p))
             .map(|(id, _)| id.clone())
@@ -899,40 +981,63 @@ impl ParsedMap {
 
     /// All of it, or `only`'s entry (looked up, not scanned: the map is as long as the library).
     fn copy(&self, only: Option<&str>) -> Self {
+        let copied = next_links_stamp();
         match only {
-            None => self.clone(),
-            Some(id) => Self(
-                self.0
-                    .get(id)
-                    .map(|v| (id.to_string(), v.clone()))
-                    .into_iter()
-                    .collect(),
-            ),
+            None => Self {
+                copied,
+                ..self.clone()
+            },
+            Some(id) => {
+                let entry = self.entries.get(id).map(|v| (id.to_string(), v.clone()));
+                let written = self.written.get(id).map(|v| (id.to_string(), v.clone()));
+                Self {
+                    entries: entry.into_iter().collect(),
+                    written: written.into_iter().collect(),
+                    // it holds less than this one does
+                    stamp: copied,
+                    copied,
+                }
+            }
         }
     }
 
-    /// Takes the entries of `from` this has none for; those it has one for are given back.
+    /// Takes the entries of `from` this has none for, and what `from` wrote itself; the
+    /// entries not kept are given back.
     fn adopt(&mut self, from: &mut Self) -> Vec<(web_time::SystemTime, u64, Parsed)> {
         let mut spare = vec![];
-        for (id, c) in from.0.drain() {
-            match self.0.entry(id) {
-                std::collections::hash_map::Entry::Vacant(v) => {
-                    v.insert(c);
-                }
-                _ => spare.push(c),
+        for (id, (at, names)) in from.written.drain() {
+            let newer_here = self.written.get(&id).is_some_and(|(mine, _)| *mine >= at);
+            if at > from.copied && !newer_here {
+                self.changed_from(&id, &names.0, &names.1);
+                spare.extend(self.entries.remove(&id));
+                self.written.insert(id, (at, names));
             }
+        }
+        for (id, c) in from.entries.drain() {
+            // read before a write made here since the copy: older than what is known
+            let written_since = self
+                .written
+                .get(&id)
+                .is_some_and(|(at, _)| *at > from.copied);
+            if written_since || self.entries.contains_key(&id) {
+                spare.push(c);
+                continue;
+            }
+            self.changed_from(&id, &c.2.files, &c.2.front);
+            self.written.remove(&id);
+            self.entries.insert(id, c);
         }
         spare
     }
 
     /// Every entry with its stamp, to be written to the cache file (which `get` checks when it is read back).
     fn stored(&self) -> impl Iterator<Item = (&String, &web_time::SystemTime, &u64, &Parsed)> {
-        self.0.iter().map(|(id, (m, l, p))| (id, m, l, p))
+        self.entries.iter().map(|(id, (m, l, p))| (id, m, l, p))
     }
 
     #[cfg(test)]
     fn entry_mut(&mut self, id: &str) -> Option<&mut Parsed> {
-        self.0.get_mut(id).map(|c| &mut c.2)
+        self.entries.get_mut(id).map(|c| &mut c.2)
     }
 }
 
@@ -4505,6 +4610,36 @@ impl Store {
             .collect()
     }
 
+    /// Each listed note's file with what its links name, as the last listing or save read them:
+    /// no file is read or looked at.
+    pub fn note_links(&self) -> impl Iterator<Item = (PathBuf, Vec<Named>)> + '_ {
+        self.parsed.all_names().filter_map(|(id, files, front)| {
+            if files.is_empty() && front.is_empty() {
+                return None;
+            }
+            let from = self.path(id);
+            let page = |raw: &str| {
+                let raw = raw.strip_prefix('!').unwrap_or(raw);
+                Named::Page(raw.split(['|', '#']).next().unwrap_or(raw).to_owned())
+            };
+            let named = files
+                .iter()
+                .filter_map(|link| match link.strip_prefix("delu-wiki:") {
+                    Some(raw) => Some(page(raw)),
+                    None => layout::link_target(from.parent()?, link).map(Named::File),
+                });
+            let named = named.chain(front.iter().map(|raw| page(raw))).collect();
+            Some((from, named))
+        })
+    }
+
+    /// Changes whenever what `note_links` returns may have: a reader that keeps the answer asks
+    /// this first.
+    #[must_use]
+    pub fn links_stamp(&self) -> u64 {
+        self.parsed.stamp
+    }
+
     /// The top folder page `id` was in when `job`'s move began, when that was another one.
     fn came_from<'a>(id: &str, job: Option<&'a relink::Rewrite>) -> Option<&'a Path> {
         job.filter(|j| j.was_at.contains_key(id))?
@@ -6403,7 +6538,7 @@ impl Store {
                     })
             });
             for id in stale {
-                self.parsed.remove(&id);
+                self.parsed.stale(&id);
             }
         }
         let pending: HashSet<&str> = found.pending.iter().map(String::as_str).collect();
@@ -7889,7 +8024,8 @@ impl Store {
         let m = m.clone();
         // What `list` read of it is stale (a link added, for `relocate`); it reads it again anyway.
         if !same {
-            self.parsed.remove(id);
+            let names = (self.file_refs(id, doc), self.front_links(id, &xml));
+            self.parsed.written(id, names);
             self.note_file(id);
         }
         // The file is written: it is the baseline now, before the index (which can fail on its own,
@@ -8177,7 +8313,7 @@ impl Store {
             }
             self.gates.note_written(id, new);
         }
-        self.parsed.remove(id);
+        self.parsed.stale(id);
         Ok(true)
     }
 
@@ -9766,7 +9902,8 @@ impl Store {
             m.table_widths = w;
         }
         // The file is the baseline from here, even when the index write below fails (C04-02).
-        self.parsed.remove(id);
+        let names = (self.file_refs(id, &doc), self.front_links(id, text));
+        self.parsed.written(id, names);
         self.note_file(id);
         self.loaded
             .borrow_mut()
@@ -10062,7 +10199,7 @@ impl Store {
             return Err(e);
         }
         self.loaded.borrow_mut().remove(id);
-        self.parsed.remove(id);
+        self.parsed.stale(id);
         let limit = self.settings().history_limit();
         if let Err(e) = crate::versions::snapshot(
             &self.history_base(),
@@ -17322,6 +17459,68 @@ mod tests {
             3,
             "only the added notes and the linking note are read"
         );
+    }
+
+    /// A write of ours keeps the note's link names until the next listing reads them, and the
+    /// stamp changes only when they do.
+    #[test]
+    fn a_write_keeps_what_the_note_links_to() {
+        let first = "See [out](../other/b.md).\n";
+        let (_lib, mut s) = lib_with("links-after-write", &[("a.md", first)]);
+        let id = id_of(&mut s, "a.md");
+        let count = |s: &Store| s.note_links().map(|(_, named)| named.len()).sum::<usize>();
+        let stamp = s.links_stamp();
+        assert_eq!(count(&s), 1);
+        let second = "See [out](../other/b.md). More.\n";
+        s.replace_text(&id, second, first).unwrap();
+        assert_eq!((count(&s), s.links_stamp()), (1, stamp), "the same links");
+        let third = "See [out](../other/b.md) and [[c]].\n";
+        s.replace_text(&id, third, second).unwrap();
+        assert_eq!(count(&s), 2);
+        assert_ne!(s.links_stamp(), stamp);
+    }
+
+    /// Links read or written by a copy of the library are news when the copy is taken back, and
+    /// never undo a write made here meanwhile.
+    #[test]
+    fn adopted_links_move_the_stamp_and_never_undo_a_newer_write() {
+        let stamp_of = |m: &ParsedMap| (m.stamp, m.names("a").0.join(" "));
+        let parsed = |link: &str| Parsed {
+            files: vec![link.to_owned()],
+            ..Default::default()
+        };
+        let at = (web_time::SystemTime::UNIX_EPOCH, 1);
+        let mut here = ParsedMap::default();
+
+        // read by the copy
+        let mut copy = here.copy(None);
+        copy.insert("a".into(), at, parsed("one.md"));
+        let before = here.stamp;
+        here.adopt(&mut copy);
+        assert_ne!(here.stamp, before);
+        assert_eq!(stamp_of(&here).1, "one.md");
+
+        // written by the copy
+        let mut copy = here.copy(Some("a"));
+        copy.written("a", (vec!["two.md".into()], Vec::new()));
+        let before = here.stamp;
+        here.adopt(&mut copy);
+        assert_ne!(here.stamp, before);
+        assert_eq!(stamp_of(&here).1, "two.md");
+
+        // written here after the copy read it
+        let mut copy = here.copy(None);
+        copy.insert("a".into(), at, parsed("old.md"));
+        here.written("a", (vec!["new.md".into()], Vec::new()));
+        let kept = stamp_of(&here);
+        here.adopt(&mut copy);
+        assert_eq!(stamp_of(&here), kept);
+
+        // read by a copy made after the write: the read stands
+        let mut copy = here.copy(None);
+        copy.insert("a".into(), at, parsed("read.md"));
+        here.adopt(&mut copy);
+        assert_eq!(stamp_of(&here).1, "read.md");
     }
 
     /// A rename that lands on a dangling link's target resolves it the same way, with only
