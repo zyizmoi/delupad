@@ -5,7 +5,7 @@
 //! by `^id`, then by position hint, then by identical text, then by text similarity.
 //! Nothing is written to the note.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use delu_ai::{BlockId, BlockSpan, BlockUpdate};
 use delu_md::{Block, BlockKind};
@@ -526,6 +526,48 @@ fn claim(assign: &mut [Option<usize>], claimed: &mut [bool], i: usize, j: Option
     }
 }
 
+/// Gives each new block the unclaimed old block with the same text: the nearest one, the earlier
+/// of two equally near. The old blocks are looked up by their text, so a sync of a long note does
+/// not compare every block with every other. Returns how many old blocks were looked at.
+fn claim_identical(
+    old: &[(usize, Tracked)],
+    claimed: &mut [bool],
+    assign: &mut [Option<usize>],
+    blocks: &[Block],
+) -> usize {
+    // For each text, where it stood: old position to index into `old`.
+    let mut by_text: HashMap<&str, BTreeMap<usize, usize>> = HashMap::new();
+    for (j, (pos, t)) in old.iter().enumerate() {
+        if claimed.get(j) == Some(&false) {
+            by_text.entry(t.text.as_str()).or_default().insert(*pos, j);
+        }
+    }
+    let mut looks = 0;
+    for (i, b) in blocks.iter().enumerate() {
+        if !trackable(b) || assign.get(i).is_some_and(Option::is_some) {
+            continue;
+        }
+        let Some(same) = by_text.get_mut(b.text.as_str()) else {
+            continue;
+        };
+        let before = same.range(..=i).next_back().map(|(p, j)| (*p, *j));
+        let after = same
+            .range(i.saturating_add(1)..)
+            .next()
+            .map(|(p, j)| (*p, *j));
+        looks += usize::from(before.is_some()) + usize::from(after.is_some());
+        let nearest = match (before, after) {
+            (Some(a), Some(z)) if distance(z.0, i) < distance(a.0, i) => Some(z),
+            (a, z) => a.or(z),
+        };
+        if let Some((pos, j)) = nearest {
+            same.remove(&pos);
+            claim(assign, claimed, i, Some(j));
+        }
+    }
+    looks
+}
+
 fn similarity(a: &str, b: &str) -> Option<f64> {
     let (la, lb) = (a.chars().count(), b.chars().count());
     let (lo, hi) = (la.min(lb), la.max(lb));
@@ -636,32 +678,26 @@ impl BlockTracker {
                 .map(|(j, _)| j);
             claim(&mut assign, &mut claimed, h, j);
         }
-        // C: identical text, then D: similar text.
-        for exact in [true, false] {
-            // D is quadratic in the unmatched blocks: past the cap it looks only nearby.
-            let capped = !exact && {
-                let new = blocks
-                    .iter()
-                    .enumerate()
-                    .filter(|(i, b)| trackable(b) && assign.get(*i).is_some_and(Option::is_none))
-                    .count();
-                let old_left = claimed.iter().filter(|c| !**c).count();
-                new.saturating_mul(old_left) > MAX_SIMILAR_PAIRS
-            };
-            let window = capped.then_some(SIMILAR_WINDOW);
-            for (i, b) in blocks.iter().enumerate() {
-                if !trackable(b) || assign.get(i).is_some_and(Option::is_some) {
-                    continue;
-                }
-                let j = pick(&old, &claimed, i, window, |t| {
-                    if exact {
-                        (t.text == b.text).then_some(1.0)
-                    } else {
-                        similarity(&t.text, &b.text)
-                    }
-                });
-                claim(&mut assign, &mut claimed, i, j);
+        // C: identical text.
+        claim_identical(&old, &mut claimed, &mut assign, blocks);
+        // D: similar text, for the few left over. Quadratic in them: past the cap it looks only
+        // nearby.
+        let capped = {
+            let new = blocks
+                .iter()
+                .enumerate()
+                .filter(|(i, b)| trackable(b) && assign.get(*i).is_some_and(Option::is_none))
+                .count();
+            let old_left = claimed.iter().filter(|c| !**c).count();
+            new.saturating_mul(old_left) > MAX_SIMILAR_PAIRS
+        };
+        let window = capped.then_some(SIMILAR_WINDOW);
+        for (i, b) in blocks.iter().enumerate() {
+            if !trackable(b) || assign.get(i).is_some_and(Option::is_some) {
+                continue;
             }
+            let j = pick(&old, &claimed, i, window, |t| similarity(&t.text, &b.text));
+            claim(&mut assign, &mut claimed, i, j);
         }
 
         // Lineage window: trim leading/trailing pairs with the same id and
@@ -1011,6 +1047,97 @@ mod tests {
             elapsed < std::time::Duration::from_secs(5),
             "a 4,000-paragraph sync stays linear, took {elapsed:?}"
         );
+    }
+
+    /// The identical-text pass as it was, comparing every new block with every old one: the
+    /// reference for [`claim_identical`].
+    fn claim_identical_by_scan(
+        old: &[(usize, Tracked)],
+        claimed: &mut [bool],
+        assign: &mut [Option<usize>],
+        blocks: &[Block],
+    ) {
+        for (i, b) in blocks.iter().enumerate() {
+            if !trackable(b) || assign.get(i).is_some_and(Option::is_some) {
+                continue;
+            }
+            let j = pick(old, claimed, i, None, |t| (t.text == b.text).then_some(1.0));
+            claim(assign, claimed, i, j);
+        }
+    }
+
+    fn tracked(src: &str) -> Vec<(usize, Tracked)> {
+        let mut t = BlockTracker::default();
+        t.sync(&blocks(src), None);
+        t.entries
+            .into_iter()
+            .enumerate()
+            .filter_map(|(i, e)| e.map(|e| (i, e)))
+            .collect()
+    }
+
+    /// Repeated, empty and `^id` paragraphs in any order get the same old block as the old pass
+    /// gave them, whatever the earlier passes had already claimed.
+    #[test]
+    fn identical_text_is_matched_as_a_full_scan_matches_it() {
+        let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut next = move |n: u64| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            usize::try_from(seed % n).unwrap()
+        };
+        let pool = [
+            A,
+            B,
+            "Same.",
+            "Same.",
+            "",
+            "---",
+            "Short one.",
+            "Named. ^x",
+            "# Head",
+        ];
+        let note = |next: &mut dyn FnMut(u64) -> usize| {
+            let n = next(24);
+            (0..n)
+                .map(|_| pool[next(pool.len() as u64)])
+                .collect::<Vec<_>>()
+                .join("\n\n")
+        };
+        for round in 0..3_000 {
+            let old = tracked(&note(&mut next));
+            let new = blocks(&note(&mut next));
+            let mut claimed = vec![false; old.len()];
+            let mut assign = vec![None; new.len()];
+            for i in 0..new.len() {
+                if !old.is_empty() && next(8) == 0 {
+                    let j = next(old.len() as u64);
+                    if !claimed[j] {
+                        claim(&mut assign, &mut claimed, i, Some(j));
+                    }
+                }
+            }
+            let (mut claimed_by_scan, mut by_scan) = (claimed.clone(), assign.clone());
+            claim_identical(&old, &mut claimed, &mut assign, &new);
+            claim_identical_by_scan(&old, &mut claimed_by_scan, &mut by_scan, &new);
+            assert_eq!(assign, by_scan, "round {round}");
+            assert_eq!(claimed, claimed_by_scan, "round {round}");
+        }
+    }
+
+    #[test]
+    fn a_long_note_looks_up_each_paragraph_once() {
+        let paras: Vec<String> = (0..3_000).map(|i| format!("Paragraph {i}.")).collect();
+        let old = tracked(&paras.join("\n\n"));
+        let mut moved = paras;
+        moved.swap(10, 2_900);
+        let new = blocks(&moved.join("\n\n"));
+        let mut claimed = vec![false; old.len()];
+        let mut assign = vec![None; new.len()];
+        let looks = claim_identical(&old, &mut claimed, &mut assign, &new);
+        assert!(looks <= 3_100, "{looks} looks");
+        assert_eq!(claimed.iter().filter(|c| **c).count(), 3_000);
     }
 
     #[test]

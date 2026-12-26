@@ -1154,8 +1154,10 @@ impl Workspace {
         self.reader.editing = None;
         self.reader.caret_text = None;
         self.reader.caret_block = None;
+        self.reader.left_waiting.clear();
         self.reader.pending_move = None;
         self.reader.move_history.clear();
+        self.reader.drop_unanswered = false;
         self.reader.wake_at = None;
         self.reader.gate_nothing = false;
         self.reader.nothing_until = 0;
@@ -1191,6 +1193,7 @@ impl Workspace {
     /// and start the margin and the timer.
     pub(crate) fn reader_open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.reader.sync_due = None;
+        self.reader.left_waiting.clear();
         // The previous note's panel state leaves with it, before anything
         // can paint or refresh the new note from a stale list. When its
         // half-typed words could not be written they stay where they were
@@ -2059,8 +2062,10 @@ impl Workspace {
         }));
     }
 
-    /// The caret moved to another paragraph: the one it left has been finished.
-    fn reader_caret_moved(&mut self, cx: &mut Context<Self>) {
+    /// The caret moved to another paragraph: the one it left has been finished. With an edit
+    /// waiting for its pause, the paragraph waits with it, so the move's frame does no work on
+    /// the whole note.
+    pub(crate) fn reader_caret_moved(&mut self, cx: &mut Context<Self>) {
         let Some(ed) = self.editor.as_ref() else {
             return;
         };
@@ -2068,43 +2073,30 @@ impl Workspace {
         if self.reader.caret_block == Some(id) {
             return;
         }
-        // Enter inside a paragraph splits it, so its old text matches no mirror block once the
-        // split is synced: resolve the old paragraph's mirror index before the sync, and leave
-        // by that index after it (the first half keeps the index across the split). No index
-        // (the mirror lagged the typing) falls back to matching the text after the sync. A
-        // stale index (the old paragraph merged away, was deleted, or its split was undone)
-        // is rejected by the leave itself, on the synced mirror.
-        let left_at = self.reader_left_index();
-        self.reader_sync_due(cx);
         let had = self.reader.caret_block.replace(id);
         let now_text = self.reader_caret_text(cx);
         let old = std::mem::replace(&mut self.reader.caret_text, now_text);
-        if had.is_some() {
-            self.reader_leave_paragraph(old.clone(), left_at);
-            self.reader_evaluate(cx);
-            // The paragraph just left is finished: arm its live query with no pause
-            // (slice D), after the evaluate above armed the new paragraph's pause.
-            if let (Some(old_id), Some(path), Some(text)) = (had, self.reader.path.clone(), old)
-                && let Some(ord) = self.gx_live_ordinal(old_id, cx)
-            {
-                let now = super::clock::now_ms();
-                self.gx_live_arm_finished(now, &path, ord, &text, cx);
-            }
+        let Some(had) = had else {
+            self.reader_sync_due(cx);
+            return;
+        };
+        self.reader.left_waiting.push((had, old));
+        if self.reader.sync_due.is_none() {
+            self.reader_sync_due(cx);
         }
     }
 
-    /// The caret paragraph's mirror index as it stands now, before a pending edit is synced
-    /// (see `reader_caret_moved`). Resolving it parses the mirror note, so callers do it only
-    /// when a leave is actually about to happen.
-    fn reader_left_index(&self) -> Option<usize> {
-        let old = self.reader.caret_text.as_deref()?;
+    /// The mirror index of the paragraph with text `old` as the mirror stands now, before a
+    /// pending edit is synced (see `reader_sync_due`). Resolving it parses the mirror note, so
+    /// callers do it only when a leave is actually about to happen.
+    fn reader_left_index(&self, old: Option<&str>) -> Option<usize> {
         let path = self.reader.path.as_deref()?;
-        self.reader.bridge.as_ref()?.block_index_of(path, old)
+        self.reader.bridge.as_ref()?.block_index_of(path, old?)
     }
 
     /// Tells the engine that the paragraph with text `old` was left (caret moved on, or the window lost focus).
     /// `at` is the paragraph's mirror index resolved before a pending edit was synced (see
-    /// `reader_caret_moved`); `Bridge::leave` validates it against the synced mirror (a stale
+    /// `reader_sync_due`); `Bridge::leave` validates it against the synced mirror (a stale
     /// index falls back to matching the text, then to no read).
     fn reader_leave_paragraph(&mut self, old: Option<String>, at: Option<usize>) {
         if let (Some(path), Some(b)) = (self.reader.path.clone(), self.reader.bridge.as_mut()) {
@@ -2123,7 +2115,7 @@ impl Workspace {
         let left_at = if focused {
             None
         } else {
-            self.reader_left_index()
+            self.reader_left_index(self.reader.caret_text.as_deref())
         };
         self.reader_sync_due(cx);
         if !focused {
@@ -2249,6 +2241,10 @@ impl Workspace {
         if keeps_caret_text(self.reader.caret_block, in_block) {
             self.reader.caret_text = self.reader_caret_text(cx);
         }
+        // While a paragraph waits for this sync, typing on does not put it off.
+        if !self.reader.left_waiting.is_empty() && self.reader.sync_due.is_some() {
+            return;
+        }
         self.reader.sync_due = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(SYNC_PAUSE).await;
             let _ = this.update(cx, |w, cx| w.reader_sync_due(cx));
@@ -2256,10 +2252,40 @@ impl Workspace {
     }
 
     /// Brings the mirror up to date if an edit is waiting for it: the margin, the engine and the
-    /// anchors then see the text on screen. Does nothing when none is.
+    /// anchors then see the text on screen. A paragraph that waits for that sync is left after
+    /// it. Does nothing when neither waits.
     pub(crate) fn reader_sync_due(&mut self, cx: &mut Context<Self>) {
-        if self.reader.sync_due.take().is_some() {
+        let due = self.reader.sync_due.take().is_some();
+        let left = std::mem::take(&mut self.reader.left_waiting);
+        // Enter inside a paragraph splits it, so its old text matches no mirror block once the
+        // split is synced: the old paragraph's mirror index is read before the sync, and the
+        // leave goes by that index after it (the first half keeps the index across the split).
+        // No index (the mirror lagged the typing) falls back to matching the text after the
+        // sync. A stale index (the old paragraph merged away, was deleted, or its split was
+        // undone) is rejected by the leave itself, on the synced mirror.
+        let at: Vec<_> = left
+            .iter()
+            .map(|(_, old)| self.reader_left_index(old.as_deref()))
+            .collect();
+        if due {
             self.reader_sync_edit(cx);
+        }
+        if left.is_empty() {
+            return;
+        }
+        for ((_, old), at) in left.iter().zip(at) {
+            self.reader_leave_paragraph(old.clone(), at);
+        }
+        self.reader_evaluate(cx);
+        // A paragraph left is finished: arm its live query with no pause (slice D), after the
+        // evaluate above armed the caret paragraph's pause.
+        for (block, old) in left {
+            if let (Some(path), Some(text)) = (self.reader.path.clone(), old)
+                && let Some(ord) = self.gx_live_ordinal(block, cx)
+            {
+                let now = super::clock::now_ms();
+                self.gx_live_arm_finished(now, &path, ord, &text, cx);
+            }
         }
     }
 
@@ -2280,32 +2306,13 @@ impl Workspace {
         if let Some((_, marks)) = restore {
             self.reader_restore_move(&path, &marks);
         }
-        let moved = self.reader.pending_move.is_some();
-        let mut updates = self
+        // The drop's own map moves the comments it touched; the sync places all the others.
+        let updates = self
             .reader
             .pending_move
             .as_ref()
             .map(|m| m.remapped.clone())
             .unwrap_or_default();
-        if moved {
-            let annotations = self
-                .reader
-                .bridge
-                .as_ref()
-                .map(|b| b.annotations(&path))
-                .unwrap_or_default();
-            for a in annotations {
-                let id = a.id.to_string();
-                if updates.iter().any(|(seen, _, _, _)| *seen == id) {
-                    continue;
-                }
-                if let Some((before, after)) =
-                    moved_context(&md, &a.anchor.exact, &a.anchor.prefix, &a.anchor.suffix)
-                {
-                    updates.push((id, a.anchor.exact.clone(), before, after));
-                }
-            }
-        }
         let changed = self
             .reader
             .bridge
@@ -2372,6 +2379,7 @@ impl Workspace {
         }
         if !moved.marks.is_empty() && !moved.old_md.is_empty() {
             self.reader.move_history.push((moved.old_md, moved.marks));
+            self.reader.drop_unanswered = true;
             if self.reader.move_history.len() > 8 {
                 self.reader.move_history.remove(0);
             }
@@ -5920,6 +5928,19 @@ impl Workspace {
                 });
             }
         }
+        let unshown = cx
+            .try_global::<UndoList>()
+            .into_iter()
+            .flat_map(UndoList::running)
+            .filter_map(|(id, ..)| anchors.get(id).map(|(_, segs)| (id, segs)))
+            .flat_map(|(id, segs)| {
+                segs.iter().filter_map(move |(i, r)| {
+                    let (block, text) = texts.get(*i)?;
+                    let quote = text.get(r.clone())?.to_owned();
+                    Some((*block, id.to_owned(), r.clone(), quote))
+                })
+            })
+            .collect();
         let highlights = self.reader.highlights.iter();
         let told = self
             .reader
@@ -5946,6 +5967,7 @@ impl Workspace {
         ed.update(cx, |e, cx| {
             e.core.anchored = anchored;
             e.margin.by_block = by_block;
+            e.margin.unshown = unshown;
             e.margin.told = told;
             e.margin.active = active;
             e.margin.selected = selected;
@@ -5988,7 +6010,10 @@ impl Workspace {
     }
 
     /// Makes the mirror hold what is on screen now.
-    fn reader_sync_now(&mut self, cx: &gpui::App) {
+    fn reader_sync_now(&mut self, cx: &mut Context<Self>) {
+        if !self.reader.left_waiting.is_empty() {
+            self.reader_sync_due(cx);
+        }
         self.reader.sync_due = None;
         if let Some((path, md)) = self.reader_note(cx)
             && self.reader_follow_rename(&path)
@@ -7122,21 +7147,6 @@ fn wake_delay(
     })
 }
 
-/// The text around the occurrence of `exact` in `md` that the annotation's stored `prefix` and
-/// `suffix` point at, at most 32 characters each side (as an author's highlight stores it), for
-/// re-anchoring an annotation after a paragraph move. The first occurrence put a quote that sat on
-/// a later repeat onto the first one (A09-04).
-fn moved_context(md: &str, exact: &str, prefix: &str, suffix: &str) -> Option<(String, String)> {
-    let (_, at) = anchor::locate(&[md], exact, prefix, suffix)?;
-    let before = md.get(..at.start)?;
-    let after = md.get(at.end..)?;
-    let skip = before.chars().count().saturating_sub(32);
-    Some((
-        before.chars().skip(skip).collect(),
-        after.chars().take(32).collect(),
-    ))
-}
-
 /// Whether an edit may refresh the remembered text of the caret's block: not when the caret has
 /// moved to another block (Enter), whose text the caret observer still needs from the old one.
 fn keeps_caret_text(remembered: Option<u64>, now: Option<u64>) -> bool {
@@ -7352,22 +7362,6 @@ mod source_tests {
         assert_eq!(asked.get(), 0, "the library was not read");
         let _ = source_title(None, library);
         assert_eq!(asked.get(), 1, "a source the mirror lacks still asks it");
-    }
-}
-
-#[cfg(test)]
-mod move_tests {
-    use super::moved_context;
-
-    /// A09-04: a quote on the second "the price" stays on the second after a move elsewhere.
-    #[test]
-    fn a_moved_note_keeps_the_occurrence_its_context_names() {
-        let md = "# N\n\nRaise the price now.\n\nOther words.\n\nLater we cut the price again.\n";
-        let (before, after) = moved_context(md, "the price", "Later we cut ", " again.").unwrap();
-        assert!(before.ends_with("Later we cut "), "{before:?}");
-        assert!(after.starts_with(" again."), "{after:?}");
-        assert!(before.chars().count() <= 32 && after.chars().count() <= 32);
-        assert_eq!(moved_context(md, "absent", "", ""), None);
     }
 }
 

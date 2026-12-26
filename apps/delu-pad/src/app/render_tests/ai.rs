@@ -9,10 +9,11 @@ use super::PermGuard;
     allow(unused_imports, reason = "WORDS serves only the voice filing tests")
 )]
 use super::{
-    SIZES, WORDS, a_card, body_text, consent_open, consent_pending, draw, fake_bridge_http,
-    fake_bridge_http_with, finger, full_return_press, held_key_press, long_note, mock_bridge,
-    note_markdown, note_snapshot, open_files, open_with_note, open_with_text, ready_remote,
-    ready_remote_as, select_text, select_words, text_block, text_blocks, without_id_block,
+    SIZES, WORDS, a_card, block_with_text, body_text, consent_open, consent_pending, draw,
+    fake_bridge_http, fake_bridge_http_with, finger, full_return_press, held_key_press, long_note,
+    mock_bridge, note_markdown, note_snapshot, open_files, open_with_note, open_with_text,
+    ready_remote, ready_remote_as, select_text, select_words, text_block, text_blocks,
+    without_id_block,
 };
 use crate::app::{View, Workspace};
 use crate::delu_graph::ui::Mode;
@@ -2885,6 +2886,169 @@ const LONG_B: &str = "Everyone always says the corner garage raises every price 
 
 #[cfg(not(target_family = "wasm"))]
 const LONG_A_S1: &str = "Everyone always agrees that the rent carries the bill for every cafe on the street and nobody checks the numbers at all here today now.";
+
+/// The mirror's copy of the open note.
+#[cfg(not(target_family = "wasm"))]
+fn mirror_text(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> String {
+    ws.read_with(cx, |w, _| {
+        let path = w.reader.path.as_deref().expect("a note is open");
+        let bridge = w.reader.bridge.as_ref().expect("bridge");
+        bridge.note_text(path).expect("the mirror holds the note")
+    })
+}
+
+/// Moves the editor caret to the start of the block holding `needle`, as an arrow key would.
+#[cfg(not(target_family = "wasm"))]
+fn move_caret_to(ws: &Entity<Workspace>, cx: &mut VisualTestContext, needle: &str) {
+    use delu_doc::editor::core::{Pos, Selection};
+    let id = block_with_text(ws, cx, needle);
+    ws.update(cx, |w, cx| {
+        let ed = w.editor.clone().expect("editor");
+        ed.update(cx, |e, cx| {
+            e.core.sel = Selection::caret(Pos::new(id, 0));
+            cx.notify();
+        });
+    });
+    cx.run_until_parked();
+}
+
+/// The caret leaving an edited paragraph does not sync in that frame: the sync comes with the
+/// typing pause, which typing on does not put off, and the paragraph left is then read once.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn a_paragraph_left_waits_for_the_typing_pause(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
+    let text = format!("# Parking\n\n{LONG_A}\n\n{LONG_B}\n");
+    let (ws, cx) = open_with_text(cx, &text);
+    let (mock, _http) = auto_read_ready_remote(&ws, cx, (1360., 900.));
+    assert_eq!(check_me_and_wait(&ws, cx, &mock), 1, "setup read both");
+    let calls_before = mock.calls();
+    put_caret_at_offset(&ws, cx, "Everyone always agrees", "Everyone always agrees");
+    cx.simulate_input(" loudly, and every mayor says nobody will ever pay the bill for it,");
+    cx.run_until_parked();
+    move_caret_to(&ws, cx, "Everyone always says");
+    assert!(
+        !mirror_text(&ws, cx).contains("loudly"),
+        "the move did no sync"
+    );
+    let step = |cx: &mut VisualTestContext, ms: u64| {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(ms));
+        cx.run_until_parked();
+    };
+    step(cx, 300);
+    assert!(!mirror_text(&ws, cx).contains("loudly"), "not yet paused");
+    cx.simulate_input("So ");
+    step(cx, 60);
+    assert!(
+        mirror_text(&ws, cx).contains("loudly"),
+        "350 ms after the edit, typing on or not"
+    );
+    pump_seconds(cx, 3);
+    let calls = mock.calls();
+    crate::delu_reader::env::set_power_for_test(None);
+    assert_eq!(calls, calls_before + 1, "the paragraph left is read once");
+}
+
+/// Check me inside the pause gets the text on screen, and the paragraph that waited is left.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn check_me_inside_the_pause_finishes_the_paragraph_left(cx: &mut TestAppContext) {
+    let _leaks = crate::leak_check::watch(&["sk-test-000000000000"]);
+    let text = format!("# Parking\n\n{LONG_A}\n\n{LONG_B}\n");
+    let (ws, cx) = open_with_text(cx, &text);
+    let (_mock, _http) = auto_read_ready_remote(&ws, cx, (1360., 900.));
+    put_caret_at_offset(&ws, cx, "Everyone always agrees", "Everyone always agrees");
+    cx.simulate_input(" loudly");
+    cx.run_until_parked();
+    move_caret_to(&ws, cx, "Everyone always says");
+    assert!(ws.read_with(cx, |w, _| !w.reader.left_waiting.is_empty()));
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    let mirrored = mirror_text(&ws, cx);
+    let waiting = ws.read_with(cx, |w, _| w.reader.left_waiting.len());
+    crate::delu_reader::env::set_power_for_test(None);
+    assert!(mirrored.contains("agrees loudly"));
+    assert_eq!(waiting, 0);
+}
+
+/// Another note opened inside the pause drops the waiting sync: the comments catch up when the
+/// note is opened again, each on its words.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn comments_stay_on_their_words_across_a_note_switch_inside_the_pause(cx: &mut TestAppContext) {
+    let files = [
+        (
+            "Parking".to_owned(),
+            "# Parking\n\nThe first paragraph.\n\nRents rose last year.\n".to_owned(),
+        ),
+        ("Other".to_owned(), "# Other\n\nElsewhere.\n".to_owned()),
+    ];
+    let (ws, cx) = open_files(cx, &files);
+    // Opens the note of that file name; `open_files` opens whichever is listed first.
+    let open = |cx: &mut VisualTestContext, name: &str| {
+        cx.update(|window, cx| {
+            ws.update(cx, |w, cx| {
+                let id = w
+                    .entries
+                    .iter()
+                    .find(|e| e.meta.rel == name)
+                    .map(|e| e.id.clone())
+                    .expect("the note is listed");
+                w.open(&id, window, cx);
+            })
+        });
+        draw(cx, &ws, (1360., 900.));
+    };
+    open(cx, "Parking.md");
+    ws.update(cx, |w, _| {
+        let path = w.reader.path.clone().expect("a note is open");
+        let bridge = w.reader.bridge.as_mut().expect("bridge");
+        bridge
+            .annotate_user(
+                &path,
+                delu_annot::Kind::Comment,
+                "Rents rose",
+                "",
+                " last year.",
+                "c",
+            )
+            .expect("the comment");
+    });
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| {
+            let ed = w.editor.clone().expect("editor");
+            window.focus(&ed.read(cx).focus.clone(), cx);
+        })
+    });
+    put_caret_at_offset(&ws, cx, "The first paragraph", "The first");
+    cx.simulate_input(" and longest");
+    cx.run_until_parked();
+    move_caret_to(&ws, cx, "Rents rose");
+    assert!(
+        !mirror_text(&ws, cx).contains("and longest"),
+        "the sync is still waiting as the note is left"
+    );
+    open(cx, "Other.md");
+    open(cx, "Parking.md");
+    pump_seconds(cx, 2);
+    assert!(mirror_text(&ws, cx).contains("and longest"));
+    let quoted = ws.read_with(cx, |w, _| {
+        let path = w.reader.path.clone().expect("a note is open");
+        let bridge = w.reader.bridge.as_ref().expect("bridge");
+        let text = bridge.note_text(&path).expect("the mirror holds the note");
+        let chars: Vec<char> = text.chars().collect();
+        bridge
+            .annotations(&path)
+            .iter()
+            .map(|a| {
+                chars[a.anchor.start..a.anchor.end]
+                    .iter()
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(quoted, ["Rents rose"]);
+}
 
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]

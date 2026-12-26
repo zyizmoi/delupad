@@ -115,6 +115,9 @@ pub(crate) type Painted = Rc<RefCell<HashMap<String, Vec<Bounds<Pixels>>>>>;
 #[derive(Debug, Clone, Default)]
 pub(crate) struct EditorMargin {
     pub(crate) by_block: HashMap<u64, Vec<Mark>>,
+    /// Where the deleted comments with an Undo still on offer stand, as (block, annotation,
+    /// range, quote): nothing draws them, but a drop takes them along.
+    pub(crate) unshown: Vec<(u64, String, Range<usize>, String)>,
     /// What a screen reader calls each mark, before its words: "Fallacy, appeal to motive".
     pub(crate) told: HashMap<String, String>,
     /// The annotation highlighted (hovered or selected).

@@ -1087,6 +1087,305 @@ fn dragging_part_of_a_highlight_leaves_the_rest_and_undo_restores_it(cx: &mut Te
     motion::set_test_level(None);
 }
 
+/// The mirror's copy of the open note.
+fn mirror_of(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> String {
+    ws.read_with(cx, |w, _| {
+        let path = w.reader.path.as_deref().expect("a note is open");
+        let bridge = w.reader.bridge.as_ref().expect("bridge");
+        bridge.note_text(path).expect("the mirror holds the note")
+    })
+}
+
+/// A drop that took no comment along leaves the mirror for the typing pause.
+#[gpui::test]
+fn a_word_drop_with_no_comment_syncs_after_the_pause(cx: &mut TestAppContext) {
+    use crate::design::motion;
+    motion::set_test_level(Some(motion::Level::Off));
+    let (ws, cx) = open_with_text(cx, "# N\n\nsample libra four\n\nsix seven eight\n");
+    draw(cx, &ws, (1440., 900.));
+    let source = block_with_text(&ws, cx, "sample libra");
+    let target = block_with_text(&ws, cx, "six seven");
+    select_text(&ws, cx, source, 0, "sample".len());
+    draw(cx, &ws, (1440., 900.));
+    let press = caret_point(&ws, cx, source, 1) + point(px(1.), px(6.));
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(
+        press + point(px(20.), px(0.)),
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    let aim = caret_point(&ws, cx, target, "six ".len()) + point(px(1.), px(6.));
+    cx.simulate_mouse_move(aim, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
+    cx.simulate_mouse_up(aim, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert!(body_text(&ws, cx, target).contains("sample"));
+    assert!(
+        mirror_of(&ws, cx).contains("sample libra four"),
+        "nothing synced in the drop's frame"
+    );
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(360));
+    cx.run_until_parked();
+    assert!(!mirror_of(&ws, cx).contains("sample libra four"));
+    motion::set_test_level(None);
+}
+
+/// Words that stand twice, each time with a comment: one is dragged, the other stays.
+const TWICE: &str =
+    "# N\n\nsample the rent four\n\nsix seven eight\n\nThe last line has the rent too.\n";
+
+/// `TWICE` with both its comments drawn, and their ids: the dragged one first.
+fn open_twice(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext, [String; 2]) {
+    let (ws, cx) = open_with_text(cx, TWICE);
+    draw(cx, &ws, (1440., 900.));
+    let ids = cx.update(|_, cx| {
+        ws.update(cx, |w, cx| {
+            let path = w.reader.path.clone().expect("a note is open");
+            let bridge = w.reader.bridge.as_mut().expect("bridge");
+            let ids =
+                [("sample ", " four"), ("The last line has ", " too.")].map(|(before, after)| {
+                    bridge
+                        .annotate_user(
+                            &path,
+                            delu_annot::Kind::Comment,
+                            "the rent",
+                            before,
+                            after,
+                            "c",
+                        )
+                        .expect("the comment")
+                        .to_string()
+                });
+            w.reader_refresh(cx);
+            ids
+        })
+    });
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    (ws, cx, ids)
+}
+
+/// Drags the first paragraph's "the rent" to before "seven".
+fn drag_the_rent(ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
+    let source = block_with_text(ws, cx, "sample the rent");
+    let target = block_with_text(ws, cx, "six seven");
+    let at = body_text(ws, cx, source)
+        .find("the rent")
+        .expect("the moved words");
+    select_text(ws, cx, source, at, at + "the rent".len());
+    draw(cx, ws, (1440., 900.));
+    let press = caret_point(ws, cx, source, at + 1) + point(px(1.), px(6.));
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(
+        press + point(px(20.), px(0.)),
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    let slot = body_text(ws, cx, target)
+        .find("seven")
+        .expect("the target word");
+    let aim = caret_point(ws, cx, target, slot) + point(px(1.), px(6.));
+    cx.simulate_mouse_move(aim, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
+    draw(cx, ws, (1440., 900.));
+    cx.simulate_mouse_up(aim, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert!(mirror_of(ws, cx).contains("six the rent"), "the drop");
+}
+
+/// That comment `id` is on "the rent" between these words.
+fn assert_on(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    id: &str,
+    (before, after): (&str, &str),
+) {
+    let found = ws.read_with(cx, |w, _| {
+        let path = w.reader.path.clone().expect("a note is open");
+        let bridge = w.reader.bridge.as_ref().expect("bridge");
+        bridge.annotations(&path)
+    });
+    let a = found
+        .iter()
+        .find(|a| a.id.as_str() == id)
+        .expect("the comment");
+    assert_eq!(a.anchor.exact, "the rent", "{a:?}");
+    assert!(
+        a.anchor.prefix.ends_with(before) && a.anchor.suffix.starts_with(after),
+        "after {before:?}, before {after:?}: {a:?}"
+    );
+}
+
+/// An Undo of a drop, with typing right behind it, still puts each comment back on its own words.
+#[gpui::test]
+fn typing_right_after_an_undone_drop_keeps_each_comment_on_its_words(cx: &mut TestAppContext) {
+    use crate::design::motion;
+    use delu_doc::editor::core::{Pos, Selection};
+    motion::set_test_level(Some(motion::Level::Off));
+    let (ws, cx, [dragged, other]) = open_twice(cx);
+    drag_the_rent(&ws, cx);
+    let target = block_with_text(&ws, cx, "six the rent");
+    cx.update(|window, cx| {
+        let ed = ws.read(cx).editor.clone().expect("the note");
+        ed.update(cx, |e, cx| {
+            assert!(e.core.undo(), "the move is one undo step");
+            e.changed(window, cx);
+        });
+    });
+    cx.run_until_parked();
+    // the caret goes to the end of the target's paragraph, and typing follows at once
+    cx.update(|window, cx| {
+        let ed = ws.read(cx).editor.clone().expect("the note");
+        ed.update(cx, |e, cx| {
+            e.core.sel = Selection::caret(Pos::new(target, e.core.len_of(target)));
+            window.focus(&e.focus, cx);
+            cx.notify();
+        });
+    });
+    cx.run_until_parked();
+    cx.simulate_input(" nine");
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    cx.run_until_parked();
+    assert!(mirror_of(&ws, cx).contains("eight nine"));
+    assert_on(&ws, cx, &dragged, ("sample ", " four"));
+    assert_on(&ws, cx, &other, ("The last line has ", " too."));
+    motion::set_test_level(None);
+}
+
+/// A comment deleted with its Undo still on offer goes with its dragged words, not to the same
+/// words elsewhere.
+#[gpui::test]
+fn a_deleted_comment_on_offer_goes_with_its_dragged_words(cx: &mut TestAppContext) {
+    use crate::design::motion;
+    motion::set_test_level(Some(motion::Level::Off));
+    let (ws, cx, [dragged, other]) = open_twice(cx);
+    ws.update(cx, |w, cx| w.reader_delete(&dragged, cx));
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    drag_the_rent(&ws, cx);
+    ws.update(cx, |w, cx| w.reader_undo(&dragged, cx));
+    cx.run_until_parked();
+    assert_on(&ws, cx, &dragged, ("six ", " seven"));
+    assert_on(&ws, cx, &other, ("The last line has ", " too."));
+    motion::set_test_level(None);
+}
+
+/// A drop moves the comments it touched and no other: one elsewhere on the very words that are
+/// dragged stays where it is, and only the touched comment is written beside the sync.
+#[gpui::test]
+fn a_word_drop_moves_only_the_comments_it_touched(cx: &mut TestAppContext) {
+    use crate::design::motion;
+    use delu_annot::Kind;
+    motion::set_test_level(Some(motion::Level::Off));
+    motion::freeze(Some(std::time::Duration::from_millis(500)));
+    let mut note = "# N\n\nsample the rent four\n\nsix seven eight\n".to_owned();
+    for i in 0..20 {
+        note.push_str(&format!("\nLine {i} holds claim {i} about the rent.\n"));
+    }
+    let (ws, cx) = open_with_text(cx, &note);
+    draw(cx, &ws, (1440., 900.));
+    // (quote, the words before it, the words after it)
+    let mut places = vec![(
+        "the rent".to_owned(),
+        "sample ".to_owned(),
+        " four".to_owned(),
+    )];
+    for i in [3, 7] {
+        let before = format!("Line {i} holds claim {i} about ");
+        places.push(("the rent".to_owned(), before, ".".to_owned()));
+    }
+    for i in 0..18 {
+        let before = format!("Line {i} holds ");
+        places.push((format!("claim {i}"), before, " about".to_owned()));
+    }
+    cx.update(|_, cx| {
+        ws.update(cx, |w, cx| {
+            let path = w.reader.path.clone().expect("a note is open");
+            let bridge = w.reader.bridge.as_mut().expect("bridge");
+            for (quote, before, after) in &places {
+                bridge
+                    .annotate_user(&path, Kind::Comment, quote, before, after, "c")
+                    .expect("the comment");
+            }
+            w.reader_refresh(cx);
+        })
+    });
+    let settle = |cx: &mut VisualTestContext| {
+        for _ in 0..4 {
+            cx.executor()
+                .advance_clock(std::time::Duration::from_secs(1));
+            cx.run_until_parked();
+        }
+    };
+    settle(cx);
+    draw(cx, &ws, (1440., 900.));
+    let writes = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
+        ws.read_with(cx, |w, _| {
+            let bridge = w.reader.bridge.as_ref().expect("bridge");
+            bridge.work_counts().append_writes
+        })
+    };
+    let before_writes = writes(&ws, cx);
+
+    let source = block_with_text(&ws, cx, "sample the rent");
+    let target = block_with_text(&ws, cx, "six seven");
+    let at = body_text(&ws, cx, source)
+        .find("the rent")
+        .expect("the moved words");
+    select_text(&ws, cx, source, at, at + "the rent".len());
+    draw(cx, &ws, (1440., 900.));
+    let press = caret_point(&ws, cx, source, at + 1) + point(px(1.), px(6.));
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(
+        press + point(px(20.), px(0.)),
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    let slot = body_text(&ws, cx, target)
+        .find("seven")
+        .expect("the target word");
+    let aim = caret_point(&ws, cx, target, slot) + point(px(1.), px(6.));
+    cx.simulate_mouse_move(aim, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
+    cx.simulate_mouse_up(aim, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert!(
+        mirror_of(&ws, cx).contains("six the rent"),
+        "a drop that took a comment along syncs at once"
+    );
+    settle(cx);
+    assert!(body_text(&ws, cx, target).contains("the rent"));
+
+    assert_eq!(
+        writes(&ws, cx) - before_writes,
+        2,
+        "the sync's one write and the touched comment's"
+    );
+    let found = ws.read_with(cx, |w, _| {
+        let path = w.reader.path.clone().expect("a note is open");
+        let bridge = w.reader.bridge.as_ref().expect("bridge");
+        bridge.annotations(&path)
+    });
+    assert_eq!(found.len(), places.len());
+    for (quote, before, after) in &places[1..] {
+        assert!(
+            found.iter().any(|a| a.anchor.exact == *quote
+                && a.anchor.prefix.ends_with(before.as_str())
+                && a.anchor.suffix.starts_with(after.as_str())),
+            "{quote:?} stays after {before:?}: {found:?}"
+        );
+    }
+    assert!(
+        found.iter().any(|a| a.anchor.exact == "the rent"
+            && a.anchor.prefix.ends_with("six ")
+            && a.anchor.suffix.starts_with(" seven")),
+        "the dragged comment went with its words: {found:?}"
+    );
+    motion::freeze(None);
+    motion::set_test_level(None);
+}
+
 /// The phone toolbar's "+" opens the block menu wherever the caret is, types nothing, and never
 /// takes a word with it: the word still being composed is kept, also in the title, and so is a
 /// selection.
