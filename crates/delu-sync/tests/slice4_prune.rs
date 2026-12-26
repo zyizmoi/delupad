@@ -4678,6 +4678,7 @@ fn n9_stalled_fork_fold_memory_budget() {
         b: vec![format!("{i:026}")],
         sz: 8_000,
         h: format!("{i:064x}"),
+        n: std::collections::BTreeSet::new(),
         extra: serde_json::Map::new(),
     };
     let path = |i: usize| format!("Notes/Folder {}/note-{:04}.md", i % 20, i);

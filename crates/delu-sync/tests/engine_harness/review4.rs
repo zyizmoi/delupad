@@ -315,6 +315,7 @@ fn a_file_the_removed_device_never_sent_does_not_stop_sync_for_good() {
                 b: vec![BlobId::from_bytes([78; 16]).to_string()],
                 sz: 4,
                 h: delu_crypt::content_hash(b"gone").to_string(),
+                n: std::collections::BTreeSet::new(),
                 extra: serde_json::Map::new(),
             },
         )]),

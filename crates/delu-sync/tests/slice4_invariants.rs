@@ -2905,6 +2905,7 @@ fn n9_fold_memory_budget_at_reference_size() {
         b: vec![format!("{i:026}")],
         sz: 8_000,
         h: format!("{i:064x}"),
+        n: std::collections::BTreeSet::new(),
         extra: serde_json::Map::new(),
     };
     let mut files = BTreeMap::new();
@@ -4648,6 +4649,7 @@ fn rm8_merge_parents_taken_in_id_order() {
         b: vec![format!("{i:026}")],
         sz: 3,
         h: format!("{i:064x}"),
+        n: std::collections::BTreeSet::new(),
         extra: serde_json::Map::new(),
     };
     let id = |n: usize| format!("{n:026}");

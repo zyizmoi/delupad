@@ -41,7 +41,7 @@ use crate::graph::{
     reachable_from, snapshot_at, versions_since,
 };
 use crate::manifest::{
-    DeltaManifest, LeftOut, ManifestEntry, ManifestError, RosterEntry, SnapshotManifest,
+    DeltaManifest, LeftOut, ManifestEntry, ManifestError, NoteId, RosterEntry, SnapshotManifest,
 };
 use crate::names;
 use crate::planner::{
@@ -1014,7 +1014,7 @@ const MAX_SNAPSHOT_BYTES: usize = 16 * 1024 * 1024;
 const REFETCH_WALK_CAP: usize = 512;
 
 /// Current persisted-state layout version (see [`SyncState::version`]).
-pub const STATE_VERSION: u32 = 2;
+pub const STATE_VERSION: u32 = 3;
 
 /// Outcome of a refetch batch (prune design A, P4).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1222,6 +1222,12 @@ impl<'a, V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'a,
             state.last_scan_ms = state.last_scan_ms.max(scan_ms);
         }
         Ok(state)
+    }
+
+    fn mint_note_id(&mut self) -> Result<NoteId, EngineError> {
+        let mut bytes = [0u8; 8];
+        self.rng.fill(&mut bytes)?;
+        Ok(NoteId::from_bytes(bytes))
     }
 
     fn token(&mut self) -> Result<String, EngineError> {
@@ -1816,12 +1822,53 @@ impl TextLoader for MapTextLoader {
     }
 }
 
-fn placeholder_entry(text: &str) -> ManifestEntry {
+/// The entry of a text merged from `sides`, not yet uploaded: the notes of both are in it.
+fn placeholder_entry(text: &str, sides: [Option<&ManifestEntry>; 2]) -> ManifestEntry {
     ManifestEntry {
         b: Vec::new(),
         sz: u64::try_from(text.len()).unwrap_or(u64::MAX),
         h: content_hash(text.as_bytes()).to_string(),
+        n: sides
+            .into_iter()
+            .flatten()
+            .flat_map(|side| side.n.iter().copied())
+            .collect(),
         extra: serde_json::Map::new(),
+    }
+}
+
+/// A copy of a note's text is a note of its own.
+fn another_note(entry: &ManifestEntry) -> ManifestEntry {
+    ManifestEntry {
+        n: BTreeSet::new(),
+        ..entry.clone()
+    }
+}
+
+/// An id is in one entry of a list. Where a merge put it in two, the entry at the path the
+/// synced list has keeps it, else the first in byte order.
+fn one_id_each(list: &mut BTreeMap<String, ManifestEntry>, base: &BTreeMap<String, ManifestEntry>) {
+    let mut holders: BTreeMap<NoteId, Vec<&String>> = BTreeMap::new();
+    for (path, entry) in list.iter() {
+        for id in &entry.n {
+            holders.entry(*id).or_default().push(path);
+        }
+    }
+    let mut extra: Vec<(String, NoteId)> = Vec::new();
+    for (id, paths) in holders.into_iter().filter(|(_, paths)| paths.len() > 1) {
+        let synced = |path: &&&String| base.get(**path).is_some_and(|e| e.n.contains(&id));
+        let kept = paths.iter().find(synced).or_else(|| paths.first()).copied();
+        extra.extend(
+            paths
+                .into_iter()
+                .filter(|path| Some(*path) != kept)
+                .map(|path| (path.clone(), id)),
+        );
+    }
+    for (path, id) in extra {
+        if let Some(entry) = list.get_mut(&path) {
+            entry.n.remove(&id);
+        }
     }
 }
 
@@ -1847,9 +1894,7 @@ fn resent_delta(
         let parent_map = crate::graph::entry_merge_snapshot(graph, &node.parents)?;
         let mut upserts = BTreeMap::new();
         for (path, entry) in &snapshot.files {
-            let same = parent_map
-                .get(path)
-                .is_some_and(|old| old.b == entry.b && old.sz == entry.sz && old.h == entry.h);
+            let same = parent_map.get(path).is_some_and(|old| old == entry);
             if !same {
                 upserts.insert(path.clone(), entry.clone());
             }
@@ -3012,17 +3057,19 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                         their_sides
                             .insert(path.to_string(), (their_device.to_string(), theirs.clone()));
                     }
-                    acc.insert(path.to_string(), placeholder_entry(&text));
+                    let sides = [ours_entry.as_ref(), theirs_entry.as_ref()];
+                    acc.insert(path.to_string(), placeholder_entry(&text, sides));
                     texts.insert(path.to_string(), text);
                 }
                 PlannedAction::ConflictCopy {
                     merged_text: Some(text),
                     copy_path,
                 } => {
-                    acc.insert(path.to_string(), placeholder_entry(&text));
+                    let sides = [ours_entry.as_ref(), theirs_entry.as_ref()];
+                    acc.insert(path.to_string(), placeholder_entry(&text, sides));
                     texts.insert(path.to_string(), text);
                     if let Some(entry) = &theirs_entry {
-                        acc.insert(copy_path, entry.clone());
+                        acc.insert(copy_path, another_note(entry));
                     }
                 }
                 PlannedAction::ConflictCopy {
@@ -3030,7 +3077,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                     copy_path,
                 } => {
                     if let Some(entry) = &theirs_entry {
-                        acc.insert(copy_path, entry.clone());
+                        acc.insert(copy_path, another_note(entry));
                     }
                 }
                 PlannedAction::SetAside { copy_path } => {
@@ -3039,7 +3086,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                         texts.insert(copy_path.clone(), text);
                     }
                     if let Some(entry) = &ours_entry {
-                        acc.insert(copy_path, entry.clone());
+                        acc.insert(copy_path, another_note(entry));
                     }
                     if let Some(entry) = &theirs_entry {
                         acc.insert(path.to_string(), entry.clone());
@@ -3642,6 +3689,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             b: entry.blob_ids,
             sz: u64::try_from(bytes.len()).unwrap_or(u64::MAX),
             h: hash,
+            n: BTreeSet::new(),
             extra: serde_json::Map::new(),
         })
     }
@@ -3673,7 +3721,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         let mut restored = 0usize;
         let mut lost = Vec::new();
         for (path, entry) in &state.snapshot {
-            if !is_synced(path) || present.contains(path) {
+            if !is_synced(path) || present.contains(path) || entry.h.is_empty() {
                 continue;
             }
             let bytes = match self.base_text(&entry.h).await? {
@@ -4523,7 +4571,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                     | EngineError::BlobHashMismatch { .. }
                     | EngineError::MissingContent { .. },
                 ) => {
-                    let earlier = from.snapshot.get(&path);
+                    let earlier = from.snapshot.get(&path).filter(|e| !e.h.is_empty());
                     let kept = earlier.map(|e| e.h.as_str());
                     let (names, whole) = versions_since(&graph, &folded.heads, &path, kept);
                     // Where what is behind cannot be told, the entry stays:
@@ -5207,8 +5255,11 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             };
             if named.contains(&base.h) && remote.files.get(path).is_none_or(|e| e.h != base.h) {
                 dropped.insert(path.clone(), base.h.clone());
-                state.snapshot.remove(path);
-                old_snapshot.remove(path);
+                for list in [&mut state.snapshot, &mut old_snapshot] {
+                    if let Some(entry) = list.get_mut(path) {
+                        entry.lose_text();
+                    }
+                }
             }
         }
         let (mut local, mut new_index, scan1_ms) = self
@@ -5218,7 +5269,10 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         // before anything is matched by path. What is done on this disk is done first, so a
         // round cut short finds each file at its new name.
         let mut settled = names::settle(
-            &names::hashes(&state.snapshot, |e| &e.h),
+            &names::hashes(&state.snapshot, |e| &e.h)
+                .into_iter()
+                .filter(|(_, hash)| !hash.is_empty())
+                .collect(),
             &names::hashes(&local, |f| &f.hash),
             &names::hashes(&remote.files, |e| &e.h),
             names::Numbered::Ours,
@@ -5311,7 +5365,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         let mut loader = MapTextLoader {
             texts: HashMap::new(),
         };
-        for (path, entry) in &state.snapshot {
+        for (path, entry) in state.snapshot.iter().filter(|(_, e)| !e.h.is_empty()) {
             base_states.insert(path.clone(), FileState::new(entry.h.clone()));
         }
         for (path, file) in &local {
@@ -5360,7 +5414,11 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             // Base text (RC2): stored copy checked against its entry
             // hash; a missing/mismatched copy is refetched by blob id
             // (hash-verified) — never invented text.
-            let base_entry = state.snapshot.get(path).cloned();
+            let base_entry = state
+                .snapshot
+                .get(path)
+                .filter(|e| !e.h.is_empty())
+                .cloned();
             let mut have_base = false;
             if let Some(entry) = &base_entry {
                 if let Some(bytes) = self.base_text(&entry.h).await? {
@@ -6158,13 +6216,16 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                 }
                 Err(error) => return Err(error),
             };
-            let entry = match self.upload_file(path, &bytes, &mut journal).await {
+            let mut entry = match self.upload_file(path, &bytes, &mut journal).await {
                 Err(error) if is_stale_epoch(&error) => {
                     return Ok(self.cut_short(report, &state));
                 }
                 Err(error) => return self.held_back(error, report, &state),
                 Ok(entry) => entry,
             };
+            if let Some(known) = intended.get(path).or_else(|| pull_snapshot.get(path)) {
+                entry.n.clone_from(&known.n);
+            }
             // No base text yet (RC2): it is stored only at the push
             // commit, after the manifest PUT succeeds.
             intended.insert(path.clone(), entry.clone());
@@ -6273,11 +6334,22 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             keep.extend(numbered.iter().map(|path| names::fold(path)));
         }
         journal.sealed_keep = keep;
+        // Every note of the list has an id of its own.
+        one_id_each(&mut reader_intended, &pull_snapshot);
+        for (path, entry) in &mut reader_intended {
+            if entry.n.is_empty() && !is_own_file(path) {
+                entry.n.insert(self.mint_note_id()?);
+            }
+            if let Some(mine) = pushed_snapshot.get_mut(path)
+                && mine.h == entry.h
+            {
+                mine.n.clone_from(&entry.n);
+            }
+        }
         let mut delta_upserts: BTreeMap<String, ManifestEntry> = BTreeMap::new();
         for (path, entry) in &reader_intended {
-            let same = reader_base
-                .get(path)
-                .is_some_and(|base| base.b == entry.b && base.sz == entry.sz && base.h == entry.h);
+            // A change of the ids alone is sent too.
+            let same = reader_base.get(path) == Some(entry);
             if !same {
                 delta_upserts.insert(path.clone(), entry.clone());
             }
@@ -6590,5 +6662,31 @@ mod tests {
             state.synced, synced,
             "a journal without one changes nothing"
         );
+    }
+}
+
+#[cfg(test)]
+mod ids {
+    use super::*;
+
+    #[test]
+    fn an_id_is_in_one_entry() {
+        let id = NoteId::from_bytes([1; 8]);
+        let entry = |ids: &[NoteId]| ManifestEntry {
+            n: ids.iter().copied().collect(),
+            ..ManifestEntry::from_chunks(&[], b"")
+        };
+        let both = |a: &str, b: &str| {
+            BTreeMap::from([(a.to_owned(), entry(&[id])), (b.to_owned(), entry(&[id]))])
+        };
+        let mut list = both("a.md", "b.md");
+        one_id_each(
+            &mut list,
+            &BTreeMap::from([("b.md".to_owned(), entry(&[id]))]),
+        );
+        assert!(list["a.md"].n.is_empty() && list["b.md"].n.contains(&id));
+        let mut list = both("a.md", "b.md");
+        one_id_each(&mut list, &BTreeMap::new());
+        assert!(list["a.md"].n.contains(&id) && list["b.md"].n.is_empty());
     }
 }

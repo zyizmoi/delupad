@@ -826,6 +826,7 @@ impl Case {
                             b: vec![BlobId::from_bytes(content).to_string()],
                             sz: 4,
                             h: delu_crypt::content_hash(b"gone").to_string(),
+                            n: std::collections::BTreeSet::new(),
                             extra: serde_json::Map::new(),
                         },
                     )]),
