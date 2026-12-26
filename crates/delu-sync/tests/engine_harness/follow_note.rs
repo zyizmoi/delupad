@@ -398,8 +398,11 @@ impl Run {
             while let Some(a) = reached.pop() {
                 unseen.retain(|&b| {
                     let pair = (a.min(b), a.max(b));
-                    let near =
-                        !self.born[a].is_disjoint(&self.born[b]) || self.joined.contains(&pair);
+                    // Sync numbers a note on its own, and another can then be made at that name.
+                    let named = |n: usize| -> BTreeSet<String> {
+                        self.born[n].iter().map(|path| unnumbered(path)).collect()
+                    };
+                    let near = !named(a).is_disjoint(&named(b)) || self.joined.contains(&pair);
                     reached.extend(near.then_some(b));
                     !near
                 });
