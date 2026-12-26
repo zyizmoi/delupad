@@ -2297,6 +2297,7 @@ impl Workspace {
         let show_el = if sheet {
             keyed(
                 icon_btn("cx-show-in-graph", "dl-graph")
+                    .aria_label("Show in graph")
                     .size(px(40.))
                     .debug_selector(|| "cx-show-in-graph".into())
                     .on_click(cx.listener(move |w, _, _, cx| {
@@ -2383,6 +2384,7 @@ impl Workspace {
                                     .child(show_el)
                                     .child(keyed(
                                         icon_btn("cx-close", "dl-x")
+                                            .aria_label("Close Connections")
                                             .size(px(40.))
                                             .debug_selector(|| "cx-close".into())
                                             .on_click(cx.listener(|w, _, window, cx| {
