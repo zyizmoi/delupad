@@ -358,6 +358,16 @@ pub(crate) fn removed_too_sentence(names: &[&str]) -> Option<String> {
 const DIFFERS: &str = "differs: where both changed, both versions stay in the note and you choose";
 const DIFFER: &str = "differ: where both changed, both versions stay in the note and you choose";
 
+/// What the last step says about the notes that are only in the synced copy. The count is the
+/// one [`shared_notes`] is read with.
+pub(crate) fn arriving_notes(only_there: usize) -> Option<String> {
+    match only_there {
+        0 => None,
+        1 => Some("1 note from the synced copy will arrive here.".to_owned()),
+        n => Some(format!("{n} notes from the synced copy will arrive here.")),
+    }
+}
+
 /// What the last step says about the notes a new device shares with the synced
 /// copy, before its first sync: the line over the counts, then each count with
 /// what happens to those notes. None when there are none.
