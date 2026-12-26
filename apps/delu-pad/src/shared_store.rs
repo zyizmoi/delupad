@@ -830,7 +830,10 @@ impl SharedStore {
             .iter()
             .filter_map(|r| Some((r, r.store.as_ref()?)));
         stores
-            .flat_map(|(r, s)| s.note_links().map(|(at, named)| (r.key.clone(), at, named)))
+            .flat_map(|(r, s)| {
+                s.note_links()
+                    .map(move |(at, named)| (r.key.clone(), at, named))
+            })
             .collect()
     }
 
