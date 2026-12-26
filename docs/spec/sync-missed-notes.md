@@ -1,6 +1,6 @@
 # Sync never misses a note, never strands the last edit, never litters
 
-Status: design, 26 December 2026. Slices 1 and 3 are built. It covers three faults a two-device trial found. Sync has not been switched on for anyone, so nothing here migrates or cleans up an old library. The merge of two versions of one note does not change ([sync protocol](sync-protocol.md), section 3).
+Status: design, 26 December 2026. Slices 1, 3 and 5 are built. It covers three faults a two-device trial found. Sync has not been switched on for anyone, so nothing here migrates or cleans up an old library. The merge of two versions of one note does not change ([sync protocol](sync-protocol.md), section 3).
 
 **Waits for the owner:** the numbering in 1.3, rule 4, and the sentence for the constitution in 1.6. Everything else can be built now.
 
@@ -82,19 +82,7 @@ The reason: without it, one of the two notes cannot exist on the other device at
 
 ## 2. The last edit before you leave
 
-Leaving the app sends the last edit: built, see [sync protocol](sync-protocol.md), section 7.6. What is left is quitting.
-
-### 2.4 Quitting a computer app
-
-| | |
-|---|---|
-| macOS | ⌘Q saves and hides the app at once. If `has_unsent` says so, or a round is running, the app stays hidden for at most 5 seconds until the round ends, then quits. With nothing unsent it quits at once. A click in the Dock or a second launch in that time reaches the same process: the quit is cancelled and the window comes back as it was |
-| Windows, Linux | Quits at once and sends at the next open. GPUI cannot hide the app there (`hide` is empty on both), and a second launch starts a second process (`main.rs:584`: no single-instance guard) that would run a round on the same sync state as the one still leaving. Switching to another window before quitting sends the edit already |
-| Logging out, shutting down, a restart for an update | Quits at once and sends at the next open |
-
-Built in `quit` (`app.rs:926`): after `save_for_close`, on macOS only, `cx.hide()` and a wait on the round raced with `SEND_WAIT` (5 s), in the shape of the `QuitDeadline` wait that is there. Becoming active again clears the wait. `cx.hide()` makes the window inactive, which must not start a second check.
-
-**At the next open** the round that starts with the app already compares the disk with the last synced list, so it sends what was left. Nothing new is needed.
+Built: leaving the app and quitting it, see [sync protocol](sync-protocol.md), section 7.6.
 
 ## 3. Joining a synced copy
 
@@ -141,13 +129,12 @@ All the person's files and all deletes go in the round that finds them, so a ren
 
 ## 5. Slices
 
-Each can be merged by itself. Slices 1 (leaving sends the last edit) and 3 (a skipped file is shown) are built.
+Each can be merged by itself. Slices 1 (leaving sends the last edit), 3 (a skipped file is shown) and 5 (quitting on a Mac sends first) are built.
 
 | | Slice | Proved by |
 |---|---|---|
 | 2 | **Joining adds no files** (3.3) | `joining_with_an_older_copy_makes_no_second_file`, `a_note_does_not_wait_for_the_apps_own_files`, `a_rename_goes_whole_while_own_files_wait` (`engine_harness/joining.rs`); `the_later_stamp_wins_both_ways_round`, `a_damaged_shard_gives_way` (`own_files.rs`) |
 | 4 | **One name everywhere** (1.4). Rules 1 to 3 can start; rules 4 and 5 and the links wait for the owner | `names.rs`: `accents_and_capitals_fold_to_one_name`, `settling_is_the_same_on_both_devices` (random lists; settling twice changes nothing). `engine_harness/one_name.rs`: `twins_made_on_two_devices_both_reach_both`, `twins_published_at_once_settle_without_a_bounce`, `an_edit_follows_its_note_to_the_numbered_name`, `a_capitals_only_rename_never_leaves_the_note_missing`, `a_folder_spelling_is_published_once`, `twin_pictures_both_stay`. `fs_vault.rs`: `a_new_spelling_renames_in_place`. `delu-doc`: `a_numbered_note_keeps_its_versions_and_its_links` |
-| 5 | **Quitting on a Mac sends first** (2.4). | `quit_waits_for_the_round_and_no_longer_than_five_seconds`, `quit_with_nothing_unsent_is_at_once`, `coming_back_cancels_the_quit` (`render_tests/dsync.rs`; the test platform's `hide` must stop panicking first) |
 
 The engine tests need a disk that ignores capitals on every machine that runs them: `MemoryVault::folding()` in `crates/delu-ports/src/testing.rs`, which finds a file by its folded name and lists the spelling it was given. Each engine test runs with one folding and one ordinary vault, then with two of each.
 
