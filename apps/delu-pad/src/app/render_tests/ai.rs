@@ -7890,6 +7890,22 @@ fn a_manual_check_that_flags_nothing_says_so_and_leaves_no_phrase(cx: &mut TestA
             .contains("nothing to add")),
         "a check that landed nothing left no phrase behind"
     );
+    // The person asked, so the answer waits for them: it stays until the note changes.
+    let word = |cx: &mut VisualTestContext| {
+        ws.read_with(cx, |w, cx| w.reader.bar_status(cx, ws.entity_id()).word)
+    };
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(60));
+    cx.run_until_parked();
+    assert_eq!(word(cx), "nothing new", "a minute later");
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("editor");
+        ed.update(cx, |e, _| e.core.insert_text(" Then it stopped."));
+        w.reader_changed(window, cx);
+        w.reader_sync_due(cx);
+    });
+    assert_eq!(ws.read_with(cx, |w, _| w.reader.nothing_until), 0);
+    assert_ne!(word(cx), "nothing new", "the note changed");
 }
 
 /// Comments on the note change nothing: "nothing to add" is a normal result and shows nothing

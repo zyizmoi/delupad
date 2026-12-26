@@ -164,8 +164,14 @@ pub(crate) fn find_quote(hay: &str, needle: &str) -> Option<(usize, usize)> {
     Some(first)
 }
 
-/// Like [`find_quote`]'s tolerant pass, but without regard to case: the
-/// stream comparison folds case as well as marks and spacing.
+/// Marks a model closes or wraps a quote with that are not words of the note.
+const EDGE_MARKS: [char; 16] = [
+    '.', ',', ';', ':', '!', '?', '"', '\'', '\u{2026}', '\u{2018}', '\u{2019}', '\u{201c}',
+    '\u{201d}', '\u{3002}', '\u{ff01}', '\u{ff1f}',
+];
+
+/// Like [`find_quote`]'s tolerant pass, but without regard to case or to the
+/// marks at the quote's two ends. The words themselves must all be there.
 pub(crate) fn find_quote_insensitive(hay: &str, needle: &str) -> Option<(usize, usize)> {
     fn key(s: &str) -> Vec<char> {
         quote_stream(s)
@@ -173,7 +179,7 @@ pub(crate) fn find_quote_insensitive(hay: &str, needle: &str) -> Option<(usize, 
             .map(|t| t.0.to_lowercase().next().unwrap_or(t.0))
             .collect()
     }
-    let needle = needle.trim();
+    let needle = needle.trim_matches(|c: char| c.is_whitespace() || EDGE_MARKS.contains(&c));
     if needle.is_empty() {
         return None;
     }
@@ -317,98 +323,50 @@ fn content_words(tokens: &[(String, usize, usize)]) -> Vec<String> {
         .collect()
 }
 
-/// Longest common subsequence length of two word lists (small inputs).
-fn lcs_len(a: &[String], b: &[String]) -> usize {
-    let mut prev = vec![0usize; b.len() + 1];
-    let mut cur = vec![0usize; b.len() + 1];
-    for x in a {
-        for (j, y) in b.iter().enumerate() {
-            cur[j + 1] = if x == y {
-                prev[j] + 1
-            } else {
-                prev[j + 1].max(cur[j])
-            };
-        }
-        std::mem::swap(&mut prev, &mut cur);
-        cur.fill(0);
-    }
-    prev[b.len()]
-}
-
-/// The nearest passage to `needle` inside `hay` (local models only): the
-/// quote's content words, in order, covering at least 70% of them (and at
-/// least three), inside one passage. A block holding a single sentence
-/// anchors on that sentence at half agreement. Two equally good passages
-/// give up: the anchor must be unambiguous. The span is always the
+/// The passage of `hay` that `needle` quotes with a few words left out (local
+/// models only: "learn better when rested" for "learn better when they are
+/// rested"). Every word of the quote stands in the passage, in order, with at
+/// most three of the note's words between them. Quotes with fewer than three
+/// telling words, and two such passages, give up. The span is always the
 /// note's own text.
-pub(crate) fn find_quote_fuzzy(hay: &str, needle: &str) -> Option<(usize, usize)> {
-    let hay_words = word_tokens(hay);
-    let needle_words = word_tokens(needle);
-    let want = content_words(&needle_words);
-    if want.len() < 3 || hay_words.is_empty() {
+pub(crate) fn find_quote_skipping(hay: &str, needle: &str) -> Option<(usize, usize)> {
+    const MAX_SKIPPED: usize = 3;
+    let words = word_tokens(hay);
+    let want = word_tokens(needle);
+    if content_words(&want).len() < 3 {
         return None;
     }
-    let score = |span_words: &[(String, usize, usize)]| -> usize {
-        lcs_len(&want, &content_words(span_words))
-    };
-    // Sentence candidates (whole sentences of the haystack).
-    let mut sentences: Vec<(usize, usize)> = Vec::new();
-    let mut start = 0usize;
-    for (i, c) in hay.char_indices() {
-        if matches!(c, '.' | '?' | '!' | '。' | '！' | '？') {
-            let end = i + c.len_utf8();
-            if hay[start..end].trim().chars().any(char::is_alphanumeric) {
-                sentences.push((start, end));
-            }
-            start = end;
-        }
-    }
-    if hay[start..].trim().chars().any(char::is_alphanumeric) {
-        sentences.push((start, hay.len()));
-    }
-    let in_span = |a: usize, b: usize| -> Vec<(String, usize, usize)> {
-        hay_words
+    let mut found: Option<(usize, usize)> = None;
+    for lo in 0..words.len() {
+        let mut rest = want.iter().peekable();
+        let mut span = None;
+        for (i, (word, start, end)) in words
             .iter()
-            .filter(|(_, s, e)| *s >= a && *e <= b)
-            .cloned()
-            .collect()
-    };
-    let mut best: Option<(usize, usize, usize)> = None;
-    let mut tie = false;
-    let mut consider = |s: usize, e: usize, sc: usize| match best {
-        None => best = Some((sc, s, e)),
-        Some((bs, _, _)) if sc > bs => {
-            best = Some((sc, s, e));
-            tie = false;
-        }
-        Some((bs, ba, bb)) if sc == bs && sc > 0 => {
-            // The same passage found twice (a window inside its
-            // sentence) is not ambiguity; two disjoint ones are.
-            if s >= bb || e <= ba {
-                tie = true;
+            .skip(lo)
+            .take(want.len() + MAX_SKIPPED)
+            .enumerate()
+        {
+            if rest.next_if(|(w, _, _)| w == word).is_none() {
+                if i == 0 {
+                    break;
+                }
+                continue;
+            }
+            let from = span.map_or(*start, |(a, _)| a);
+            span = Some((from, *end));
+            if rest.peek().is_none() {
+                break;
             }
         }
-        _ => {}
-    };
-    for &(a, b) in &sentences {
-        consider(a, b, score(&in_span(a, b)));
-    }
-    let width = needle_words.len();
-    for lo in 0..hay_words.len() {
-        for wlen in width..=(width + 3).min(hay_words.len() - lo) {
-            let span = &hay_words[lo..lo + wlen];
-            let (a, b) = (span[0].1, span[wlen - 1].2);
-            consider(a, b, score(span));
+        let Some((a, b)) = span.filter(|_| rest.peek().is_none()) else {
+            continue;
+        };
+        if found.is_some_and(|(_, end)| a >= end) {
+            return None;
         }
+        found = Some((a, b));
     }
-    let (matched, a, b) = best?;
-    if tie && matched > 0 {
-        return None;
-    }
-    let single = sentences.len() == 1;
-    let enough = matched >= 3 && matched * 10 >= want.len() * 7;
-    let half = single && matched >= 2 && matched * 2 >= want.len();
-    if enough || half { Some((a, b)) } else { None }
+    found
 }
 
 /// Cuts a model text field where the reply's JSON skeleton leaks in, and
