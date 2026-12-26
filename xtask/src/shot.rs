@@ -63,6 +63,11 @@ const SHOTS: &[Shot] = &[
         needs: "DELU_NARROW_WINDOW_SHOTS",
     },
     Shot {
+        name: "two-folders",
+        test: "two_folders_offscreen",
+        needs: "DELU_TWO_FOLDER_SHOTS",
+    },
+    Shot {
         name: "mermaid-dump",
         test: "mermaid::tests::dump",
         needs: "FDL_MERMAID_DUMP",

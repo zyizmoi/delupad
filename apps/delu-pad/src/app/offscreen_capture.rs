@@ -2615,3 +2615,131 @@ fn narrow_window_pictures(dir: &std::path::Path, width: f32, dark: bool) {
         .expect("the window closes");
     cx.run_until_parked();
 }
+
+/// Pictures of a link between two main folders at 1352x900, light and dark, in the folder
+/// `DELU_TWO_FOLDER_SHOTS`: the Graph (the other folder's note as a dot, with its line), the Graph
+/// with that dot picked, and Connections beside the linking note. The libraries are temporary ones
+/// the test writes.
+#[test]
+#[ignore = "a picture tool, not a check: run it with cargo xtask shot two-folders"]
+fn two_folders_offscreen() {
+    let Ok(dir) = std::env::var("DELU_TWO_FOLDER_SHOTS") else {
+        return;
+    };
+    let dir = std::path::PathBuf::from(dir);
+    std::fs::create_dir_all(&dir).expect("shots dir");
+    for dark in [false, true] {
+        two_folders_pictures(&dir, dark);
+    }
+    crate::design::motion::set_test_level(None);
+}
+
+/// One window of [`two_folders_offscreen`].
+fn two_folders_pictures(dir: &std::path::Path, dark: bool) {
+    let look = if dark { "dark" } else { "light" };
+    let root = delu_doc::app_dirs::reset_test_root("two-folders-offscreen");
+    crate::settings::clear_prefs_for_test();
+    crate::settings::set_has_folders(false);
+    delu_doc::store::Store::set_active_dir(&root);
+    crate::settings::load();
+    // still pictures: the layout and the camera land at once
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    for (rel, body) in [
+        (
+            "Essays/Parking.md",
+            "# Parking\n\nCities copy the same [quota](../Work/Street survey.md). See [[Newsletter]].\n",
+        ),
+        (
+            "Essays/Newsletter.md",
+            "# Newsletter\n\nFriday: [[Parking]].\n",
+        ),
+        (
+            "Work/Street survey.md",
+            "# Street survey\n\nHalf the spaces stood empty. Written up in [Parking](../Essays/Parking.md).\n",
+        ),
+    ] {
+        let path = root.join(rel);
+        std::fs::create_dir_all(path.parent().expect("a folder")).expect("the library");
+        std::fs::write(path, body).expect("a note");
+    }
+    let text = std::sync::Arc::new(gpui_platform_apple::AppleTextSystem::new());
+    let assets: std::sync::Arc<dyn gpui::AssetSource> = std::sync::Arc::new(crate::assets::Assets);
+    let mut cx = HeadlessAppContext::with_platform(text, assets, || {
+        gpui_platform::current_headless_renderer()
+    });
+    cx.update(|cx| {
+        crate::delu_fonts::load(cx);
+        cx.set_global(SharedStore::with_top_folders(
+            delu_doc::top_folders::TopFolders::transient(),
+        ));
+        for folder in ["Essays", "Work"] {
+            cx.global::<SharedStore>()
+                .add_folder(&root.join(folder))
+                .expect("a main folder");
+        }
+    });
+    cx.run_until_parked();
+    let handle = cx
+        .open_window(gpui::size(px(1352.), px(900.)), |window, cx| {
+            cx.new(|cx| Workspace::new(window, cx))
+        })
+        .expect("a window");
+    cx.run_until_parked();
+    let mut prefs = crate::settings::prefs();
+    prefs.appearance = look.into();
+    crate::settings::set_prefs_for_test(prefs);
+    cx.update(|cx| {
+        crate::settings::sync_dark(cx);
+        crate::themes::load(&crate::settings::prefs().theme_id(), false, Vec::new);
+    });
+    let ws = handle.root(&mut cx).expect("the workspace root");
+    let any: AnyWindowHandle = handle.into();
+    handle
+        .update(&mut cx, |w, window, cx| {
+            // the listing with its links read, as once loading ends
+            w.store.end_loading(Vec::new());
+            let listed = w.store.list();
+            w.entries.set(listed);
+            w.sort();
+            let note = w.entries.iter().find(|e| e.meta.rel == "Parking.md");
+            let id = note.expect("listed").id.clone();
+            w.open(&id, window, cx);
+            w.reader_open(window, cx);
+            w.gx_open(crate::delu_graph::ui::Mode::Graph, cx);
+        })
+        .expect("the Graph opens");
+    let shot = |cx: &mut HeadlessAppContext, name: &str| {
+        settle_frames(cx, any);
+        cx.capture_screenshot(any)
+            .expect("a screenshot")
+            .save(dir.join(format!("{name}-{look}.png")))
+            .expect("the PNG");
+    };
+    let there = ".outside/Work/Street survey.md";
+    let drawn = (0..200).any(|_| {
+        settle_frames(&mut cx, any);
+        cx.update(|app| {
+            let scene = ws.read(app).gx.scene.as_ref();
+            scene.is_some_and(|s| s.by_path.contains_key(there))
+        })
+    });
+    assert!(drawn, "the Graph has the other folder's note");
+    shot(&mut cx, "graph");
+    handle
+        .update(&mut cx, |w, _, cx| w.gx_select(Some(there.to_owned()), cx))
+        .expect("the dot is picked");
+    shot(&mut cx, "graph-dot");
+    handle
+        .update(&mut cx, |w, window, cx| {
+            w.gx_open_note("Parking.md", window, cx);
+            w.gx.note_connections = true;
+            cx.notify();
+        })
+        .expect("Connections");
+    // the note's arrival runs on the real clock
+    std::thread::sleep(Duration::from_millis(600));
+    shot(&mut cx, "connections");
+    cx.update_window(any, |_, window, _| window.remove_window())
+        .expect("the window closes");
+    cx.run_until_parked();
+}

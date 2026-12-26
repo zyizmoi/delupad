@@ -2268,9 +2268,7 @@ impl Workspace {
             .path(&from, &to)
             .is_some_and(|p| p.steps.len() == 1);
         let title_for = |s: &Workspace, k: &str| {
-            s.entries
-                .iter()
-                .find(|e| e.meta.rel.eq_ignore_ascii_case(k))
+            entry_by_rel(&s.entries, s.working_top().as_deref(), k)
                 .map(|e| crate::settings::display_title(&e.title))
                 .unwrap_or_else(|| k.to_owned())
         };
@@ -2491,10 +2489,7 @@ impl Workspace {
                 let shown = scene.map_or(0, |s| s.lines_visible(self.gx.mask));
                 let focus = if phone_focused || !self.gx_touch_phone() {
                     self.gx.selected.as_ref().map(|sel| {
-                        let title = self
-                            .entries
-                            .iter()
-                            .find(|e| e.meta.rel.eq_ignore_ascii_case(sel))
+                        let title = entry_by_rel(&self.entries, self.working_top().as_deref(), sel)
                             .map(|e| crate::settings::display_title(&e.title))
                             .unwrap_or_else(|| sel.clone());
                         let connections = self
