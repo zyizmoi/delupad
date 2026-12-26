@@ -1048,6 +1048,18 @@ pub(super) const FOUND: u64 = 1;
 /// A file time before 1990 is a file system's mistake, not when a note was made or changed.
 const EARLIEST_SECS: u64 = 631_152_000;
 
+/// The stamp of a time read off a found file whose id has the record `fields`: [`FOUND`], or just
+/// past its deletion when the note was deleted before. The id comes from the path, so a new file
+/// under a deleted note's name has that note's id, but not its day.
+fn found_stamp(fields: &BTreeMap<String, Won>) -> u64 {
+    ["gone", "trashed", "purged"]
+        .iter()
+        .filter_map(|k| fields.get(*k))
+        .map(|w| w.ts.saturating_add(1))
+        .max()
+        .unwrap_or(FOUND)
+}
+
 /// Whether `new` takes field `field` from `old`: the later stamp, ties to the larger device id.
 /// Between two times that were only found the earlier one stands, as the later is the day the file
 /// arrived.
@@ -1120,7 +1132,7 @@ pub(super) fn commit_found(
         for (item, field, v) in changes {
             let time = matches!(field.as_str(), "created" | "modified");
             let ts = if time && found.contains(&item) {
-                FOUND
+                merged.items.get(&item).map_or(FOUND, found_stamp)
             } else {
                 ts
             };

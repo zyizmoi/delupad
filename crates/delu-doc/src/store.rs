@@ -16685,6 +16685,28 @@ mod tests {
         }
     }
 
+    /// A new file under the name of a note in the Trash has its own day, not that note's.
+    #[test]
+    fn a_new_file_under_a_trashed_notes_name_has_its_own_day() {
+        let lib = Lib::new("name-again");
+        let p = lib.0.join("note.md");
+        let put = |t: u64| {
+            crate::vfs::create_dir_all(&lib.0).unwrap();
+            crate::vfs::write(&p, "x\n").unwrap();
+            crate::vfs::set_modified(&p, t).unwrap();
+        };
+        put(1_600_000_000);
+        let mut s = lib.open();
+        assert_eq!(s.list()[0].meta.created, 1_600_000_000);
+        s.trash_files(&["note.md"]).1.unwrap();
+        assert!(s.list().is_empty());
+        put(1_700_000_000);
+        assert_eq!(s.list()[0].meta.created, 1_700_000_000);
+        let again = lib.open().list();
+        assert_eq!(again[0].meta.created, 1_700_000_000);
+        assert_eq!(again[0].meta.modified, 1_700_000_000);
+    }
+
     /// Two devices that only found a note (git sync, another tool's folder) agree on the earlier
     /// day, and a file dated before 1990 does not count as the earlier one.
     #[test]
