@@ -344,6 +344,11 @@ pub struct SyncState {
     pub applied: Option<String>,
     /// Last-synced snapshot map (the merge base).
     pub snapshot: BTreeMap<String, ManifestEntry>,
+    /// Paths the last round could not take, with the hash of the file then
+    /// there (empty: none). Until that changes, only a later round's try can
+    /// help, so it is not something waiting to be sent.
+    #[serde(default)]
+    pub refused: BTreeMap<String, String>,
     /// Roster from the newest snapshot manifest folded.
     pub roster: Vec<RosterEntry>,
     /// Highest key epoch seen.
@@ -401,6 +406,7 @@ impl Default for SyncState {
             head: None,
             applied: None,
             snapshot: BTreeMap::new(),
+            refused: BTreeMap::new(),
             roster: Vec::new(),
             epoch: 0,
             since_snapshot: 0,
@@ -4597,30 +4603,37 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
     }
 
     /// Whether anything here is still to be sent: a file that differs from the
-    /// last synced list, or a manifest or a write a round left unfinished.
-    /// Asks the disk (size and time, reading only files that changed), never
-    /// the server, and writes nothing.
+    /// last synced list, other than as the last round had to leave it, or a
+    /// manifest not yet published. Asks the disk (size and time, reading only
+    /// files that changed), never the server, and writes nothing.
     ///
     /// # Errors
     /// The saved state or the folder cannot be read.
     pub async fn has_unsent(&mut self) -> Result<bool, EngineError> {
+        if self.read_only {
+            return Ok(false);
+        }
         let mut state = self.load_state().await?;
         let journal = self.load_journal().await?;
-        if journal.sealed_manifest.is_some()
-            || journal.apply_intents.iter().any(|intent| !intent.committed)
-        {
+        if journal.sealed_manifest.is_some() {
             return Ok(true);
         }
         replay_commits(&journal, &mut state);
         let (local, _, _) = self
             .scan_local(&state.local_index, state.last_scan_ms)
             .await?;
-        let mut synced = state
+        let synced = state
             .snapshot
-            .iter()
-            .filter(|(path, _)| is_synced(path) && VaultPath::new(path.as_str()).is_ok());
-        Ok(synced.clone().count() != local.len()
-            || synced.any(|(path, entry)| local.get(path).is_none_or(|file| file.hash != entry.h)))
+            .keys()
+            .filter(|path| is_synced(path) && VaultPath::new(path.as_str()).is_ok());
+        Ok(local.keys().chain(synced).any(|path| {
+            let here = local.get(path).map_or("", |file| file.hash.as_str());
+            let sent = state
+                .snapshot
+                .get(path)
+                .map_or("", |entry| entry.h.as_str());
+            here != sent && state.refused.get(path).is_none_or(|left| left != here)
+        }))
     }
 
     /// [`Self::sync_round`] without what it wrote.
@@ -5754,6 +5767,24 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         state.roster = remote.roster.clone();
         state.epoch = state.epoch.max(folded.epoch);
         state.since_snapshot = folded.since_snapshot;
+        state.refused = report
+            .skip_reasons
+            .iter()
+            .filter(|skip| {
+                matches!(
+                    skip.reason,
+                    SkipReason::BadEntry
+                        | SkipReason::HistoryRefused
+                        | SkipReason::UnwritablePath
+                        | SkipReason::NameNotAllowed
+                )
+            })
+            .map(|skip| {
+                let here = post_local.get(&skip.path);
+                let here = here.map_or_else(String::new, |file| file.hash.clone());
+                (skip.path.clone(), here)
+            })
+            .collect();
         state.local_index = post_index.clone();
         state.last_scan_ms = scan2_ms;
         self.save_state_and_compact(&state, &mut journal).await?;

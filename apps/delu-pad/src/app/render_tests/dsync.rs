@@ -1652,7 +1652,7 @@ mod restored_server {
     #[gpui::test]
     fn a_skipped_file_is_tried_again(cx: &mut TestAppContext) {
         let _serial = serial_guard();
-        let (mut app, _peer) = synced_pair(cx);
+        let (app, _peer) = synced_pair(cx);
         let changed = || {
             let mut report = delu_sync::engine::RoundReport::default();
             report.skip_reasons.push(delu_sync::engine::SkipRecord {
@@ -1676,6 +1676,55 @@ mod restored_server {
             assert!(wait > 60_000, "{wait}");
         });
         app.cx.run_until_parked();
+    }
+
+    fn asked(app: &App<'_>) -> usize {
+        app.http.server.lock().unwrap().net.asked.len()
+    }
+
+    #[gpui::test]
+    fn leaving_with_only_a_refused_file_asks_the_server_nothing(cx: &mut TestAppContext) {
+        let _serial = serial_guard();
+        // A note that never landed here.
+        let (mut app, _peer) = skipped(cx);
+        app.sync();
+        let before = asked(&app);
+        leave(&mut app);
+        assert_eq!(asked(&app), before);
+    }
+
+    #[cfg(unix)]
+    #[gpui::test]
+    fn leaving_with_an_edit_that_cannot_be_merged_here_asks_the_server_nothing(
+        cx: &mut TestAppContext,
+    ) {
+        use std::os::unix::fs::PermissionsExt as _;
+        let _serial = serial_guard();
+        let (mut app, peer) = synced_pair(cx);
+        let folder = app.root.join("Kept");
+        std::fs::create_dir(&folder).expect("folder");
+        app.write("Kept/Note.md", "one\n");
+        app.sync();
+        peer.round();
+        let path = VaultPath::new("Kept/Note.md").expect("path");
+        let old = block_on(peer.notes.read(&path)).expect("read");
+        let old = delu_crypt::content_hash(&old).to_string();
+        block_on(peer.notes.write_if_unchanged(&path, &old, b"theirs\n")).expect("write");
+        peer.round();
+        app.write("Kept/Note.md", "mine\n");
+        let allow = |mode| std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(mode));
+        allow(0o555).expect("read only");
+        app.sync();
+        app.sync();
+        let skipped = app
+            .ws
+            .read_with(app.cx, |w, _| w.sync.native.delu_skips.len());
+        let before = asked(&app);
+        leave(&mut app);
+        let after = asked(&app);
+        allow(0o755).expect("writable again");
+        assert_eq!(skipped, 1);
+        assert_eq!(after, before);
     }
 
     #[gpui::test]
