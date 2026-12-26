@@ -322,10 +322,9 @@ impl Run {
         }
         for line in &self.written {
             prop_assert!(
-                // A clash of one paragraph puts its markers on the line.
-                all.contains(&format!("{line}\n"))
-                    || all.contains(&format!("{line}<!--"))
-                    || self.deleted.contains(line),
+                // A clash of one paragraph puts its markers on a line, before it or after. Each
+                // line ends in its own number, so none is part of another.
+                all.contains(line) || self.deleted.iter().any(|gone| gone.contains(line)),
                 "lost: {line}: {files:?} {all}"
             );
         }
