@@ -200,6 +200,18 @@ pub(crate) struct Native {
     /// The note stamps the last scan held, and the focus pass's five-minute window.
     #[cfg(not(target_family = "wasm"))]
     focus: focus::FocusStamps,
+    /// What Delu Sync's last round left at the paths it wrote: the watcher reporting one of
+    /// them as it was left is not reporting an edit.
+    #[cfg(not(target_family = "wasm"))]
+    delu_written: std::collections::HashMap<String, Option<delu_ports::Meta>>,
+    /// Paths the watcher reported while a round ran, judged when it ends.
+    #[cfg(not(target_family = "wasm"))]
+    delu_held: std::collections::BTreeSet<String>,
+    /// The watcher lost events while a round ran.
+    #[cfg(not(target_family = "wasm"))]
+    delu_held_rescan: bool,
+    /// The app was left while a round ran: look for unsent changes again when it ends.
+    pub(crate) delu_leave_again: bool,
     /// Delu Sync's own debounce (the same 120-second calm shape as git's).
     pub(crate) delu_debounce: delu_ports::CommitDebounce,
     /// A Delu Sync round is running (on the background executor natively; as

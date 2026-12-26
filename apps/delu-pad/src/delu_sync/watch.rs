@@ -1,6 +1,7 @@
 //! The library watcher: `delu_native::VaultWatcher` on the open library's folder, and what
 //! the app does with a batch.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -67,6 +68,8 @@ pub(crate) struct Digest {
     pub(crate) notes: Vec<String>,
     /// Notes that are gone.
     pub(crate) removed: Vec<String>,
+    /// Every path the batch names, changed or gone.
+    pub(crate) paths: BTreeSet<String>,
     /// True if anything at all changed: sync's debounce counts it as an edit.
     pub(crate) any: bool,
     /// The system lost events: look at everything again.
@@ -157,6 +160,7 @@ impl Digest {
 
     fn add(&mut self, c: &Change) {
         let p = c.path.as_str();
+        self.paths.insert(p.to_owned());
         self.conflict_copy |= delu_sync::detect_conflict_copy(p).is_some();
         // Only the library's own notes: nothing inside a hidden folder (`.delu`, `.obsidian`,
         // `.assets`) is one. The app writes its history and metadata there, and the reader treats

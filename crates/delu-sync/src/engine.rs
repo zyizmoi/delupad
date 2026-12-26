@@ -27,8 +27,8 @@ use delu_crypt::{
     split_change, verify_change,
 };
 use delu_ports::{
-    Clock, HttpClient, HttpMethod, PortError, RandomSource, SecretStore, SyncStateStore, Vault,
-    VaultPath,
+    Clock, HttpClient, HttpMethod, Meta, PortError, RandomSource, SecretStore, SyncStateStore,
+    Vault, VaultPath,
 };
 use serde::{Deserialize, Serialize};
 
@@ -804,6 +804,18 @@ pub struct RoundReport {
     /// Devices the server signed out when this round made that change, beyond
     /// those signed out at the Recover: one let in since gets no key.
     pub signed_out: Vec<String>,
+    /// Each path the round wrote or removed, as it left it: a watcher that
+    /// reports one is not reporting an edit.
+    pub written: Vec<Written>,
+}
+
+/// What a round left at a path it wrote.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Written {
+    /// The path, relative to the library.
+    pub path: String,
+    /// The size and time of the file there; `None` when the round removed it.
+    pub left: Option<Meta>,
 }
 
 /// Why the key change a Recover owes could not be made (§7.2).
@@ -1032,6 +1044,8 @@ pub struct SyncEngine<'a, V: Vault + Sync, R: RandomSource + Send, H: HistoryHoo
     folder: Option<String>,
     /// The device list the round's merged heads name.
     listed: Vec<RosterEntry>,
+    /// What the running round wrote, for [`RoundReport::written`].
+    written: Vec<Written>,
 }
 
 impl<'a, V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'a, V, R, H> {
@@ -1071,6 +1085,7 @@ impl<'a, V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'a,
             allow_mass_delete: false,
             folder: None,
             listed: Vec::new(),
+            written: Vec::new(),
         }
     }
 
@@ -3024,6 +3039,13 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             .await
         {
             Ok(()) => {
+                // A file that cannot be looked at is left out: it then reads as an edit.
+                if let Ok(meta) = self.vault.stat(&vault_path).await {
+                    self.written.push(Written {
+                        path: path.to_string(),
+                        left: Some(meta),
+                    });
+                }
                 let mark = CLASH_OPEN.as_bytes();
                 if let Some(old_bytes) = replaced
                     && new_bytes.windows(mark.len()).any(|w| w == mark)
@@ -3098,6 +3120,10 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             .await
         {
             Ok(()) => {
+                self.written.push(Written {
+                    path: path.to_string(),
+                    left: None,
+                });
                 self.history.after_remove(path, &old_bytes);
                 Ok(Ok(()))
             }
@@ -4554,10 +4580,45 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
     /// # Errors
     /// [`EngineError`] on transport, graph, manifest, crypto or planner
     /// failure, or [`EngineError::Rollback`] when the pinned head is gone.
+    pub async fn sync_round(&mut self) -> Result<RoundReport, EngineError> {
+        self.written.clear();
+        let mut report = self.round().await?;
+        report.written = std::mem::take(&mut self.written);
+        Ok(report)
+    }
+
+    /// Whether anything here is still to be sent: a file that differs from the
+    /// last synced list, or a manifest or a write a round left unfinished.
+    /// Asks the disk (size and time, reading only files that changed), never
+    /// the server, and writes nothing.
+    ///
+    /// # Errors
+    /// The saved state or the folder cannot be read.
+    pub async fn has_unsent(&mut self) -> Result<bool, EngineError> {
+        let mut state = self.load_state().await?;
+        let journal = self.load_journal().await?;
+        if journal.sealed_manifest.is_some()
+            || journal.apply_intents.iter().any(|intent| !intent.committed)
+        {
+            return Ok(true);
+        }
+        replay_commits(&journal, &mut state);
+        let (local, _, _) = self
+            .scan_local(&state.local_index, state.last_scan_ms)
+            .await?;
+        let mut synced = state
+            .snapshot
+            .iter()
+            .filter(|(path, _)| is_synced(path) && VaultPath::new(path.as_str()).is_ok());
+        Ok(synced.clone().count() != local.len()
+            || synced.any(|(path, entry)| local.get(path).is_none_or(|file| file.hash != entry.h)))
+    }
+
+    /// [`Self::sync_round`] without what it wrote.
     // Reason: one round is one sequence; splitting it would scatter the
     // pull/apply/publish ordering the seal-once journal depends on.
     #[allow(clippy::too_many_lines)]
-    pub async fn sync_round(&mut self) -> Result<RoundReport, EngineError> {
+    async fn round(&mut self) -> Result<RoundReport, EngineError> {
         let mut report = RoundReport::default();
         self.blob_cache.clear();
         // What a Recover owes comes first. While it is not made, the round

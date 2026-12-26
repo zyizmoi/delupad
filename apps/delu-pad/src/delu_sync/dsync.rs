@@ -1913,6 +1913,51 @@ pub(crate) async fn run_round(
     })?)
 }
 
+/// Whether the library at `root` holds anything a round would still send. Looks at the disk
+/// only: no request, nothing written.
+pub(crate) async fn has_unsent(
+    ports: &Ports,
+    secrets: &(dyn SecretStore + Send + Sync),
+    prefs: &prefs::SyncPrefs,
+    root: &Path,
+    vault_id: VaultId,
+) -> Result<bool, delu_sync::engine::EngineError> {
+    let mut rng = platform_random();
+    let config = client_config(prefs, None);
+    let mut client = Client::try_new(
+        ports.http.as_ref(),
+        secrets,
+        &ports.clock,
+        config.clone(),
+        &mut rng,
+    )?;
+    let session = client
+        .load_session(vault_id)
+        .await
+        .ok()
+        .flatten()
+        .ok_or(delu_sync::engine::EngineError::BadState)?;
+    #[cfg(not(target_family = "wasm"))]
+    let vault = FsVault::open(root)
+        .map_err(|e| delu_sync::engine::EngineError::Port(PortError::Io(e.to_string())))?;
+    #[cfg(target_family = "wasm")]
+    let vault = VfsVault::new(root.to_path_buf());
+    let state = platform_state_store();
+    let mut engine = SyncEngine::new(
+        ports.http.as_ref(),
+        secrets,
+        &vault,
+        &state,
+        &ports.clock,
+        &mut rng,
+        NoopHistory,
+        config,
+        session,
+        false,
+    );
+    engine.has_unsent().await
+}
+
 /// The notes this library shares with the synced copy, for the sheet that asks before a
 /// joined or recovered device's first round. Reads only.
 pub(crate) async fn join_preview(

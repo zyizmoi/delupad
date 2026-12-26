@@ -234,6 +234,13 @@ pub(crate) fn vfs_changed() {
     });
 }
 
+/// The page is being left: the open note is saved, then what is unsent goes.
+fn leaving(w: &mut crate::app::Workspace, cx: &mut gpui::Context<crate::app::Workspace>) {
+    // A save that fails is said in the window; what is on disk still goes.
+    let _ = w.flush(cx);
+    w.dsync_leave_when_written(cx);
+}
+
 /// Once per page: `visibilitychange` (hidden flushes pending work, visible
 /// catches up), window focus/blur, and the browser `online` event — the
 /// triggers section 7.6 names for the web build. No listener, no round, no
@@ -273,7 +280,7 @@ pub(crate) fn install_lifecycle(
                 let (weak, app) = &*shared;
                 let mut app = app.clone();
                 if hidden_now {
-                    let _ = weak.update(&mut app, |w, cx| w.dsync_background_flush(cx));
+                    let _ = weak.update(&mut app, |w, cx| leaving(w, cx));
                 } else {
                     let _ = weak.update(&mut app, |w, cx| {
                         w.sync_catch_up_on_focus(crate::time::now_ms(), cx);
@@ -304,7 +311,7 @@ pub(crate) fn install_lifecycle(
             wasm_bindgen::closure::Closure::<dyn FnMut()>::new(move || {
                 let (weak, app) = &*shared;
                 let mut app = app.clone();
-                let _ = weak.update(&mut app, |w, cx| w.dsync_background_flush(cx));
+                let _ = weak.update(&mut app, |w, cx| leaving(w, cx));
             }),
         );
     }

@@ -2103,6 +2103,8 @@ impl Workspace {
         if !self.flush_inner(true, cx) {
             return;
         }
+        // This round takes what waits; an edit made while it runs keeps its own wait.
+        self.sync.native.delu_debounce.committed();
         self.sync.native.delu_running = true;
         self.sync.native.delu_failed = None;
         self.sync.status = Status::Syncing;
@@ -2333,12 +2335,13 @@ impl Workspace {
                 .collect();
             self.dsync_say_signed_out(&went, &[], cx);
         }
-        let n = &mut self.sync.native;
-        n.delu_running = false;
+        self.sync.native.delu_running = false;
         #[cfg(not(target_family = "wasm"))]
-        {
-            n.calm_until_ms = crate::time::now_ms() + super::native::SETTLE_MS;
-        }
+        self.dsync_round_wrote(
+            result.as_ref().map_or(&[][..], |report| &report.written),
+            cx,
+        );
+        let n = &mut self.sync.native;
         match result {
             Ok(report) => {
                 // A line each, so the log keeps how many and what kind of file.
@@ -2461,7 +2464,6 @@ impl Workspace {
                         n.delu_debounce.edited(t);
                     }
                 } else {
-                    n.delu_debounce = delu_ports::CommitDebounce::default();
                     n.delu_failures = 0;
                 }
                 // M2: an un-understood vault version stops rounds (and
@@ -2568,6 +2570,10 @@ impl Workspace {
         self.dsync_arm_retry(cx);
         // A round may have pulled a new format.json: re-check the gate once.
         self.epoch_gate_invalidate();
+        // The app was left while this round ran: what came after it looked at the disk goes now.
+        if std::mem::take(&mut self.sync.native.delu_leave_again) {
+            self.dsync_leaving(cx);
+        }
         self.sync_poke();
         cx.notify();
     }
@@ -2581,18 +2587,78 @@ impl Workspace {
         let _ = cx;
     }
 
-    /// Window deactivated (the phone going to pocket is the same signal):
-    /// flush pending Delu Sync changes at once instead of stranding them.
-    pub(crate) fn dsync_background_flush(&mut self, cx: &mut Context<Self>) {
-        if cx.try_global::<crate::app::DataRemoved>().is_some() {
+    /// The app is being left (another window in front, Home, the screen off, the page hidden):
+    /// what is on disk and not yet sent goes now. The disk is asked, not the edit timer, and
+    /// everything the person wrote must be there already.
+    pub(crate) fn dsync_leaving(&mut self, cx: &mut Context<Self>) {
+        if cx.try_global::<crate::app::DataRemoved>().is_some()
+            || self.sync.native.delu_waiting
+            || self.dsync_effective_root().is_none()
+        {
             return;
         }
-        if self.sync.native.delu_debounce.pending()
-            && !self.sync.native.delu_waiting
-            && self.dsync_effective_root().is_some()
-        {
-            self.dsync_run(cx);
+        if self.sync.native.delu_running {
+            self.sync.native.delu_leave_again = true;
+            return;
         }
+        self.dsync_if_unsent(cx, |w, cx| {
+            if w.sync.native.delu_running {
+                w.sync.native.delu_leave_again = true;
+            } else {
+                w.dsync_run_soon(cx);
+            }
+        });
+    }
+
+    /// A round now, or as soon as git sync, which is running, is done.
+    pub(crate) fn dsync_run_soon(&mut self, cx: &mut Context<Self>) {
+        if !self.git_running() {
+            self.dsync_run(cx);
+            return;
+        }
+        let now = crate::time::now_ms();
+        self.sync.native.delu_debounce.committed();
+        self.sync
+            .native
+            .delu_debounce
+            .edited(now.saturating_sub(delu_ports::COMMIT_IDLE_MS));
+        self.sync_poke();
+    }
+
+    /// Runs `then` if the files differ from what was last synced, looking off the UI thread.
+    /// A look that fails counts as a difference, so the round says why.
+    pub(crate) fn dsync_if_unsent(
+        &mut self,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
+    ) {
+        let Some(root) = self.dsync_effective_root() else {
+            return;
+        };
+        let p = prefs::get();
+        let Ok(vault_id) = p.delu_vault_id.parse::<VaultId>() else {
+            return;
+        };
+        let ports = self.dsync_ports();
+        let secrets = self.dsync_secrets_arc(cx);
+        cx.spawn(async move |this, cx| {
+            let unsent = off_ui!(cx, async move {
+                super::dsync::has_unsent(&ports, secrets.as_ref(), &p, &root, vault_id).await
+            })
+            .await;
+            let unsent = unsent.unwrap_or_else(|e| {
+                crate::logging::write(&format!("Delu Sync, looking for unsent changes: {e}"));
+                true
+            });
+            if unsent {
+                let _ = this.update(cx, |w, cx| {
+                    if still_tied(vault_id) {
+                        then(w, cx);
+                    }
+                });
+            }
+        })
+        .detach();
     }
 
     pub(crate) fn dsync_refresh_devices(&mut self, cx: &mut Context<Self>) {

@@ -1505,8 +1505,201 @@ mod restored_server {
         app.http.server.lock().unwrap().net.offline = false;
         app.ws.update(app.cx, |w, cx| {
             w.sync_catch_up_on_focus(crate::time::now_ms(), cx);
-            assert!(w.sync.native.delu_debounce.due(crate::time::now_ms()));
         });
+        app.cx.run_until_parked();
+        app.assert_synced();
+    }
+
+    /// Another device of the same library: what reached the server, and what it sends.
+    struct Peer {
+        http: FakeHttp,
+        secrets: MemorySecretStore,
+        notes: MemoryVault,
+        state: MemorySyncStateStore,
+        vault: VaultId,
+    }
+
+    impl Peer {
+        /// Joins the library the window is bound to, and takes what is there.
+        fn join(app: &App<'_>, session: &mut VaultSession) -> Peer {
+            let secrets = MemorySecretStore::new();
+            pair(&app.http, &app.secrets, session, &secrets, "Phone");
+            let peer = Peer {
+                http: app.http.clone(),
+                secrets,
+                notes: MemoryVault::new(),
+                state: MemorySyncStateStore::new(),
+                vault: session.vault_id,
+            };
+            peer.round();
+            peer
+        }
+
+        fn round(&self) {
+            let session = with_client(&self.http, &self.secrets, "Phone", |c| {
+                block_on(c.load_session(self.vault))
+                    .expect("load")
+                    .expect("session")
+            });
+            let clock = PlatformClock::default();
+            let mut rng = platform_random();
+            let mut engine = SyncEngine::new(
+                &self.http,
+                &self.secrets,
+                &self.notes,
+                &self.state,
+                &clock,
+                &mut rng,
+                NoopHistory,
+                config("Phone"),
+                session,
+                false,
+            );
+            block_on(engine.sync_round()).expect("phone round");
+        }
+
+        fn write(&self, name: &str, text: &str) {
+            let path = VaultPath::new(name).expect("path");
+            block_on(self.notes.write_if_unchanged(&path, "", text.as_bytes())).expect("write");
+        }
+
+        /// The note as the server has it.
+        fn reads(&self, name: &str) -> Option<String> {
+            self.round();
+            self.notes.get_string(name)
+        }
+    }
+
+    /// A window synced once, and another device to see what reaches the server.
+    fn synced_pair(cx: &mut TestAppContext) -> (App<'_>, Peer) {
+        let mut app = App::open(cx);
+        let mut session = create(&app.http, &app.secrets);
+        app.bind(session.vault_id);
+        app.sync();
+        app.assert_synced();
+        let peer = Peer::join(&app, &mut session);
+        app.sync();
+        app.assert_synced();
+        (app, peer)
+    }
+
+    /// The window goes to the background.
+    fn leave(app: &mut App<'_>) {
+        app.ws.update_in(app.cx, |w, window, cx| {
+            w.flush_on_window_inactive(window, cx)
+        });
+        app.cx.run_until_parked();
+    }
+
+    /// The watcher names `name`.
+    fn reported(app: &mut App<'_>, name: &str) {
+        let root = app.root.clone();
+        let paths = std::collections::BTreeSet::from([name.to_owned()]);
+        app.ws
+            .update(app.cx, |w, cx| w.dsync_reported(&root, &paths, false, cx));
+    }
+
+    fn waiting(app: &App<'_>) -> bool {
+        app.ws
+            .read_with(app.cx, |w, _| w.sync.native.delu_debounce.pending())
+    }
+
+    #[gpui::test]
+    fn a_rename_by_title_then_leaving_is_sent(cx: &mut TestAppContext) {
+        let _serial = serial_guard();
+        let (mut app, peer) = synced_pair(cx);
+        app.ws.update(app.cx, |w, cx| {
+            let ed = w.editor.clone().expect("the open note");
+            ed.update(cx, |e, _| {
+                e.core.doc.title = crate::model::RichText::plain("Renamed");
+            });
+        });
+        leave(&mut app);
+        assert!(peer.reads("Renamed.md").is_some(), "the new name arrived");
+        assert_eq!(peer.notes.get_string("Plan.md"), None);
+    }
+
+    #[gpui::test]
+    fn an_edit_just_after_a_round_is_sent_on_leaving(cx: &mut TestAppContext) {
+        let _serial = serial_guard();
+        let (mut app, peer) = synced_pair(cx);
+        app.sync();
+        // The clock has not moved since the round, and no watcher has spoken.
+        app.write("Late.md", "typed at once\n");
+        leave(&mut app);
+        assert_eq!(peer.reads("Late.md").as_deref(), Some("typed at once\n"));
+    }
+
+    #[gpui::test]
+    fn an_edit_during_a_round_stays_waiting(cx: &mut TestAppContext) {
+        let _serial = serial_guard();
+        let (mut app, _peer) = synced_pair(cx);
+        app.ws.update(app.cx, |w, cx| w.dsync_run(cx));
+        app.write("During.md", "typed while it ran\n");
+        reported(&mut app, "During.md");
+        assert!(!waiting(&app), "held until the round ends");
+        app.cx.run_until_parked();
+        assert!(waiting(&app));
+        assert_eq!(app.status(), Status::Waiting);
+    }
+
+    #[gpui::test]
+    fn leaving_during_a_round_sends_what_came_after(cx: &mut TestAppContext) {
+        let _serial = serial_guard();
+        let (mut app, peer) = synced_pair(cx);
+        // A round that has already looked at the disk.
+        app.ws
+            .update(app.cx, |w, _| w.sync.native.delu_running = true);
+        app.write("After.md", "after the look\n");
+        leave(&mut app);
+        assert_eq!(peer.reads("After.md"), None);
+        app.ws.update(app.cx, |w, cx| {
+            w.dsync_round_done(Ok(delu_sync::engine::RoundReport::default()), 1, cx);
+        });
+        app.cx.run_until_parked();
+        assert_eq!(peer.reads("After.md").as_deref(), Some("after the look\n"));
+    }
+
+    #[gpui::test]
+    fn coming_back_receives_with_an_edit_waiting(cx: &mut TestAppContext) {
+        let _serial = serial_guard();
+        let (mut app, peer) = synced_pair(cx);
+        peer.write("Theirs.md", "from the phone\n");
+        peer.round();
+        app.write("Mine.md", "still waiting\n");
+        reported(&mut app, "Mine.md");
+        assert!(waiting(&app));
+        app.ws.update(app.cx, |w, cx| {
+            w.sync_catch_up_on_focus(crate::time::now_ms(), cx);
+        });
+        app.cx.run_until_parked();
+        assert!(app.root.join("Theirs.md").exists());
+        assert!(!waiting(&app));
+        assert_eq!(peer.reads("Mine.md").as_deref(), Some("still waiting\n"));
+    }
+
+    #[gpui::test]
+    fn a_pull_is_not_an_edit(cx: &mut TestAppContext) {
+        let _serial = serial_guard();
+        let (mut app, peer) = synced_pair(cx);
+        peer.write("Theirs.md", "from the phone\n");
+        peer.round();
+        app.sync();
+        reported(&mut app, "Theirs.md");
+        assert!(!waiting(&app), "the round's own write");
+        app.write("Theirs.md", "changed here\n");
+        reported(&mut app, "Theirs.md");
+        assert!(waiting(&app));
+    }
+
+    #[gpui::test]
+    fn leaving_with_nothing_unsent_asks_the_server_nothing(cx: &mut TestAppContext) {
+        let _serial = serial_guard();
+        let (mut app, _peer) = synced_pair(cx);
+        app.sync();
+        let asked = app.http.server.lock().unwrap().net.asked.len();
+        leave(&mut app);
+        assert_eq!(app.http.server.lock().unwrap().net.asked.len(), asked);
     }
 
     /// The sign as drawn on the open note: the status bar's words, or a

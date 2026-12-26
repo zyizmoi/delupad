@@ -1,13 +1,15 @@
 //! The native wiring: a timer that follows the library, the watcher, the commit debounce, the
 //! sync run, the conflict scan and the embedding model. All of the app's calls into sync start here.
 
-use std::collections::{BTreeSet, HashSet};
-use std::path::PathBuf;
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 use delu_git::{COMMIT_IDLE_MS, CommitDebounce, Credentials};
-use delu_ports::{MemorySecretStore, SecretStore, SecretValue};
+use delu_native::FsVault;
+use delu_ports::{MemorySecretStore, Meta, SecretStore, SecretValue, Vault, VaultPath};
+use delu_sync::engine::Written;
 use futures::StreamExt as _;
 use futures::channel::mpsc;
 use gpui::{App, Context, Global};
@@ -195,7 +197,8 @@ fn next_wait_either(
     if has_git && let Some(d) = next_wait(git, now_ms, calm_until_ms, false, true) {
         waits.push(d);
     }
-    if has_delu && let Some(d) = next_wait(delu, now_ms, calm_until_ms, false, true) {
+    // The calm time after a sync is git's alone: Delu Sync knows its own writes.
+    if has_delu && let Some(d) = next_wait(delu, now_ms, 0, false, true) {
         waits.push(d);
     }
     waits.into_iter().min()
@@ -203,6 +206,26 @@ fn next_wait_either(
 
 fn now_secs() -> u64 {
     crate::clock::unix_ms() / 1000
+}
+
+/// Whether any of these paths is an edit: a file that syncs and is not as `written` says the
+/// last round left it. A folder is none: its files are reported themselves.
+fn edited_since(
+    root: &Path,
+    written: &HashMap<String, Option<Meta>>,
+    paths: &BTreeSet<String>,
+) -> bool {
+    let vault = FsVault::open(root).ok();
+    paths.iter().filter(|p| delu_sync::is_synced(p)).any(|p| {
+        let now = vault.as_ref().and_then(|vault| {
+            let path = VaultPath::new(p.as_str()).ok()?;
+            drive(vault.stat(&path))?.ok()
+        });
+        match written.get(p) {
+            Some(left) => now != *left,
+            None => !root.join(p).is_dir(),
+        }
+    })
 }
 
 /// The notes a stamp pass reads: the changed ones, plus the conflict copies beside a note that
@@ -334,7 +357,6 @@ impl Workspace {
         let n = &self.sync.native;
         if !n.running
             && !n.delu_running
-            && now_ms >= n.calm_until_ms
             && n.delu_debounce.due(now_ms)
             && self.dsync_effective_root().is_some()
         {
@@ -426,10 +448,8 @@ impl Workspace {
         if now_ms >= self.sync.native.calm_until_ms && self.sync_root().as_ref() == Some(&root) {
             self.sync.native.debounce.edited(now_ms);
         }
-        if now_ms >= self.sync.native.calm_until_ms
-            && self.dsync_effective_root().as_ref() == Some(&root)
-        {
-            self.sync.native.delu_debounce.edited(now_ms);
+        if self.dsync_effective_root().as_ref() == Some(&root) {
+            self.dsync_reported(&root, &digest.paths, digest.rescan, cx);
         }
         // The open note first: the editor takes in what the other program wrote, which the reader
         // follows (reader_changed), so annotations re-anchor.
@@ -531,19 +551,13 @@ impl Workspace {
             .as_ref()
             .is_some_and(|w| w.last_delivery_ms() <= self.sync.native.last_focus_ms);
         self.sync.native.last_focus_ms = now_ms;
-        // Focus return is a Delu Sync trigger (section 7.6): one look at the remote.
-        if self.dsync_effective_root().is_some() && !self.sync.native.delu_running {
-            // After a failed round the debounce holds the retry's time, later
-            // than now, and an earlier time never replaces it: forget it, so
-            // coming back tries at once. A wait the server asked for stays.
-            if self.sync.native.delu_failed.is_some() {
-                self.sync.native.delu_debounce.committed();
-            }
-            self.sync
-                .native
-                .delu_debounce
-                .edited(now_ms.saturating_sub(COMMIT_IDLE_MS));
-            self.sync_poke();
+        // Focus return is a Delu Sync trigger (section 7.6): one round, which receives and
+        // sends. A wait the server asked for stays.
+        if self.dsync_effective_root().is_some()
+            && !self.sync.native.delu_running
+            && !self.sync.native.delu_waiting
+        {
+            self.dsync_run_soon(cx);
         }
         if !silent || self.sync.native.scanning {
             return;
@@ -656,6 +670,45 @@ impl Workspace {
         .detach();
     }
 
+    /// The watcher's paths, for Delu Sync. While a round runs they are held, and judged when
+    /// it ends.
+    pub(crate) fn dsync_reported(
+        &mut self,
+        root: &Path,
+        paths: &BTreeSet<String>,
+        rescan: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let n = &mut self.sync.native;
+        if n.delu_running {
+            n.delu_held.extend(paths.iter().cloned());
+            n.delu_held_rescan |= rescan;
+            return;
+        }
+        if rescan {
+            // Events were lost: only the files can say.
+            self.dsync_if_unsent(cx, |w, _| {
+                w.sync.native.delu_debounce.edited(crate::time::now_ms());
+                w.sync_poke();
+            });
+        } else if edited_since(root, &n.delu_written, paths) {
+            n.delu_debounce.edited(crate::time::now_ms());
+        }
+    }
+
+    /// A round ended having left `written` behind: judges what was held while it ran.
+    pub(crate) fn dsync_round_wrote(&mut self, written: &[Written], cx: &mut Context<Self>) {
+        let n = &mut self.sync.native;
+        n.delu_written = written.iter().map(|w| (w.path.clone(), w.left)).collect();
+        let paths = std::mem::take(&mut n.delu_held);
+        let rescan = std::mem::take(&mut n.delu_held_rescan);
+        if (rescan || !paths.is_empty())
+            && let Some(root) = self.dsync_effective_root()
+        {
+            self.dsync_reported(&root, &paths, rescan, cx);
+        }
+    }
+
     fn sync_status_refresh(&mut self, now_ms: u64) {
         let p = prefs::get();
         let n = &self.sync.native;
@@ -669,7 +722,7 @@ impl Workspace {
         } else if !p.enabled && !delu_on {
             Status::Off
         } else if !p.enabled {
-            if n.delu_debounce.pending() && now_ms >= n.calm_until_ms {
+            if n.delu_debounce.pending() {
                 Status::Waiting
             } else if p.delu_last_sync_secs > 0 {
                 Status::Synced(p.delu_last_sync_secs)

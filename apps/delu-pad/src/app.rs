@@ -5724,20 +5724,34 @@ impl Workspace {
         if cx.try_global::<DataRemoved>().is_none() {
             // In the background the app may be ended without a word: a title being typed is done.
             self.finish_title(cx);
-            if !self.store.file_task_busy() && !self.tree_writes_pending() {
+            let busy = self.store.file_task_busy() || self.tree_writes_pending();
+            if !busy {
                 // A refused save leaves the words in memory only, and this may be the last
                 // chance to put them on disk.
                 if !self.flush(cx) && self.unsaved {
                     self.keep_pause_copy(cx);
                 }
-            } else if self.unsaved {
-                self.keep_pause_copy(cx);
+            } else {
+                if self.unsaved {
+                    self.keep_pause_copy(cx);
+                }
                 self.spawn_landed_flush(window, cx);
             }
             // A shared note's waiting change goes now rather than after its pause.
             self.share_flush(cx);
+            // On the busy path the landed flush does this, once the words are on disk. In a
+            // browser the page's own events do (`delu_sync/web.rs`).
             #[cfg(not(target_family = "wasm"))]
-            self.dsync_background_flush(cx);
+            if !busy {
+                self.dsync_leave_when_written(cx);
+            }
+        }
+    }
+
+    /// Sends what Delu Sync has not sent, once a queued rename or move is on disk too.
+    pub(crate) fn dsync_leave_when_written(&mut self, cx: &mut Context<Self>) {
+        if !self.after_tree_writes(|w, _, cx| w.dsync_leaving(cx)) {
+            self.dsync_leaving(cx);
         }
     }
 
@@ -5786,6 +5800,8 @@ impl Workspace {
                         return false;
                     }
                     w.flush_inner(false, cx);
+                    #[cfg(not(target_family = "wasm"))]
+                    w.dsync_leave_when_written(cx);
                     true
                 });
                 if landed.unwrap_or(true) {
