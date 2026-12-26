@@ -10,7 +10,7 @@ Delu can now use AI on your own computer, you can see which words connect two no
 
 - **Use AI on your own computer.** On Mac or Linux, run Ollama, LM Studio, llama.cpp or others and choose On this computer in Settings › Delu AI. Text goes to that app. No tensions between notes yet.
 - **See which words connect two notes.** Hold a note's card, or choose Connections in its … menu. Its notes open beside it, with lines from words to words and a way to show them in the Graph.
-- **Drag notes and folders into folders.** It works in the sidebar, ticked cards move together, and Undo takes a move back.
+- **Drag notes and folders into folders.** It works on a folder's page, and in the sidebar when it stands beside the note. Ticked cards move together, and Undo takes a move back.
 - **Share a note with a link.** Anyone with it can read the note and your later changes until you stop it. You need your own server. [How to set one up](https://github.com/zyizmoi/delupad/blob/main/docs/sync-server.md#read-only-share-links)
 - **See what changed after an update.** A small card in the sidebar opens these notes, and they stay in Settings › About.
 - **Screen readers read your notes.** VoiceOver follows the cursor and your typing, names buttons and menus, and says when you move into a list, table or picture.

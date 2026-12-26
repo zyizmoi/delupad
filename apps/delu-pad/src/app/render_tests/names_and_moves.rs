@@ -178,6 +178,36 @@ fn a_move_says_what_went_where_and_undo_takes_it_back(cx: &mut TestAppContext) {
     assert!(!root.join("Dest/Alpha.md").exists());
 }
 
+/// Its Undo would do nothing: a message goes when its move is taken back with the keys, and when
+/// a later move takes its place.
+#[gpui::test]
+fn a_moves_message_goes_with_its_undo(cx: &mut TestAppContext) {
+    let files = [
+        ("Alpha", "Words.\n"),
+        ("Beta", "Words.\n"),
+        ("Dest/Keep", "Words.\n"),
+    ];
+    let (ws, cx) = library(cx, &files);
+    let dest = key(&ws, cx, "Dest");
+    let go = |cx: &mut VisualTestContext, rel: &str| {
+        let note = key(&ws, cx, rel);
+        ws.update(cx, |w, cx| w.move_keys(&[note], Some(dest.clone()), cx));
+        cx.run_until_parked();
+        crate::clock::advance(std::time::Duration::from_millis(400));
+        draw(cx, &ws, DESK);
+    };
+    go(cx, "Alpha.md");
+    go(cx, "Beta.md");
+    assert_eq!(toasts(cx), ["Moved \u{201c}Beta\u{201d} to Dest"]);
+
+    ws.update_in(cx, |w, window, cx| window.focus(&w.focus, cx));
+    cx.simulate_keystrokes("cmd-z");
+    cx.run_until_parked();
+    crate::clock::advance(std::time::Duration::from_millis(400));
+    draw(cx, &ws, DESK);
+    assert_eq!(toasts(cx), ["Undone: Move"]);
+}
+
 /// A folder of 59 notes used to go with the words of one empty note.
 #[gpui::test]
 fn deleting_a_folder_says_how_many_notes_went(cx: &mut TestAppContext) {

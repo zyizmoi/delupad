@@ -68,6 +68,8 @@ pub struct Toast {
     /// Delu's worried face in place of the mark: something Delu tried went wrong.
     worried: bool,
     born: Instant,
+    /// The step of the folders' history its Undo takes back.
+    step: Option<u64>,
 }
 
 impl Toast {
@@ -82,6 +84,7 @@ impl Toast {
             worried: false,
             linger: false,
             born: crate::clock::now(),
+            step: None,
         }
     }
     #[cfg_attr(
@@ -103,6 +106,11 @@ impl Toast {
     /// Stay long enough to read what it says before fading.
     pub fn lingering(mut self) -> Self {
         self.linger = true;
+        self
+    }
+    /// Its Undo takes back step `token` of the folders' history ([`steps_settled`]).
+    pub(crate) fn step(mut self, token: u64) -> Self {
+        self.step = Some(token);
         self
     }
     /// A second line in `muted-foreground`: what the title leaves out.
@@ -613,6 +621,26 @@ pub fn dismiss_where(
     wake(window, cx);
 }
 
+/// The folders' history has `latest` as its last step: a message whose Undo is for another one
+/// goes, for its button would do nothing.
+pub(crate) fn steps_settled(window: AnyWindowHandle, latest: Option<u64>, cx: &mut App) {
+    let Some(s) = cx
+        .default_global::<Toaster>()
+        .stacks
+        .get_mut(&window.window_id())
+    else {
+        return;
+    };
+    for l in s
+        .live
+        .iter_mut()
+        .filter(|l| l.toast.step.is_some() && l.toast.step != latest && !l.clock.closing)
+    {
+        l.clock.close();
+    }
+    wake(window, cx);
+}
+
 /// The page under the toasts has gone: what they said of it goes too. One with a button (Undo)
 /// stays its time, and so does one not drawn yet, which is about the new page.
 pub(crate) fn page_changed(window: AnyWindowHandle, cx: &mut App) {
@@ -761,9 +789,18 @@ pub fn toaster(under: bool, window: &mut Window, cx: &mut App) -> Option<AnyElem
         .map(|l| (l.id, l.toast.clone(), l.clock.opacity()))
         .collect();
     let closer = |id: u64| -> Run { Rc::new(move |window, cx| close(window, id, cx)) };
+    // Under an open dialog or sheet the stack hangs from the top instead of standing on the bottom.
+    let hangs = super::focus::layer_open(window) && !under;
     let stack_el = if over {
-        // spread out: each whole, the newest on top
-        div().flex().flex_col().gap(px(GAP)).children(
+        // Spread out, each whole. The newest stays where it was, at the edge the stack is held by
+        // (Sonner's `expanded`): the pointer is on its button.
+        let column = div().flex().gap(px(GAP));
+        let column = if hangs {
+            column.flex_col()
+        } else {
+            column.flex_col_reverse()
+        };
+        column.children(
             shown
                 .into_iter()
                 .map(|(id, t, op)| arriving(id, t.card(id, Some(closer(id)), window).opacity(op))),
@@ -836,7 +873,7 @@ pub fn toaster(under: bool, window: &mut Window, cx: &mut App) -> Option<AnyElem
     } else {
         crate::delu_mobile::insets::foot(BOTTOM)
     };
-    let (anchor, pos) = if super::focus::layer_open(window) && !under {
+    let (anchor, pos) = if hangs {
         (
             Anchor::TopLeft,
             crate::window_frame::at(window, 0., TOP + crate::delu_mobile::insets::safe().top),

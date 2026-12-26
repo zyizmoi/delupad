@@ -640,6 +640,12 @@ impl Workspace {
         }
     }
 
+    /// Only the latest step can be taken back from its message ([`Self::undo_file_change`]).
+    pub(crate) fn settle_undo_messages(&mut self, cx: &mut Context<Self>) {
+        let latest = self.file_history.undo.last().map(|r| r.token);
+        crate::design::toast::steps_settled(self.window, latest, cx);
+    }
+
     fn run_file_history(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.file_history.busy || self.file_history.requests.is_empty() {
             return;
@@ -702,6 +708,7 @@ impl Workspace {
                 self.file_history.undo.pop();
                 self.file_history.redo.push(record.clone());
             }
+            self.settle_undo_messages(cx);
             match done {
                 Ok(()) => self.show_toast(
                     &format!(
@@ -976,6 +983,7 @@ impl Workspace {
                     w.file_history.undo.pop();
                     w.file_history.redo.push(record.clone());
                 }
+                w.settle_undo_messages(cx);
                 if let Some(id) = w.current.clone() {
                     let open = w.store.opened_key(&id);
                     if let Some(entry) = w.entry_at(&open) {
