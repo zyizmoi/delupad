@@ -790,6 +790,12 @@ impl Workspace {
             h.scrub_pair = None;
             h.sync_scrub_pos()
         }
+        // What arrived while the preview was up was not taken in: the file is read again, once
+        // the caller is done (a restore writes after it has left).
+        let this = cx.weak_entity();
+        cx.defer(move |cx| {
+            let _ = this.update(cx, |w, cx| w.refresh_external(None, cx));
+        });
         cx.notify();
     }
 
@@ -1362,7 +1368,10 @@ impl Workspace {
         });
         if let Some(h) = self.history.as_mut() {
             h.pick = Some(pick);
+            // The review is the page: the drawer would lie over its buttons.
+            h.drawer_open = false;
         }
+        self.mark_history_drawer(false, cx);
         cx.notify();
     }
 

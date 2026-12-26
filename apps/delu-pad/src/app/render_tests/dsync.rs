@@ -1657,7 +1657,8 @@ mod restored_server {
                 DeluFailure::UnknownDevice,
                 DeluFailure::VaultGone,
                 DeluFailure::VaultDeleting {
-                    purge_after_ms: 1_796_342_400_000,
+                    // Ahead of any run: a delete past its date is over, and has no row.
+                    purge_after_ms: 4_000_000_000_000,
                     by_key: false,
                 },
                 DeluFailure::MassDeletePaused(12),
@@ -2433,6 +2434,95 @@ mod restored_server {
             assert!(p.delu_deleting && p.delu_delete_by_key && p.delu_delete_at > 0);
             app.press("delu-deleting-use-key");
             assert_eq!(phase(&mut app), (DeluSheet::Recover, RecoverPhase::Form));
+        }
+
+        /// Deletes the copy with its key from a removed device, which leaves the delete
+        /// running here.
+        fn delete_by_key(app: &mut App<'_>) -> (VaultSession, String) {
+            let secrets = app.secrets.clone();
+            let (session, key) = create_with_key(app, &secrets);
+            use_key_from_removed(app, &session);
+            set(app, |ui| &ui.delu_recovery, &key);
+            app.press("delu-rec-delete");
+            tick(app);
+            app.press("delu-rec-delete-go");
+            assert!(prefs::get().delu_deleting && prefs::get().delu_delete_by_key);
+            (session, key)
+        }
+
+        /// The device that asked stands as the others do: no tie to the copy, and Set up,
+        /// Join and Turn off to press.
+        fn assert_ways_on(app: &mut App<'_>) {
+            draw(app.cx, &app.ws, (1100., 820.));
+            let p = prefs::get();
+            assert!(!p.delu_deleting && p.delu_vault_id.is_empty());
+            for name in ["delu-set-up", "delu-add-again", "delu-stop-off"] {
+                assert!(app.cx.debug_bounds(name).is_some(), "{name}");
+            }
+        }
+
+        #[gpui::test]
+        fn a_key_delete_past_its_date_leaves_the_ways_on(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = App::open(cx);
+            delete_by_key(&mut app);
+            let _ = prefs::update(|p| p.delu_delete_at = 1);
+            app.ws.update(app.cx, |_, cx| cx.notify());
+            draw(app.cx, &app.ws, (1100., 820.));
+            app.cx.run_until_parked();
+            assert_ways_on(&mut app);
+        }
+
+        /// The server's clock decides when the copy goes: its "no such library" ends the
+        /// delete before this device's date does.
+        #[gpui::test]
+        fn a_finished_delete_the_server_tells_of_leaves_the_ways_on(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = App::open(cx);
+            let (session, key) = delete_by_key(&mut app);
+            let vault_id = session.vault_id;
+            app.http.server.lock().unwrap().store.purge_vault(&vault_id);
+            app.press("delu-deleting-use-key");
+            set(&mut app, |ui| &ui.delu_recovery, &key);
+            app.press("delu-rec-go");
+            app.cx.run_until_parked();
+            assert_eq!(phase(&mut app).0, DeluSheet::None);
+            assert_ways_on(&mut app);
+        }
+
+        #[gpui::test]
+        fn a_wrong_key_can_be_typed_again_at_once(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = App::open(cx);
+            let secrets = app.secrets.clone();
+            let (session, _) = create_with_key(&app, &secrets);
+            let (_, other) = create_with_key(&app, &MemorySecretStore::new());
+            use_key_from_removed(&mut app, &session);
+            set(&mut app, |ui| &ui.delu_recovery, &other);
+            tick(&app);
+            app.press("delu-rec-go");
+            app.cx.run_until_parked();
+            draw(app.cx, &app.ws, (1100., 820.));
+            assert_eq!(phase(&mut app), (DeluSheet::Recover, RecoverPhase::Failed));
+            app.cx.simulate_input("x");
+            let typed = app
+                .cx
+                .update(|_, cx| cx.global::<SyncUi>().delu_recovery.read(cx).text.clone());
+            assert!(
+                typed.contains('x') && typed.len() > 1,
+                "typing went nowhere"
+            );
+        }
+
+        #[gpui::test]
+        fn a_removed_device_that_turns_off_has_nothing_left_to_delete(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = App::open(cx);
+            removed(&mut app);
+            app.press("delu-stop-off");
+            draw(app.cx, &app.ws, (1100., 820.));
+            assert!(app.cx.debug_bounds("delu-set-up").is_some());
+            assert!(app.cx.debug_bounds("delu-delete-vault").is_none());
         }
 
         #[gpui::test]
@@ -6187,6 +6277,27 @@ fn a_long_sync_sheet_scrolls_its_body_and_keeps_its_buttons(cx: &mut TestAppCont
             "at {size:?}: {tick:?} in {foot:?}"
         );
     }
+}
+
+/// A clean device is told how many notes are on their way.
+#[gpui::test]
+fn the_last_step_says_the_notes_that_will_arrive(cx: &mut TestAppContext) {
+    let _serial = serial_guard();
+    let (ws, cx) = on_the_sync_page(cx);
+    show(&ws, cx, 14);
+    cx.update(|_, cx| {
+        let ui = cx.global_mut::<crate::delu_sync::ui::SyncUi>();
+        if let Some(preview) = ui.join_preview.as_mut() {
+            preview.only_there = 338;
+        }
+    });
+    ws.update(cx, |_, cx| cx.notify());
+    assert_says(
+        cx,
+        &ws,
+        &["338 notes from the synced copy will arrive here."],
+    );
+    close(&ws, cx);
 }
 
 /// "Try now" is named only where its button stands behind the sheet, and first.

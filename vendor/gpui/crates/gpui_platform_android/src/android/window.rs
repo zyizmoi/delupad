@@ -1103,6 +1103,10 @@ impl AndroidWindow {
             Autocapitalize::Sentences => InputType::TYPE_TEXT_FLAG_CAP_SENTENCES,
             Autocapitalize::Characters => InputType::TYPE_TEXT_FLAG_CAP_CHARACTERS,
         };
+        // The number class has flags of its own, none of the text ones above.
+        if configuration.digits {
+            input_type = InputType::TYPE_CLASS_NUMBER;
+        }
         let action = match configuration.input_action {
             Action::Done => TextInputAction::Done,
             Action::Go => TextInputAction::Go,
