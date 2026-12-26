@@ -1288,10 +1288,13 @@ impl Workspace {
             over = into.filter(|t| takes(t)).map(Over::Tree);
             hold = closed.filter(|k| !within.contains(k));
             target = d.slots.iter().position(|(k, _)| k == d.picked.id());
-        } else if matches!(
-            self.view,
-            crate::app::View::Default | crate::app::View::Folder
-        ) {
+        } else if !self.mobile.drawer
+            && matches!(
+                self.view,
+                crate::app::View::Default | crate::app::View::Folder
+            )
+        {
+            // Behind the drawer's scrim the page takes nothing.
             // Only folders on the page now: bounds linger for cards of pages left behind.
             let shown = self.level_entries(self.folder_current.as_deref());
             let card = |id: &str| {
@@ -1467,7 +1470,10 @@ impl Workspace {
         // The one move: the same checks, undo and refusals as 移动到. The keys go back to the
         // window as they do from its dialog, so ⌘Z right away takes the move back.
         self.move_keys(&rows, Some(into), cx);
-        window.focus(&self.focus, cx);
+        // The drawer is modal and keeps the keys: ⌘Z works from there too.
+        if !self.mobile.drawer {
+            window.focus(&self.focus, cx);
+        }
     }
 
     pub(crate) fn render_card_drag_overlay(

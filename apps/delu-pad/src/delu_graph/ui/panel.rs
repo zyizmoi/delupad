@@ -2311,6 +2311,7 @@ impl Workspace {
         let show_el = if sheet {
             keyed(
                 icon_btn("cx-show-in-graph", "dl-graph")
+                    .aria_label("Show in graph")
                     .size(px(40.))
                     .debug_selector(|| "cx-show-in-graph".into())
                     .on_click(cx.listener(move |w, _, _, cx| {
@@ -2353,6 +2354,7 @@ impl Workspace {
                     .border_color(c(Token::Rule))
                     .shadow(crate::design::shadow::popover())
                     .occlude()
+                    .a11y_non_modal()
             })
             .when(!compare_open && !sheet, |d| {
                 d.w(px(panel_w))
@@ -2396,6 +2398,7 @@ impl Workspace {
                                     .child(show_el)
                                     .child(keyed(
                                         icon_btn("cx-close", "dl-x")
+                                            .aria_label("Close Connections")
                                             .size(px(40.))
                                             .debug_selector(|| "cx-close".into())
                                             .on_click(cx.listener(|w, _, window, cx| {
@@ -2467,7 +2470,13 @@ impl Workspace {
                 .flex_none()
                 .when(!sheet, |d| d.relative().w(px(panel_w)).h_full())
                 .when(sheet, |d| {
-                    d.debug_selector(|| "gx-panel-sheet".into())
+                    // A sheet with no scrim, the note in use above it: a non-modal dialog
+                    // (WAI-ARIA APG, "Dialog (Modal) Pattern": only a modal one makes what is
+                    // outside inert; Material 3's standard bottom sheet likewise).
+                    d.role(Role::Dialog)
+                        .aria_label("Connections")
+                        .a11y_non_modal()
+                        .debug_selector(|| "gx-panel-sheet".into())
                         .absolute()
                         .left_0()
                         .right_0()

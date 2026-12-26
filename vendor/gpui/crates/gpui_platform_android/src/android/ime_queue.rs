@@ -142,7 +142,7 @@ pub extern "system" fn Java_dev_zed_gpui_NativeBridge_onImeCall<'caller>(
 }
 
 /// Tell the keyboard's view what the editor holds, after the call numbered `seq`.
-pub(crate) fn report(shown: &ShownField, seq: i64, secret: bool) {
+pub(crate) fn report(shown: &ShownField, oldest: i32, seq: i64, secret: bool) {
     let Some(app) = android_app() else {
         return;
     };
@@ -159,6 +159,7 @@ pub(crate) fn report(shown: &ShownField, seq: i64, secret: bool) {
             jni_sig!((
                 seq: jlong,
                 field: jint,
+                oldest: jint,
                 text: "java.lang.String",
                 anchor: jint,
                 head: jint,
@@ -169,6 +170,7 @@ pub(crate) fn report(shown: &ShownField, seq: i64, secret: bool) {
             &[
                 JValue::Long(seq),
                 JValue::Int(shown.field),
+                JValue::Int(oldest),
                 JValue::Object(&text),
                 JValue::Int(offset(shown.anchor)),
                 JValue::Int(offset(shown.head)),

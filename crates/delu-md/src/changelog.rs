@@ -2,6 +2,9 @@
 //!
 //! Reading never fails: a section, group or line that is not in the form is left out. The
 //! sections are read one at a time, so asking for the newest costs no more than that one.
+//!
+//! An entry for some systems only ends in a comment that names them, which GitHub does not show:
+//! `<!-- only: mac linux -->`. Read for another system, the entry is left out.
 
 use std::fmt;
 use std::ops::Range;
@@ -10,7 +13,8 @@ use std::ops::Range;
 ///
 /// ```
 /// let file = "## 1.2.0 - 2026-01-05\n\nSaving works again.\n\n### Fixed\n\n- **Saving works.** It did not.\n";
-/// let release = delu_md::changelog::releases(file).next().ok_or("no section")?;
+/// use delu_md::changelog::{System, releases};
+/// let release = releases(file, System::Android).next().ok_or("no section")?;
 /// assert_eq!(release.version, "1.2.0");
 /// assert_eq!(release.date.to_string(), "5 Jan 2026");
 /// assert_eq!(release.titles().next(), Some("Saving works"));
@@ -74,6 +78,44 @@ impl fmt::Display for Date {
             .unwrap_or_default();
         write!(f, "{} {month} {}", self.day, self.year)
     }
+}
+
+/// A system Delupad runs on, as an entry's `only:` comment names it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum System {
+    /// macOS.
+    Mac,
+    /// Linux.
+    Linux,
+    /// Windows.
+    Windows,
+    /// Android.
+    Android,
+    /// The web build.
+    Web,
+}
+
+impl System {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Mac => "mac",
+            Self::Linux => "linux",
+            Self::Windows => "windows",
+            Self::Android => "android",
+            Self::Web => "web",
+        }
+    }
+}
+
+/// The entry's text without its `only:` comment, if it is one for `system`.
+fn entry_for(text: &str, system: System) -> Option<&str> {
+    let Some((text, only)) = text
+        .strip_suffix(" -->")
+        .and_then(|t| t.rsplit_once(" <!-- only: "))
+    else {
+        return Some(text);
+    };
+    only.split(' ').any(|n| n == system.name()).then_some(text)
 }
 
 /// The groups a section may have.
@@ -147,9 +189,10 @@ pub struct Link<'a> {
     pub url: &'a str,
 }
 
-/// The sections of `text`, in the file's order (newest first). Lines above the first `## `, a
-/// section whose heading is not `## <version> - <date>`, and one that says nothing are left out.
-pub fn releases(text: &str) -> impl Iterator<Item = Release<'_>> {
+/// The sections of `text` as `system` shows them, in the file's order (newest first). Lines above
+/// the first `## `, a section whose heading is not `## <version> - <date>`, and one that says
+/// nothing are left out.
+pub fn releases(text: &str, system: System) -> impl Iterator<Item = Release<'_>> {
     let mut lines = text.lines().peekable();
     std::iter::from_fn(move || {
         loop {
@@ -159,7 +202,7 @@ pub fn releases(text: &str) -> impl Iterator<Item = Release<'_>> {
             };
             let mut section = Section::new(version, date);
             while let Some(line) = lines.next_if(|l| !l.starts_with("## ")) {
-                section.line(line.trim_end());
+                section.line(line.trim_end(), system);
             }
             if let Some(release) = section.finish() {
                 return Some(release);
@@ -203,7 +246,7 @@ impl<'a> Section<'a> {
         }
     }
 
-    fn line(&mut self, line: &'a str) {
+    fn line(&mut self, line: &'a str, system: System) {
         if line.is_empty() || line.starts_with("![") || line.starts_with(char::is_whitespace) {
             return;
         }
@@ -211,7 +254,8 @@ impl<'a> Section<'a> {
             self.group = GroupKind::parse(name);
             self.grouped = true;
         } else if let Some(rest) = line.strip_prefix("- ") {
-            if let (Some(kind), Some(entry)) = (self.group, entry(rest)) {
+            if let (Some(kind), Some(entry)) = (self.group, entry_for(rest, system).and_then(entry))
+            {
                 match self.release.groups.last_mut() {
                     Some(g) if g.kind == kind => g.entries.push(entry),
                     _ => self.release.groups.push(Group {

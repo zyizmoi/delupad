@@ -8,7 +8,7 @@ use crate::delu_theme::{self as delu, Token};
 use crate::design::focus::HoldsFocus as _;
 use crate::design::{Button, ButtonSize, motion};
 use crate::settings::tr;
-use delu_md::changelog::{Prose, Release, releases};
+use delu_md::changelog::{Prose, Release, System, releases};
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 use std::sync::LazyLock;
@@ -17,15 +17,33 @@ const CHANGELOG: &str = include_str!("../../../CHANGELOG.md");
 /// How many versions the sheet holds.
 const SHOWN: usize = 5;
 
-/// The sections a build of `version` may show, newest first: none newer than itself.
-fn released<'a>(changelog: &'a str, version: &str) -> impl Iterator<Item = Release<'a>> {
-    releases(changelog).filter(move |r| !crate::update::newer(r.version, version))
+/// What this build runs on.
+const SYSTEM: System = if cfg!(target_family = "wasm") {
+    System::Web
+} else if cfg!(target_os = "android") {
+    System::Android
+} else if cfg!(target_os = "macos") {
+    System::Mac
+} else if cfg!(target_os = "windows") {
+    System::Windows
+} else {
+    System::Linux
+};
+
+/// The sections a build of `version` may show, newest first: none newer than itself, and in each
+/// only what `system` has.
+fn released<'a>(
+    changelog: &'a str,
+    version: &str,
+    system: System,
+) -> impl Iterator<Item = Release<'a>> {
+    releases(changelog, system).filter(move |r| !crate::update::newer(r.version, version))
 }
 
 /// This build's newest sections, read the first time they are shown.
 fn notes() -> &'static [Release<'static>] {
     static NOTES: LazyLock<Vec<Release<'static>>> = LazyLock::new(|| {
-        released(CHANGELOG, &crate::buildinfo::version())
+        released(CHANGELOG, &crate::buildinfo::version(), SYSTEM)
             .take(SHOWN)
             .collect()
     });
@@ -92,7 +110,7 @@ pub(crate) fn startup_from(changelog: &'static str, version: &str, cx: &mut App)
     if seen == version {
         return;
     }
-    let newest = released(changelog, version).next();
+    let newest = released(changelog, version, SYSTEM).next();
     match at_start(&seen, version, newest.as_ref().map(|r| r.version)) {
         AtStart::Card => {
             if let Some(release) = newest {
@@ -621,7 +639,7 @@ fn version(i: usize, r: &'static Release<'static>, cx: &mut Context<Workspace>) 
 #[cfg(test)]
 mod tests {
     // named, not `*`: gpui's prelude has a `test` of its own
-    use super::{AtStart, about_line, at_start, released};
+    use super::{AtStart, CHANGELOG, System, about_line, at_start, released};
     use delu_md::changelog::releases;
 
     const FILE: &str = "## 0.3.0 - 2027-03-01\n\nNewest.\n\n\
@@ -673,13 +691,32 @@ mod tests {
 
     #[test]
     fn no_section_newer_than_the_build_is_shown() {
-        let shown: Vec<_> = released(FILE, "0.2.0").map(|r| r.version).collect();
+        let shown: Vec<_> = released(FILE, "0.2.0", System::Mac)
+            .map(|r| r.version)
+            .collect();
         assert_eq!(shown, ["0.2.0", "0.1.0"]);
+    }
+
+    /// The real file, as the phone and the browser read it.
+    #[test]
+    fn a_phone_and_a_browser_are_not_told_of_what_only_computers_have() {
+        let told = |system| {
+            released(CHANGELOG, "0.3.0-beta.1", system)
+                .flat_map(|r| r.titles().map(str::to_owned).collect::<Vec<_>>())
+                .collect::<Vec<_>>()
+        };
+        let local = "Use AI on your own computer";
+        for system in [System::Android, System::Web] {
+            let titles = told(system);
+            assert!(!titles.iter().any(|t| t == local), "{system:?}");
+            assert!(!titles.iter().any(|t| t.starts_with("Mac:")), "{system:?}");
+        }
+        assert!(told(System::Mac).iter().any(|t| t == local));
     }
 
     #[test]
     fn about_says_the_summary_or_whose_notes_are_the_latest() {
-        let notes: Vec<_> = releases(FILE).collect();
+        let notes: Vec<_> = releases(FILE, System::Mac).collect();
         assert_eq!(about_line(&notes, "0.2.0").as_deref(), Some("Two."));
         assert_eq!(
             about_line(&notes, "0.3.1").as_deref(),

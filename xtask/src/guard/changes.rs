@@ -24,6 +24,7 @@ struct Words {
     refused: Regex,
     pixels: Regex,
     code: Regex,
+    only: Regex,
     link: Regex,
     link_last: Regex,
 }
@@ -49,6 +50,7 @@ impl Words {
             refused: Regex::new(&format!(r"(?i)\b(?:{})\w*", list.join("|")))?,
             pixels: Regex::new(r"(?i)\b\d+(?:\.\d+)?[ -]?(?:px|pixels?)\b")?,
             code: Regex::new(r"\w*::\w*|\w+\(\)|\b[a-z]+_[a-z_]+\b")?,
+            only: Regex::new(r" <!-- only:(?: (?:mac|linux|windows|android|web))+ -->$")?,
             link: Regex::new(r"\[([^\]]*)\]\(([^)]*)\)")?,
             link_last: Regex::new(r"[.!?](?:\*\*)? \[[^\]]*\]\([^)]*\)\.?$")?,
         })
@@ -61,6 +63,11 @@ impl Words {
 
     /// The wording and length of one line.
     fn check(&self, at: &str, text: &str, max: usize, problems: &mut Vec<String>) {
+        if text.contains("<!--") {
+            problems.push(format!(
+                "{at}: only an entry ends in a comment, '<!-- only: mac linux windows android web -->'"
+            ));
+        }
         let seen = self.seen(text);
         let length = seen.chars().count();
         if length > max {
@@ -98,6 +105,8 @@ impl Words {
 
     /// One entry: a bold sentence, then what else there is to say.
     fn entry(&self, at: &str, text: &str, problems: &mut Vec<String>) {
+        // The systems it is for are not read by anyone.
+        let text = &*self.only.replace(text, "");
         let bold = text
             .strip_prefix("**")
             .and_then(|rest| rest.split_once("**"))
@@ -555,6 +564,21 @@ mod tests {
         assert_eq!(
             entry("Use it. [This](https://example.com)."),
             Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn an_entry_may_name_its_systems() {
+        let entry = |text: &str| with("Use it.", text);
+        assert_eq!(
+            entry("Use it. [This](https://example.com) <!-- only: mac android web -->"),
+            Vec::<String>::new()
+        );
+        says(&entry("Use it. <!-- only: phone -->"), "only an entry ends");
+        says(&entry("Use it. <!-- only: -->"), "only an entry ends");
+        says(
+            &with("One summary.", "One summary. <!-- only: mac -->"),
+            "only an entry ends",
         );
     }
 

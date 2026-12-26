@@ -500,6 +500,8 @@ States: content height (at most 60 % of the viewport), full height (when replyin
 
 Do: keep the sentence visible above the sheet. Don't: use a sheet on tablets; it hides the paragraph it is about.
 
+**Modal or not.** A sheet with a scrim is modal: what it covers is out of reach. The Connections sheet (on a phone, and in any window too narrow for its column) has no scrim and is not modal: the note above it stays in use, and a screen reader is told a dialog that is not modal and still reads the whole note.
+
 ### Banners
 
 A banner is a single strip at the top of the surface it concerns, not a floating box. Anatomy (Graph notice): 36 high, `--paper-2`, bottom hairline, 12.5 `--ink-2` text, one 24 px button, a close "×" at the right. Example: "Similar notes and same questions need earlier-note search (30 MB, on this device). [Turn on]".
@@ -695,7 +697,7 @@ Two independent things decide the layout ([design-notes §11](design/design-note
 | Class | Width | Panes | Library | Margin | A note opens as |
 |---|---|---|---|---|---|
 | Compact | under 600 | 1 | Its own screen | 32 px glyph gutter | Bottom sheet |
-| Medium | 600 to 999 | 1 | 320 px drawer over a flat scrim | 44 px glyph gutter | Card in the flow |
+| Medium | 600 to 999 | 1 | 320 px drawer over a flat scrim; with a mouse or trackpad its rows drag into folders, and it stays open for the drag and after the drop (a finger gets the row's menu) | 44 px glyph gutter | Card in the flow |
 | Expanded | 1000 to 1323 | Editor + one side pane | Pinned 280, or closed | 280 to 340 column when the library is closed; gutter when pinned | Margin card or in-flow card |
 | Wide | 1324 and up | 3 | Pinned 248 | 340 column | Margin card |
 
