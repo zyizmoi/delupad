@@ -434,7 +434,7 @@ fn fly_back(ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
         if !ws.read_with(cx, |w, _| w.has_card_drag()) {
             return;
         }
-        draw(cx, ws, DESK);
+        redraw(ws, cx);
     }
     panic!("it is still flying back");
 }

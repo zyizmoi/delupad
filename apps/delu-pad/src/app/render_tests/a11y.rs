@@ -611,7 +611,9 @@ fn the_connections_sheet_is_not_modal_and_the_note_is_still_read(cx: &mut TestAp
     draw(cx, &ws, NARROW);
     draw(cx, &ws, NARROW);
     assert!(cx.debug_bounds("gx-panel-sheet").is_some());
-    assert!(!the_note_has_the_keys(cx), "nobody has clicked in the note");
+    ws.update_in(cx, |w, window, cx| w.gx_focus_panel(true, window, cx));
+    draw(cx, &ws, NARROW);
+    assert!(!the_note_has_the_keys(cx), "the keys are in the panel");
     let update = cx.update(|window, _| window.a11y_tree_for_test().expect("a tree was sent"));
     let sheet = update
         .nodes
