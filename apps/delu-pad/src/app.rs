@@ -3615,6 +3615,17 @@ impl Workspace {
                             });
                         }
                         this.reader_changed(window, cx);
+                        // A drop's map is only right for the text as dropped, so no letter and
+                        // no Undo may come before its sync: one that took a comment along syncs now.
+                        if this
+                            .reader
+                            .pending_move
+                            .as_ref()
+                            .is_some_and(|m| !m.marks.is_empty() || !m.remapped.is_empty())
+                        {
+                            this.reader_caret_moved(cx);
+                            this.reader_sync_due(cx);
+                        }
                         this.sync_document(window, cx);
                         this.schedule_save(window, cx);
                     }

@@ -1115,6 +1115,9 @@ pub(crate) struct DeluReader {
     /// Set while the mirror is behind the editor: the edit's sync waits for a pause in typing
     /// (`SYNC_PAUSE`) so a keystroke does no work proportional to the whole note.
     pub(crate) sync_due: Option<Task<()>>,
+    /// Paragraphs the caret left while the mirror was behind: (block, its text as it was left).
+    /// The sync tells the engine about them (`reader_sync_due`).
+    pub(crate) left_waiting: Vec<(u64, Option<String>)>,
     /// A background repair plan is being computed over the whole library
     /// (see glue's `reader_maybe_repair`); one at a time.
     pub(crate) repair_in_flight: bool,
@@ -1247,6 +1250,7 @@ impl DeluReader {
             heights: Rc::default(),
             wake: None,
             sync_due: None,
+            left_waiting: Vec::new(),
             repair_in_flight: false,
             pending_move: None,
             changed_library: false,

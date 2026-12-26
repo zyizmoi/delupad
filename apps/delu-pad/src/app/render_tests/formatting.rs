@@ -1087,6 +1087,50 @@ fn dragging_part_of_a_highlight_leaves_the_rest_and_undo_restores_it(cx: &mut Te
     motion::set_test_level(None);
 }
 
+/// The mirror's copy of the open note.
+fn mirror_of(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> String {
+    ws.read_with(cx, |w, _| {
+        let path = w.reader.path.as_deref().expect("a note is open");
+        let bridge = w.reader.bridge.as_ref().expect("bridge");
+        bridge.note_text(path).expect("the mirror holds the note")
+    })
+}
+
+/// A drop that took no comment along leaves the mirror for the typing pause.
+#[gpui::test]
+fn a_word_drop_with_no_comment_syncs_after_the_pause(cx: &mut TestAppContext) {
+    use crate::design::motion;
+    motion::set_test_level(Some(motion::Level::Off));
+    let (ws, cx) = open_with_text(cx, "# N\n\nsample libra four\n\nsix seven eight\n");
+    draw(cx, &ws, (1440., 900.));
+    let source = block_with_text(&ws, cx, "sample libra");
+    let target = block_with_text(&ws, cx, "six seven");
+    select_text(&ws, cx, source, 0, "sample".len());
+    draw(cx, &ws, (1440., 900.));
+    let press = caret_point(&ws, cx, source, 1) + point(px(1.), px(6.));
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(
+        press + point(px(20.), px(0.)),
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    let aim = caret_point(&ws, cx, target, "six ".len()) + point(px(1.), px(6.));
+    cx.simulate_mouse_move(aim, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
+    cx.simulate_mouse_up(aim, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert!(body_text(&ws, cx, target).contains("sample"));
+    assert!(
+        mirror_of(&ws, cx).contains("sample libra four"),
+        "nothing synced in the drop's frame"
+    );
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(360));
+    cx.run_until_parked();
+    assert!(!mirror_of(&ws, cx).contains("sample libra four"));
+    motion::set_test_level(None);
+}
+
 /// A drop moves the comments it touched and no other: one elsewhere on the very words that are
 /// dragged stays where it is, and only the touched comment is written beside the sync.
 #[gpui::test]
@@ -1165,6 +1209,11 @@ fn a_word_drop_moves_only_the_comments_it_touched(cx: &mut TestAppContext) {
     cx.simulate_mouse_move(aim, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
     draw(cx, &ws, (1440., 900.));
     cx.simulate_mouse_up(aim, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert!(
+        mirror_of(&ws, cx).contains("six the rent"),
+        "a drop that took a comment along syncs at once"
+    );
     settle(cx);
     assert!(body_text(&ws, cx, target).contains("the rent"));
 
