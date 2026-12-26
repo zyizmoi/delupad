@@ -388,13 +388,15 @@ pub(super) fn entry_by_rel<'a>(
 ) -> Option<&'a crate::store::Entry> {
     // a note of another main folder: that folder's own row is named as the key names it
     if let Some((folder, rel)) = delu_graph::NoteKey::outside_parts(rel) {
-        let row = |e: &&crate::store::Entry| {
-            crate::shared_store::top_of_row(&e.id).is_some() && e.title == folder
-        };
-        return entries.iter().filter(row).find_map(|row| {
-            let there = crate::shared_store::top_of_row(&row.id)?;
-            entries.iter().find(|e| e.top == there && e.meta.rel == rel)
+        let rows = entries.iter().filter_map(|e| {
+            let key = crate::shared_store::top_of_row(&e.id)?;
+            Some((key.to_owned(), e.title.clone()))
         });
+        let labels = crate::delu_graph::outside::folder_labels(rows);
+        let (there, _) = labels.iter().find(|(_, label)| *label == folder)?;
+        return entries
+            .iter()
+            .find(|e| &e.top == there && e.meta.rel == rel);
     }
     let here = |e: &&crate::store::Entry| top.is_none_or(|t| e.top == t);
     entries
@@ -1965,6 +1967,7 @@ impl Workspace {
     /// a count is always the rows under it.
     pub(crate) fn gx_link_entries(&self, me: &str, cx: &gpui::App) -> Vec<LinkEntry> {
         let mut out: Vec<LinkEntry> = Vec::new();
+        let labels = self.gx_folder_labels();
         let slot = |out: &mut Vec<LinkEntry>, rel: &str| -> usize {
             if let Some(i) = out.iter().position(|e| e.rel == rel) {
                 return i;
@@ -2047,7 +2050,7 @@ impl Workspace {
             let Some(entry) = self.entries.iter().find(|e| e.id == b.id) else {
                 continue;
             };
-            let rel = self.gx_rel(entry);
+            let rel = self.gx_rel(&labels, entry);
             let i = slot(&mut out, &rel);
             out[i].incoming = true;
             for l in &b.lines {

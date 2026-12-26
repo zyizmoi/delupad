@@ -1,7 +1,7 @@
 //! The workspace's side of the graph: what feeds the model (the open library, saves, the watcher, power,
 //! the embedder and the reader's provider) and the actions the UI calls. No UI here.
 
-use gpui::Context;
+use gpui::{App, Context};
 
 use super::core::{ActionError, PickUndo};
 use super::model::{GraphEvent, LlmHandle};
@@ -64,10 +64,11 @@ impl Workspace {
         let spend = self.reader.spend.clone();
         let outside = top
             .as_deref()
-            .map(|t| self.graph_outside(t))
-            .unwrap_or_default();
+            .and_then(|t| self.graph_new_outside(t, &root, cx));
         let (traces, unchosen_off) = self.graph.update(cx, |g, cx| {
-            g.set_outside(&root, outside, cx);
+            if let Some((stamp, links)) = outside {
+                g.set_outside(&root, stamp, links, cx);
+            }
             g.set_prefs(prefs, cx);
             g.set_env(sensed, cx);
             g.set_embedder(embedder.map(|e| (e, EMBED_ID.to_owned())), false, cx);
@@ -207,9 +208,22 @@ impl Workspace {
         if self.graph.read(cx).library() != Some(root.as_path()) {
             return;
         }
-        let outside = self.graph_outside(&top);
-        self.graph
-            .update(cx, |g, cx| g.set_outside(&root, outside, cx));
+        if let Some((stamp, links)) = self.graph_new_outside(&top, &root, cx) {
+            self.graph
+                .update(cx, |g, cx| g.set_outside(&root, stamp, links, cx));
+        }
+    }
+
+    /// The links between `top` and the other main folders, when they may differ from what the graph
+    /// of `root` was last given.
+    fn graph_new_outside(
+        &self,
+        top: &str,
+        root: &std::path::Path,
+        cx: &App,
+    ) -> Option<(u64, Vec<delu_graph::OutsideLink>)> {
+        let stamp = self.graph_outside_stamp(top);
+        (!self.graph.read(cx).has_outside(root, stamp)).then(|| (stamp, self.graph_outside(top)))
     }
 
     /// The open note was saved to disk.

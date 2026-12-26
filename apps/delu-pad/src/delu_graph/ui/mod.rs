@@ -892,6 +892,7 @@ impl Workspace {
     fn gx_note_days(&self) -> HashMap<delu_graph::NoteKey, u32> {
         let root = crate::store::Store::active_dir();
         let off = crate::time::local_offset();
+        let labels = self.gx_folder_labels();
         self.entries
             .iter()
             .filter(|e| e.meta.folder.is_none())
@@ -902,7 +903,7 @@ impl Workspace {
                         delu_graph::NoteKey::new(rel.to_string_lossy().replace('\\', "/")).ok()?
                     }
                     // a note of another main folder, when the Graph has it
-                    Err(_) => delu_graph::NoteKey::new(self.gx_rel(e)).ok()?,
+                    Err(_) => delu_graph::NoteKey::new(self.gx_rel(&labels, e)).ok()?,
                 };
                 let day = ((e.meta.modified as i64 + off).div_euclid(86_400))
                     .clamp(0, i64::from(u32::MAX)) as u32;

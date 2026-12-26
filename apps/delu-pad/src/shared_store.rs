@@ -834,6 +834,13 @@ impl SharedStore {
             .collect()
     }
 
+    /// `Store::links_stamp` of every open top-level folder.
+    pub fn links_stamps(&self) -> Vec<u64> {
+        let sh = self.0.borrow();
+        let stores = sh.tops.folders.iter().filter_map(|r| r.store.as_ref());
+        stores.map(crate::store::Store::links_stamp).collect()
+    }
+
     pub fn take_warnings(&self) -> Vec<String> {
         self.0.borrow_mut().tops.take_warnings()
     }

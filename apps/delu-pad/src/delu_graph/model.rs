@@ -221,6 +221,8 @@ pub(crate) struct GraphModel {
     annotations: (Vec<Annotation>, HashMap<String, NoteKey>),
     /// The links to and from other main folders.
     outside: Vec<OutsideLink>,
+    /// The library and stamp `outside` was read for.
+    outside_stamp: Option<(PathBuf, u64)>,
     phase: Phase,
     building: bool,
     /// The build that runs; it goes with the library it is for.
@@ -412,6 +414,7 @@ impl GraphModel {
             embedder: None,
             annotations: (Vec::new(), HashMap::new()),
             outside: Vec::new(),
+            outside_stamp: None,
             phase: Phase::Off,
             building: false,
             build_task: None,
@@ -536,6 +539,7 @@ impl GraphModel {
             annotations: self.annotations.clone(),
             // set for the library that is about to open, before it does
             outside: self.outside.clone(),
+            outside_stamp: self.outside_stamp.clone(),
             ..Self::new()
         };
         cx.notify();
@@ -670,9 +674,11 @@ impl GraphModel {
     pub(crate) fn set_outside(
         &mut self,
         root: &Path,
+        stamp: u64,
         links: Vec<OutsideLink>,
         cx: &mut Context<Self>,
     ) {
+        self.outside_stamp = Some((root.to_path_buf(), stamp));
         if self.outside == links {
             return;
         }
@@ -682,6 +688,11 @@ impl GraphModel {
             self.full_next = true;
             self.schedule_build(false, cx);
         }
+    }
+
+    /// Whether the links given last are the ones for `root` at `stamp`.
+    pub(crate) fn has_outside(&self, root: &Path, stamp: u64) -> bool {
+        matches!(&self.outside_stamp, Some((at, had)) if at == root && *had == stamp)
     }
 
     /// Dev builds only: the mockup's proposals, once per library (see `GraphCore::dev_seed`).

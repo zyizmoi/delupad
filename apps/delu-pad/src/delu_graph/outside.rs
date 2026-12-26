@@ -2,6 +2,7 @@
 //! another is a dot with its name and its link, from what the app's listing already holds.
 
 use std::collections::{HashMap, HashSet};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::PathBuf;
 
 use delu_graph::{NoteKey, OutsideLink};
@@ -16,13 +17,63 @@ fn stem(e: &Entry) -> Option<String> {
     Some(file.strip_suffix(".md")?.to_owned())
 }
 
+/// What each main folder is called in a note's path in the Graph, from each one's key and name:
+/// its name, numbered when another folder has it already, so it stands for one folder only.
+pub(crate) fn folder_labels(
+    tops: impl Iterator<Item = (String, String)>,
+) -> HashMap<String, String> {
+    let mut tops: Vec<(String, String)> = tops.collect();
+    tops.sort();
+    let mut used = HashSet::new();
+    let label = |(key, name): (String, String)| {
+        let mut label = name.clone();
+        let mut n = 1;
+        while !used.insert(label.clone()) {
+            n += 1;
+            label = format!("{name} ({n})");
+        }
+        (key, label)
+    };
+    tops.into_iter().map(label).collect()
+}
+
 impl Workspace {
+    /// [`folder_labels`] of the main folders shown.
+    pub(crate) fn gx_folder_labels(&self) -> HashMap<String, String> {
+        let tops = self.store.shown_tops().into_iter();
+        folder_labels(tops.map(|(key, name, _, _)| (key, name)))
+    }
+
+    /// Changes whenever [`graph_outside`](Self::graph_outside) of `top` may answer otherwise:
+    /// what a save costs when its links are as they were.
+    pub(crate) fn graph_outside_stamp(&self, top: &str) -> u64 {
+        let tops = self.store.shown_tops();
+        if tops.len() < 2 {
+            return 0;
+        }
+        let mut h = DefaultHasher::new();
+        top.hash(&mut h);
+        for (key, name, path, _) in &tops {
+            (key, name, path).hash(&mut h);
+        }
+        self.store.links_stamps().hash(&mut h);
+        for e in self.entries.iter().filter(|e| e.meta.folder.is_none()) {
+            (&e.top, &e.meta.rel).hash(&mut h);
+            // only another folder's notes are shown by title
+            if e.top != top {
+                e.title.hash(&mut h);
+            }
+        }
+        h.finish()
+    }
+
     /// The path the Graph of the folder in front knows `e` by.
-    pub(crate) fn gx_rel(&self, e: &Entry) -> String {
+    pub(crate) fn gx_rel(&self, labels: &HashMap<String, String>, e: &Entry) -> String {
         let elsewhere = self.working_top().is_some_and(|top| e.top != top);
-        elsewhere
-            .then(|| NoteKey::outside(&self.folder_name(&e.top), &e.meta.rel).ok())
-            .flatten()
+        labels
+            .get(&e.top)
+            .filter(|_| elsewhere)
+            .and_then(|folder| NoteKey::outside(folder, &e.meta.rel).ok())
             .map_or_else(|| e.meta.rel.clone(), |key| key.as_str().to_owned())
     }
 
@@ -33,16 +84,17 @@ impl Workspace {
         if tops.len() < 2 {
             return Vec::new();
         }
-        let tops: HashMap<&str, (&str, &PathBuf)> = tops
+        let labels = self.gx_folder_labels();
+        let tops: HashMap<&str, &PathBuf> = tops
             .iter()
-            .map(|(key, name, path, _)| (key.as_str(), (name.as_str(), path)))
+            .map(|(key, _, path, _)| (key.as_str(), path))
             .collect();
         let mut at: HashMap<PathBuf, &Entry> = HashMap::new();
         // the notes a name stands for, in each folder and in all
         let mut own: HashSet<(&str, String)> = HashSet::new();
         let mut named: HashMap<String, Vec<&Entry>> = HashMap::new();
         for e in self.entries.iter().filter(|e| e.meta.folder.is_none()) {
-            let Some((stem, (_, root))) = stem(e).zip(tops.get(e.top.as_str())) else {
+            let Some((stem, root)) = stem(e).zip(tops.get(e.top.as_str())) else {
                 continue;
             };
             at.insert(root.join(&e.meta.rel), e);
@@ -70,7 +122,7 @@ impl Workspace {
                     continue;
                 }
                 let (here, there) = if outgoing { (from, to) } else { (to, from) };
-                let Some((folder, _)) = tops.get(there.top.as_str()) else {
+                let Some(folder) = labels.get(&there.top) else {
                     continue;
                 };
                 let (Ok(here), Ok(key)) = (
@@ -90,5 +142,19 @@ impl Workspace {
         out.sort_by(|a, b| (&a.here, &a.there, a.outgoing).cmp(&(&b.here, &b.there, b.outgoing)));
         out.dedup();
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::folder_labels;
+
+    #[test]
+    fn two_folders_of_one_name_are_told_apart() {
+        let tops = [("a", "Work"), ("b", "Work"), ("c", "Work (2)")];
+        let labels = folder_labels(tops.iter().map(|(k, n)| ((*k).into(), (*n).into())));
+        let mut names: Vec<&str> = labels.values().map(String::as_str).collect();
+        names.sort_unstable();
+        assert_eq!(names, ["Work", "Work (2)", "Work (2) (2)"]);
     }
 }
