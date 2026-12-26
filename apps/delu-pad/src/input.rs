@@ -1078,6 +1078,7 @@ impl EntityInputHandler for TextField {
         };
         let configuration = TextInputConfiguration {
             input_action,
+            digits: self.digits,
             ..Default::default()
         };
         if self.masked {

@@ -124,7 +124,7 @@ pub(super) fn at_start(button: Button) -> Div {
 pub(super) fn paste_button(
     id: &'static str,
     then: fn(&mut Workspace, &str, &mut Context<Workspace>),
-    cx: &mut Context<Workspace>,
+    cx: &Context<Workspace>,
 ) -> Button {
     crate::settings::button(id, "Paste")
         .debug_name(id)

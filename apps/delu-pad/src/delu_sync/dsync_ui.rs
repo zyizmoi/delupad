@@ -577,7 +577,7 @@ impl Workspace {
                         < 28;
                 let wanted = ui.secret_wanted;
                 if wanted {
-                    body.push(super::setup_ui::password_box(ui));
+                    body.push(super::setup_ui::password_box(ui, cx));
                 } else {
                     body.extend(err_el);
                 }
@@ -1133,7 +1133,11 @@ impl Workspace {
             && !p.delu_vault_id.trim().is_empty()
             && p.delu_root == root.to_string_lossy()
         {
-            self.dsync_turn_on_after_delete(cx);
+            if self.dsync_end_delete(false, cx) {
+                self.dsync_setup_open(cx);
+            } else {
+                self.dsync_turn_on_after_delete(cx);
+            }
             return;
         }
         if !p.delu_vault_id.trim().is_empty() && p.delu_root == root.to_string_lossy() {
@@ -1242,16 +1246,9 @@ impl Workspace {
             self.dsync_finish_delete_gone(cx);
             return;
         };
-        // Only the recovery key takes this delete back; past its date there is
-        // nothing to take back.
+        // Only the recovery key takes this delete back.
         if p.delu_delete_by_key {
-            // 0: the date is not known.
-            if u64::try_from(p.delu_delete_at).is_ok_and(|at| at > 0 && crate::time::now_ms() >= at)
-            {
-                self.dsync_finish_delete_gone(cx);
-            } else {
-                self.dsync_recover_open(cx);
-            }
+            self.dsync_recover_open(cx);
             return;
         }
         if cx.global::<SyncUi>().busy {
@@ -1373,6 +1370,49 @@ impl Workspace {
     pub(crate) fn dsync_finish_delete_gone(&mut self, cx: &mut Context<Self>) {
         self.dsync_clear_dead_vault();
         self.dsync_turn_on_begin(cx);
+    }
+
+    /// The date of the delete of the synced copy that is running, Unix milliseconds (0: not
+    /// known): one asked for here, or one a round was told of.
+    fn dsync_running_delete(&self) -> Option<i64> {
+        let p = prefs::get();
+        if p.delu_deleting {
+            return Some(p.delu_delete_at);
+        }
+        match self.dsync_stop() {
+            Some(DeluFailure::VaultDeleting { purge_after_ms, .. }) => Some(purge_after_ms),
+            _ => None,
+        }
+    }
+
+    /// Whether that delete is over by its date, whoever asked and however it is cancelled.
+    pub(super) fn dsync_delete_over(&self) -> bool {
+        self.dsync_running_delete().is_some_and(|at| {
+            u64::try_from(at).is_ok_and(|at| at > 0 && crate::time::now_ms() >= at)
+        })
+    }
+
+    /// Ends a running delete that is over, by its date or because the server `answered` that it
+    /// has no such library: this device then stands as the others do. False when there was
+    /// none to end.
+    pub(super) fn dsync_end_delete(&mut self, answered: bool, cx: &mut Context<Self>) -> bool {
+        if self.dsync_running_delete().is_none() || !(answered || self.dsync_delete_over()) {
+            return false;
+        }
+        let p = prefs::get();
+        let _ = prefs::update(|q| {
+            super::dsync::clear_dead_vault_binding(q);
+            q.delu_stop = Some(super::dsync::DeluStop {
+                why: DeluFailure::VaultGone,
+                root: p.delu_root.clone(),
+            });
+        });
+        if let Ok(vault_id) = p.delu_vault_id.parse::<VaultId>() {
+            Self::dsync_forget_state(vault_id, cx);
+        }
+        self.sync.native.delu_failed = None;
+        cx.refresh_windows();
+        true
     }
 
     /// Opens the consent sheet of a joined (1) or recovered (2) device and counts the notes it

@@ -12,8 +12,9 @@ use gpui::*;
 
 use super::dsync::{CreationCheck, creation_check, creation_secret_key, platform_random};
 use super::dsync_ui::{dim, ink, sheet_server_box};
+use super::invite_ui::{button_box, paste_button};
 use super::prefs;
-use super::sheet::{SheetContent, labelled, sheet_box};
+use super::sheet::{SheetContent, labelled};
 use super::ui::{DeluSheet, SyncUi};
 use crate::app::Workspace;
 use crate::delu_mobile::{Layout, metrics};
@@ -87,7 +88,7 @@ pub(super) fn box_alert(id: &'static str, words: String) -> Div {
 
 /// The setup password's box, drawn once a server has refused without it, with
 /// what is wrong under it.
-pub(super) fn password_box(ui: &SyncUi) -> AnyElement {
+pub(super) fn password_box(ui: &SyncUi, cx: &Context<Workspace>) -> AnyElement {
     let help = match &ui.delu_error {
         Some(why) => alert(why.clone().into(), None),
         None => {
@@ -100,7 +101,15 @@ pub(super) fn password_box(ui: &SyncUi) -> AnyElement {
     };
     labelled(
         box_label("Setup password"),
-        sheet_box("delu-setup-password", &ui.delu_secret),
+        button_box(
+            "delu-setup-password",
+            &ui.delu_secret,
+            paste_button(
+                "delu-setup-password-paste",
+                Workspace::dsync_password_pasted,
+                cx,
+            ),
+        ),
         Some(help),
     )
 }
@@ -281,6 +290,13 @@ impl Workspace {
         }
     }
 
+    /// "Paste" beside the setup password: a phone has no ⌘V.
+    fn dsync_password_pasted(&mut self, text: &str, cx: &mut Context<Self>) {
+        let field = cx.global::<SyncUi>().delu_secret.clone();
+        field.update(cx, |f, cx| f.set_text(text.trim(), cx));
+        cx.notify();
+    }
+
     /// Step 1's Next: asks the server whether it would make a copy, before
     /// there is a key to show.
     pub(super) fn dsync_setup_next(&mut self, cx: &mut Context<Self>) {
@@ -421,7 +437,7 @@ impl Workspace {
             Some(help),
         )];
         if wanted {
-            body.push(password_box(ui));
+            body.push(password_box(ui, cx));
         }
         #[cfg(target_family = "wasm")]
         body.push(

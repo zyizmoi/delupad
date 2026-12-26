@@ -215,6 +215,14 @@ impl Workspace {
             return crate::settings::group("group-delu-sync", Some("Delu Sync"), vec![row])
                 .into_any_element();
         }
+        // A delete past its date leaves this device as it leaves the others. Put off: drawing
+        // writes nothing.
+        if self.dsync_delete_over() {
+            let this = cx.weak_entity();
+            cx.defer(move |cx| {
+                let _ = this.update(cx, |w, cx| w.dsync_end_delete(false, cx));
+            });
+        }
         let p = prefs::get();
         let root = self.sync_library_root();
         let on_here = root
@@ -513,7 +521,15 @@ impl Workspace {
             }
             Step::OpenKey => self.dsync_recover_open(cx),
             Step::KeepCopy => self.dsync_cancel_delete(cx),
-            Step::TurnOff => self.dsync_turn_off(cx),
+            Step::TurnOff => {
+                let removed = self.dsync_stop() == Some(DeluFailure::Revoked);
+                self.dsync_turn_off(cx);
+                // A removed device is not tied to the copy any more: it starts as a new one,
+                // with nothing of that copy to delete.
+                if removed {
+                    let _ = prefs::update(super::dsync::clear_dead_vault_binding);
+                }
+            }
             Step::Merge => self.dsync_server_went_back(EngineCall::Merge, cx),
             Step::NewCopy => self.dsync_start_over_open(cx),
             Step::NewCopyByKey => self.dsync_key_start_over_open(cx),

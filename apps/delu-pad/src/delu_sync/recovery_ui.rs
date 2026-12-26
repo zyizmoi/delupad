@@ -29,8 +29,11 @@ const MORE_THAN_A_KEY: usize = 40;
 
 /// Whether `error` says that the old copy a "Start over" left is not there.
 fn old_copy_is_gone(error: &ClientError, vault_id: VaultId) -> bool {
+    no_such_library(error) && prefs::get().delu_old_copy == vault_id.to_string()
+}
+
+fn no_such_library(error: &ClientError) -> bool {
     matches!(error, ClientError::Rejected { code, .. } if code == "vault_not_found")
-        && prefs::get().delu_old_copy == vault_id.to_string()
 }
 
 /// Puts one part of a paste into its box. A part that reads wrong empties it,
@@ -703,7 +706,7 @@ impl Workspace {
                 client.look(vault_id, &recovery_key).await
             })
             .await;
-            let _ = this.update(cx, |_w, cx| {
+            let _ = this.update(cx, |w, cx| {
                 let ui = cx.global_mut::<SyncUi>();
                 ui.busy = false;
                 // Left with Cancel: neither what was found nor its error is taken.
@@ -719,6 +722,9 @@ impl Workspace {
                     Err(e) => {
                         ui.recover_phase = RecoverPhase::Failed;
                         ui.delu_error = Some(says(Doing::Recovering, &e));
+                        if !w.dsync_delete_answered_gone(&e, vault_id, cx) {
+                            w.dsync_recover_type_again(cx);
+                        }
                     }
                 }
                 cx.notify();
@@ -726,6 +732,36 @@ impl Workspace {
         })
         .detach();
         cx.notify();
+    }
+
+    /// "No library with that ID" about the copy a running delete is taking: the delete is over,
+    /// so the sheet goes and the page shows the ways on. False for any other answer.
+    fn dsync_delete_answered_gone(
+        &mut self,
+        error: &ClientError,
+        vault_id: VaultId,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !no_such_library(error)
+            || prefs::get().delu_vault_id != vault_id.to_string()
+            || !self.dsync_end_delete(true, cx)
+        {
+            return false;
+        }
+        self.dsync_close_sheet(cx);
+        true
+    }
+
+    /// After a refusal the keys go back to the box that was typed or pasted into.
+    fn dsync_recover_type_again(&mut self, cx: &mut Context<Self>) {
+        let known = self.dsync_recover_known(cx);
+        let ui = cx.global_mut::<SyncUi>();
+        let keyed = known || ui.recover_by_hand || ui.old_copy.is_some();
+        ui.focus_box = Some(if keyed {
+            ui.delu_recovery.clone()
+        } else {
+            ui.delu_page.clone()
+        });
     }
 
     /// Recovers, keeping the ticked devices.
@@ -805,6 +841,7 @@ impl Workspace {
                     let why = says(Doing::Recovering, &e);
                     ui.recover_phase = RecoverPhase::Failed;
                     ui.delu_error = Some(why);
+                    w.dsync_recover_type_again(cx);
                     cx.notify();
                 }
             });
@@ -865,6 +902,9 @@ impl Workspace {
                         } else {
                             says(Doing::Recovering, &e)
                         });
+                        if !w.dsync_delete_answered_gone(&e, vault_id, cx) {
+                            w.dsync_recover_type_again(cx);
+                        }
                     }
                 }
                 cx.notify();
@@ -925,6 +965,12 @@ impl Workspace {
                 if ui.sheet != DeluSheet::Recover || ui.recover_phase != RecoverPhase::Working {
                     return;
                 }
+                if let Err(e) = &result
+                    && w.dsync_delete_answered_gone(e, vault_id, cx)
+                {
+                    return;
+                }
+                let ui = cx.global_mut::<SyncUi>();
                 ui.recover_phase = RecoverPhase::Choose;
                 match result {
                     Ok(()) => {
@@ -1035,6 +1081,10 @@ impl Workspace {
                         w.dsync_old_copy_gone(cx);
                         return;
                     }
+                    if w.dsync_delete_answered_gone(&e, vault_id, cx) {
+                        return;
+                    }
+                    let ui = cx.global_mut::<SyncUi>();
                     ui.delu_error = Some(says(Doing::Recovering, &e));
                     cx.notify();
                 }

@@ -1,0 +1,30 @@
+gpui: a text field can say it takes only digits, and Android then shows its number keyboard
+
+diff --git a/crates/gpui/src/platform.rs b/crates/gpui/src/platform.rs
+index ad6352693fe3670b86c27c6be1fb1de45dbbf6f4..9cfb2d3bcc6cef4cec1512ed8aa80149647fbcb4 100644
+--- a/crates/gpui/src/platform.rs
++++ b/crates/gpui/src/platform.rs
+@@ -2878,6 +2878,8 @@ pub struct TextInputConfiguration {
+     pub suggestions: bool,
+     /// The action advertised on a software keyboard's confirm ("enter") key.
+     pub input_action: TextInputAction,
++    /// Only digits are typed here: a software keyboard shows its number keys.
++    pub digits: bool,
+     /// The field is secret (a key, a password): its handler reads its text back as one mask
+     /// character per character, so a platform that compares its own buffer with the handler's
+     /// text must compare lengths only.
+diff --git a/crates/gpui_platform_android/src/android/window.rs b/crates/gpui_platform_android/src/android/window.rs
+index 56ce47d0f10065ffee51e1dd70d478e8f1a1b081..cab436ac28f06da88f83140170b36d33fff1b777 100644
+--- a/crates/gpui_platform_android/src/android/window.rs
++++ b/crates/gpui_platform_android/src/android/window.rs
+@@ -1103,6 +1103,10 @@ impl AndroidWindow {
+             Autocapitalize::Sentences => InputType::TYPE_TEXT_FLAG_CAP_SENTENCES,
+             Autocapitalize::Characters => InputType::TYPE_TEXT_FLAG_CAP_CHARACTERS,
+         };
++        // The number class has flags of its own, none of the text ones above.
++        if configuration.digits {
++            input_type = InputType::TYPE_CLASS_NUMBER;
++        }
+         let action = match configuration.input_action {
+             Action::Done => TextInputAction::Done,
+             Action::Go => TextInputAction::Go,

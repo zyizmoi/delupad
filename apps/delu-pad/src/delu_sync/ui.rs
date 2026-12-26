@@ -249,6 +249,8 @@ pub(crate) fn ensure_ui(cx: &mut Context<Workspace>) {
     let delu_code = make("0000 0000", "", true, false, cx);
     delu_code.update(cx, |f, _| {
         f.name = Some("8 digits".into());
+        // A phone shows its number keyboard for them.
+        f.digits = true;
         // As large as the box it is read into.
         f.size = if crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact {
             22.
