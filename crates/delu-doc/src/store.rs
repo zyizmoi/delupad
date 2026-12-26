@@ -8815,6 +8815,41 @@ impl Store {
         Ok(())
     }
 
+    /// Gives each note and folder a sync round renamed on disk, (old rel, new rel) for each
+    /// file, its new path, so its versions, colour and place stay with it. Run before anything
+    /// lists the folder: a list would take the new path for a new note.
+    ///
+    /// # Errors
+    /// If the library cannot be locked or its index written.
+    pub fn follow_sync_renames(&mut self, renamed: &[(String, String)]) -> Result<()> {
+        if self.flat || renamed.is_empty() {
+            return Ok(());
+        }
+        let _lock = self.begin_write()?;
+        // The folders whose spelling changed are read off the files in them.
+        let mut moved: HashMap<&str, &str> = HashMap::new();
+        for (from, to) in renamed {
+            moved.insert(from, to);
+            for ((end, _), (new_end, _)) in from.match_indices('/').zip(to.match_indices('/')) {
+                if from[..end] != to[..new_end] {
+                    moved.insert(&from[..end], &to[..new_end]);
+                }
+            }
+        }
+        let mut changed = false;
+        for m in self.index.values_mut().filter(|m| !m.local()) {
+            if let Some(to) = moved.get(m.rel.as_str()) {
+                m.rel = (*to).to_string();
+                changed = true;
+            }
+        }
+        if !changed {
+            return Ok(());
+        }
+        derive_tree(&mut self.index);
+        self.save_index()
+    }
+
     /// The shared post-sync pass (
     /// after a sync round has landed, classify the hinted
     /// notes (the paths the round's hooks recorded as removed)

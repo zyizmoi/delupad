@@ -17,6 +17,8 @@ serde.workspace = true
 serde_json.workspace = true
 similar.workspace = true
 thiserror.workspace = true
+unicase.workspace = true
+unicode-normalization.workspace = true
 x25519-dalek.workspace = true
 zeroize.workspace = true
 

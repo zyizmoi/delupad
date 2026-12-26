@@ -536,3 +536,44 @@ fn a_record_without_this_devices_signature_is_only_heard_of() {
     *bytes.last_mut().expect("a signature") ^= 1;
     assert_eq!(made(&bytes), BTreeSet::new());
 }
+
+fn respell(vault: &MemoryVault, to: &str) {
+    futures::executor::block_on(vault.rename(
+        &VaultPath::new("trial.md").expect("a path"),
+        &VaultPath::new(to).expect("a path"),
+    ))
+    .expect("renamed");
+}
+
+/// Neither device saw the other's change before sending its own: the server holds two heads,
+/// merged by the next device to look.
+#[test]
+fn new_spellings_published_at_once_settle_without_a_bounce() {
+    let mut w = World::new(3);
+    w.write(0, "trial.md", "one\ntwo\nthree\n");
+    for device in [0, 1, 2] {
+        w.round(device).expect("shared");
+    }
+    respell(&w.devices[0].vault, "Trial.md");
+    respell(&w.devices[1].vault, "TRIAL.md");
+    w.write(1, "TRIAL.md", "one\ntwo\nedited\n");
+    w.round(0).expect("sends");
+    let first = w.rows_after(0).last().expect("a row").1;
+    w.h.server.lock().unwrap().hidden_rows.push(first);
+    w.round(1).expect("sends beside it");
+    w.h.server.lock().unwrap().hidden_rows.clear();
+    for device in [2, 0, 1, 2] {
+        w.round(device).expect("merges");
+    }
+    let since = w.last_seq();
+    for device in [0, 1, 2] {
+        w.round(device).expect("nothing to do");
+    }
+    assert_eq!(w.last_seq(), since, "the spellings bounced");
+    let name = files_in(&w.devices[0].vault);
+    assert_eq!(name.len(), 1, "{name:?}");
+    for device in [0, 1, 2] {
+        assert_eq!(files_in(&w.devices[device].vault), name);
+        assert_eq!(w.read(device, &name[0]), "one\ntwo\nedited\n");
+    }
+}

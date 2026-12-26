@@ -149,12 +149,72 @@ impl FsVault {
             return Err(PortError::NotFound(from.as_str().to_owned()));
         }
         if exists(&to_abs, to.as_str())? {
-            return Err(PortError::AlreadyExists(to.as_str().to_owned()));
+            // Another spelling of the same name, on a disk that takes the two for one.
+            return if self.respell(from, to)? {
+                Ok(())
+            } else {
+                Err(PortError::AlreadyExists(to.as_str().to_owned()))
+            };
         }
         // The check and the rename are two steps: another process could create `to` in
         // between, and the rename would then replace it.
         create_parents(&to_abs, to.as_str(), access_for(to))?;
-        fs::rename(&from_abs, &to_abs).map_err(|e| port_error(from.as_str(), &e))
+        fs::rename(&from_abs, &to_abs).map_err(|e| port_error(from.as_str(), &e))?;
+        self.drop_respelled_folders(from, to);
+        Ok(())
+    }
+
+    /// Gives each folder of `from`, then its file, the spelling `to` has, where the disk takes
+    /// the two spellings for one. False, with nothing changed, where `to` is another file.
+    fn respell(&self, from: &VaultPath, to: &VaultPath) -> Result<bool, PortError> {
+        let old: Vec<&str> = from.components().collect();
+        let new: Vec<&str> = to.components().collect();
+        if old.len() != new.len() {
+            return Ok(false);
+        }
+        // Looked at whole before anything moves.
+        let mut moves = Vec::new();
+        let mut folder = self.root.clone();
+        for (old, new) in old.iter().zip(&new) {
+            let target = folder.join(new);
+            if old != new {
+                let names: Vec<_> = fs::read_dir(&folder)
+                    .and_then(|entries| entries.map(|e| e.map(|e| e.file_name())).collect())
+                    .map_err(|e| port_error(from.as_str(), &e))?;
+                if !names.iter().any(|name| name == new) {
+                    if !same_entry(&folder.join(old), &target) {
+                        return Ok(false);
+                    }
+                    moves.push((folder.join(old), target.clone()));
+                } else if names.iter().any(|name| name == old) {
+                    return Ok(false);
+                }
+            }
+            folder = target;
+        }
+        for (old, new) in moves {
+            fs::rename(old, new).map_err(|e| port_error(from.as_str(), &e))?;
+        }
+        Ok(true)
+    }
+
+    /// On a disk that keeps both spellings, a file moved to its folder's other spelling
+    /// leaves the old folder behind: it goes once it is empty.
+    fn drop_respelled_folders(&self, from: &VaultPath, to: &VaultPath) {
+        if from.as_str().to_lowercase() != to.as_str().to_lowercase() {
+            return;
+        }
+        let old: Vec<&str> = from.components().collect();
+        let new: Vec<&str> = to.components().collect();
+        for end in (1..old.len()).rev() {
+            if old[..end] != new[..end] {
+                let folder = old[..end]
+                    .iter()
+                    .fold(self.root.clone(), |dir, part| dir.join(part));
+                // Refused while anything is in it.
+                let _ = fs::remove_dir(folder);
+            }
+        }
     }
 
     fn stat_now(&self, path: &VaultPath) -> Result<Meta, PortError> {
@@ -255,6 +315,23 @@ fn access_for(path: &VaultPath) -> Access {
 }
 
 /// Whether anything (file, folder or link) is at `abs`. A link is not followed.
+/// Whether two paths reach one entry of one folder.
+#[cfg(unix)]
+fn same_entry(a: &Path, b: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt as _;
+    matches!(
+        (fs::symlink_metadata(a), fs::symlink_metadata(b)),
+        (Ok(a), Ok(b)) if a.dev() == b.dev() && a.ino() == b.ino()
+    )
+}
+
+/// Whether two paths reach one entry of one folder. Windows resolves a path to the spelling
+/// on its disk.
+#[cfg(not(unix))]
+fn same_entry(a: &Path, b: &Path) -> bool {
+    matches!((fs::canonicalize(a), fs::canonicalize(b)), (Ok(a), Ok(b)) if a == b)
+}
+
 fn exists(abs: &Path, shown: &str) -> Result<bool, PortError> {
     match fs::symlink_metadata(abs) {
         Ok(_) => Ok(true),
@@ -347,6 +424,41 @@ mod tests {
         let (dir, vault) = vault();
         std::fs::remove_dir_all(dir.path()).expect("remove");
         assert!(block_on(vault.list("")).is_err());
+    }
+
+    /// On a disk that takes both spellings for one file (macOS, Windows) and on one that
+    /// does not.
+    #[test]
+    fn a_new_spelling_renames_in_place() {
+        use futures::executor::block_on;
+        let (_dir, vault) = vault();
+        let path = |p: &str| VaultPath::new(p).expect("path");
+        let paths = || -> Vec<String> {
+            let mut all: Vec<_> = block_on(vault.list(""))
+                .expect("list")
+                .iter()
+                .map(ToString::to_string)
+                .collect();
+            all.sort();
+            all
+        };
+        block_on(vault.write(&path("notes/deep/trial.md"), b"one")).expect("write");
+        block_on(vault.write(&path("notes/other.md"), b"two")).expect("write");
+        block_on(vault.rename(&path("notes/deep/trial.md"), &path("Notes/Deep/Trial.md")))
+            .expect("rename");
+        assert_eq!(
+            block_on(vault.read(&path("Notes/Deep/Trial.md"))).expect("read"),
+            b"one"
+        );
+        // The second file of the folder follows: already done where the disk folds names.
+        block_on(vault.rename(&path("notes/other.md"), &path("Notes/other.md"))).expect("rename");
+        assert_eq!(paths(), ["Notes/Deep/Trial.md", "Notes/other.md"]);
+        // Another file is never renamed over.
+        assert_eq!(
+            block_on(vault.rename(&path("Notes/other.md"), &path("Notes/Deep/Trial.md"))),
+            Err(PortError::AlreadyExists("Notes/Deep/Trial.md".into()))
+        );
+        assert_eq!(paths().len(), 2);
     }
 
     #[test]

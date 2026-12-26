@@ -27,6 +27,8 @@ mod clash_names;
 #[cfg(not(target_arch = "wasm32"))]
 #[path = "engine_harness/joining.rs"]
 mod joining;
+#[path = "engine_harness/one_name.rs"]
+mod one_name;
 #[cfg(not(target_arch = "wasm32"))]
 #[path = "engine_harness/real_server.rs"]
 mod real_server;
@@ -700,6 +702,9 @@ impl Harness {
 
 /// One `after_clash_write` call: (what the note read, what it reads now, the devices).
 type ClashWrite = (String, String, LibraryDevices);
+/// A note holding this cannot have a version kept, as on a full disk.
+const NO_VERSION: &str = "no version of this can be kept";
+
 /// One `on_clash` call: (path, local bytes, remote bytes, other device).
 type ClashCall = (String, Vec<u8>, Vec<u8>, String);
 #[derive(Clone, Default)]
@@ -715,6 +720,9 @@ impl HistoryHook for RecordingHistory {
     fn before_overwrite(&mut self, path: &str, old_bytes: &[u8]) -> Result<(), String> {
         self.calls.lock().unwrap().push(format!("overwrite {path}"));
         let old = String::from_utf8_lossy(old_bytes).into_owned();
+        if old.contains(NO_VERSION) {
+            return Err("no room for a version".to_owned());
+        }
         self.replaced.lock().unwrap().push(old);
         Ok(())
     }

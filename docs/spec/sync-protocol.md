@@ -146,6 +146,18 @@ A path is classified by [`classify`](../../crates/delu-sync/src/strategy.rs): `.
 
 **The app's metadata files** ([`own_files.rs`](../../crates/delu-sync/src/own_files.rs)). A device that joins with a copy of the library has every app file too, some of them older than the synced ones, and no last synced list. The rules above join them without a second file, and each is a pure function of the two files' bytes, so every device writes the same one. The shard's shape is `{v, items: {id: {field: [value, stamp]}}}`; at one stamp the larger value bytes win, and fields of the file that are not known come from the synced one. A shard or places file that does not parse gives way to the other one; where neither parses, the synced one stays. The union cannot see a removal: a field that its own device had dropped can come back, and that device drops it again when it next writes the shard.
 
+### One name on every device
+
+macOS, Windows and Android's shared storage take "trial.md" and "Trial.md" for one file. So **one name is one name on every device**: two paths are the same name when they are equal after Unicode case folding and canonical decomposition (NFD), as [ext4 folders with casefold](https://www.kernel.org/doc/html/latest/admin-guide/ext4.html) compare and as [APFS](https://developer.apple.com/library/archive/documentation/FileManagement/Conceptual/APFS_Guide/FAQ/FAQ.html) does. No disk is probed: a Linux device follows the same rule, or its notes could not reach the others. Before paths are matched, the three lists (last synced, here, there) are settled, folders first ([`settle`](../../crates/delu-sync/src/names.rs), the one place that holds these rules):
+
+1. **A folder** has one spelling: that of the side that renamed it, theirs where both did. A new file in a second spelling of a folder that is still there is no rename of it.
+2. **One note, new spelling.** The last synced list has the name once and each side has it at most once: it is the same note. Its spelling is settled as in rule 1, and its text merges as always. A difference only in how an accent is stored is never sent as a rename.
+3. **Same bytes, no history.** Both sides have it and the last synced list does not: one note, their spelling.
+
+A list that has two files of one name, and two different notes that nothing relates, are left as they are: neither is written over or deleted. Delupad's own files under `.delu/` are left out.
+
+Settling is a pure function of the lists, so two devices settle the same way and nothing bounces. A rename reuses the file's blobs, is published whole or not at all, and is never counted as a delete. On the device, each file is renamed before anything is planned, its version kept first as before an overwrite, so a round cut short finds it at its new name. Where a rename is refused, both spellings are skipped and nothing is written over either. A base saved before the change is published keeps the other devices' spelling, so the next round does not take the rename back. The library then gives the renamed note its new path, so its versions, colour and place stay with it.
+
 ### Conflict copies made by other tools
 
 A folder-sync tool that cannot merge leaves a copy next to the original. Delu recognises these names and finds the file they belong to, so the app can offer the same merge view (the base is unknown, so it is a two-way merge that keeps both versions):

@@ -60,6 +60,7 @@ mod frontmatter;
 pub mod graph;
 pub mod manifest;
 mod markdown;
+mod names;
 mod own_files;
 mod pick;
 pub mod planner;
@@ -74,6 +75,7 @@ pub use detect::{ConflictCopy, ConflictSource, detect_conflict_copy};
 pub use diff3::merge_words;
 pub use error::Error;
 pub use markdown::{ConflictLocation, ConflictRegion, MergeOutcome, merge_markdown};
+pub use names::fold;
 pub use pick::{Grain, Hunk, HunkId, Hunks, Piece, Side, compose, hunks, render};
 pub use resolve::{
     CLASH_ALSO, CLASH_CLOSE, CLASH_OPEN, CalloutConflict, ClashAction, ClashConflict, ClashFault,
