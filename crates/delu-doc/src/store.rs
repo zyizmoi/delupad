@@ -16489,6 +16489,100 @@ mod tests {
         assert_eq!(meta::load(&lib.0, "", &mut vec![]).get(&x, "path"), None);
     }
 
+    /// What sync carries of device `by` in `from` to `to`, as another device gets it: how many files.
+    fn carry(from: &Lib, to: &Lib, by: &str) -> usize {
+        let mut sent = 0;
+        let mut dirs = vec![from.0.clone()];
+        while let Some(dir) = dirs.pop() {
+            for e in crate::vfs::read_dir(&dir).unwrap().flatten() {
+                let (p, rel) = (e.path(), e.path());
+                if p.fs_is_dir() {
+                    dirs.push(p);
+                    continue;
+                }
+                let rel = rel.strip_prefix(&from.0).unwrap().to_str().unwrap();
+                let own = rel.starts_with(".delu/");
+                if !delu_annot::is_synced(rel) || (own && !rel.contains(by)) {
+                    continue;
+                }
+                let (there, bytes) = (to.0.join(rel), crate::vfs::read(&p).unwrap());
+                if crate::vfs::read(&there).ok().as_ref() != Some(&bytes) {
+                    crate::vfs::create_dir_all(there.parent().unwrap()).unwrap();
+                    crate::vfs::write(&there, &bytes).unwrap();
+                    sent += 1;
+                }
+            }
+        }
+        sent
+    }
+
+    /// A made-up library of 100 notes, as device `aaaa` has listed it. Each note is years old.
+    fn library_of_another(name: &str) -> (Lib, Store) {
+        let lib = Lib::new(name);
+        let dir = lib.0.join("Trial");
+        crate::vfs::create_dir_all(&dir).unwrap();
+        for n in 1..=100 {
+            let p = dir.join(format!("Made-up note {n:03}.md"));
+            crate::vfs::write(&p, format!("# Made-up note {n:03}\n\nWords.\n")).unwrap();
+            let f = std::fs::File::options().write(true).open(&p).unwrap();
+            f.set_modified(UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000 + n))
+                .unwrap();
+        }
+        let mut a = Store::open_as(lib.0.clone(), &library_key(&lib.0), dev("aaaa")).unwrap();
+        a.list();
+        (lib, a)
+    }
+
+    /// How many files device `d` keeps for the others in `lib`: each is an upload.
+    fn own_files_of(lib: &Lib, d: &str) -> usize {
+        crate::vfs::read_dir(meta::dir(&lib.0).join(d)).map_or(0, |files| {
+            files
+                .flatten()
+                .filter(|e| {
+                    let name = e.file_name().to_string_lossy().into_owned();
+                    delu_annot::is_synced(&format!(".delu/library/meta/{d}/{name}"))
+                })
+                .count()
+        })
+    }
+
+    /// Notes that only arrived are no news to the other devices, so a device that opens its
+    /// library after they came writes nothing about them. What a launch does while folders are
+    /// sorted by hand, as they are until someone picks another order (`loading.rs` in the app).
+    #[test]
+    fn opening_after_notes_arrived_writes_nothing_to_send() {
+        let (x, _a) = library_of_another("arrived-from");
+        let y = Lib::new("arrived-to");
+        let open = || Store::open_as(y.0.clone(), &library_key(&y.0), dev("bbbb")).unwrap();
+        open().list();
+        carry(&x, &y, "aaaa");
+        let mut b = open();
+        assert_eq!(
+            b.list().iter().filter(|e| e.meta.folder.is_none()).count(),
+            100
+        );
+        assert_eq!(own_files_of(&y, "bbbb"), 0, "listing");
+        b.initialize_manual_order().unwrap();
+        assert_eq!(own_files_of(&y, "bbbb"), 0, "opening");
+    }
+
+    /// A note can arrive before what its device recorded about it (a round sends the notes first
+    /// and at most 50 of the app's own files). It keeps the day it was made, on both devices.
+    #[test]
+    fn a_note_that_arrives_before_its_record_keeps_its_date() {
+        let (x, mut a) = library_of_another("dates-from");
+        let y = Lib::new("dates-to");
+        let mut b = Store::open_as(y.0.clone(), &library_key(&y.0), dev("bbbb")).unwrap();
+        carry(&x, &y, "no device");
+        b.list();
+        carry(&x, &y, "aaaa");
+        carry(&y, &x, "bbbb");
+        for s in [&mut a, &mut b] {
+            let new = |e: &&Entry| e.meta.folder.is_none() && e.meta.created > 1_600_001_000;
+            assert_eq!(s.list().iter().filter(new).count(), 0);
+        }
+    }
+
     #[test]
     fn look_keeps_each_devices_field() {
         let lib = Lib::new("look");
