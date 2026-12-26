@@ -19,7 +19,7 @@ Sources, in the order to trust them for detail:
 
 ## 1. Principles
 
-**Playful, never pushy.** Delu has character: small, earned moments of whimsy in motion and copy ([design/motion.md](design/motion.md)). Paper and ink still do the work, and nothing loops at rest, counts up or asks for attention. Reader notes arrive closed and silent: no badge, sound or toast. "Nothing to add" is a normal result and shows nothing. There are no scores, streaks or "issues found" totals, with one exception (owner, 25 Dec 2026): a note's card on a folder's page says how many of Delu's comments are open (§7). The bars state facts.
+**Playful, never pushy.** Delu has character: small, earned moments of whimsy in motion and copy ([design/motion.md](design/motion.md)). Paper and ink still do the work, and nothing loops at rest, counts up or asks for attention. Reader notes arrive closed and silent: no badge, sound or toast. "Nothing to add" is a normal result and shows nothing in the margin; after *Check me* the top bar says "nothing new" until the note changes. There are no scores, streaks or "issues found" totals, with one exception (owner, 25 Dec 2026): a note's card on a folder's page says how many of Delu's comments are open (§7). The bars state facts.
 
 **The page is the user's.** The text column is the product. The measure (620 px) never shrinks to make room for chrome. Notes are plain `.md` files in a folder the user owns. Annotations live in sidecar files and never touch the Markdown. Serif belongs to the writer and to nothing else.
 
