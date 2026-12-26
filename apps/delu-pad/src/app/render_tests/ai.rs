@@ -7570,6 +7570,9 @@ and that is the point of a typical note.\n";
     );
     draw(cx, &ws, (1360., 900.));
     select_words(&ws, cx, "Cities keep copying the same parking quota");
+    // the paragraph left waits for the typing pause
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(400));
     for _ in 0..6 {
         draw(cx, &ws, (1360., 900.));
     }
