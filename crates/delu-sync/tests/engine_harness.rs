@@ -720,9 +720,16 @@ struct RecordingHistory {
     written: Arc<Mutex<Vec<ClashWrite>>>,
     /// Set where links follow a note given another name, as the library has them.
     links: Option<MemoryVault>,
+    /// The disk whose file numbers answer which note each file is. Unset: a host that does
+    /// not know.
+    numbers: Option<MemoryVault>,
 }
 
 impl HistoryHook for RecordingHistory {
+    fn note_ids(&mut self) -> Result<Option<std::collections::BTreeMap<String, String>>, String> {
+        Ok(self.numbers.as_ref().map(MemoryVault::numbers))
+    }
+
     fn after_rename(&mut self, from: &str, to: &str, renamed: bool) {
         let Some(vault) = self.links.as_ref().filter(|_| renamed) else {
             return;

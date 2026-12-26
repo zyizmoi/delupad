@@ -621,6 +621,7 @@ impl Vault for VfsVault {
 #[derive(Clone)]
 pub(crate) struct AppHistory {
     store: HistoryStore,
+    root: PathBuf,
     internal: PathBuf,
     /// This device's name (the engine's `our_device`), for clash pairs.
     device: String,
@@ -665,6 +666,7 @@ impl AppHistory {
         };
         Self {
             store,
+            root: root.to_path_buf(),
             internal,
             device,
             clash_local_done: None,
@@ -860,6 +862,18 @@ impl AppHistory {
 }
 
 impl HistoryHook for AppHistory {
+    fn note_ids(&mut self) -> Result<Option<std::collections::BTreeMap<String, String>>, String> {
+        match &self.store {
+            HistoryStore::NoLibrary => Ok(None),
+            HistoryStore::Broken(detail) => Err(detail.clone()),
+            // A store of its own: listing after the round wrote would take the removed notes
+            // from this round's store before `finish_sync_removed` has moved them to the Trash.
+            HistoryStore::Ready(_) => delu_doc::store::Store::open_library(self.root.clone())
+                .map(|mut store| store.note_ids())
+                .map_err(|e| e.to_string()),
+        }
+    }
+
     fn before_overwrite(&mut self, path: &str, old_bytes: &[u8]) -> Result<(), String> {
         if let Some((done_path, done_bytes)) = &self.clash_local_done
             && done_path == path

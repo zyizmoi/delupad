@@ -8911,6 +8911,28 @@ impl Store {
         self.begin_write().map(drop)
     }
 
+    /// Which note each file is, by path: what Delu Sync is told, so that it follows a note that
+    /// was moved or renamed, here or by another app. Lists the folder first, reading no note.
+    /// `None` in a folder that is no library.
+    ///
+    /// An id that is also in the Trash is on another file here (a name used again): it is given
+    /// with a mark, so it is not taken for the note that was deleted.
+    pub fn note_ids(&mut self) -> Option<BTreeMap<String, String>> {
+        if self.flat {
+            return None;
+        }
+        self.list_with(None, false);
+        let notes = self
+            .index
+            .iter()
+            .filter(|(_, m)| !m.local() && m.folder.is_none())
+            .map(|(id, m)| {
+                let mark = if self.trash.contains_key(id) { "'" } else { "" };
+                (m.rel.clone(), format!("{id}{mark}"))
+            });
+        Some(notes.collect())
+    }
+
     /// What `relocate` does, for files the sync engine has already moved. A picture or another
     /// file that is no page is not in the index: only the links to it move.
     fn follow_sync_numbers(&mut self, renamed: &[(String, String)]) -> Result<()> {
@@ -22668,5 +22690,142 @@ mod web_rename_tests {
         assert_eq!(rename_top("Old/a/b.md", "Old", "New"), "New/a/b.md");
         assert_eq!(rename_top("Old", "Old", "New"), "New");
         assert_eq!(rename_top("Oldish/x", "Old", "New"), "Oldish/x");
+    }
+}
+
+/// What `note_ids` promises Delu Sync (sync-protocol section 4), each time on a library opened
+/// afresh, as a round does.
+#[cfg(test)]
+mod note_ids_tests {
+    use super::*;
+
+    fn opened(root: &Path) -> Store {
+        Store::open_library(root.to_path_buf()).expect("opens")
+    }
+
+    fn ids(root: &Path) -> BTreeMap<String, String> {
+        opened(root).note_ids().expect("a library")
+    }
+
+    fn lib(files: &[&str]) -> PathBuf {
+        let root = crate::test_dir::test_dir("delu-note-ids");
+        for path in files {
+            std::fs::write(root.join(path), format!("the note {path}\n")).expect("written");
+        }
+        opened(&root).list();
+        root
+    }
+
+    fn rename(root: &Path, from: &str, to: &str) {
+        std::fs::rename(root.join(from), root.join(to)).expect("renamed");
+    }
+
+    fn write(root: &Path, path: &str, text: &str) {
+        std::fs::write(root.join(path), text).expect("written");
+    }
+
+    fn relocate(root: &Path, id: &str, to: &str) {
+        let mut store = opened(root);
+        store.list();
+        store
+            .relocate(&[(id.to_owned(), to.to_owned())])
+            .expect("moved");
+    }
+
+    #[test]
+    fn a_note_keeps_its_id_when_renamed_here_or_by_another_app() {
+        let root = lib(&["a.md", "b.md"]);
+        let was = ids(&root);
+        relocate(&root, &was["a.md"], "in the app.md");
+        rename(&root, "b.md", "outside.md");
+        let is = ids(&root);
+        assert_eq!(is["in the app.md"], was["a.md"]);
+        assert_eq!(is["outside.md"], was["b.md"]);
+    }
+
+    #[test]
+    fn a_file_moved_aside_unseen_leaves_the_id_at_its_path() {
+        let root = lib(&["a.md"]);
+        let was = ids(&root);
+        rename(&root, "a.md", "aside.md");
+        write(&root, "a.md", "new\n");
+        let is = ids(&root);
+        assert_eq!(is["a.md"], was["a.md"]);
+        assert_ne!(is["aside.md"], was["a.md"]);
+    }
+
+    #[test]
+    fn a_move_the_store_saw_keeps_the_id_with_the_note() {
+        let root = lib(&["a.md"]);
+        let was = ids(&root);
+        rename(&root, "a.md", "aside.md");
+        ids(&root);
+        write(&root, "a.md", "new\n");
+        let is = ids(&root);
+        assert_eq!(is["aside.md"], was["a.md"]);
+        assert_ne!(is["a.md"], was["a.md"]);
+    }
+
+    #[test]
+    fn a_file_found_again_at_its_path_has_its_old_id_and_a_copy_a_new_one() {
+        let root = lib(&["a.md"]);
+        let was = ids(&root);
+        std::fs::remove_file(root.join("a.md")).expect("deleted");
+        ids(&root);
+        write(&root, "a.md", "back\n");
+        std::fs::copy(root.join("a.md"), root.join("copy.md")).expect("copied");
+        let is = ids(&root);
+        assert_eq!(is["a.md"], was["a.md"]);
+        assert_ne!(is["copy.md"], was["a.md"]);
+    }
+
+    #[test]
+    fn a_deleted_notes_id_on_another_file_is_marked() {
+        let root = lib(&["t.md"]);
+        let id = ids(&root)["t.md"].clone();
+        relocate(&root, &id, "tt.md");
+        let mut store = opened(&root);
+        store.list();
+        store.trash_one(&id, None).expect("trashed");
+        write(&root, "t.md", "another\n");
+        assert_eq!(ids(&root)["t.md"], format!("{id}'"));
+    }
+
+    #[test]
+    fn the_older_record_of_a_path_brings_its_id() {
+        let ours = crate::test_dir::test_dir("delu-note-ids-ours");
+        let theirs = crate::test_dir::test_dir("delu-note-ids-theirs");
+        let made = |root: &Path, device: &str| {
+            let me = Device {
+                id: device.to_owned(),
+                name: device.to_owned(),
+                ..super::device()
+            };
+            let mut store =
+                Store::open_as(root.to_path_buf(), &library_key(root), me).expect("opens");
+            let (id, _) = store.create().expect("made");
+            let path = store.note_ids().expect("a library");
+            (
+                id.clone(),
+                path.into_iter()
+                    .find(|(_, at)| *at == id)
+                    .expect("listed")
+                    .0,
+            )
+        };
+        let (older, path) = made(&theirs, "bbbb");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        let (newer, same) = made(&ours, "aaaa");
+        assert_eq!(path, same);
+        let record = |root: &Path| meta::dir(root).join("bbbb");
+        crate::vfs::create_dir_all(record(&ours)).expect("made");
+        for entry in std::fs::read_dir(record(&theirs)).expect("its records") {
+            let from = entry.expect("an entry").path();
+            let to = record(&ours).join(from.file_name().expect("a name"));
+            std::fs::copy(&from, to).expect("arrived");
+        }
+        let is = ids(&ours)[&path].clone();
+        assert_eq!(is, older);
+        assert_ne!(is, newer);
     }
 }

@@ -225,6 +225,15 @@ pub enum EngineError {
 /// Returning `Err` skips the path dirty, untouched: the engine calls
 /// the hook after its hash check and before the conditional write.
 pub trait HistoryHook {
+    /// Which note each file is, as the host knows it: path to an id that stays with the note
+    /// when it is renamed. The ids mean nothing to the engine and never leave this device.
+    /// `None`, the default: the host does not know, and a path is its note.
+    ///
+    /// # Errors
+    /// Returning `Err` ends the round: read as unknown, every rename would go out as a delete.
+    fn note_ids(&mut self) -> Result<Option<BTreeMap<String, String>>, String> {
+        Ok(None)
+    }
     /// Called before `path`'s current content is replaced, with the exact bytes the hash check verified.
     ///
     /// # Errors

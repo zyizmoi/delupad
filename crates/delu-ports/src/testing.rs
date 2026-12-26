@@ -12,6 +12,8 @@ use crate::{Clock, IdGen, Meta, PathError, PortError, PortFuture, Vault, VaultPa
 struct File {
     bytes: Vec<u8>,
     modified_ms: i64,
+    /// Given when the file is made, kept by a write, carried by a rename, as a disk's is.
+    number: i64,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -175,11 +177,13 @@ impl MemoryVault {
         st.tick += 1;
         let modified_ms = st.tick;
         let path = self.found(&st, &path);
+        let number = st.files.get(&path).map_or(modified_ms, |file| file.number);
         st.files.insert(
             path,
             File {
                 bytes: content.as_bytes().to_vec(),
                 modified_ms,
+                number,
             },
         );
         Ok(())
@@ -192,6 +196,29 @@ impl MemoryVault {
         let st = self.lock().ok()?;
         let path = self.found(&st, &path);
         String::from_utf8(st.files.get(&path)?.bytes.clone()).ok()
+    }
+
+    /// Each file's number by its path: the same file keeps it under any name, as on a disk
+    /// that numbers its files.
+    ///
+    /// ```
+    /// use delu_ports::{MemoryVault, Vault, VaultPath};
+    /// let vault = MemoryVault::new();
+    /// vault.put("a.md", "one")?;
+    /// let was = vault.numbers()["a.md"].clone();
+    /// let (a, b) = (VaultPath::new("a.md")?, VaultPath::new("b.md")?);
+    /// futures::executor::block_on(vault.rename(&a, &b))?;
+    /// assert_eq!(vault.numbers()["b.md"], was);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    #[must_use]
+    pub fn numbers(&self) -> BTreeMap<String, String> {
+        self.lock().map_or_default(|st| {
+            st.files
+                .iter()
+                .map(|(path, file)| (path.as_str().to_owned(), file.number.to_string()))
+                .collect()
+        })
     }
 
     /// All file paths, sorted (test inspection).
@@ -239,6 +266,7 @@ impl MemoryVault {
                     File {
                         bytes: bytes.to_vec(),
                         modified_ms,
+                        number: modified_ms,
                     },
                 );
             }
