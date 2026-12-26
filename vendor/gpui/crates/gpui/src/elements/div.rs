@@ -825,6 +825,15 @@ pub trait InteractiveElement: Sized {
         self
     }
 
+    /// delu: a11y-non-modal — this element is a layer that is not modal (a sheet or panel with no
+    /// scrim, beside which the page stays in use): what it paints over is still read to a screen
+    /// reader. A control under it stays out of reach, as a press there would land on the layer.
+    /// The element must be the one that blocks the pointer (`occlude`).
+    fn a11y_non_modal(mut self) -> Self {
+        self.interactivity().aria.non_modal = true;
+        self
+    }
+
     /// delu: a11y-nested-nodes — no node is made up for this element or a clickable one inside it.
     /// For content whose words and presses are told to a screen reader some other way; an element
     /// with a role of its own keeps its node.
@@ -2329,6 +2338,8 @@ pub(crate) struct AriaProperties {
     pub(crate) bare: bool,
     // delu: a11y-menu-names
     pub(crate) role_description: Option<SharedString>,
+    // delu: a11y-non-modal
+    pub(crate) non_modal: bool,
 }
 
 /// The interactivity struct. Powers all of the general-purpose
@@ -2607,6 +2618,10 @@ impl Interactivity {
                         |window| {
                             let hitbox = if self.should_insert_hitbox(&style, window, cx) {
                                 let hitbox = window.insert_hitbox(bounds, self.hitbox_behavior);
+                                // delu: a11y-non-modal
+                                if self.aria.non_modal && window.a11y.is_active() {
+                                    window.a11y.nodes.non_modal.insert(hitbox.id);
+                                }
                                 if self.free_pan {
                                     window.set_hitbox_free_pan(hitbox.id);
                                 }

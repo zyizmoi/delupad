@@ -1,0 +1,77 @@
+android: the keyboard is restarted only when its calls count no more; an edit or Return of its own leaves it connected
+
+diff --git a/crates/gpui/src/ime_ops.rs b/crates/gpui/src/ime_ops.rs
+index a6a7b7eff2efbddfb90c3891b90fdb463fb66cd9..370b931fb2baa5d5a6a40b145c829efe0f924bb3 100644
+--- a/crates/gpui/src/ime_ops.rs
++++ b/crates/gpui/src/ime_ops.rs
+@@ -219,6 +219,13 @@ impl ImeSession {
+         self.number
+     }
+ 
++    /// The lowest number whose calls still count. A keyboard that knows a text below it is to
++    /// start over; one that knows a later text stays connected, also after its own calls
++    /// rewrote that text or left it.
++    pub fn oldest(&self) -> i32 {
++        self.oldest
++    }
++
+     /// The focused element, as of the last look.
+     pub fn focus(&self) -> Option<FocusId> {
+         self.place.focus
+diff --git a/crates/gpui_platform_android/src/android/ime_queue.rs b/crates/gpui_platform_android/src/android/ime_queue.rs
+index ea7ca95e295c1c5928f09c83df3193123cd51d43..88b86b3ee134af3fff9dc182708614fee6eb24e8 100644
+--- a/crates/gpui_platform_android/src/android/ime_queue.rs
++++ b/crates/gpui_platform_android/src/android/ime_queue.rs
+@@ -142,7 +142,7 @@ pub extern "system" fn Java_dev_zed_gpui_NativeBridge_onImeCall<'caller>(
+ }
+ 
+ /// Tell the keyboard's view what the editor holds, after the call numbered `seq`.
+-pub(crate) fn report(shown: &ShownField, seq: i64, secret: bool) {
++pub(crate) fn report(shown: &ShownField, oldest: i32, seq: i64, secret: bool) {
+     let Some(app) = android_app() else {
+         return;
+     };
+@@ -159,6 +159,7 @@ pub(crate) fn report(shown: &ShownField, seq: i64, secret: bool) {
+             jni_sig!((
+                 seq: jlong,
+                 field: jint,
++                oldest: jint,
+                 text: "java.lang.String",
+                 anchor: jint,
+                 head: jint,
+@@ -169,6 +170,7 @@ pub(crate) fn report(shown: &ShownField, seq: i64, secret: bool) {
+             &[
+                 JValue::Long(seq),
+                 JValue::Int(shown.field),
++                JValue::Int(oldest),
+                 JValue::Object(&text),
+                 JValue::Int(offset(shown.anchor)),
+                 JValue::Int(offset(shown.head)),
+diff --git a/crates/gpui_platform_android/src/android/window.rs b/crates/gpui_platform_android/src/android/window.rs
+index 998284a7eb5cd3ec74aab180924ef7e7c60dd8ed..56ce47d0f10065ffee51e1dd70d478e8f1a1b081 100644
+--- a/crates/gpui_platform_android/src/android/window.rs
++++ b/crates/gpui_platform_android/src/android/window.rs
+@@ -750,17 +750,18 @@ impl AndroidWindow {
+         Some(ShownField { field, text, anchor, head, composing })
+     }
+ 
+-    /// Tell the keyboard what the editor holds now. It starts over only if that is not what its
+-    /// own calls left.
++    /// Tell the keyboard what the editor holds now. It starts over only if the calls it makes for
++    /// the text it knows count no more ([`ImeSession::oldest`]).
+     fn report_to_keyboard(&self) {
+         let Some(shown) = self.read_field() else {
+             return;
+         };
+-        let (seq, secret) = {
++        let (oldest, seq, secret) = {
+             let state = self.state.borrow();
+-            (state.keyboard.seq, state.secret_input)
++            let oldest = state.keyboard.session.oldest();
++            (oldest, state.keyboard.seq, state.secret_input)
+         };
+-        super::ime_queue::report(&shown, seq, secret);
++        super::ime_queue::report(&shown, oldest, seq, secret);
+         let mut state = self.state.borrow_mut();
+         state.keyboard.session.told(&shown.text, shown.anchor..shown.head);
+         state.keyboard.shown = Some(shown);
