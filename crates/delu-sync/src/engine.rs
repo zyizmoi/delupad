@@ -6677,13 +6677,29 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             .map(String::as_str)
             .chain(push_skips.iter().map(String::as_str))
         {
-            if let Some(kept) = remote.contested.get(path)
-                && !journal.sealed_keep.contains(&names::fold(path))
-            {
+            if journal.sealed_keep.contains(&names::fold(path)) {
+                continue;
+            }
+            if let Some(kept) = remote.contested.get(path) {
                 let others = folded.heads.get(1..).unwrap_or_default();
                 let (mut had, _) = versions_since(&graph, others, path, kept.as_deref());
                 had.extend(folded.left_out.get(path).into_iter().flatten().cloned());
                 left_out.insert(path.to_string(), had);
+            }
+            // Where the merge brought the note here from another name, readers do not follow:
+            // what a head wrote under that name is named too.
+            let readers = reader_base.get(path).map(|entry| entry.h.as_str());
+            if remote.files.get(path).map(|entry| entry.h.as_str()) == readers {
+                continue;
+            }
+            for (from, _) in remote.respelled.iter().filter(|(_, to)| to == path) {
+                let (mut had, _) = versions_since(&graph, &folded.heads, from, readers);
+                if let Some(listed) = reader_base.get(from) {
+                    had.remove(&listed.h);
+                }
+                if !had.is_empty() {
+                    left_out.entry(path.to_string()).or_default().extend(had);
+                }
             }
         }
         for (path, entry) in &changed {

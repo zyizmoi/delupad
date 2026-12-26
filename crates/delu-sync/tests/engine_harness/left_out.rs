@@ -116,6 +116,45 @@ fn a_clash_in_a_file_being_typed_in_drops_neither_side() {
     assert!(w.all_of(1).contains("from the phone"), "{:?}", w.all_of(1));
 }
 
+/// The same where one head renamed the note and put a new one at its old name: the other head
+/// has the edit under that name, and what the merge publishes must still name it.
+#[test]
+fn an_edit_of_a_renamed_note_is_not_dropped_by_a_merge_that_skips_it() {
+    let mut w = World::new(3);
+    w.ballast();
+    w.write(0, "one.md", "start\n");
+    for device in [0, 1, 2] {
+        w.round(device).expect("shared");
+    }
+    let name = |name| VaultPath::new(name).expect("a path");
+    let disk = &w.devices[0].vault;
+    futures::executor::block_on(disk.rename(&name("one.md"), &name("a.md"))).expect("renamed");
+    w.write(0, "one.md", "another note\n");
+    w.write(1, "one.md", "start\nfrom the phone\n");
+    let shared = w.last_seq();
+    w.round(0).expect("sends");
+    let rows: Vec<_> = w.rows_after(shared).iter().map(|(_, id)| *id).collect();
+    w.h.server.lock().unwrap().hidden_rows = rows;
+    w.round(1).expect("sends beside it");
+    w.h.server.lock().unwrap().hidden_rows.clear();
+    let typing = TypingVault {
+        inner: w.devices[2].vault.clone(),
+        armed: Arc::new(AtomicBool::new(true)),
+    };
+    let report = round_on(&mut w, 2, &typing, usize::MAX).expect("round");
+    assert!(
+        report.skipped_dirty.iter().any(|p| p == "a.md"),
+        "{report:?}"
+    );
+    for device in [0, 1, 2, 0, 1, 2] {
+        w.round(device).expect("settles");
+    }
+    for device in 0..3 {
+        let all = w.all_of(device);
+        assert!(all.contains("from the phone"), "device {device}: {all:?}");
+    }
+}
+
 /// A restore after a paused mass delete cannot fetch a picture the server
 /// lost. That is not the person deleting it.
 #[test]
