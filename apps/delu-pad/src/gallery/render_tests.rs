@@ -259,6 +259,41 @@ fn a_tap_beside_the_toast_card_reaches_beneath_it(cx: &mut TestAppContext) {
     assert_eq!(hits.get(), 1, "the tap on the card stayed on the toast");
 }
 
+/// The pointer comes to Undo with an older message behind: the stack spreads, and the button stays
+/// under the pointer (it used to jump a card up, and the click fell on the older message).
+#[gpui::test]
+fn undo_stays_under_the_pointer_when_the_messages_spread(cx: &mut TestAppContext) {
+    use crate::design::toast::{Toast, ToastTone, show};
+    let (hits, undone) = (Rc::new(Cell::new(0usize)), Rc::new(Cell::new(0usize)));
+    let (view, cx): (_, &mut VisualTestContext) =
+        cx.add_window_view(|_, _| ToastStripProbe { hits });
+    let pressed = undone.clone();
+    cx.update(|window, cx| {
+        let h = window.window_handle();
+        show(h, Toast::new(ToastTone::Success, "Undone: Move"), cx);
+        let moved = Toast::new(ToastTone::Success, "Moved")
+            .action("Undo", move |_, _| pressed.set(pressed.get() + 1));
+        show(h, moved, cx);
+    });
+    let frames = |cx: &mut VisualTestContext| {
+        view.update(cx, |_, cx| cx.notify());
+        for _ in 0..2 {
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            cx.run_until_parked();
+        }
+    };
+    cx.simulate_resize(size(px(400.), px(300.)));
+    frames(cx);
+    let front = cx.debug_bounds("toaster").expect("the messages");
+    let undo = point(front.right() - px(40.), front.center().y);
+    cx.simulate_mouse_move(undo, None, gpui::Modifiers::none());
+    frames(cx);
+    let spread = cx.debug_bounds("toaster").expect("the messages");
+    assert!(spread.size.height > front.size.height * 1.5, "spread out");
+    cx.simulate_click(undo, gpui::Modifiers::none());
+    assert_eq!(undone.get(), 1, "the click is on Undo");
+}
+
 /// The floating-toolbar `Toggle` takes the shared 48dp touch floor: a tap in its ring
 /// (outside the painted box) fires on touch input and misses on pointer input.
 struct ToggleProbe {
