@@ -49,6 +49,8 @@ pub(crate) struct TestPlatform {
     pub text_system: Arc<dyn PlatformTextSystem>,
     pub expect_restart:
         RefCell<Option<oneshot::Sender<(Option<PathBuf>, Vec<std::ffi::OsString>)>>>,
+    /// How many times the app asked to quit.
+    pub(crate) quit_requests: Cell<usize>,
     idle_sleep_prevention_count: Arc<AtomicUsize>,
     idle_sleep_prevention_delay: Cell<Duration>,
     idle_sleep_prevention_fails: Cell<bool>,
@@ -251,6 +253,7 @@ impl TestPlatform {
             displays_changed_callback: Default::default(),
             active_window: Default::default(),
             expect_restart: Default::default(),
+            quit_requests: Default::default(),
             current_clipboard_item: Mutex::new(None),
             #[cfg(any(target_os = "linux", target_os = "freebsd"))]
             current_primary_item: Mutex::new(None),
@@ -533,7 +536,9 @@ impl Platform for TestPlatform {
         unimplemented!()
     }
 
-    fn quit(&self) {}
+    fn quit(&self) {
+        self.quit_requests.set(self.quit_requests.get() + 1);
+    }
 
     fn restart(&self, path: Option<PathBuf>, arguments: Vec<std::ffi::OsString>) {
         if let Some(tx) = self.expect_restart.take() {
@@ -545,9 +550,8 @@ impl Platform for TestPlatform {
         //
     }
 
-    fn hide(&self) {
-        unimplemented!()
-    }
+    // A test that needs what hiding does to the windows deactivates them itself.
+    fn hide(&self) {}
 
     fn hide_other_apps(&self) {
         unimplemented!()

@@ -2619,10 +2619,8 @@ impl Workspace {
     /// what is on disk and not yet sent goes now. The disk is asked, not the edit timer, and
     /// everything the person wrote must be there already.
     pub(crate) fn dsync_leaving(&mut self, cx: &mut Context<Self>) {
-        if cx.try_global::<crate::app::DataRemoved>().is_some()
-            || self.sync.native.delu_waiting
-            || self.dsync_effective_root().is_none()
-        {
+        // A held quit sends for itself: hiding the app must not start a second look.
+        if cx.has_global::<crate::app::HeldQuit>() || !self.dsync_may_send(cx) {
             return;
         }
         if self.sync.native.delu_running {
@@ -2653,23 +2651,80 @@ impl Workspace {
         self.sync_poke();
     }
 
-    /// Runs `then` if the files differ from what was last synced, looking off the UI thread.
-    /// A look that fails counts as a difference, so the round says why.
+    /// Whether what is on disk may be sent now: sync is on here, and the server has not asked
+    /// for a pause.
+    fn dsync_may_send(&self, cx: &App) -> bool {
+        cx.try_global::<crate::app::DataRemoved>().is_none()
+            && !self.sync.native.delu_waiting
+            && self.dsync_effective_root().is_some()
+    }
+
+    /// Quitting on a Mac: ends once what is on disk has had its round. `None` when there is
+    /// nothing to wait for: no round runs, and none could.
+    pub(crate) fn dsync_send_before_quit(&mut self, cx: &mut Context<Self>) -> Option<Task<()>> {
+        if !self.sync.native.delu_running && !self.dsync_may_send(cx) {
+            return None;
+        }
+        Some(cx.spawn(async move |this, cx| {
+            // A round that is running may have looked at the disk before the last edit.
+            Self::dsync_round_over(&this, cx).await;
+            let Ok(Some(look)) = this.update(cx, |w, cx| {
+                w.dsync_may_send(cx).then(|| w.dsync_unsent(cx)).flatten()
+            }) else {
+                return;
+            };
+            if look.await && this.update(cx, |w, cx| w.dsync_run(cx)).is_ok() {
+                Self::dsync_round_over(&this, cx).await;
+            }
+        }))
+    }
+
+    /// Waits until no round runs in this window.
+    async fn dsync_round_over(this: &WeakEntity<Self>, cx: &mut AsyncApp) {
+        let (over, ended) = futures::channel::oneshot::channel();
+        let mut over = Some(over);
+        let Ok(Some(_watch)) = this.update(cx, |w, cx| {
+            w.sync.native.delu_running.then(|| {
+                cx.observe_self(move |w, _| {
+                    if !w.sync.native.delu_running
+                        && let Some(over) = over.take()
+                    {
+                        let _ = over.send(());
+                    }
+                })
+            })
+        }) else {
+            return;
+        };
+        let _ = ended.await;
+    }
+
+    /// Runs `then` if the files differ from what was last synced.
     pub(crate) fn dsync_if_unsent(
         &mut self,
         cx: &mut Context<Self>,
         then: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
     ) {
-        let Some(root) = self.dsync_effective_root() else {
+        let Some(look) = self.dsync_unsent(cx) else {
             return;
         };
+        cx.spawn(async move |this, cx| {
+            if look.await {
+                let _ = this.update(cx, then);
+            }
+        })
+        .detach();
+    }
+
+    /// Looks off the UI thread whether the files differ from what was last synced. A look that
+    /// fails counts as a difference, so the round says why.
+    fn dsync_unsent(&mut self, cx: &mut Context<Self>) -> Option<Task<bool>> {
+        let root = self.dsync_effective_root()?;
         let p = prefs::get();
-        let Ok(vault_id) = p.delu_vault_id.parse::<VaultId>() else {
-            return;
-        };
+        let vault_id = p.delu_vault_id.parse::<VaultId>().ok()?;
         let ports = self.dsync_ports();
         let secrets = self.dsync_secrets_arc(cx);
-        cx.spawn(async move |this, cx| {
+        Some(cx.spawn(async move |_, cx| {
             let unsent = off_ui!(cx, async move {
                 super::dsync::has_unsent(&ports, secrets.as_ref(), &p, &root, vault_id).await
             })
@@ -2678,15 +2733,8 @@ impl Workspace {
                 crate::logging::write(&format!("Delu Sync, looking for unsent changes: {e}"));
                 true
             });
-            if unsent {
-                let _ = this.update(cx, |w, cx| {
-                    if still_tied(vault_id) {
-                        then(w, cx);
-                    }
-                });
-            }
-        })
-        .detach();
+            unsent && still_tied(vault_id)
+        }))
     }
 
     pub(crate) fn dsync_refresh_devices(&mut self, cx: &mut Context<Self>) {

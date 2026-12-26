@@ -1825,6 +1825,102 @@ mod restored_server {
         assert_eq!(app.http.server.lock().unwrap().net.asked.len(), asked);
     }
 
+    /// The window in front, with a round that has already looked at the disk and then an edit.
+    #[cfg(target_os = "macos")]
+    fn edited_during_a_round(app: &mut App<'_>) {
+        app.cx.update(|window, _| window.activate_window());
+        app.cx.run_until_parked();
+        app.ws
+            .update(app.cx, |w, _| w.sync.native.delu_running = true);
+        app.write("After.md", "after the look\n");
+    }
+
+    /// ⌘Q.
+    #[cfg(target_os = "macos")]
+    fn press_quit(app: &mut App<'_>) {
+        app.cx.cx.update(crate::app::quit);
+        app.cx.run_until_parked();
+    }
+
+    #[cfg(target_os = "macos")]
+    fn advance(app: &mut App<'_>, ms: u64) {
+        app.cx
+            .executor()
+            .advance_clock(std::time::Duration::from_millis(ms));
+        app.cx.run_until_parked();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[gpui::test]
+    fn quit_waits_for_the_round_and_no_longer_than_five_seconds(cx: &mut TestAppContext) {
+        let _serial = serial_guard();
+        let (mut app, peer) = synced_pair(cx);
+        edited_during_a_round(&mut app);
+        press_quit(&mut app);
+        assert_eq!(app.cx.quit_requests(), 0, "a round is running");
+        // Hidden, the window is not in front: that is not a second reason to send.
+        app.cx.deactivate_window();
+        app.ws.read_with(app.cx, |w, _| {
+            assert!(!w.sync.native.delu_leave_again);
+        });
+        app.ws.update(app.cx, |w, cx| {
+            w.dsync_round_done(Ok(delu_sync::engine::RoundReport::default()), 1, cx);
+        });
+        app.cx.run_until_parked();
+        assert_eq!(app.cx.quit_requests(), 1, "quits once it has gone");
+        assert_eq!(peer.reads("After.md").as_deref(), Some("after the look\n"));
+
+        // A round that never ends.
+        app.cx.update(|window, _| window.activate_window());
+        app.cx.run_until_parked();
+        app.ws
+            .update(app.cx, |w, _| w.sync.native.delu_running = true);
+        press_quit(&mut app);
+        advance(&mut app, 4_900);
+        assert_eq!(app.cx.quit_requests(), 1);
+        advance(&mut app, 200);
+        assert_eq!(app.cx.quit_requests(), 2, "five seconds and no more");
+
+        // A second ⌘Q while one waits.
+        app.cx.deactivate_window();
+        app.cx.update(|window, _| window.activate_window());
+        app.cx.run_until_parked();
+        press_quit(&mut app);
+        assert_eq!(app.cx.quit_requests(), 2);
+        press_quit(&mut app);
+        assert_eq!(app.cx.quit_requests(), 3, "at once");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[gpui::test]
+    fn quit_with_nothing_unsent_is_at_once(cx: &mut TestAppContext) {
+        let _serial = serial_guard();
+        let (mut app, _peer) = synced_pair(cx);
+        app.sync();
+        let before = asked(&app);
+        press_quit(&mut app);
+        assert_eq!(app.cx.quit_requests(), 1);
+        assert_eq!(asked(&app), before);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[gpui::test]
+    fn coming_back_cancels_the_quit(cx: &mut TestAppContext) {
+        let _serial = serial_guard();
+        let (mut app, _peer) = synced_pair(cx);
+        edited_during_a_round(&mut app);
+        press_quit(&mut app);
+        app.cx.deactivate_window();
+        app.cx.update(|window, _| window.activate_window());
+        app.cx.run_until_parked();
+        advance(&mut app, 10_000);
+        app.ws.update(app.cx, |w, cx| {
+            w.dsync_round_done(Ok(delu_sync::engine::RoundReport::default()), 1, cx);
+        });
+        app.cx.run_until_parked();
+        assert_eq!(app.cx.quit_requests(), 0);
+    }
+
     /// The sign as drawn on the open note: the status bar's words, or a
     /// phone's strip.
     fn sign_drawn(app: &mut App<'_>) -> bool {

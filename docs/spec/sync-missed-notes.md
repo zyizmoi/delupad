@@ -88,12 +88,11 @@ Built. The rules are in the [sync protocol](sync-protocol.md) (sections 4 and 7.
 
 ## 4. Slices
 
-Each can be merged by itself. Slices 1 (leaving sends the last edit), 2 (joining adds no files) and 3 (a skipped file is shown) are built.
+Each can be merged by itself. Slices 1 (leaving sends the last edit), 2 (joining adds no files), 3 (a skipped file is shown) and 5 (quitting on a Mac sends first) are built.
 
 | | Slice | Proved by |
 |---|---|---|
 | 4 | **One name everywhere**: rules 4 and 5 and the links, which wait for the owner (rules 1 to 3 are built) | `engine_harness/one_name.rs`: `twins_made_on_two_devices_both_reach_both`, `an_edit_follows_its_note_to_the_numbered_name`, `twin_pictures_both_stay`. `delu-doc`: `a_numbered_note_keeps_its_versions_and_its_links` |
-| 5 | **Quitting on a Mac sends first** (2.4). | `quit_waits_for_the_round_and_no_longer_than_five_seconds`, `quit_with_nothing_unsent_is_at_once`, `coming_back_cancels_the_quit` (`render_tests/dsync.rs`; the test platform's `hide` must stop panicking first) |
 
 **Once on real devices,** after slice 4: the trial's own steps with a phone and a computer. Rename by title, then Home, five times; twins made on both while offline; join with an older copy, then write a note at once.
 

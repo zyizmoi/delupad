@@ -259,6 +259,11 @@ impl TestAppContext {
         self.app.borrow_mut().shutdown();
     }
 
+    /// How many times the app asked to quit. The test platform stays running.
+    pub fn quit_requests(&self) -> usize {
+        self.test_platform.quit_requests.get()
+    }
+
     /// Register cleanup to run when the test ends.
     pub fn on_quit(&mut self, f: impl FnOnce() + 'static) {
         self.on_quit.borrow_mut().push(Box::new(f));

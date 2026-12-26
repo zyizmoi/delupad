@@ -506,6 +506,14 @@ pub fn bind_keys(cx: &mut App) {
 struct QuitDeadline(Option<Instant>);
 
 impl gpui::Global for QuitDeadline {}
+
+/// A quit held on a Mac while the last edit goes, the app hidden. Dropping it cancels the quit.
+pub(crate) struct HeldQuit {
+    _wait: Task<()>,
+}
+
+impl gpui::Global for HeldQuit {}
+
 /// A key press still down, and where it began. A press belongs to the place
 /// it began: a text field over or beside the note handles its Return, Esc,
 /// Tab and Backspace itself, and that press's text tail and held repeats
@@ -920,6 +928,44 @@ fn press_release(cx: &mut App, window: &Window, key: &str) {
 /// and the note flush in the app-quit hook is the last word.
 const QUIT_WAIT: Duration = Duration::from_secs(2);
 
+/// The longest a quit on a Mac waits for the last edit to be sent. What is left goes at the
+/// next open.
+const SEND_WAIT: Duration = Duration::from_secs(5);
+
+/// What a quit waits for on a Mac: the round that runs, and one for what is unsent.
+/// Only the Mac can hide an app, and a second launch there reaches this same process.
+fn send_before_quit(cx: &mut App) -> Option<Task<()>> {
+    if !cfg!(target_os = "macos") {
+        return None;
+    }
+    let mut windows: Vec<_> = cx
+        .windows()
+        .into_iter()
+        .filter_map(|w| w.downcast::<Workspace>())
+        .collect();
+    // One window sends: two rounds of one library must not run at once. A running round's
+    // window goes first, then a main window.
+    windows.sort_by_key(|w| {
+        w.read(cx).map_or((true, true), |ws| {
+            (!ws.sync.native.delu_running, ws.quick_note)
+        })
+    });
+    windows.iter().find_map(|w| {
+        w.update(cx, |ws, _, cx| ws.dsync_send_before_quit(cx))
+            .ok()
+            .flatten()
+    })
+}
+
+/// The person came back while a quit waited: the app stays.
+fn cancel_quit(cx: &mut App) {
+    if cx.has_global::<HeldQuit>() {
+        cx.remove_global::<HeldQuit>();
+        // A later quit gives a file task its wait again.
+        cx.set_global(QuitDeadline(None));
+    }
+}
+
 /// 退出: the open document is saved first; when that fails its dialog asks
 /// (重试 / 放弃修改) and quits afterwards. Call it outside any window update
 /// (`cx.defer`): a window on the update stack cannot be asked to save.
@@ -968,9 +1014,27 @@ pub fn quit(cx: &mut App) {
             .unwrap_or(false)
         })
         .fold(true, |ready, saved| ready & saved);
-    if ready {
-        cx.quit();
+    if !ready {
+        return;
     }
+    // A second ⌘Q while one waits quits at once, as does a quit with nothing to wait for.
+    // The system's own quit (log out, shut down, an update's restart) never comes here.
+    let send = if cx.has_global::<HeldQuit>() {
+        None
+    } else {
+        send_before_quit(cx)
+    };
+    let Some(send) = send else {
+        cx.quit();
+        return;
+    };
+    let wait = cx.spawn(async move |cx| {
+        let timer = cx.background_executor().timer(SEND_WAIT);
+        futures::future::select(send, Box::pin(timer)).await;
+        cx.update(|cx| cx.quit());
+    });
+    cx.set_global(HeldQuit { _wait: wait });
+    cx.hide();
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1938,6 +2002,7 @@ impl Workspace {
                 let _s = crate::devtools::span("activate");
                 this.sync.native.delu_away = !window.is_window_active();
                 if window.is_window_active() {
+                    cancel_quit(cx);
                     this.look_at_reminders(cx);
                     crate::settings::paper_refresh(cx);
                     // Another window may have typed, sent or thrown away a reply meanwhile.
