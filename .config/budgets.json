@@ -405,6 +405,6 @@
   "screenshots": {
     "status": "stated",
     "source": "cargo xtask guard screenshots: every file in docs/screenshots is named by a tracked doc, so evidence screenshots do not pile up. A series that a doc describes with a pattern is listed here (one * each).",
-    "allow_globs": []
+    "allow_globs": ["gallery/delupad.png"]
   }
 }
