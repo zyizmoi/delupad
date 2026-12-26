@@ -14,6 +14,7 @@ use super::panel::entry_by_rel;
 use super::scene::{ALL_ON, Camera, Filter, hidden_words};
 use super::{Mode, PathState, ZoomLanded};
 use crate::app::Workspace;
+use crate::delu_graph::outside::outside_place;
 use crate::delu_theme::Token;
 use crate::design::focus::{RING_REACH, Roving, focusable, follow};
 use crate::design::icon;
@@ -2001,17 +2002,8 @@ impl Workspace {
         let drawer = self.gx_drawer();
         // Item 32: key caps on the sheet's buttons only where keys are shown.
         let keys_shown = crate::shortcuts::show_hints() && !phone_sheet;
-        let (title, words) = self
-            .entries
-            .iter()
-            .find(|e| e.meta.rel.eq_ignore_ascii_case(me))
-            .map(|e| {
-                (
-                    crate::settings::display_title(&e.title),
-                    e.body.split_whitespace().count(),
-                )
-            })
-            .unwrap_or_else(|| (me.to_owned(), 0));
+        let (title, words) = self.gx_face(me);
+        let place = outside_place(me).unwrap_or_else(|| me.to_owned());
         let depth = self.gx.depth;
         let path_on = self.gx.path.is_some();
         let me_o = me.to_owned();
@@ -2035,10 +2027,12 @@ impl Workspace {
                     .text_size(px(17.))
                     .font_weight(FontWeight(650.))
                     .line_height(px(20.))
+                    .debug_selector(|| "gx-side-title".into())
                     .child(title),
             )
             .child(
                 div()
+                    .debug_selector(|| "gx-side-place".into())
                     .mt(px(5.))
                     .font_family(mono())
                     .text_size(px(11.))
@@ -2046,16 +2040,16 @@ impl Workspace {
                     .whitespace_nowrap()
                     .overflow_hidden()
                     .text_ellipsis()
-                    .child(me.to_owned()),
+                    .child(place),
             )
-            .child(
+            .children(words.map(|words| {
                 div()
                     .mt(px(2.))
                     .font_family(mono())
                     .text_size(px(11.))
                     .text_color(c(Token::Ink3))
-                    .child(format!("{words} words")),
-            )
+                    .child(format!("{words} words"))
+            }))
             .child(
                 div()
                     .mt(px(10.))
@@ -2267,11 +2261,7 @@ impl Workspace {
             .read(cx)
             .path(&from, &to)
             .is_some_and(|p| p.steps.len() == 1);
-        let title_for = |s: &Workspace, k: &str| {
-            entry_by_rel(&s.entries, s.working_top().as_deref(), k)
-                .map(|e| crate::settings::display_title(&e.title))
-                .unwrap_or_else(|| k.to_owned())
-        };
+        let title_for = |s: &Workspace, k: &str| s.gx_face(k).0;
         let mut col = div().flex().flex_col().px(px(16.)).pt(px(14.));
         match found {
             None => {
@@ -2489,9 +2479,7 @@ impl Workspace {
                 let shown = scene.map_or(0, |s| s.lines_visible(self.gx.mask));
                 let focus = if phone_focused || !self.gx_touch_phone() {
                     self.gx.selected.as_ref().map(|sel| {
-                        let title = entry_by_rel(&self.entries, self.working_top().as_deref(), sel)
-                            .map(|e| crate::settings::display_title(&e.title))
-                            .unwrap_or_else(|| sel.clone());
+                        let title = self.gx_face(sel).0;
                         let connections = self
                             .gx_cards(sel, cx)
                             .iter()

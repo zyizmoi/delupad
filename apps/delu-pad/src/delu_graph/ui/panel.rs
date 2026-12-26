@@ -382,7 +382,7 @@ struct PreviewData {
 /// whose paths differ only by case are distinct files on most stores; resolving
 /// case-insensitively first would open the wrong one.
 /// The note at `rel` in the Graph's folder `top`: another folder may have one at the same path.
-pub(super) fn entry_by_rel<'a>(
+pub(crate) fn entry_by_rel<'a>(
     entries: &'a crate::entries::Entries,
     top: Option<&str>,
     rel: &str,
@@ -585,7 +585,8 @@ impl Workspace {
             if let Some(b) = block {
                 parts.push(format!("\u{b6}{}", b + 1));
             }
-            let folder = folder_of(rel);
+            let folder =
+                crate::delu_graph::outside::outside_place(rel).unwrap_or_else(|| folder_of(rel));
             if !folder.is_empty() {
                 parts.push(folder);
             }
@@ -659,7 +660,7 @@ impl Workspace {
             }
             ExpandedRow::Linked { from, block } => {
                 let entry = self.entries.iter().find(|e| &e.id == from)?;
-                let rel = entry.meta.rel.clone();
+                let rel = self.gx_rel(&self.gx_folder_labels(), entry);
                 let quote = self
                     .gx_linked_lines()
                     .iter()

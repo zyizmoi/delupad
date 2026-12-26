@@ -7,11 +7,12 @@ use gpui::prelude::FluentBuilder;
 use gpui::*;
 use std::rc::Rc;
 
-use super::atoms::{c, sample};
+use super::atoms::{c, mono, sample};
 use super::panel::{entry_by_rel, plain_evidence, shown_quote, title_of};
 use super::scene::{self, card_bits, word_filter};
 use super::{ExpandedRow, PanelFilter, UndoToast};
 use crate::app::Workspace;
+use crate::delu_graph::outside::outside_place;
 use crate::delu_theme::Token;
 use crate::design::icon;
 use crate::design::menu::{Align, MenuItem, Popover};
@@ -522,6 +523,7 @@ impl Workspace {
         let passage = self.gx_card_passage(card, row.as_ref(), cx);
         let touch = crate::delu_mobile::touch_targets();
         let note_rel = other.as_str().to_owned();
+        let place = outside_place(other.as_str());
         let line = self.gx_card_line(card, Spot::List, window, cx);
         let light = self.gx_light(card, window);
         let mut body = div()
@@ -603,6 +605,17 @@ impl Workspace {
                     ),
                 4.,
             ))
+            // a note of another main folder names it under its title
+            .children(place.map(|place| {
+                div()
+                    .debug_selector(|| "gx-card-place".into())
+                    .font_family(mono())
+                    .text_size(px(11.))
+                    .line_height(px(16.))
+                    .text_color(c(Token::Ink3))
+                    .truncate()
+                    .child(place)
+            }))
             // the preview's tap target, named by its place in its group
             .child(div().debug_selector(move || at).child(if row.is_some() {
                 crate::design::focus::focusable(body, 6.).into_any_element()

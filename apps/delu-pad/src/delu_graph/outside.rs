@@ -7,6 +7,7 @@ use std::path::PathBuf;
 
 use delu_graph::{NoteKey, OutsideLink};
 
+use super::ui::panel::entry_by_rel;
 use crate::app::Workspace;
 use crate::settings::display_title;
 use crate::store::{Entry, Named};
@@ -46,7 +47,37 @@ pub(crate) fn shown_folder(label: &str) -> &str {
     label.split(NUMBERED).next().unwrap_or(label)
 }
 
+/// Where a note of another main folder is, as a person reads it: its main folder, then the
+/// folders in it (`Work/Trips`). `None` for a note of the Graph's own folder.
+pub(crate) fn outside_place(rel: &str) -> Option<String> {
+    let (label, rest) = NoteKey::outside_parts(rel)?;
+    let folder = shown_folder(label);
+    Some(match rest.rsplit_once('/') {
+        Some((dirs, _)) => format!("{folder}/{dirs}"),
+        None => folder.to_owned(),
+    })
+}
+
+/// A file's name without its folders and `.md`.
+fn file_title(rel: &str) -> &str {
+    rel.rsplit('/')
+        .next()
+        .unwrap_or(rel)
+        .trim_end_matches(".md")
+}
+
 impl Workspace {
+    /// The title and the number of words of the note the Graph names `rel`: the one way its path
+    /// becomes words on screen. No count for a note of another main folder, which is not read.
+    pub(crate) fn gx_face(&self, rel: &str) -> (String, Option<usize>) {
+        let entry = entry_by_rel(&self.entries, self.working_top().as_deref(), rel);
+        let title = entry.map_or_else(|| file_title(rel).to_owned(), |e| display_title(&e.title));
+        let words = NoteKey::outside_parts(rel)
+            .is_none()
+            .then(|| entry.map_or(0, |e| e.body.split_whitespace().count()));
+        (title, words)
+    }
+
     /// [`folder_labels`] of the main folders shown.
     pub(crate) fn gx_folder_labels(&self) -> HashMap<String, String> {
         let tops = self.store.shown_tops().into_iter();

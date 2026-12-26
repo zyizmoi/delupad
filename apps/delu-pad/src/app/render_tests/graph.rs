@@ -1273,6 +1273,23 @@ fn a_link_into_another_main_folder_has_its_dot_and_line(cx: &mut TestAppContext)
             "nothing to write into a note"
         );
     });
+    // on screen it has its title and its folder, never the path the Graph knows it by
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.gx_face(there), ("There".to_owned(), None));
+        assert_eq!(
+            crate::delu_graph::outside::outside_place(there).as_deref(),
+            Some("Two")
+        );
+        assert!(
+            w.gx_face("Here.md").1.is_some_and(|words| words > 0),
+            "a note here is counted"
+        );
+    });
+    ws.update(cx, |w, cx| w.gx_select(Some(there.to_owned()), cx));
+    draw(cx, &ws, (1440., 900.));
+    draw(cx, &ws, (1440., 900.));
+    assert!(cx.debug_bounds("gx-side-title").is_some(), "the panel");
+    assert!(cx.debug_bounds("gx-side-place").is_some(), "its folder");
     ws.update_in(cx, |w, window, cx| w.gx_open_note(there, window, cx));
     cx.run_until_parked();
     ws.read_with(cx, |w, _| {
