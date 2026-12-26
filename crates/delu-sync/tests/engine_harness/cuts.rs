@@ -598,6 +598,43 @@ fn typing_after_a_cut_keeps_the_note() {
     }
 }
 
+/// The limit (sync-protocol.md section 4): notes a cut round brought have no last synced text,
+/// so two swapped then read as rewritten. No text is lost.
+#[test]
+fn swapping_two_notes_a_cut_round_brought_loses_no_text() {
+    for step in 0.. {
+        let mut w = world(2, 0);
+        w.write(0, "one.md", "the first of the two\n");
+        w.write(0, "two.md", "the second of the two\n");
+        w.round(0).expect("sends");
+        let fuse = Fuse::after(step, true);
+        let _ = cut_round(&mut w, 1, &fuse, None);
+        if !fuse.blown.load(Ordering::SeqCst) {
+            assert!(step > 3, "the round did next to nothing");
+            break;
+        }
+        let here = files_in(&w.devices[1].vault);
+        if ["one.md", "two.md"]
+            .iter()
+            .all(|name| here.iter().any(|path| path == name))
+        {
+            move_file(&w, 1, "one.md", "aside.md");
+            move_file(&w, 1, "two.md", "one.md");
+            move_file(&w, 1, "aside.md", "two.md");
+        }
+        for device in [0, 1, 0, 1, 0, 1] {
+            w.round(device).expect("syncs");
+        }
+        for device in [0, 1] {
+            let all = w.all_of(device);
+            for text in ["the first of the two", "the second of the two"] {
+                assert!(all.contains(text), "step {step}: device {device}: {all}");
+            }
+        }
+        assert_eq!(w.all_of(0), w.all_of(1), "step {step}");
+    }
+}
+
 fn spelled_once<'a>(paths: impl Iterator<Item = &'a str>, what: &str) {
     let mut seen = BTreeSet::new();
     for path in paths {

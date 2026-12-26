@@ -413,6 +413,19 @@ fn a_dropped_base_follows_its_note_to_a_new_name() {
     assert!(w.all_of(0).contains("second"), "{:?}", w.all_of(0));
 }
 
+/// The record of what was left out moves with a new spelling too.
+#[test]
+fn a_dropped_base_follows_new_capitals() {
+    let mut w = lost_newer_version();
+    w.remove(0, 1).expect("removed");
+    let name = |name| VaultPath::new(name).expect("a path");
+    futures::executor::block_on(w.devices[0].vault.rename(&name("top.md"), &name("Top.md")))
+        .expect("renamed");
+    w.round(0).expect("sends");
+    settle(&mut w, &[2, 0]);
+    assert!(w.all_of(2).contains("second"), "{:?}", w.all_of(2));
+}
+
 /// Deleting the older version a new history kept is not deleting the newer
 /// one: whoever holds it sends it again.
 #[test]

@@ -151,34 +151,60 @@ A path is classified by [`classify`](../../crates/delu-sync/src/strategy.rs): `.
 macOS, Windows and Android's shared storage take "trial.md" and "Trial.md" for one file. So **one name is one name on every device**: two paths are the same name when they are equal after Unicode case folding and canonical decomposition (NFD), as [ext4 folders with casefold](https://www.kernel.org/doc/html/latest/admin-guide/ext4.html) compare and as [APFS](https://developer.apple.com/library/archive/documentation/FileManagement/Conceptual/APFS_Guide/FAQ/FAQ.html) does. No disk is probed: a Linux device follows the same rule, or its notes could not reach the others. Before paths are matched, the three lists (last synced, here, there) are settled, folders first ([`settle`](../../crates/delu-sync/src/names.rs), the one place that holds these rules):
 
 1. **A folder** has one spelling: that of the side that renamed it, theirs where both did. A new file in a second spelling of a folder that is still there is no rename of it.
-2. **One note, new spelling.** The last synced list has the name once and each side has it at most once: it is the same note. Its spelling is settled as in rule 1, and its text merges as always. A difference only in how an accent is stored is never sent as a rename.
-3. **Same bytes, no history.** Both sides have it and the last synced list does not: one note, their spelling.
-4. **Two notes.** Two spellings with different bytes and no last synced entry are two notes, and both stay, as [Dropbox keeps both](https://help.dropbox.com/organize/case-conflict). The one that is not in the synced copy yet, so the one that syncs second, takes a number: "Meeting" and "meeting (2)". Where two devices published at once, the later head's takes it. The number is the first free one from 2; a name that already ends in one, "Meeting (2)", counts on from "Meeting" where that is taken too. Exactly the same name on both sides stays one note with both versions, and so does a name that differs only in how an accent is stored. A note of another folder never gets a number, and nor does a note whose capitals were changed.
-5. **A numbering made elsewhere is followed.** A synced file that one side no longer lists, where another file stands under its name and a new numbered name holds its text (or held it, so it may have been edited since), is that file: the other side and the last synced list move it to the numbered name, with any edit made since. Without this the edit would merge into the other note.
+2. **One note.** Every file in a list carries its note's id (section 7.4). Entries that share an id are one note. Its path is that of the side that moved it from the last synced path, theirs where both did; a difference only in how an accent is stored is no move. The last synced list and the other side follow, and the texts merge as always, so an edit goes with its note to whatever name it has.
+3. **A note that is gone on one side.** Gone there and unchanged here, it is deleted here; where another note now has its name there, the file here takes that note's spelling and is overwritten as a plain change, its version kept first. Gone there and edited here, the edit wins and the note keeps its id. Gone here, the same with the sides swapped; where the name now belongs to another note there, the last synced entry is dropped, so that note is never read as deleted here.
+4. **Two notes, one name.** They are joined to one note in two cases only: neither is in the last synced list and the paths are exactly the same, or differ only in how an accent is stored; or neither is in it and the bytes are the same. Both versions are kept. Otherwise both stay, as [Dropbox keeps both](https://help.dropbox.com/organize/case-conflict), and one takes a number: "Meeting" and "meeting (2)". The note that has the name in the synced copy keeps it (between two heads, the first head's), else the one the last synced list has there, else the first in byte order. The number is the first free one from 2; a name that already ends in one, "Meeting (2)", counts on from "Meeting" where that is taken too. A note of another folder never gets a number, and nor does a note whose capitals were changed.
 
-Of two files of one name in one list (a disk that keeps both, or a list from elsewhere), the one in the last synced list keeps the name, else the first in byte order, and the other takes a number. So no list holds one name twice after a round. Pictures and other files follow the same rules.
+So no list holds one name, or one id, twice after a round. Pictures and other files follow the same rules.
 
 Delupad's own files under `.delu/` are left out.
 
-**Links follow a number.** Links ignore case, so a new spelling needs nothing, but a link to a numbered note would now mean the other one. They are updated as after a rename in the app, at once and before the round writes anything: every link on the disk then means this device's file. The round scans again, so the changed notes go out with it. An Obsidian vault set not to update links is left as it is.
+**Links follow a move.** Links ignore case, so a new spelling needs nothing, but a link to a note given another name, a number included, would now mean nothing or another note. They are updated as after a rename in the app, at once and before the round writes anything: every link on the disk then means this device's file. The device that renamed the note made the same change, and two identical changes are one. The round scans again, so the changed notes go out with it. An Obsidian vault set not to update links is left as it is.
 
-Settling is a pure function of the lists and of the versions they held, so two devices settle the same way and nothing bounces. A rename reuses the file's blobs, is published whole or not at all, and is never counted as a delete. On the device, each file is renamed before anything is planned, its version kept first as before an overwrite. Where a rename is refused, or the folder still lists the old name after it, both spellings are skipped and nothing is written over either.
+Settling is a pure function of the lists, so two devices settle the same way and nothing bounces. A rename reuses the file's blobs, is published whole or not at all, and is never counted as a delete. On the device, each file is renamed before anything is planned, its version kept first as before an overwrite, and never onto another file: two files that trade names go through a free numbered one. Where a rename is refused, or the folder still lists the old name after it, both spellings are skipped and nothing is written over either; where other files had moved already, the round ends there and the next reads the folder afresh.
+
+**What a list left out** (section 7.2) is named by path, and the name moves with the note. A device that has not heard of the new name finds its own entry by the note's id, so it still knows that its text is the named one.
 
 **One name, one entry, however a round is cut.** Replayed commit records go into the saved base when a round starts, before any rename. The disk is renamed next, then the base is saved with the server's current spelling of each name, and only then is the round's first record written, keyed the same. A published list has one spelling: where this device could not write a note that two heads spell differently, the merge's one entry is published, and this device's base keeps the old entry, also when a resend applies the change later. A number given where the heads were merged goes out whether or not this disk could write it. A folder's new spelling is sent for all that is in the folder or for none of it, and a file of a skipped name is not sent under its other spelling: on a disk that ignores capitals, renaming one file can change what the others are listed as.
 
-| Cut after | Saved base | Disk | Server | The next round |
-|---|---|---|---|---|
-| Their rename is made on disk | old | new | new | settles the base |
-| The base is saved, or some records are written | new | new | new | replays onto the same name |
-| Our rename, at any point until it is published | old | new | old | reads our rename again |
-| Our upload, before the state is saved | old | new | new | settles the base |
-| Part of a folder is renamed | old | both | either | rule 1 finishes it |
-| A file has its number on disk, rule 4 | none | numbered | the other note | sends it as a new file |
-| A file has its number on disk, rule 5 | old name | numbered | both notes | rule 5 moves the base |
+| Cut after | What the next round sees |
+|---|---|
+| Their rename is made on disk, base not saved | A file with the note's text, or at the path the note has there: the same note |
+| A renamed file is written, the record of it not saved | Its apply intent has the path and the hash (or the path, after more typing): the same note |
+| Some of two trading files have moved | Each is found by its text, and the trade is finished |
+| The base is saved, or some records are written | Base, disk and ids agree |
+| Our rename or number, before it is published | The base has the server's path: read as our rename again |
+| Published, state not saved | Their list has our path and id: the base moves |
+| A new note uploaded, not published | No list has its id, and it gets another |
 
 Where a file will not take its number, it is left under its name and the other note is listed as a skipped file.
 
 The library gives a renamed note its new path as each file is renamed, so its versions, colour and place stay with it, and the app reads the index again before it looks at an open note's file. An edit saved in the instant between the two writes the old name and both texts stay, the new file numbered at the next round. An app killed in that instant keeps both notes, but links to the numbered one are not updated.
+
+### Which note a file on this disk is
+
+A disk has no ids. The last synced list (the base) says which note was at which path. A file is **settled** when its path is in the base and its bytes are the base's, and it is that note. All others are **loose**, and so is each base note without a settled file. Only loose files are looked at ([`own_notes`](../../crates/delu-sync/src/names.rs)).
+
+**First, what a cut round recorded.** A round journals an apply intent before it writes a note: the path, the hash the file will hold, and their entry with its ids. A loose file with the path and hash of a pending intent is that intent's note. This is a record, not a guess, and it is the only thing that can name a file holding a merged text after the old base text is gone. It works because:
+
+- the intent is stored before the write it describes, and before a round renames a file that has one, it is journaled again under the new path;
+- it stays until the base is saved: compaction keeps every uncommitted intent, and several for one path replay as the last one;
+- it is read before the round clears any;
+- a finished one names nothing: committed ones are skipped, a round that needs no plan for one drops it, one committed under the server's spelling is dropped as well, and journals are kept per vault id, so a vault set up again reads none.
+
+A person may type into the file after the cut. Then the path matches and the hash does not: if step 1 gives the file no other note and the intent's note has no other file, it is still that note, edited. A note deleted and made again there under the same name falls under "The limit". So does a file renamed and rewritten here that the round had not yet written: there is no record of it.
+
+Then, for the files that are left:
+
+1. A loose file picks the loose note whose base text it shares most lines with. Blank lines do not count. Files that are not notes, and notes whose base text is not stored here, share all or nothing, by hash. On a tie the note at the file's own path wins, then the first path in byte order.
+2. A file whose own path is in the base picks another note by sharing more lines with it than with its own. At any other path, a new spelling included, it needs at least half of the lines of the longer text, as in [git's rename detection](https://git-scm.com/docs/git-diff#Documentation/git-diff.txt--Mltngt). A pick of another path's note counts only if no file is at that note's own path, or the file there picked another note too (two names swapped). If several files pick one note, the one at its own path wins, then the most lines, then the first path.
+3. A file whose pick does not count is the note at exactly its own path, if that note is still free. This is the plain edit, however large.
+4. Else, if their list has at exactly this path a note that is missing here, it is that note (a round was cut after its rename). Equal bytes alone never join a file to a note that is somewhere else.
+5. Else it is new, with no id yet.
+
+So a note renamed here keeps its id, edited or not, and so does one that took the name of a deleted note. Base texts come from the local store and are never fetched for this. Lines are counted through one index from line hash to loose notes. A line that more than 8 loose notes have is counted only against the note at the file's own path, so the work is one pass over the loose texts.
+
+**The limit.** Before a device syncs, only text tells its own files apart. If a person deletes a note and makes a new one with exactly its name before the next round, that reads as a rewrite, and both versions stay in one note, as for two new notes of one name. If they rename a note and replace more than half of it before the next round, it reads as a new note, and an edit made elsewhere stays in a note of its own. If they move a synced note aside and make a new one at its old name, or swap it with a new one, the new one reads as that note rewritten (rule 2 counts no pick, since the old path is not empty). Two notes that a round brought and was cut before saving have no last synced text yet: if the person swaps their names before the next round, both read as rewritten and the two can end in one note. If it took exactly another synced note's name and shares no more lines with its old text than with that note's, it reads as a rewrite of that note. No text is lost in any of these.
 
 ### Conflict copies made by other tools
 
@@ -359,6 +385,14 @@ These formats replaced earlier ones while Delu Sync was switched off in every bu
 ### 7.4 Data model
 
 - **Blobs.** A file of 1 MiB or less is one blob. A larger file is fixed 1 MiB chunks, each its own blob, at most 1,024 chunks (1 GiB per file). There is no deduplication.
+- **Note ids.** Each entry of a manifest has `n`, a sorted set of note ids.
+  - `ManifestEntry` gets `n`: a sorted set of `NoteId` (8 random bytes, 13 Crockford characters). Pictures and other files have one too. Delupad's own files under `.delu/` have none and stay matched by path.
+  - The engine makes an id when it uploads a file that is no known note. An edit, a new spelling, a number, a rename and a move keep it. A conflict copy or a note set aside is a new note: its entry starts with an empty set.
+  - The set has a second id only when two notes were joined (section 4). Joining is the union, so every device gets the same set, and a device that knew either id still finds its note.
+  - An id is in one entry of a list. If a merge would put it in two, the entry at the path the synced list has keeps it, else the first in byte order. An entry left with none gets a new id from the device that publishes.
+  - `n` is part of the entry: a change of `n` alone is sent (the `same` test before the delta), and `merge_head_entries` takes the union where both sides have the path and share an id or have equal bytes.
+  - **Losing a base loses the text, not the id.** `drop_unseen_base` and the `dropped` step of the round empty the entry's `h` and `b` and keep path and `n`. Such an entry gives the planner no base, so nothing is deleted because of it.
+  - **The server learns nothing.** The list is encrypted, and ids are random and say nothing about name or text. A list of 5,000 files grows by about 110 KB, only in a summary (one in 100 changes).
 - **Manifests.** The state is a graph of immutable encrypted manifests. A delta manifest lists `upserts` (path → blob ids, plaintext size, SHA-256) and `deletes` against its parent. Each manifest names its parents by id and by the SHA-256 of their envelopes (`parent_hashes`). A snapshot manifest carries the full file map and the device roster (each entry with the device's signature over its wrap key and, where known, `added`, the Unix time in milliseconds the device was added), and a writer emits one after 100 deltas. Both carry `left_out` (path → SHA-256 of each version left out, below); in a delta each set replaces the path's, and an empty one clears it. The root of a new history is a snapshot manifest under a kind of its own. The server never interprets a manifest.
 - **Heads and forks.** A head is a manifest no other manifest names as a parent. A device that sees more than one head merges them, with the same entry-merge rules on every device (parents in id order, a common ancestor chosen from the graph structure), before it writes any file, then publishes a merge manifest naming all of them. Delivery order and writer clocks never decide a merge.
 - **Device lists across heads.** Only a snapshot changes the device list, so two devices that each add one can leave two heads with different lists. Merged heads list every device that any of them names, one entry for each pair of signing key and wrap key. A copy without the device's own signature over its wrap key never takes the place of a signed one; between two signed copies, the one from the later parent in id order stays. A list may go on naming a removed device until a device that knows of the removal publishes it again. Devices that know of the removal give it no key and believe no record it signs (§7.2).

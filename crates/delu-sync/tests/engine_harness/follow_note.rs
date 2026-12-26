@@ -1,4 +1,4 @@
-//! Random runs of docs/spec/sync-follow-note.md: notes made, edited, renamed, swapped and
+//! Random runs of docs/spec/sync-protocol.md section 4: notes made, edited, renamed, swapped and
 //! deleted on three or four devices that sync rarely, some rounds cut. No two notes end in one
 //! file unless both were made at one path, no line written is lost, all devices hold the same
 //! files, and no list has one name or one id twice.
