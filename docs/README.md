@@ -6,6 +6,7 @@ Start with [CONSTITUTION.md](../CONSTITUTION.md) (the core values) and [spec/BRI
 |---|---|
 | [spec/BRIEF.md](spec/BRIEF.md) | The product, how it fits together, the files and formats, Delu, the design and the decisions that stand |
 | [spec/sync-protocol.md](spec/sync-protocol.md) | The on-disk sync contract, the merge rules and Delu Sync |
+| [spec/sync-follow-note.md](spec/sync-follow-note.md) | Design: an edit goes to its own note, whatever happened to the names |
 | [spec/sync-settings.md](spec/sync-settings.md) | Settings › Sync: states, words and build slices |
 | [spec/sync-server-button.md](spec/sync-server-button.md) | Setting up a sync server on Cloudflare without tools: ways, limits, build slices |
 | [spec/sync-clash-and-caret.md](spec/sync-clash-and-caret.md) | Design: a clash in the editor, and the caret and undo when a change arrives |
