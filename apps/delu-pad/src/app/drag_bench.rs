@@ -3,8 +3,12 @@
 //! times are printed, and a time is never a check. Library data is temporary. macOS only.
 //!
 //! ```sh
-//! DRAG_BENCH=50,500,3000 cargo test --release -p delu-pad drag_bench -- --ignored --nocapture
+//! CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true DRAG_BENCH=50,500,3000 \
+//!     cargo test --release -p delu-pad drag_bench -- --ignored --nocapture
 //! ```
+//!
+//! The debug assertions are for the other tests in the binary, which use a GPUI probe that is
+//! built only with them; compare runs made the same way, not with a shipped build.
 //!
 //! `DRAG_BENCH_COMMENTS=100` puts that many comments on the note first, spread down it.
 
