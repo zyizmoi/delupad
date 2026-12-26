@@ -1429,7 +1429,10 @@ mod restored_server {
                 "round {round}: {failed:?}"
             );
             let progress = progress.expect("a count");
-            assert_eq!((progress.done, progress.total), (1, 1));
+            // The note and its library record: asking which note each file is lists the
+            // folder, which writes the record of a note another program made, and it goes in
+            // the same round.
+            assert_eq!((progress.done, progress.total), (2, 2));
             app.ws.update(app.cx, |w, cx| {
                 w.open_settings(crate::settings::Page::Sync, cx)
             });
@@ -1980,6 +1983,55 @@ mod restored_server {
         let asked = app.http.server.lock().unwrap().net.asked.len();
         leave(&mut app);
         assert_eq!(app.http.server.lock().unwrap().net.asked.len(), asked);
+    }
+
+    /// The library's records on the disk, by their path from the root.
+    fn records(app: &App<'_>) -> std::collections::BTreeMap<String, Vec<u8>> {
+        let mut found = std::collections::BTreeMap::new();
+        let mut folders = vec![app.root.join(".delu/library/meta")];
+        while let Some(folder) = folders.pop() {
+            for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    folders.push(path);
+                    continue;
+                }
+                let name = path.strip_prefix(&app.root).expect("inside the library");
+                let name = name.to_string_lossy().replace('\\', "/");
+                found.insert(name, std::fs::read(&path).expect("a record"));
+            }
+        }
+        found
+    }
+
+    /// Asking which note a file is lists the folder, which writes a new note's record. The
+    /// record goes in that round. The watcher then names it, so at most one more round looks:
+    /// it sends nothing and writes nothing, and that is the end.
+    #[gpui::test]
+    fn a_record_written_by_asking_starts_no_more_than_one_look(cx: &mut TestAppContext) {
+        let _serial = serial_guard();
+        let (mut app, _peer) = synced_pair(cx);
+        let before = records(&app);
+        app.write("Other.md", "another note\n");
+        app.sync();
+        app.assert_synced();
+        let wrote = records(&app);
+        assert_ne!(wrote, before, "the new note's record was written");
+        for (name, bytes) in &wrote {
+            if before.get(name) != Some(bytes) {
+                reported(&mut app, name);
+            }
+        }
+        let sent = asked(&app);
+        app.sync();
+        app.assert_synced();
+        let looked = app.http.server.lock().unwrap().net.asked[sent..].to_vec();
+        assert!(
+            looked.iter().all(|request| !request.starts_with("PUT ")),
+            "{looked:?}"
+        );
+        assert_eq!(records(&app), wrote, "no record was written again");
+        assert!(!waiting(&app), "nothing is left to send");
     }
 
     /// The window in front, with a round that has already looked at the disk and then an edit.
