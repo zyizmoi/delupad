@@ -1794,6 +1794,8 @@ impl Workspace {
             let ks = &event.keystroke;
             // The press being handled, which a handler's claim takes.
             press_handling(cx, window, &ks.key, event.is_held);
+            // Ahead of the key's own work: what is on screen is still what is on disk.
+            w.update(cx, |w, cx| w.dsync_look(cx));
             if ks.key == "escape" {
                 let dropped = w.update(cx, |w, cx| {
                     w.esc_press = w.esc_press.wrapping_add(1);
@@ -8397,7 +8399,7 @@ impl Workspace {
             .children(crate::design::motion::veil(window))
             .children(perf_hud)
             .children(crate::devtools::frame_probe())
-            .child(crate::delu_graph::still::ear())
+            .child(crate::delu_graph::still::ear(cx.weak_entity()))
     }
 }
 

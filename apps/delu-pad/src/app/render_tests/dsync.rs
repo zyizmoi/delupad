@@ -1806,6 +1806,141 @@ mod restored_server {
         assert_eq!(peer.reads("Mine.md").as_deref(), Some("still waiting\n"));
     }
 
+    /// Moves the app's clock on.
+    fn later(app: &mut App<'_>, secs: u64) {
+        let by = std::time::Duration::from_secs(secs);
+        crate::clock::advance(by);
+        app.cx.executor().advance_clock(by);
+        app.cx.run_until_parked();
+        draw(app.cx, &app.ws, (1100., 820.));
+    }
+
+    /// The phone sends a note while this window stands in front.
+    fn sent_meanwhile(peer: &Peer, name: &str) {
+        peer.write(name, "from the phone\n");
+        peer.round();
+    }
+
+    fn key(app: &mut App<'_>) {
+        app.cx.simulate_keystrokes("down");
+        app.cx.run_until_parked();
+    }
+
+    fn click(app: &mut App<'_>) {
+        let at = gpui::point(gpui::px(1.), gpui::px(800.));
+        app.cx.simulate_click(at, gpui::Modifiers::none());
+        app.cx.run_until_parked();
+    }
+
+    fn scroll(app: &mut App<'_>) {
+        app.cx.simulate_event(gpui::ScrollEvent {
+            position: gpui::point(gpui::px(500.), gpui::px(400.)),
+            delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-10.))),
+            ..Default::default()
+        });
+        app.cx.run_until_parked();
+    }
+
+    fn open_sync_page(app: &mut App<'_>) {
+        app.ws.update(app.cx, |w, cx| {
+            w.open_settings(crate::settings::Page::General, cx);
+            w.open_settings(crate::settings::Page::Sync, cx);
+        });
+        app.cx.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn the_first_input_after_a_minute_looks_for_changes(cx: &mut TestAppContext) {
+        let _serial = serial_guard();
+        let (mut app, peer) = synced_pair(cx);
+        let inputs: [(&str, fn(&mut App<'_>)); 4] = [
+            ("Key.md", key),
+            ("Click.md", click),
+            ("Scroll.md", scroll),
+            ("Page.md", open_sync_page),
+        ];
+        for (name, input) in inputs {
+            // A round now, so the minute is counted from here.
+            app.sync();
+            sent_meanwhile(&peer, name);
+            later(&mut app, 30);
+            input(&mut app);
+            assert!(!app.root.join(name).exists(), "{name}: under a minute");
+            later(&mut app, 31);
+            input(&mut app);
+            assert!(app.root.join(name).exists(), "{name}");
+        }
+    }
+
+    #[gpui::test]
+    fn a_window_nobody_touches_asks_nothing(cx: &mut TestAppContext) {
+        let _serial = serial_guard();
+        let (mut app, peer) = synced_pair(cx);
+        sent_meanwhile(&peer, "Theirs.md");
+        let before = asked(&app);
+        later(&mut app, 600);
+        assert_eq!(asked(&app), before);
+    }
+
+    /// Typing saves and leaves an edit waiting; no input sends it early.
+    #[gpui::test]
+    fn ten_minutes_of_typing_sends_no_half_written_text(cx: &mut TestAppContext) {
+        let _serial = serial_guard();
+        let (mut app, peer) = synced_pair(cx);
+        app.ws.update(app.cx, |w, cx| w.show_view(View::Doc, cx));
+        draw(app.cx, &app.ws, (1100., 820.));
+        let text = app.cx.debug_bounds("page-text").expect("page text");
+        app.cx
+            .simulate_click(text.center(), gpui::Modifiers::none());
+        app.cx.run_until_parked();
+        later(&mut app, 61);
+        // The first key after a pause looks, before anything waits.
+        let before = asked(&app);
+        app.cx.simulate_input("x");
+        app.cx.run_until_parked();
+        assert!(asked(&app) > before);
+        later(&mut app, 30);
+        reported(&mut app, "Plan.md");
+        assert!(waiting(&app), "the typed words wait");
+        let before = asked(&app);
+        for _ in 0..20 {
+            app.cx.simulate_input("x");
+            later(&mut app, 30);
+            reported(&mut app, "Plan.md");
+        }
+        assert_eq!(asked(&app), before);
+        peer.round();
+        assert_eq!(peer.reads("Plan.md").as_deref(), Some("# Plan\n\nWords.\n"));
+    }
+
+    #[gpui::test]
+    fn input_does_not_ask_a_failing_server_sooner(cx: &mut TestAppContext) {
+        let _serial = serial_guard();
+        let (mut app, _peer) = synced_pair(cx);
+        app.http.server.lock().unwrap().net.offline = true;
+        app.sync();
+        let before = asked(&app);
+        for _ in 0..5 {
+            later(&mut app, 61);
+            key(&mut app);
+            click(&mut app);
+        }
+        assert_eq!(asked(&app), before);
+    }
+
+    #[gpui::test]
+    fn input_starts_nothing_with_sync_off(cx: &mut TestAppContext) {
+        let _serial = serial_guard();
+        let (mut app, _peer) = synced_pair(cx);
+        delu_prefs(false, &app.root);
+        let before = asked(&app);
+        later(&mut app, 61);
+        key(&mut app);
+        click(&mut app);
+        scroll(&mut app);
+        assert_eq!(asked(&app), before);
+    }
+
     #[gpui::test]
     fn a_pull_is_not_an_edit(cx: &mut TestAppContext) {
         let _serial = serial_guard();
