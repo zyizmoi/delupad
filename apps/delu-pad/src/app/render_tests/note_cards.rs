@@ -109,6 +109,31 @@ fn a_cards_words_end_on_a_whole_line_at_a_word(cx: &mut TestAppContext) {
     }
 }
 
+/// A list that goes on after what the card holds ends in "…", as a cut paragraph does; one that is
+/// there whole does not.
+#[gpui::test]
+fn a_cards_list_that_goes_on_says_so(cx: &mut TestAppContext) {
+    let long: String = (1..=30).map(|i| format!("- Item {i}.\n")).collect();
+    let (ws, cx) = library(cx, &[("Long", &long), ("Short", "- One.\n- Two.\n")]);
+    for size in [DESK, PHONE] {
+        page(&ws, cx, "Box", size);
+        let lines = words(&ws, cx, "Box/Long.md");
+        let shown: Vec<&str> = lines.iter().map(|(text, _)| text.as_str()).collect();
+        let last = format!("Item {}\u{2026}", shown.len());
+        assert!(
+            shown.len() < 30 && shown.last() == Some(&last.as_str()),
+            "{size:?}: {shown:?}"
+        );
+        assert!(
+            shown[..shown.len() - 1].iter().all(|l| l.ends_with('.')),
+            "{shown:?}"
+        );
+        let short = words(&ws, cx, "Box/Short.md");
+        let short: Vec<&str> = short.iter().map(|(text, _)| text.as_str()).collect();
+        assert_eq!(short, ["One.", "Two."], "{size:?}");
+    }
+}
+
 #[gpui::test]
 fn a_long_title_has_two_lines_and_no_title_says_untitled(cx: &mut TestAppContext) {
     let long = "Everything the council said about the parking quota debate in the long winter";
