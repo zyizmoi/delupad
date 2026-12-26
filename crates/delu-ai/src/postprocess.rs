@@ -417,7 +417,7 @@ fn log_unplaced(ctx: &Ctx<'_>, given_id: &str, quote: &str) {
         .find_map(|(i, b)| {
             let hit = find_quote(&b.text, quote).is_some()
                 || crate::text::find_quote_insensitive(&b.text, quote).is_some()
-                || crate::text::find_quote_fuzzy(&b.text, quote).is_some();
+                || crate::text::find_quote_skipping(&b.text, quote).is_some();
             hit.then_some(if i == 0 {
                 "title"
             } else if b.heading {
@@ -440,27 +440,36 @@ fn log_unplaced(ctx: &Ctx<'_>, given_id: &str, quote: &str) {
 
 /// Where a quote sits among the reviewed blocks: the named block's match if
 /// it has one, else the unique match anywhere in the reviewed text (the
-/// model named the wrong paragraph, or spelled the id differently).
-/// `None` when no block has it or several do.
+/// model named the wrong paragraph, or spelled the id differently). The
+/// words must be the note's own: only case, spacing and marks may differ,
+/// and a local model may leave a few words out. An error when no block has
+/// it or several do.
 fn locate_in_reviewed<'a>(
     ctx: &Ctx<'a>,
     id: &str,
     quote: &str,
 ) -> Result<(&'a BlockText, &'a str, (usize, usize)), DropReason> {
-    fn in_block<'a>(
-        ctx: &Ctx<'a>,
-        pb: &'a BlockText,
-        quote: &str,
-    ) -> Option<(&'a BlockText, &'a str, (usize, usize))> {
+    type Find = fn(&str, &str) -> Option<(usize, usize)>;
+    const PASSES: [Find; 3] = [
+        find_quote,
+        crate::text::find_quote_insensitive,
+        crate::text::find_quote_skipping,
+    ];
+    let passes = if ctx.plan.local_limit {
+        &PASSES[..]
+    } else {
+        &PASSES[..2]
+    };
+    let in_block = |pb: &'a BlockText, find: Find| {
         let nb = ctx.note_blocks.iter().find(|b| b.block_id == pb.block_id)?;
-        find_quote(&nb.text, quote).map(|r| (pb, nb.text.as_str(), r))
-    }
+        find(&nb.text, quote).map(|r| (pb, nb.text.as_str(), r))
+    };
     let named = ctx
         .plan
         .blocks
         .iter()
         .find(|b| b.block_id.attr_safe() == id || b.block_id.as_str() == id);
-    if let Some(found) = named.and_then(|pb| in_block(ctx, pb, quote)) {
+    if let Some(found) = named.and_then(|pb| passes.iter().find_map(|find| in_block(pb, *find))) {
         return Ok(found);
     }
     // A short quote repeated inside its named paragraph never marks a copy.
@@ -472,52 +481,22 @@ fn locate_in_reviewed<'a>(
         log_unplaced(ctx, id, quote);
         return Err(DropReason::ShortRepeat);
     }
-    // Local models only: case-blind, then the nearest passage inside the
-    // named block (their quotes are nearly right, rarely exact). The
-    // anchor is always the note's own text.
-    if ctx.plan.local_limit
-        && let Some(pb) = named
-        && let Some(nb) = ctx.note_blocks.iter().find(|b| b.block_id == pb.block_id)
-        && let Some(r) = crate::text::find_quote_insensitive(&nb.text, quote)
-            .or_else(|| crate::text::find_quote_fuzzy(&nb.text, quote))
-    {
-        return Ok((pb, nb.text.as_str(), r));
-    }
-    let mut hits = ctx
-        .plan
-        .blocks
-        .iter()
-        .filter_map(|pb| in_block(ctx, pb, quote));
-    let Some(first) = hits.next() else {
-        // Local models only: the quote is nearly right and the block id is
-        // wrong (or the quote is not in the named block). Look in the other
-        // blocks sent in this request by the looser rules; exactly one
-        // match may anchor, on the note's own text as always.
-        if ctx.plan.local_limit {
-            let mut loose = ctx.plan.blocks.iter().filter_map(|pb| {
-                let nb = ctx.note_blocks.iter().find(|b| b.block_id == pb.block_id)?;
-                let r = crate::text::find_quote_insensitive(&nb.text, quote)
-                    .or_else(|| crate::text::find_quote_fuzzy(&nb.text, quote))?;
-                Some((pb, nb.text.as_str(), r))
-            });
-            if let Some(only) = loose.next()
-                && loose.next().is_none()
-            {
-                return Ok(only);
+    for find in passes {
+        let mut hits = ctx.plan.blocks.iter().filter_map(|pb| in_block(pb, *find));
+        if let Some(first) = hits.next() {
+            if hits.next().is_none() {
+                return Ok(first);
             }
+            log_unplaced(ctx, id, quote);
+            return Err(DropReason::ParagraphNotFound);
         }
-        log_unplaced(ctx, id, quote);
-        return Err(if named.is_none() {
-            DropReason::ParagraphNotFound
-        } else {
-            DropReason::QuoteNotFound
-        });
-    };
-    if hits.next().is_some() {
-        log_unplaced(ctx, id, quote);
-        return Err(DropReason::ParagraphNotFound);
     }
-    Ok(first)
+    log_unplaced(ctx, id, quote);
+    Err(if named.is_none() {
+        DropReason::ParagraphNotFound
+    } else {
+        DropReason::QuoteNotFound
+    })
 }
 
 /// Why a reply card was dropped, in the log's vocabulary (counts only; the
@@ -2062,66 +2041,74 @@ mod tests {
         assert_eq!(out[0].question_for_author, "Which syntax is meant here?");
     }
 
-    /// Local only: a nearly-right quote under a wrong (or unknown) block
-    /// id anchors in the one other block it matches; ambiguous or cloud
-    /// runs drop it as before, counted.
+    /// A quote that differs only in case and closing mark, under a wrong (or unknown) block
+    /// id, anchors in the one other block it matches, from any provider.
     #[test]
-    fn local_quotes_find_their_block_across_blocks() {
-        let mut p = plan();
-        p.local_limit = true;
-        p.kinds = crate::LOCAL_TIER_KINDS.to_vec();
-        p.blocks = vec![
-            BlockText::new("b1", "Alpha paragraph about rivers and bridges in spring."),
-            BlockText::new(
-                "b2",
-                "Schools should start later because teenagers learn better when rested.",
-            ),
-        ];
-        let mut a = ann(
-            "b9",
-            "teenagers learn better rested",
-            "question",
-            "minor",
-            "high",
-        );
-        a["body"] = json!("What supports this claim?");
-        let (res, drops) = try_process_response_counted(
-            &p,
-            &json!({"annotations":[a]}).to_string(),
-            &p.blocks,
-            &[],
-            &Feedback::default(),
-            99,
-        );
-        let out = res.expect("parses");
-        assert_eq!(
-            out.len(),
-            1,
-            "unique loose match in b2: {out:?} drops {drops:?}"
-        );
-        assert_eq!(out[0].block_id.as_str(), "b2");
-        assert!(p.blocks[1].text.contains(&out[0].quote));
+    fn quotes_find_their_block_across_blocks() {
+        for local in [true, false] {
+            let mut p = plan();
+            p.local_limit = local;
+            p.blocks = vec![
+                BlockText::new("b1", "Alpha paragraph about rivers and bridges in spring."),
+                BlockText::new(
+                    "b2",
+                    "Schools should start later because teenagers learn better when rested.",
+                ),
+            ];
+            let quote = "Teenagers learn better when rested!";
+            let out = run(
+                &p,
+                vec![ann("b9", quote, "question", "minor", "high")],
+                &Feedback::default(),
+            );
+            assert_eq!(out.len(), 1, "local {local}");
+            assert_eq!(out[0].block_id.as_str(), "b2");
+            assert!(p.blocks[1].text.contains(&out[0].quote));
+        }
+    }
 
-        // Cloud keeps the old strictness.
-        let mut cloud = plan();
-        cloud.blocks = p.blocks.clone();
-        let mut a = ann(
-            "b9",
-            "teenagers learn better rested",
-            "question",
-            "minor",
-            "high",
-        );
-        a["body"] = json!("What supports this claim?");
-        let (res, _) = try_process_response_counted(
-            &cloud,
-            &json!({"annotations":[a]}).to_string(),
-            &cloud.blocks,
-            &[],
-            &Feedback::default(),
-            99,
-        );
-        assert!(res.expect("parses").is_empty(), "cloud unchanged");
+    /// A quote with words the note does not have is dropped, however near it comes, from a
+    /// local model as from an online one. A difference in case, spaces, quote marks or the
+    /// closing mark is still the note's own words.
+    #[test]
+    fn a_quote_with_words_the_note_lacks_is_dropped() {
+        let note = "It\u{2019}s true that buses should run every ten minutes in the evening, \
+                    even in winter.";
+        for local in [true, false] {
+            let mut p = plan();
+            p.local_limit = local;
+            p.blocks = vec![BlockText::new("b1", note)];
+            let read = |quote: &str| {
+                let reply = json!({"annotations": [ann("b1", quote, "question", "minor", "high")]});
+                let (out, drops) = try_process_response_counted(
+                    &p,
+                    &reply.to_string(),
+                    &p.blocks,
+                    &[],
+                    &Feedback::default(),
+                    99,
+                );
+                (out.expect("parses"), drops)
+            };
+            for invented in [
+                "Buses should run free every evening for tourists",
+                "buses should not run every ten minutes in the evening",
+            ] {
+                let (out, drops) = read(invented);
+                assert!(out.is_empty(), "local {local}, {invented:?}: {out:?}");
+                assert_eq!(drops, [("quote_not_found", 1)], "local {local}");
+            }
+            for honest in [
+                "It's true that buses",
+                "Buses  should run\nevery ten minutes",
+                "BUSES SHOULD RUN every ten minutes",
+                "\u{201c}every ten minutes in the evening.\u{201d}",
+            ] {
+                let (out, drops) = read(honest);
+                assert_eq!(out.len(), 1, "local {local}, {honest:?}: {drops:?}");
+                assert!(note.contains(&out[0].quote), "the note's own text");
+            }
+        }
     }
 
     /// Local only: a body that is itself one question saying the same as

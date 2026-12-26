@@ -291,7 +291,7 @@ valid shape. No shaping per frame, no work at rest, one bounded frame per drag.
 | Press | The pear button goes down 1 px and comes back with the hop spring. Delu hops once (§5). The read starts on the same frame | `--dur-micro` down, `--spring-hop` back | Colour only |
 | Reading | The button dims to 60 %. No spinner. The status text names the real phase and changes at most once a second: "Reading the whole note…", then "Turning it over · 23 s" while the model thinks, then "Writing in the margin · 2 so far" as notes arrive. No percentage: how long it thinks is unknown. The button, pressed again (or ⌘↵), stops the read; notes already shown stay. Delu looks up and aside while the model thinks (Ponder, §5) and takes one breath of a soft field behind the pad (900 ms), then holds still | `--dur-micro` for the dim; `--dur-breath` for the field, once | Gentle: the pose, no field. Off: the still pad and the status text |
 | Notes arrive | One at a time, each as above, after its quote is checked; the first one makes Delu peek (§5) | | Same |
-| Done | Status text changes. Notes arrive as above. "Nothing to add" shows nothing | | Same |
+| Done | Status text changes. Notes arrive as above. With nothing to add it says "nothing new" and stays until the note changes or the next check | | Same |
 
 ### Gates and status changes
 
