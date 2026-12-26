@@ -60,6 +60,7 @@ mod frontmatter;
 pub mod graph;
 pub mod manifest;
 mod markdown;
+mod own_files;
 mod pick;
 pub mod planner;
 pub mod qr;

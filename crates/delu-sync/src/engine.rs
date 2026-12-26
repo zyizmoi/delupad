@@ -45,10 +45,11 @@ use crate::manifest::{
 };
 use crate::planner::{
     FileState, FileStates, PlannedAction, PlannedConflict, PlannerError, PlannerNames, Side,
-    TextLoader, plan_paths, plan_some_paths,
+    TextLoader, plan_paths, plan_some_paths, planner_text,
 };
 use crate::resolve::CLASH_OPEN;
 use crate::rotation::{Follow, Keys, entry_fingerprint, signed_its_wrap_key};
+use crate::strategy::is_own_file;
 
 mod own_words;
 
@@ -777,6 +778,8 @@ pub struct RoundReport {
     pub pending_push: bool,
     /// What the server answered to that resend; `None` when no answer came.
     pub refusal: Option<Refusal>,
+    /// Some of the app's own files were left for another round, which can start at once.
+    pub more: bool,
     /// Head after the round.
     pub head: Option<BlobId>,
     /// Device name that published the remote head this round (H3: the
@@ -955,6 +958,9 @@ const CHUNK_BYTES: usize = 1024 * 1024;
 const MAX_CHUNKS: usize = 1024;
 /// Snapshot trigger: deltas since the last snapshot (§7.4).
 const SNAPSHOT_AFTER_DELTAS: usize = 100;
+/// The most of the app's own files one round sends, so that a note written meanwhile does not
+/// wait for all of them.
+const OWN_FILES_A_ROUND: usize = 50;
 
 /// The largest summary of a library, encoded (§7.4).
 const MAX_SNAPSHOT_BYTES: usize = 16 * 1024 * 1024;
@@ -2838,7 +2844,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                 // apply time, so those stay missing-text here.
                 match self.fetch_entry_text(path, entry).await {
                     Ok(bytes) => {
-                        if let Ok(text) = String::from_utf8(bytes) {
+                        if let Some(text) = planner_text(path, bytes) {
                             loader.insert(side, path, text);
                         }
                     }
@@ -4471,7 +4477,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             .await?;
         let is_note = |path: &str| {
             crate::strategy::classify(path) == crate::strategy::MergeStrategy::Markdown3Way
-                && !crate::strategy::is_own_file(path)
+                && !is_own_file(path)
                 && is_synced(path)
         };
         let mut preview = JoinPreview::default();
@@ -5023,7 +5029,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             // text loads then — the planner decides from the hashes.
             match self.local_bytes(path).await {
                 Ok(ours_bytes) => {
-                    if let Ok(text) = String::from_utf8(ours_bytes) {
+                    if let Some(text) = planner_text(path, ours_bytes) {
                         loader.insert(Side::Ours, path, text);
                     }
                 }
@@ -5075,7 +5081,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                 // aborting the round here. Transport failures abort.
                 match self.fetch_entry_text(path, entry).await {
                     Ok(bytes) => {
-                        if let Ok(text) = String::from_utf8(bytes) {
+                        if let Some(text) = planner_text(path, bytes) {
                             loader.insert(Side::Theirs, path, text);
                         }
                     }
@@ -5746,7 +5752,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             intended.insert(path.clone(), entry.clone());
         }
         let mut changed: BTreeMap<String, ManifestEntry> = BTreeMap::new();
-        let to_send: Vec<&String> = post_local
+        let mut to_send: Vec<&String> = post_local
             .iter()
             .filter(|(path, file)| {
                 !skipped.contains(path.as_str())
@@ -5756,6 +5762,29 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             })
             .map(|(path, _)| path)
             .collect();
+        // The person's files first, so what they wrote does not wait for the app's own.
+        to_send.sort_by_key(|path| is_own_file(path));
+        // The first upload of a library is one round. After it, only so many of the app's
+        // own files go in one; a merge of two heads goes whole.
+        let mut deferred = false;
+        if !reader_base.is_empty() {
+            let mut own = 0;
+            to_send.retain(|path| {
+                if !is_own_file(path)
+                    || remote.texts.contains_key(*path)
+                    || remote.contested.contains_key(*path)
+                {
+                    return true;
+                }
+                own += 1;
+                if own <= OWN_FILES_A_ROUND {
+                    return true;
+                }
+                push_skips.push((*path).clone());
+                deferred = true;
+                false
+            });
+        }
         report.upload = (!to_send.is_empty()).then_some(UploadProgress {
             done: 0,
             total: to_send.len(),
@@ -5957,6 +5986,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             state.roster = remote.roster.clone();
             state.since_snapshot = folded.since_snapshot;
         }
+        report.more = deferred;
         state.local_index = post_index;
         self.take_notes(&mut state, &mut report, again);
         self.save_state_and_compact(&state, &mut journal).await?;

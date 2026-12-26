@@ -8,7 +8,7 @@ What a person can rely on:
 
 1. Every note reaches every device, whatever its name. A file that could not be saved here is named on the Sync page, and the page never says plain "Synced" while there is one.
 2. The last edit is on disk before you leave the app, and it is sent then or at the next open. It is never forgotten.
-3. Joining a synced copy adds no files of the app's own making.
+3. Joining a synced copy adds no files of the app's own making. **Built.**
 
 ## 1. Names that differ only in capitals
 
@@ -148,49 +148,13 @@ Built in `quit` (`app.rs:926`): after `save_for_close`, on macOS only, `cx.hide(
 
 ## 3. Joining a synced copy
 
-### 3.1 Cause
-
-A new device that already has a copy of the library has every app file too, some of them older than the synced ones, and no last synced list. `classify` (`crates/delu-sync/src/strategy.rs:46`) knows a rule for logs and two format files. All other app files get "keep both": a second file "05 (conflict …).json" for each of the 64 shards of each device. That made 262 files, and most of 520 uploads.
-
-The extra shards change nothing a person sees, but they are read for ever: `kind_of` (`crates/delu-doc/src/meta.rs`) takes such a file for the shard it is a copy of. Any other extra file is never read.
-
-A note written meanwhile waits because the list of files is published once, after the last upload. Sending notes first in the same round would not help: the round listed the files before that note existed.
-
-### 3.2 Which file is what
-
-| Under `.delu/` | Kind | When two versions meet without history |
-|---|---|---|
-| `library/meta/<device>/00…3f.json`, the older `<device>.json` | One writer; everyone reads | **Union:** for each item and field the later stamp, as the app does when it reads them |
-| `library/meta/<device>/device.json` | One writer; no stamp | **Theirs.** The device it names writes it again when its name changes |
-| `library/.gitignore` | Derived: the same text in every new library | **Theirs** |
-| `graph/places.json` | Shared | **Union:** entries of both; where both have one, theirs |
-| `folder-order` | Shared | **Theirs, then our lines that it lacks.** A second file is never read |
-| `annotations/*.jsonl`, `graph/*.jsonl` | Shared logs | Union of lines, as today |
-| `format.json`, `library/format.json` | Shared | As today |
-| `drafts/`, `voice/`, `orphaned/`, `repairs/`, `library/trash/`, `library/themes/` | The person's words or files, one file for each thing | Keep both, as today. Two versions are rare, and dropping one could lose words |
-| Everything else | This device only | Never sent (`is_synced`) |
-
-The union of a shard is safe although it cannot see a removal: a field that its own device had dropped can come back, and that device drops it again when it next writes the shard (`clean` in `meta.rs`).
-
-### 3.3 The change
-
-| Where | What |
-|---|---|
-| `MergeStrategy`, `classify` | Three new arms, for paths under `.delu/` only: `StampedUnion` (shards), `EntryUnion` (`places.json`, `folder-order`), `TakeTheirs` (`device.json`, `.gitignore`) |
-| `crates/delu-sync/src/own_files.rs`, new | The two unions as pure functions of the bytes. Stamped: `{v, items: {id: {field: [value, stamp]}}}`; at an equal stamp the larger bytes win, so both devices agree. Fields it does not know come from theirs. A file that does not parse gives way to the other one; if neither parses, theirs. The JSON shape is written down here, as `delu-sync` does not depend on `delu-doc` or `delu-graph` |
-| `planner.rs`, the last arm | The unions plan as `Merged(text)`, the third as `TakeTheirs`. The same code settles two published versions in `resolve_entry_conflict` |
-| push, `engine.rs:5744` | `to_send` is sorted: the person's files first (notes, pictures), then the app's. At most 50 of the app's own files (`OWN_FILES_A_ROUND`) go in one round. The rest go in `push_skips`, which already keeps a path out of the published list, and `RoundReport.more` (new) is set |
-| `dsync_round_done` | `more` starts the next round at once, with a new look at the disk, and the status stays "Syncing…" |
-
-All the person's files and all deletes go in the round that finds them, so a rename arrives whole and is never taken for a delete. A note written while the app's files go out waits for at most 50 of them: about 40 s at the trial's speed, instead of 7 minutes. The first upload of a whole library is still one round.
+Built. The rules are in the [sync protocol](sync-protocol.md) (sections 4 and 7.6).
 
 ## 4. What goes
 
 - The calm window for Delu Sync: its three uses of `calm_until_ms` in `native.rs` and the one in `dsync_ui.rs`. Git sync keeps its own.
 - `dsync_background_flush`, and "an edit 120 s ago" as a way to say "now".
 - The reset of the timer after a good round.
-- "Keep both" for the files in 3.2 that have a rule now.
-- `Places::merged` (`crates/delu-graph/src/places.rs:84`), written for syncing and called by nobody, with its tests.
 
 ## 5. Slices
 
@@ -199,7 +163,7 @@ Each can be merged by itself. 1 and 2 do not touch each other; 4 needs 3.
 | | Slice | Proved by |
 |---|---|---|
 | 1 | **Leaving sends the last edit** (2.3): `has_unsent`, `dsync_leaving`, `written`, the calm window out | `a_rename_by_title_then_leaving_is_sent`, `an_edit_just_after_a_round_is_sent_on_leaving`, `an_edit_during_a_round_stays_waiting`, `leaving_during_a_round_sends_what_came_after`, `coming_back_receives_with_an_edit_waiting`, `a_pull_is_not_an_edit`, `leaving_with_nothing_unsent_asks_the_server_nothing` (`render_tests/dsync.rs`) |
-| 2 | **Joining adds no files** (3.3) | `joining_with_an_older_copy_makes_no_second_file`, `a_note_does_not_wait_for_the_apps_own_files`, `a_rename_goes_whole_while_own_files_wait` (`engine_harness/joining.rs`); `the_later_stamp_wins_both_ways_round`, `a_damaged_shard_gives_way` (`own_files.rs`) |
+| 2 | **Joining adds no files** (section 3) | Built |
 | 3 | **A skipped file is shown** (1.5) | `a_skipped_file_is_never_plain_synced`, `a_skipped_file_is_tried_again`, `the_line_goes_when_the_file_is_through` (`render_tests/dsync.rs`) |
 | 4 | **One name everywhere** (1.4). Rules 1 to 3 can start; rules 4 and 5 and the links wait for the owner | `names.rs`: `accents_and_capitals_fold_to_one_name`, `settling_is_the_same_on_both_devices` (random lists; settling twice changes nothing). `engine_harness/one_name.rs`: `twins_made_on_two_devices_both_reach_both`, `twins_published_at_once_settle_without_a_bounce`, `an_edit_follows_its_note_to_the_numbered_name`, `a_capitals_only_rename_never_leaves_the_note_missing`, `a_folder_spelling_is_published_once`, `twin_pictures_both_stay`. `fs_vault.rs`: `a_new_spelling_renames_in_place`. `delu-doc`: `a_numbered_note_keeps_its_versions_and_its_links` |
 | 5 | **Quitting on a Mac sends first** (2.4). Needs 1 | `quit_waits_for_the_round_and_no_longer_than_five_seconds`, `quit_with_nothing_unsent_is_at_once`, `coming_back_cancels_the_quit` (`render_tests/dsync.rs`; the test platform's `hide` must stop panicking first) |

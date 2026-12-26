@@ -22,9 +22,11 @@ fn b64(bytes: &[u8]) -> String {
     delu_crypt::b64_encode(bytes)
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 #[path = "engine_harness/clash_names.rs"]
 mod clash_names;
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "engine_harness/joining.rs"]
+mod joining;
 #[cfg(not(target_arch = "wasm32"))]
 #[path = "engine_harness/real_server.rs"]
 mod real_server;
@@ -2906,15 +2908,11 @@ fn joining_with_notes_keeps_both_inside_and_damages_nothing() {
             read_text(vault, ".delu/library/format.json"),
             marker("synced")
         );
-        // Delupad's own files are never glued together: two whole files instead.
-        assert!(!read_text(vault, ".delu/folder-order").contains("delu-clash"));
-        assert_eq!(
-            files_in(vault)
-                .iter()
-                .filter(|p| p.contains("conflict"))
-                .count(),
-            1,
-            "only the folder order has a second file: {:?}",
+        // Delupad's own files are never glued together and get no second file.
+        assert_eq!(read_text(vault, ".delu/folder-order"), "a\nb\n");
+        assert!(
+            !files_in(vault).iter().any(|p| p.contains("conflict")),
+            "{:?}",
             files_in(vault)
         );
     }

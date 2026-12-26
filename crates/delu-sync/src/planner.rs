@@ -14,7 +14,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::strategy::{MergeStrategy, classify, is_own_file};
-use crate::{merge_annotation_logs, merge_format_files, merge_markdown};
+use crate::{merge_annotation_logs, merge_format_files, merge_markdown, own_files};
 
 /// Which side of the three snapshots a text load belongs to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -26,6 +26,18 @@ pub enum Side {
     Ours,
     /// The other side's snapshot.
     Theirs,
+}
+
+/// What the planner reads of a file's bytes. One of the app's own files that two versions are
+/// joined for, and that is not text, reads as an empty one: damaged, so it gives way.
+pub(crate) fn planner_text(path: &str, bytes: Vec<u8>) -> Option<String> {
+    let joined = matches!(
+        classify(path),
+        MergeStrategy::StampedUnion | MergeStrategy::EntryUnion
+    );
+    String::from_utf8(bytes)
+        .ok()
+        .or_else(|| joined.then(String::new))
 }
 
 /// Loads UTF-8 text for one path on one side, on demand. `None` means the
@@ -185,12 +197,7 @@ pub(crate) fn plan_some_paths(
         }
         if same(po, pb) {
             // Only their side changed: take it (including their deletion).
-            plans.push(PathPlan {
-                path: (*path).to_owned(),
-                action: PlannedAction::TakeTheirs,
-                conflict: None,
-                clash_spans: Vec::new(),
-            });
+            plans.push(plain_plan(path, PlannedAction::TakeTheirs));
             continue;
         }
         // Both sides changed it, differently.
@@ -221,15 +228,17 @@ pub(crate) fn plan_some_paths(
         if strategy == MergeStrategy::EpochMax
             && let Some(Ok(epoch)) = texts.as_ref().map(|(o, t)| merge_format_files(o, t))
         {
-            plans.push(PathPlan {
-                path: (*path).to_owned(),
-                action: PlannedAction::Merged(epoch),
-                conflict: None,
-                clash_spans: Vec::new(),
-            });
+            plans.push(plain_plan(path, PlannedAction::Merged(epoch)));
             continue;
         }
         match (strategy, texts) {
+            (MergeStrategy::TakeTheirs, _) => {
+                plans.push(plain_plan(path, PlannedAction::TakeTheirs));
+            }
+            (MergeStrategy::StampedUnion | MergeStrategy::EntryUnion, Some((ours_s, theirs_s))) => {
+                let union = own_files::union(path, strategy, &ours_s, &theirs_s);
+                plans.push(plain_plan(path, PlannedAction::Merged(union)));
+            }
             (MergeStrategy::LibraryMarker, Some((ours_s, theirs_s))) => {
                 plans.push(marker_plan(path, &ours_s, &theirs_s));
             }
@@ -270,6 +279,16 @@ pub(crate) fn plan_some_paths(
         }
     }
     Ok(plans)
+}
+
+/// A plan that tells the person nothing.
+fn plain_plan(path: &str, action: PlannedAction) -> PathPlan {
+    PathPlan {
+        path: path.to_owned(),
+        action,
+        conflict: None,
+        clash_spans: Vec::new(),
+    }
 }
 
 /// The plan for a library marker both sides changed. It is read before every write, so it is
