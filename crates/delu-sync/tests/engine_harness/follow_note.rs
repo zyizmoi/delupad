@@ -322,7 +322,10 @@ impl Run {
         }
         for line in &self.written {
             prop_assert!(
-                all.contains(&format!("{line}\n")) || self.deleted.contains(line),
+                // A clash of one paragraph puts its markers on the line.
+                all.contains(&format!("{line}\n"))
+                    || all.contains(&format!("{line}<!--"))
+                    || self.deleted.contains(line),
                 "lost: {line}: {files:?} {all}"
             );
         }
