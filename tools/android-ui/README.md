@@ -5,7 +5,7 @@ Short tests that drive Delupad on a real phone from outside, with Appium and its
 | Flow | What it does | Checks a third argument can break |
 |---|---|---|
 | `newnote` | writes a note, reads its file with the app in front (new, then changed), leaves, ends the app, opens it again | `typed new-file changed-file left saved reopen kept` |
-| `link` | closes two links and presses Return with the next keys right behind, as key events with no pause between them | `typed letters` |
+| `link` | Return in the title, two links closed, a link picked from `@`, Return and a list ended by Return, each with the next keys right behind, as key events with no pause between them | `title typed letters` |
 | `selection` | holds a word, drags the handle, Aa, Bold, Undo | `typed bar handle-shown bold handle undo` |
 | `back` | the Back gesture from the comments sheet, the drawer, Settings and a note, until the phone's home screen | `keyboard card drawer about settings note out` |
 | `drawer` | opens a note from the drawer, switches library and back | `drawer opened switched returned` |

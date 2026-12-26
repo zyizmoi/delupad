@@ -71,8 +71,8 @@ async function open() {
   await phone.toLibrary();
 }
 
-/** A new note in the flows' library, typed on the phone's keyboard: the title, then each line. */
-async function newNote(title, ...lines) {
+/** A new, empty note in the flows' library with the keyboard up, to be titled `title`. */
+async function blankNote(title) {
   const button = await phone.still('a New note button', (nodes) =>
     phone.named(nodes, 'New note in ' + library) ?? phone.named(nodes, 'New note'));
   phone.tap(button.x, button.y);
@@ -81,6 +81,11 @@ async function newNote(title, ...lines) {
   // Never type into another library's note.
   await phone.wait(library, 'TextView');
   made.push(title);
+}
+
+/** A new note in the flows' library, typed on the phone's keyboard: the title, then each line. */
+async function newNote(title, ...lines) {
+  await blankNote(title);
   await phone.type([title, ...lines].join('\n'));
 }
 
@@ -150,18 +155,32 @@ const FLOWS = {
   },
 
   /**
-   * A link closed, and Return, at machine speed: the letters right behind them arrive. Each is one
-   * `input` command, so its keys follow one another with no pause.
+   * What rewrites the text or moves the caret while typing: Return in the title, a link closed,
+   * a link picked from `@`, Return, and a list ended by Return. Each `input` command sends its keys
+   * one after another with no pause.
    */
   async link() {
+    const keys = (words) => `text '${words.replaceAll(' ', '%s')}'`;
+    const titled = newTitle();
+    await blankNote(titled);
+    phone.input(keys(titled), 'keyevent ENTER A B C D E F');
+    await leave();
+    await check('title', saved(titled, 'abcdef'));
+
+    await open();
     const title = newTitle();
     await newNote(title, 'maple stone');
     await check('typed', holds(title, 'maple stone'));
-    phone.input(`text '%s[[Ink]]abcdef%s[[Oak]]ghijkl'`);
+    phone.input(keys(' [[Ink]]abcdef [[Oak]]ghijkl'));
     phone.input('keyevent ENTER M N O P Q R');
-    if (broken !== 'letters') phone.input(`text 'stu'`);
+    phone.input(keys(' @' + titled));
+    // Return picks the note the list offers.
+    phone.input('keyevent ENTER S T U');
+    phone.input('keyevent ENTER', keys('- alpha'), 'keyevent ENTER B E T A ENTER ENTER');
+    if (broken !== 'letters') phone.input(keys('gamma'));
     await leave();
-    await check('letters', saved(title, 'maple stone [[Ink]]abcdef [[Oak]]ghijkl\n\nmnopqrstu'));
+    const want = `maple stone [[Ink]]abcdef [[Oak]]ghijkl\n\nmnopqr [[${titled}]]stu\n\n- alpha\n- beta\n\ngamma`;
+    await check('letters', saved(title, want));
   },
 
   /** Hold a word, drag the selection's handle, Aa, Bold, then Undo. */
