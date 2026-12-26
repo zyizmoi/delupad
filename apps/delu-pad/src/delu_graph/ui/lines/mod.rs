@@ -125,6 +125,7 @@ impl Workspace {
             self.mobile.drawer = false;
             self.mobile.notify_layer(cx);
         }
+        self.graph_push_outside(cx);
         let mut page = Page::new(held.clone());
         if self.view == View::Folder && self.lines_has_card(held) && motion::animating() {
             page.grow = Some(Grow::new(!motion::playful()));

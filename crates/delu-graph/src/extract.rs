@@ -30,6 +30,53 @@ impl NoteSource {
     }
 }
 
+/// A link between a note the graph reads and one of another main folder, as the app's list of
+/// links has it. The other note is a node with its title only: no text, so nothing is compared
+/// with it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutsideLink {
+    /// The note the graph reads.
+    pub here: NoteKey,
+    /// The note of the other folder ([`NoteKey::outside`]).
+    pub there: NoteKey,
+    /// The other note's title.
+    pub title: String,
+    /// The link is written in `here`.
+    pub outgoing: bool,
+}
+
+/// Adds the links to and from other main folders, once the notes are in. A link whose note the
+/// graph does not have adds nothing.
+///
+/// ```
+/// use delu_graph::{GraphData, NoteKey, OutsideLink, add_outside_links};
+/// let mut data = GraphData::default();
+/// let here = NoteKey::new("a.md")?;
+/// data.add_note(here.clone(), "a", 1, 1, false);
+/// let there = NoteKey::outside("Work", "b.md")?;
+/// let link = OutsideLink { here, there, title: "b".into(), outgoing: true };
+/// add_outside_links(&mut data, &[link.clone(), link], 0);
+/// assert_eq!((data.node_count(), data.edge_count()), (2, 1));
+/// # Ok::<(), delu_graph::GraphError>(())
+/// ```
+pub fn add_outside_links(data: &mut GraphData, links: &[OutsideLink], now: i64) {
+    for link in links {
+        let Some(here) = data.note_id(&link.here) else {
+            continue;
+        };
+        let there = data.add_note(link.there.clone(), link.title.as_str(), 0, 0, false);
+        let (from, to, a, b) = if link.outgoing {
+            (here, there, &link.here, &link.there)
+        } else {
+            (there, here, &link.there, &link.here)
+        };
+        let id = EdgeId::derive(EdgeType::LinksTo, a.as_str(), b.as_str(), "");
+        let mut e = Edge::new(EdgeType::LinksTo, from, to, Origin::Authored, id);
+        e.at = now;
+        data.add_edge(e);
+    }
+}
+
 /// Finds the note a link name points at.
 pub trait LinkResolver {
     /// The note `name` (as written inside `[[…]]`) names, seen from note `from`.

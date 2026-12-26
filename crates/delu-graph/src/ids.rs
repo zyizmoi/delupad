@@ -6,6 +6,9 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use sha2::{Digest, Sha256};
 use std::fmt::{self, Write as _};
 
+/// How the path of a note from another main folder starts.
+const OUTSIDE: &str = ".outside/";
+
 /// A note, named by its vault path.
 ///
 /// ```
@@ -25,6 +28,35 @@ impl NoteKey {
     /// [`GraphError::InvalidPath`] if it is not a valid vault path.
     pub fn new(path: impl AsRef<str>) -> Result<Self, GraphError> {
         Ok(Self(VaultPath::new(path.as_ref())?))
+    }
+
+    /// A note of another main folder, which the graph knows only by its links:
+    /// `.outside/<folder>/<rel>`. No indexed note has such a path, hidden folders are not read.
+    ///
+    /// # Errors
+    /// [`GraphError::InvalidPath`] if the parts do not make a vault path.
+    ///
+    /// ```
+    /// use delu_graph::NoteKey;
+    /// let key = NoteKey::outside("Work", "Trips/Rome.md")?;
+    /// assert!(key.is_outside());
+    /// assert_eq!(key.as_str(), ".outside/Work/Trips/Rome.md");
+    /// # Ok::<(), delu_graph::GraphError>(())
+    /// ```
+    pub fn outside(folder: &str, rel: &str) -> Result<Self, GraphError> {
+        Self::new(format!("{OUTSIDE}{folder}/{rel}"))
+    }
+
+    /// Whether the note is one of another main folder ([`NoteKey::outside`]).
+    #[must_use]
+    pub fn is_outside(&self) -> bool {
+        self.as_str().starts_with(OUTSIDE)
+    }
+
+    /// The main folder's name and the path in it, of a note from another main folder.
+    #[must_use]
+    pub fn outside_parts(path: &str) -> Option<(&str, &str)> {
+        path.strip_prefix(OUTSIDE)?.split_once('/')
     }
 
     /// The path as a string.

@@ -386,6 +386,16 @@ pub(super) fn entry_by_rel<'a>(
     top: Option<&str>,
     rel: &str,
 ) -> Option<&'a crate::store::Entry> {
+    // a note of another main folder: that folder's own row is named as the key names it
+    if let Some((folder, rel)) = delu_graph::NoteKey::outside_parts(rel) {
+        let row = |e: &&crate::store::Entry| {
+            crate::shared_store::top_of_row(&e.id).is_some() && e.title == folder
+        };
+        return entries.iter().filter(row).find_map(|row| {
+            let there = crate::shared_store::top_of_row(&row.id)?;
+            entries.iter().find(|e| e.top == there && e.meta.rel == rel)
+        });
+    }
     let here = |e: &&crate::store::Entry| top.is_none_or(|t| e.top == t);
     entries
         .iter()
@@ -2037,7 +2047,7 @@ impl Workspace {
             let Some(entry) = self.entries.iter().find(|e| e.id == b.id) else {
                 continue;
             };
-            let rel = entry.meta.rel.clone();
+            let rel = self.gx_rel(entry);
             let i = slot(&mut out, &rel);
             out[i].incoming = true;
             for l in &b.lines {

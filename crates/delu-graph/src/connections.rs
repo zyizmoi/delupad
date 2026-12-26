@@ -823,6 +823,7 @@ impl Cards {
         let mut out: Vec<Candidate> = self
             .all
             .iter()
+            .filter(|c| !c.open.is_outside() && !c.other.is_outside())
             .filter_map(|c| {
                 Some(Candidate {
                     a: c.open.clone(),
@@ -1147,7 +1148,8 @@ fn change_here(
             .iter()
             .any(|s| matches!(s, CardSource::Marked { note: at, .. } if at == note))
     };
-    if !open_writable {
+    // A note of another main folder is known by its link alone: nothing is written about the pair.
+    if !open_writable || open.is_outside() || other.is_outside() {
         ChangeHere::CannotChange
     } else if holds(other) && !holds(open) {
         ChangeHere::OnlyInOtherNote(other.clone())

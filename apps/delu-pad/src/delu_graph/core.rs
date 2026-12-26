@@ -12,9 +12,9 @@ use delu_annot::Annotation;
 use delu_embed::Embedder;
 use delu_graph::{
     AreaView, CACHE_FORMAT, Cards, Decisions, EdgeId, EdgeType, EmbeddedNote, GraphCache,
-    GraphEngine, GraphStore, Hop, Manifest, NeighbourQuery, NoteKey, Path as GraphPath, PathQuery,
-    PetGraphEngine, Places, Point, RelationEvent, Seen, SimilarPassage, Status, StemResolver,
-    Tension, content_hash,
+    GraphEngine, GraphStore, Hop, Manifest, NeighbourQuery, NoteKey, OutsideLink,
+    Path as GraphPath, PathQuery, PetGraphEngine, Places, Point, RelationEvent, Seen,
+    SimilarPassage, Status, StemResolver, Tension, content_hash,
 };
 use delu_ports::IdGen;
 
@@ -132,6 +132,8 @@ pub(crate) struct GraphCore {
     hidden: HashMap<EdgeId, Status>,
     /// One card per pair of the installed graph, made by the last cut.
     cards: Cards,
+    /// The links to and from other main folders that the next build takes in.
+    pub(crate) outside: Vec<OutsideLink>,
 }
 
 impl GraphCore {
@@ -163,6 +165,7 @@ impl GraphCore {
             rules: LinkRules::default(),
             hidden: HashMap::new(),
             cards: Cards::default(),
+            outside: Vec::new(),
         }
     }
 
@@ -489,6 +492,7 @@ impl GraphCore {
             embedder: embedder.map(|(e, _)| e),
             decisions,
             places,
+            outside: self.outside.clone(),
             annotations: annotations.0,
             annotation_keys: annotations.1,
             previous: std::mem::take(&mut self.embedded),
@@ -599,6 +603,7 @@ impl GraphCore {
             embedder,
             decisions,
             annotation_notes: annotations.1.values().cloned().collect(),
+            outside: self.outside.clone(),
             previous_ideas: std::mem::take(&mut self.idea_refs),
             previous_idea_r: std::mem::take(&mut self.idea_r),
             churn: self.churn,

@@ -827,6 +827,15 @@ struct Parsed {
     front: Vec<String>,
 }
 
+/// What a link in a note names ([`Store::note_links`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Named {
+    /// A file, as a whole path.
+    File(PathBuf),
+    /// The page a `[[…]]` link names.
+    Page(String),
+}
+
 /// A file's modified time and size: what an entry of `ParsedMap` is kept by.
 type Stamp = (web_time::SystemTime, u64);
 
@@ -4503,6 +4512,30 @@ impl Store {
             })
             .map(String::as_str)
             .collect()
+    }
+
+    /// Each listed note's file with what its links name, as the last listing or save read them:
+    /// no file is read or looked at.
+    pub fn note_links(&self) -> impl Iterator<Item = (PathBuf, Vec<Named>)> + '_ {
+        self.parsed.iter().filter_map(|(id, p)| {
+            if p.files.is_empty() && p.front.is_empty() {
+                return None;
+            }
+            let from = self.path(id);
+            let page = |raw: &str| {
+                let raw = raw.strip_prefix('!').unwrap_or(raw);
+                Named::Page(raw.split(['|', '#']).next().unwrap_or(raw).to_owned())
+            };
+            let named = p
+                .files
+                .iter()
+                .filter_map(|link| match link.strip_prefix("delu-wiki:") {
+                    Some(raw) => Some(page(raw)),
+                    None => layout::link_target(from.parent()?, link).map(Named::File),
+                });
+            let named = named.chain(p.front.iter().map(|raw| page(raw))).collect();
+            Some((from, named))
+        })
     }
 
     /// The top folder page `id` was in when `job`'s move began, when that was another one.

@@ -2493,6 +2493,8 @@ impl Workspace {
             self.open_start(window, cx);
         }
         self.show_warnings(cx);
+        // the other main folders' links are known only now
+        self.graph_push_outside(cx);
         // the Graph was open before the index was: it gets the library now
         if self.view == View::Graph && self.graph.read(cx).library().is_none() {
             self.graph_open(cx);

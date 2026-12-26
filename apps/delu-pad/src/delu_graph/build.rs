@@ -16,10 +16,10 @@ use delu_annot::{Annotation, NoteId};
 use delu_embed::Embedder;
 use delu_graph::{
     AreaConfig, BuildConfig, Decisions, Edge, EdgeId, EdgeType, EmbeddedNote, GraphData, IdeaRef,
-    NodeId, NoteKey, NoteSource, NoteTexts, Origin, ParsedNote, PetGraphEngine, PlaceNote, Places,
-    Progress as SimilarProgress, RelationEvent, SimilarityBuilder, Status, StemResolver, TextIndex,
-    add_same_question_edges, add_tensions, content_hash, detect_areas, embed_notes, idea_ref,
-    ingest_with_previous,
+    NodeId, NoteKey, NoteSource, NoteTexts, Origin, OutsideLink, ParsedNote, PetGraphEngine,
+    PlaceNote, Places, Progress as SimilarProgress, RelationEvent, SimilarityBuilder, Status,
+    StemResolver, TextIndex, add_outside_links, add_same_question_edges, add_tensions,
+    content_hash, detect_areas, embed_notes, idea_ref, ingest_with_previous,
 };
 
 use super::library::read_note;
@@ -54,6 +54,8 @@ pub(crate) struct BuildSpec {
     pub(crate) annotations: Vec<Annotation>,
     /// Which note an annotation's note id is.
     pub(crate) annotation_keys: HashMap<String, NoteKey>,
+    /// Links to and from notes of other main folders.
+    pub(crate) outside: Vec<OutsideLink>,
     /// Vectors from the cache or the last build; reused for notes whose text did not change.
     pub(crate) previous: HashMap<NoteKey, EmbeddedNote>,
     /// Previous build's idea refs per note, beside `previous` vectors (graph-idea-nodes slice 2).
@@ -725,6 +727,8 @@ impl BuildJob {
             self.spec.previous_idea_r = ib.r_by_idea();
             ib.finish(&mut self.data, &|k| read_note(&root, k.as_str()), now);
         }
+        // last: these notes have no text, so nothing above compares them
+        add_outside_links(&mut self.data, &self.spec.outside, now);
         self.decisions.apply(&mut self.data);
     }
 
@@ -778,6 +782,8 @@ pub(crate) struct UpdateSpec {
     pub(crate) annotation_notes: HashSet<NoteKey>,
     /// Where notes have moved: the names their links may still use.
     pub(crate) places: Places,
+    /// Links to and from notes of other main folders: the same as at the last full build.
+    pub(crate) outside: Vec<OutsideLink>,
     /// Previous idea refs per note (slice 2), cloned from the retained map; refreshed for
     /// the edited notes and handed back in `Updated`.
     pub(crate) previous_ideas: HashMap<NoteKey, Vec<IdeaRef>>,
@@ -924,6 +930,7 @@ impl UpdateJob {
             .data()
             .note_nodes()
             .map(|(_, n)| n.key.clone())
+            .filter(|k| !k.is_outside())
             .collect();
         let resolver = StemResolver::following(keys.iter(), &spec.places);
         let emb = if spec.similar || spec.same_question {
@@ -1216,6 +1223,8 @@ impl UpdateJob {
         parts.decisions.apply(&mut parts.data);
         // 3. Areas: found again only when enough edges changed.
         let total_churn = spec.churn + churn;
+        // an edited note's edges were made again from its text, which leaves these out
+        add_outside_links(&mut parts.data, &spec.outside, spec.now);
         let due = total_churn > churn_limit(parts.data.edge_count());
         if due {
             parts.areas = areas_of(&parts.data, &spec.root, &spec.cfg.areas);
@@ -1273,6 +1282,7 @@ pub(crate) mod tests {
             places: Places::default(),
             annotations: Vec::new(),
             annotation_keys: HashMap::new(),
+            outside: Vec::new(),
             previous: HashMap::new(),
             previous_ideas: HashMap::new(),
             previous_idea_r: HashMap::new(),
@@ -1289,6 +1299,7 @@ pub(crate) mod tests {
         let s = spec_for(root, emb.clone());
         UpdateSpec {
             places: Places::default(),
+            outside: Vec::new(),
             root: root.to_path_buf(),
             paths: paths.iter().map(|p| (*p).to_owned()).collect(),
             cfg: s.cfg,

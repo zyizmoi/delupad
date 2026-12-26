@@ -8,7 +8,7 @@ use gpui::*;
 use std::rc::Rc;
 
 use super::atoms::{c, sample};
-use super::panel::{plain_evidence, shown_quote, title_of};
+use super::panel::{entry_by_rel, plain_evidence, shown_quote, title_of};
 use super::scene::{self, card_bits, word_filter};
 use super::{ExpandedRow, PanelFilter, UndoToast};
 use crate::app::Workspace;
@@ -321,9 +321,7 @@ impl Workspace {
 
     /// The note's title: the library's, else its file's name.
     pub(crate) fn gx_note_title(&self, key: &NoteKey, cx: &gpui::App) -> String {
-        self.entries
-            .iter()
-            .find(|e| e.meta.rel == key.as_str())
+        entry_by_rel(&self.entries, self.working_top().as_deref(), key.as_str())
             .map(|e| e.title.clone())
             .or_else(|| {
                 let me = self.reader.path.clone()?;

@@ -10,6 +10,7 @@ use super::atoms::{btn, btn_primary, c, icon_btn, kbd, kbd_s, kg_plum, mono, num
 use super::canvas::{Cells, GraphCanvas, Input, Out, Sink};
 use super::last_line::EndLine;
 use super::note_cards::in_filter;
+use super::panel::entry_by_rel;
 use super::scene::{ALL_ON, Camera, Filter, hidden_words};
 use super::{Mode, PathState, ZoomLanded};
 use crate::app::Workspace;
@@ -807,7 +808,7 @@ impl Workspace {
     /// The sheet's Scope section: everything, one folder, one tag, the last 30 days,
     /// each with its count (design/mockup-ideas.html, frame phone-graph-filters).
     fn gx_scope_sheet(&self, cx: &mut Context<Self>) -> AnyElement {
-        use super::scope::Scope;
+        use super::scope::{Scope, top_of};
         let scene = self.gx.scene.clone();
         let now = self.gx.scope.scope.clone();
         let all = scene.as_deref().map_or(0, |s| s.by_path.len());
@@ -824,9 +825,9 @@ impl Workspace {
             std::collections::BTreeMap::new();
         for t in scene
             .iter()
-            .flat_map(|s| s.by_path.keys().filter_map(|p| p.split_once('/')))
+            .flat_map(|s| s.by_path.keys().filter_map(|p| top_of(p)))
         {
-            *folders.entry(t.0).or_default() += 1;
+            *folders.entry(t).or_default() += 1;
         }
         let tags: Vec<(&str, usize)> = scene.as_deref().map_or_else(Vec::new, |s| {
             s.tag_notes
@@ -1371,16 +1372,8 @@ impl Workspace {
         // the restore applies whenever the editor's load lands, which can be
         // after land_reset_editor ran (the Android landing still showed the
         // saved mid-note position). gx_open_note resolves the same id.
-        if let Some(id) = self
-            .entries
-            .iter()
-            .find(|e| e.meta.rel == path)
-            .or_else(|| {
-                self.entries
-                    .iter()
-                    .find(|e| e.meta.rel.eq_ignore_ascii_case(&path))
-            })
-            .map(|e| e.id.clone())
+        if let Some(id) =
+            entry_by_rel(&self.entries, self.working_top().as_deref(), &path).map(|e| e.id.clone())
         {
             self.nav.set_note_back_pos(&self.store.key(&id));
         }
