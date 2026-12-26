@@ -17,8 +17,12 @@ fn stem(e: &Entry) -> Option<String> {
     Some(file.strip_suffix(".md")?.to_owned())
 }
 
-/// What each main folder is called in a note's path in the Graph, from each one's key and name:
-/// its name, numbered when another folder has it already, so it stands for one folder only.
+/// Before the number that sets apart two main folders of one name. It is not shown: the Graph
+/// calls a folder what the sidebar does.
+const NUMBERED: char = '\u{2063}';
+
+/// The path segment each main folder has in a note's path in the Graph, from each one's key and
+/// name: its name, numbered when another folder has it already, so it stands for one folder only.
 pub(crate) fn folder_labels(
     tops: impl Iterator<Item = (String, String)>,
 ) -> HashMap<String, String> {
@@ -30,11 +34,16 @@ pub(crate) fn folder_labels(
         let mut n = 1;
         while !used.insert(label.clone()) {
             n += 1;
-            label = format!("{name} ({n})");
+            label = format!("{name}{NUMBERED}{n}");
         }
         (key, label)
     };
     tops.into_iter().map(label).collect()
+}
+
+/// The folder's name in a segment [`folder_labels`] made.
+pub(crate) fn shown_folder(label: &str) -> &str {
+    label.split(NUMBERED).next().unwrap_or(label)
 }
 
 impl Workspace {
@@ -147,14 +156,17 @@ impl Workspace {
 
 #[cfg(test)]
 mod tests {
-    use super::folder_labels;
+    use super::{folder_labels, shown_folder};
 
     #[test]
-    fn two_folders_of_one_name_are_told_apart() {
+    fn two_folders_of_one_name_are_told_apart_and_shown_by_it() {
         let tops = [("a", "Work"), ("b", "Work"), ("c", "Work (2)")];
         let labels = folder_labels(tops.iter().map(|(k, n)| ((*k).into(), (*n).into())));
-        let mut names: Vec<&str> = labels.values().map(String::as_str).collect();
-        names.sort_unstable();
-        assert_eq!(names, ["Work", "Work (2)", "Work (2) (2)"]);
+        assert_ne!(labels["a"], labels["b"]);
+        let shown: Vec<&str> = tops
+            .iter()
+            .map(|(k, _)| shown_folder(&labels[*k]))
+            .collect();
+        assert_eq!(shown, ["Work", "Work", "Work (2)"]);
     }
 }

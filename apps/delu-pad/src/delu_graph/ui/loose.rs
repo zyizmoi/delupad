@@ -158,11 +158,7 @@ impl Workspace {
                         || n.title.clone(),
                         |e| crate::settings::display_title(&e.title),
                     ),
-                    folder: path
-                        .rsplit_once('/')
-                        .and_then(|(d, _)| d.rsplit('/').next())
-                        .unwrap_or("")
-                        .to_owned(),
+                    folder: super::panel::folder_of(&path),
                     path,
                     modified,
                 }

@@ -329,7 +329,8 @@ pub(crate) fn title_of(h: &Hop) -> String {
 
 pub(crate) fn folder_of(path: &str) -> String {
     path.rsplit_once('/')
-        .map(|(d, _)| d.rsplit('/').next().unwrap_or(d).to_owned())
+        .map(|(d, _)| d.rsplit('/').next().unwrap_or(d))
+        .map(|d| crate::delu_graph::outside::shown_folder(d).to_owned())
         .unwrap_or_default()
 }
 
