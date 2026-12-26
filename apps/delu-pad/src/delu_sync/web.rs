@@ -280,7 +280,7 @@ pub(crate) fn install_lifecycle(
                 let (weak, app) = &*shared;
                 let mut app = app.clone();
                 if hidden_now {
-                    let _ = weak.update(&mut app, |w, cx| leaving(w, cx));
+                    let _ = weak.update(&mut app, leaving);
                 } else {
                     let _ = weak.update(&mut app, |w, cx| {
                         w.sync_catch_up_on_focus(crate::time::now_ms(), cx);
@@ -311,7 +311,7 @@ pub(crate) fn install_lifecycle(
             wasm_bindgen::closure::Closure::<dyn FnMut()>::new(move || {
                 let (weak, app) = &*shared;
                 let mut app = app.clone();
-                let _ = weak.update(&mut app, |w, cx| leaving(w, cx));
+                let _ = weak.update(&mut app, leaving);
             }),
         );
     }
