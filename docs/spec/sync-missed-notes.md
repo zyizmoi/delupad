@@ -1,6 +1,6 @@
 # Sync never misses a note, never strands the last edit, never litters
 
-Status: design, 26 December 2026. Slice 1 is built. It covers three faults a two-device trial found. Sync has not been switched on for anyone, so nothing here migrates or cleans up an old library. The merge of two versions of one note does not change ([sync protocol](sync-protocol.md), section 3).
+Status: design, 26 December 2026. Slices 1 and 3 are built. It covers three faults a two-device trial found. Sync has not been switched on for anyone, so nothing here migrates or cleans up an old library. The merge of two versions of one note does not change ([sync protocol](sync-protocol.md), section 3).
 
 **Waits for the owner:** the numbering in 1.3, rule 4, and the sentence for the constitution in 1.6. Everything else can be built now.
 
@@ -70,21 +70,7 @@ An open note is saved before a round starts (`flush_inner` in `dsync_run`). If s
 
 ### 1.5 A skipped file is shown
 
-- `SkipReason` gets `NameNotAllowed`, for a path the system refuses because of its name. Today that is `UnwritablePath` together with a full disk.
-- `dsync_round_done` keeps the last round's skips; the next round replaces them, so the line goes when the file is through. `Status::Synced` gets the number of skipped files, so no view can show it without them.
-- `ChangedDuringRound` and `HistoryRefused` are tried again: once at once, then with the waits of `retry_edit_at`. The other reasons wait for the next ordinary round.
-
-The Sync page says "Synced 2 minutes ago, except 1 file" ("except 3 files"), and under it one line for each file:
-
-| Reason | Line |
-|---|---|
-| `NameNotAllowed` | Could not save "Plan?.md" here. This device does not allow that name. |
-| `UnwritablePath` | Could not save "Plan.md" here. Check that there is free space and that the folder can be changed. |
-| `HistoryRefused` | Could not save "Plan.md" here, because the version before it could not be kept. Check that there is free space. |
-| `ChangedDuringRound` | "Plan.md" changed while it was syncing. Delupad tries again soon. |
-| `BadEntry` | "Plan.md" arrived damaged, so your copy was left as it is. Save it again on the device that changed it. |
-
-`UnknownVersion` already has its own state ("update Delupad").
+Built: see [sync protocol](sync-protocol.md), section 7.6.
 
 ### 1.6 The constitution
 
@@ -155,12 +141,11 @@ All the person's files and all deletes go in the round that finds them, so a ren
 
 ## 5. Slices
 
-Each can be merged by itself. 4 needs 3. Slice 1 (leaving sends the last edit) is built.
+Each can be merged by itself. Slices 1 (leaving sends the last edit) and 3 (a skipped file is shown) are built.
 
 | | Slice | Proved by |
 |---|---|---|
 | 2 | **Joining adds no files** (3.3) | `joining_with_an_older_copy_makes_no_second_file`, `a_note_does_not_wait_for_the_apps_own_files`, `a_rename_goes_whole_while_own_files_wait` (`engine_harness/joining.rs`); `the_later_stamp_wins_both_ways_round`, `a_damaged_shard_gives_way` (`own_files.rs`) |
-| 3 | **A skipped file is shown** (1.5) | `a_skipped_file_is_never_plain_synced`, `a_skipped_file_is_tried_again`, `the_line_goes_when_the_file_is_through` (`render_tests/dsync.rs`) |
 | 4 | **One name everywhere** (1.4). Rules 1 to 3 can start; rules 4 and 5 and the links wait for the owner | `names.rs`: `accents_and_capitals_fold_to_one_name`, `settling_is_the_same_on_both_devices` (random lists; settling twice changes nothing). `engine_harness/one_name.rs`: `twins_made_on_two_devices_both_reach_both`, `twins_published_at_once_settle_without_a_bounce`, `an_edit_follows_its_note_to_the_numbered_name`, `a_capitals_only_rename_never_leaves_the_note_missing`, `a_folder_spelling_is_published_once`, `twin_pictures_both_stay`. `fs_vault.rs`: `a_new_spelling_renames_in_place`. `delu-doc`: `a_numbered_note_keeps_its_versions_and_its_links` |
 | 5 | **Quitting on a Mac sends first** (2.4). | `quit_waits_for_the_round_and_no_longer_than_five_seconds`, `quit_with_nothing_unsent_is_at_once`, `coming_back_cancels_the_quit` (`render_tests/dsync.rs`; the test platform's `hide` must stop panicking first) |
 

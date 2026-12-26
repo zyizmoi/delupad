@@ -725,7 +725,7 @@ impl Workspace {
             if n.delu_debounce.pending() {
                 Status::Waiting
             } else if p.delu_last_sync_secs > 0 {
-                Status::Synced(p.delu_last_sync_secs)
+                Status::Synced(p.delu_last_sync_secs, n.delu_skips.len())
             } else {
                 Status::Waiting
             }
@@ -736,7 +736,8 @@ impl Workspace {
         } else if n.debounce.pending() && now_ms >= n.calm_until_ms {
             Status::Waiting
         } else if p.last_sync_secs > 0 {
-            Status::Synced(p.last_sync_secs)
+            let except = if delu_on { n.delu_skips.len() } else { 0 };
+            Status::Synced(p.last_sync_secs, except)
         } else {
             Status::Waiting
         };
@@ -793,7 +794,7 @@ impl Workspace {
         match result {
             Ok(report) => {
                 let _ = prefs::update(|p| p.last_sync_secs = at);
-                self.sync.status = Status::Synced(at);
+                self.sync.status = Status::Synced(at, 0);
                 self.sync.notices = notices_from(&report);
                 let binary_copies = report
                     .conflicts

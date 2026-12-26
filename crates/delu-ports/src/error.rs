@@ -15,6 +15,9 @@ pub enum PortError {
     /// A path was invalid.
     #[error(transparent)]
     Path(#[from] PathError),
+    /// The system does not allow a file of this name.
+    #[error("name not allowed: {0}")]
+    NameNotAllowed(String),
     /// The platform does not support this operation.
     #[error("unsupported: {0}")]
     Unsupported(String),

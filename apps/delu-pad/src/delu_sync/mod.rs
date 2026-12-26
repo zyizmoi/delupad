@@ -210,6 +210,10 @@ pub(crate) struct Native {
     /// The watcher lost events while a round ran.
     #[cfg(not(target_family = "wasm"))]
     delu_held_rescan: bool,
+    /// The files the last round skipped, as the Sync page tells them.
+    pub(crate) delu_skips: Vec<delu_sync::engine::SkipRecord>,
+    /// Rounds in a row that skipped a file another try may get through.
+    delu_skip_tries: u32,
     /// The app was left while a round ran: look for unsent changes again when it ends.
     pub(crate) delu_leave_again: bool,
     /// Delu Sync's own debounce (the same 120-second calm shape as git's).

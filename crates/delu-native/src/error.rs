@@ -61,6 +61,10 @@ pub(crate) fn port_error(path: &str, err: &io::Error) -> PortError {
     match err.kind() {
         io::ErrorKind::NotFound => PortError::NotFound(path.to_owned()),
         io::ErrorKind::AlreadyExists => PortError::AlreadyExists(path.to_owned()),
+        // A name too long, or one with a character the file system refuses.
+        io::ErrorKind::InvalidFilename | io::ErrorKind::InvalidInput => {
+            PortError::NameNotAllowed(path.to_owned())
+        }
         io::ErrorKind::Unsupported => PortError::Unsupported(format!("{at}: {err}")),
         _ => PortError::Io(format!("{at}: {err}")),
     }
@@ -73,6 +77,12 @@ mod tests {
     use delu_ports::PortError;
 
     use super::{Error, port_error};
+
+    #[test]
+    fn a_name_the_disk_refuses_says_so() {
+        let refused = port_error("a.md", &io::Error::from(io::ErrorKind::InvalidFilename));
+        assert_eq!(refused, PortError::NameNotAllowed("a.md".to_owned()));
+    }
 
     #[test]
     fn only_a_missing_keychain_service_is_no_service() {

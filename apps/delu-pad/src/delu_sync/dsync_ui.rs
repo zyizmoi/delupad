@@ -1069,6 +1069,8 @@ impl Workspace {
         self.sync.native.delu_busy = 0;
         self.sync.native.delu_stopped = false;
         self.sync.native.delu_returned.clear();
+        self.sync.native.delu_skips.clear();
+        self.sync.native.delu_skip_tries = 0;
         self.sync.native.delu_failures = 0;
         self.sync.native.delu_debounce = delu_ports::CommitDebounce::default();
         let ui = cx.global_mut::<SyncUi>();
@@ -2341,9 +2343,11 @@ impl Workspace {
             result.as_ref().map_or(&[][..], |report| &report.written),
             cx,
         );
+        let mut try_now = false;
         let n = &mut self.sync.native;
         match result {
             Ok(report) => {
+                n.delu_skips = super::model::told_skips(&report.skip_reasons);
                 // A line each, so the log keeps how many and what kind of file.
                 for path in &report.missing {
                     crate::logging::write(&format!("Delu Sync, missing on the server: {path}"));
@@ -2466,6 +2470,22 @@ impl Workspace {
                 } else {
                     n.delu_failures = 0;
                 }
+                // A file another try may get through: once at once, then further apart.
+                if !report.skip_reasons.iter().any(super::model::tried_again) {
+                    n.delu_skip_tries = 0;
+                } else {
+                    if n.delu_skip_tries == 0 {
+                        try_now = true;
+                    } else if let (Some(t), _) = super::dsync::retry_edit_at(
+                        &DeluFailure::Other(String::new()),
+                        n.delu_skip_tries - 1,
+                        crate::time::now_ms(),
+                        n.delu_away,
+                    ) {
+                        n.delu_debounce.edited(t);
+                    }
+                    n.delu_skip_tries = n.delu_skip_tries.saturating_add(1);
+                }
                 // M2: an un-understood vault version stops rounds (and
                 // signed requests) until the person toggles sync off/on. A
                 // round that went through ends any other stop.
@@ -2481,7 +2501,7 @@ impl Workspace {
                     self.sync.status = Status::Failed(said(why, &[]));
                 } else if !unknown {
                     let _ = prefs::update(|q| q.delu_last_sync_secs = at);
-                    self.sync.status = Status::Synced(at);
+                    self.sync.status = Status::Synced(at, n.delu_skips.len());
                 }
                 self.dsync_after_round(unknown, told, cx);
                 if report.pulled > 0 || !report.clashes.is_empty() {
@@ -2573,6 +2593,9 @@ impl Workspace {
         // The app was left while this round ran: what came after it looked at the disk goes now.
         if std::mem::take(&mut self.sync.native.delu_leave_again) {
             self.dsync_leaving(cx);
+        }
+        if try_now {
+            self.dsync_run_soon(cx);
         }
         self.sync_poke();
         cx.notify();

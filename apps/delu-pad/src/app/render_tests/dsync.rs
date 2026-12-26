@@ -836,7 +836,7 @@ mod restored_server {
 
         fn assert_synced(&mut self) {
             let status = self.status();
-            assert!(matches!(status, Status::Synced(_)), "{status:?}");
+            assert!(matches!(status, Status::Synced(..)), "{status:?}");
         }
 
         fn write(&self, name: &str, text: &str) {
@@ -928,7 +928,7 @@ mod restored_server {
 
         let (why, _, status) = done(&mut app, false);
         assert_eq!(why, None);
-        assert!(matches!(status, Status::Synced(_)), "{status:?}");
+        assert!(matches!(status, Status::Synced(..)), "{status:?}");
         let left_out = delu_sync::engine::RoundReport {
             unread: true,
             ..Default::default()
@@ -1602,6 +1602,80 @@ mod restored_server {
     fn waiting(app: &App<'_>) -> bool {
         app.ws
             .read_with(app.cx, |w, _| w.sync.native.delu_debounce.pending())
+    }
+
+    /// The Sync page's words for a note a folder of the same name keeps from being saved.
+    const KEPT_OUT: &str = "Could not save \"Theirs.md\" here. Check that there is free space and that the folder can be changed.";
+
+    /// A window whose last round could not save the phone's note.
+    fn skipped(cx: &mut TestAppContext) -> (App<'_>, Peer) {
+        let (mut app, peer) = synced_pair(cx);
+        std::fs::create_dir(app.root.join("Theirs.md")).expect("in the way");
+        peer.write("Theirs.md", "from the phone\n");
+        peer.round();
+        app.sync();
+        (app, peer)
+    }
+
+    fn page_says(app: &mut App<'_>) -> Vec<String> {
+        listen(app.cx, &app.ws, (1100., TALL));
+        said(app.cx).into_iter().map(|node| node.name).collect()
+    }
+
+    #[gpui::test]
+    fn a_skipped_file_is_never_plain_synced(cx: &mut TestAppContext) {
+        let _serial = serial_guard();
+        let (mut app, _peer) = skipped(cx);
+        assert!(matches!(app.status(), Status::Synced(_, 1)));
+        let names = page_says(&mut app);
+        assert!(names.iter().any(|n| n == KEPT_OUT), "{names:#?}");
+        assert!(
+            names
+                .iter()
+                .any(|n| n.contains("Synced just now, except 1 file")),
+            "{names:#?}"
+        );
+    }
+
+    #[gpui::test]
+    fn the_line_goes_when_the_file_is_through(cx: &mut TestAppContext) {
+        let _serial = serial_guard();
+        let (mut app, _peer) = skipped(cx);
+        std::fs::remove_dir(app.root.join("Theirs.md")).expect("out of the way");
+        app.sync();
+        assert!(app.root.join("Theirs.md").is_file());
+        assert!(matches!(app.status(), Status::Synced(_, 0)));
+        let names = page_says(&mut app);
+        assert!(!names.iter().any(|n| n == KEPT_OUT), "{names:#?}");
+    }
+
+    #[gpui::test]
+    fn a_skipped_file_is_tried_again(cx: &mut TestAppContext) {
+        let _serial = serial_guard();
+        let (mut app, _peer) = synced_pair(cx);
+        let changed = || {
+            let mut report = delu_sync::engine::RoundReport::default();
+            report.skip_reasons.push(delu_sync::engine::SkipRecord {
+                path: "Plan.md".to_owned(),
+                reason: delu_sync::engine::SkipReason::ChangedDuringRound,
+            });
+            report
+        };
+        app.ws.update(app.cx, |w, cx| {
+            w.dsync_round_done(Ok(changed()), 1, cx);
+            assert!(w.sync.native.delu_running, "once at once");
+            // That try meets the same: the next waits.
+            w.dsync_round_done(Ok(changed()), 2, cx);
+            assert!(!w.sync.native.delu_running);
+            let wait = w
+                .sync
+                .native
+                .delu_debounce
+                .wait_ms(crate::time::now_ms())
+                .expect("a try is armed");
+            assert!(wait > 60_000, "{wait}");
+        });
+        app.cx.run_until_parked();
     }
 
     #[gpui::test]
@@ -2296,7 +2370,7 @@ mod restored_server {
             app.cx.run_until_parked();
             assert_eq!(stop(&app), Some(DeluFailure::KeyOwed { full: true }));
             let status = app.status();
-            assert!(!matches!(status, Status::Synced(_)), "{status:?}");
+            assert!(!matches!(status, Status::Synced(..)), "{status:?}");
             draw(app.cx, &app.ws, (1100., 820.));
             assert!(app.cx.debug_bounds("delu-start-over").is_some());
             app.http.server.lock().unwrap().refuse_manifests = None;

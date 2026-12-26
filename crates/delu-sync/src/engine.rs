@@ -668,6 +668,17 @@ pub enum SkipReason {
     /// The path itself cannot be written here (refused by the vault
     /// port): skipped with this reason, round continues (FI5).
     UnwritablePath,
+    /// The system refuses a file of this name.
+    NameNotAllowed,
+}
+
+/// Why the vault port did not take a path.
+fn refused(error: &PortError) -> SkipReason {
+    match error {
+        PortError::Changed(_) => SkipReason::ChangedDuringRound,
+        PortError::NameNotAllowed(_) | PortError::Path(_) => SkipReason::NameNotAllowed,
+        _ => SkipReason::UnwritablePath,
+    }
 }
 
 /// One skipped path with its reason (FM4).
@@ -3017,7 +3028,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         had_old: bool,
     ) -> Result<Result<(), SkipReason>, EngineError> {
         let Ok(vault_path) = VaultPath::new(path) else {
-            return Ok(Err(SkipReason::UnwritablePath));
+            return Ok(Err(SkipReason::NameNotAllowed));
         };
         let mut replaced = None;
         if had_old {
@@ -3026,7 +3037,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                 Ok(_) | Err(PortError::NotFound(_)) => {
                     return Ok(Err(SkipReason::ChangedDuringRound));
                 }
-                Err(_) => return Ok(Err(SkipReason::UnwritablePath)),
+                Err(error) => return Ok(Err(refused(&error))),
             };
             if self.history.before_overwrite(path, &old_bytes).is_err() {
                 return Ok(Err(SkipReason::HistoryRefused));
@@ -3056,8 +3067,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                 }
                 Ok(Ok(()))
             }
-            Err(PortError::Changed(_)) => Ok(Err(SkipReason::ChangedDuringRound)),
-            Err(_) => Ok(Err(SkipReason::UnwritablePath)),
+            Err(error) => Ok(Err(refused(&error))),
         }
     }
 
@@ -3103,13 +3113,13 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         expected_hash: &str,
     ) -> Result<Result<(), SkipReason>, EngineError> {
         let Ok(vault_path) = VaultPath::new(path) else {
-            return Ok(Err(SkipReason::UnwritablePath));
+            return Ok(Err(SkipReason::NameNotAllowed));
         };
         let old_bytes = match self.vault.read(&vault_path).await {
             Ok(bytes) if content_hash(&bytes).to_string() == expected_hash => bytes,
             Ok(_) => return Ok(Err(SkipReason::ChangedDuringRound)),
             Err(PortError::NotFound(_)) => return Ok(Ok(())),
-            Err(_) => return Ok(Err(SkipReason::UnwritablePath)),
+            Err(error) => return Ok(Err(refused(&error))),
         };
         if self.history.before_remove(path, &old_bytes).is_err() {
             return Ok(Err(SkipReason::HistoryRefused));
@@ -3127,8 +3137,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                 self.history.after_remove(path, &old_bytes);
                 Ok(Ok(()))
             }
-            Err(PortError::Changed(_)) => Ok(Err(SkipReason::ChangedDuringRound)),
-            Err(_) => Ok(Err(SkipReason::UnwritablePath)),
+            Err(error) => Ok(Err(refused(&error))),
         }
     }
 
@@ -5451,9 +5460,12 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                     // I/O-refused applies keep their intent (FI5): the
                     // retry reuses a landed copy instead of minting a
                     // second one. Other refusals drop it and replan.
-                    let io_skip = report.skip_reasons[reasons_before..]
-                        .iter()
-                        .any(|r| r.reason == SkipReason::UnwritablePath);
+                    let io_skip = report.skip_reasons[reasons_before..].iter().any(|r| {
+                        matches!(
+                            r.reason,
+                            SkipReason::UnwritablePath | SkipReason::NameNotAllowed
+                        )
+                    });
                     if !io_skip {
                         self.append_journal(
                             &mut journal,
