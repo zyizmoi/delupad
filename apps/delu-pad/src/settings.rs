@@ -4356,6 +4356,9 @@ impl Workspace {
     }
 
     pub(crate) fn open_settings(&mut self, page: Page, cx: &mut Context<Self>) {
+        if page == Page::Sync {
+            self.dsync_look(cx);
+        }
         // Leaving the Delu AI page empties its key field: an unsaved key
         // never waits readable (or dotted) on another page.
         if self.settings_page == Page::Reader && page != Page::Reader {

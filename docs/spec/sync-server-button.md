@@ -1,6 +1,6 @@
 # Your own sync server on Cloudflare
 
-Status: design, 24 December 2026. Nothing here is built or deployed. Cloudflare's side is from its documentation, ours from the code and one local run.
+Status: design, 24 December 2026, with what the first try of the server on a real account showed on 26 December. The app's button is not built. Cloudflare's side is from its documentation, ours from the code, local runs and that try.
 
 **In short.** Cloudflare's own Deploy button is the wrong one for most people: it also needs a GitHub or GitLab account, and it leaves a copy that does not update. Since June 2026 an app can do the same after [one Cloudflare sign-in](https://developers.cloudflare.com/fundamentals/oauth/create-an-oauth-client/). So the button belongs in Delupad: **Set up with Cloudflare**. The server still runs in the person's own account.
 
@@ -33,15 +33,15 @@ The download asks for no account at all, but the app needs https from other devi
 
 **R2 brings in the card question.** It needs a [checkout](https://developers.cloudflare.com/r2/get-started/) even for free use; Cloudflare's [product page](https://www.cloudflare.com/developer-platform/products/r2/) says no card, so this is open. If a payment fails, [data may be deleted after 30 days](https://developers.cloudflare.com/billing/understand/billing-policy/). Keep the encrypted files in the Durable Object's database instead: no R2, no checkout.
 
-1,000 small notes on three devices, our side estimated from the code:
+1,000 small notes on three devices. Rows are counted from the code, in Cloudflare's runtime; the rest is estimated:
 
 | | Free plan | First day | Normal day |
 |---|---|---|---|
 | [Requests](https://developers.cloudflare.com/workers/platform/limits/) | 100,000 a day | 3,000 | under 1,000 |
-| [Rows written](https://developers.cloudflare.com/durable-objects/platform/pricing/) | 100,000 a day | 5,000 | a few hundred |
+| [Rows written](https://developers.cloudflare.com/durable-objects/platform/pricing/) | 100,000 a day | about 6,500 | a few hundred |
 | [Storage](https://developers.cloudflare.com/durable-objects/platform/limits/) | 1 GB a library, 5 GB in all | 16 MB | 1 to 2 MB more |
 
-The first upload takes about 8 minutes (our limit: 120 files a minute). Old versions are never cleared, so 1 GB is roughly two years of text, less with pictures. (Cloudflare's page names both 1 GB and 10 GB for one object; this plans for 1.)
+Each file sent writes 6 rows. The app's own files are sent too, so a first upload of 1,000 notes is about 1,065 files and lists; the other devices add rows only for files of their own. It takes about 8 minutes (our limit: 120 files a minute). Old versions are never cleared, so 1 GB is roughly two years of text, less with pictures. (Cloudflare's page names both 1 GB and 10 GB for one object; this plans for 1.)
 
 **At a limit** nothing is charged and notes stay on the devices. Past the daily limit Cloudflare refuses requests until midnight UTC. A library stops taking files at 900 MB, so that it can still be deleted and a device removed (`sync-protocol.md` §7.5). The way out is a new synced copy or Workers Paid, from $5 a month.
 
@@ -53,18 +53,25 @@ Delupad makes it (128 random bits, written as 32 characters of 0-9 and a-f, the 
 
 When the server is older than the one in the app, Settings › Sync shows **Update server**: sign in, Allow, done. Notes and password stay. Nothing updates by itself, and Delupad gives the sign-in back after each use. Today neither side knows the other's version, so every answer gets a version number. A server supports the app release before it; an app that needs more says so and keeps the notes on the device.
 
-## Never run for real
+## What has run for real
 
-The Worker was never deployed. All 48 local checks passed on 24 December in Cloudflare's runtime. Still open:
+A first test server was put up on 12 December. On 26 December one was tried on the free plan and removed again. It worked: the deploy, the setup password, the conformance checks that fit the try's budget, a first upload of about 100 files and a second device.
 
-- a real account: speed, 10 ms of processor time a request, rate limits, the daily limit;
-- the app against the Worker (the two-device trial used the self-hosted server);
-- waking after sleep, and the timer that deletes a library after 7 days;
-- whether old files really go after a removal or a delete;
-- a large batch, a 16 MB change list, a full database;
-- that no log holds a library ID (logging stays off until then).
+- **Processor time was over 10 ms for files above a few hundred KB** (a 16 MB list: more than 250 ms). Every request was still accepted. That is one short run, not a promise.
+- There are three rate limits. One answered 429 with a wait of 60 seconds.
+- A request to a rested server took about 0.3 s, a warm one about 30 ms. A timer set by a pairing fired.
+- [Invocation logs keep the request address](https://developers.cloudflare.com/workers/observability/logs/workers-logs/), and ours carries the library ID. **So logging stays off.**
 
-**First try, in the owner's account.** It creates one Worker with its storage, its secrets and four rate limits, and a private sign-in client only that account can use. Free plan: no cost. Run the checks and two devices with made-up notes, fill a library, delete it. To remove: delete the Worker, see in the dashboard that its storage is gone, delete the client.
+Still open:
+
+- changes between two devices against the Worker: edit, rename, delete, leaving, a clash, the network off and on, Recover;
+- the daily limit and a full database;
+- the timer that deletes a library after 7 days;
+- whether old files really go after a removal or a library delete;
+- what stored logs would hold (logging was never turned on);
+- the Cloudflare sign-in client, and whether one permission is enough to deploy.
+
+A further try makes a Worker with its storage, its secrets and three rate limits, uses made-up notes only, and is removed afterwards.
 
 ## Build slices
 
@@ -72,7 +79,7 @@ The Worker was never deployed. All 48 local checks passed on 24 December in Clou
 2. **Files in the database, R2 removed.** A 16 MB list comes back whole; a failed upload, a removal and a delete leave no piece. "Full" and "daily limit" each have a sentence in the app.
 3. **The finished file**, by one script. Two builds in different folders are identical; the build-paths guard passes (today's file holds 47 paths of the build machine).
 4. **Version number.** Tests for an older, equal and newer server.
-5. **First real try** (question 3). Its report settles every open point above.
+5. **First real try** (question 3). Run on 26 December; the open points above are left.
 6. **Sign in and set up**, no screen, against a fake Cloudflare. Tests: refused, no `workers.dev` name yet, name taken, cut off half-way, pressed twice. The sign-in is always given back. [network.md](../architecture/network.md) lists the new host.
 7. **The screen**, drawn first. Closing the browser leaves it usable. Desktop first; phones join by invite.
 8. **Update server, New setup password, Remove server.** An update keeps every file; Remove needs the typed word.

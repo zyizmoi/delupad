@@ -227,6 +227,10 @@ impl PageSort {
             _ => Self::Manual,
         }
     }
+    /// Never set: 手动排序, the sidebar's own order; one picked stays as it was saved.
+    fn saved(s: &crate::store::Settings) -> Self {
+        s.page_sort.as_deref().map_or(Self::Manual, Self::of)
+    }
 }
 impl PageSort {
     fn label(self) -> &'static str {
@@ -621,32 +625,6 @@ impl Workspace {
         entries
     }
 
-    /// Numbers the pages not yet placed by hand. `record`: as an undo step of its own (picking
-    /// 手动排序); opening a folder (`open_folder`) writes it into whatever is being recorded, so
-    /// ⌘Z never first undoes a renumbering nobody sees.
-    pub(crate) fn prepare_manual_order(&mut self, record: bool, cx: &mut Context<Self>) -> bool {
-        if self.tree_writes_pending() {
-            return false;
-        }
-        let previous = self.store.track_file_changes();
-        match self.store.initialize_manual_order() {
-            Err(e) => {
-                self.show_toast_kind(crate::ui::ToastKind::Error, &e.to_string(), cx);
-                return false;
-            }
-            // Already in order: nothing written, the rows stand.
-            Ok(false) => return true,
-            Ok(true) => self.entries.set(self.store.list()),
-        }
-        if record {
-            self.remember_files(
-                previous,
-                crate::settings::tr("初始化手动排序", "Initialize manual order"),
-            );
-        }
-        true
-    }
-
     pub(crate) fn manual_page_sort(&self) -> bool {
         self.folder_page.sort == PageSort::Manual
     }
@@ -699,14 +677,10 @@ impl Workspace {
             .on_click(cx.listener(move |w, _, _, cx| w.sort_by(field, cx)))
     }
 
-    /// Pick a sort field. Picking the current one flips 升序 / 降序; picking
-    /// 手动排序 freezes the order shown right now, so later edits cannot
-    /// reshuffle it.
+    /// Pick a sort field. Picking the current one flips 升序 / 降序; 手动排序 has
+    /// no direction.
     fn sort_by(&mut self, field: PageSort, cx: &mut Context<Self>) {
         if field == PageSort::Manual {
-            if self.folder_page.sort != PageSort::Manual && !self.prepare_manual_order(true, cx) {
-                return;
-            }
             self.folder_page.sort = PageSort::Manual;
         } else if self.folder_page.sort == field {
             self.folder_page.sort_dir = self.folder_page.sort_dir.flip();
@@ -940,26 +914,11 @@ impl Workspace {
     }
 
     /// The folder pages' view and sort order are remembered (`settings.json`).
-    /// Whether folder pages list by hand (手动排序) under these settings, as `load_page_view` reads them.
-    #[cfg(not(target_family = "wasm"))]
-    pub(crate) fn sorts_by_hand(s: &crate::store::Settings) -> bool {
-        s.page_sort
-            .as_deref()
-            .map(PageSort::of)
-            .unwrap_or(PageSort::Manual)
-            == PageSort::Manual
-    }
-
     pub(crate) fn load_page_view(&mut self) {
         let s = self.store.settings();
         self.folder_page.grid = !s.page_list;
         self.folder_page.folders_first = s.page_folders_first;
-        // Never set: 手动排序, the sidebar's own order; one picked stays as it was saved.
-        self.folder_page.sort = s
-            .page_sort
-            .as_deref()
-            .map(PageSort::of)
-            .unwrap_or(PageSort::Manual);
+        self.folder_page.sort = PageSort::saved(&s);
         release_visits(None);
         // Settings from before directions existed keep the order they used to show.
         self.folder_page.sort_dir = s
@@ -1704,14 +1663,16 @@ mod sort_tests {
 
     #[test]
     fn manual_unless_picked() {
-        assert!(
-            crate::app::Workspace::sorts_by_hand(&crate::store::Settings::default()),
+        assert_eq!(
+            PageSort::saved(&crate::store::Settings::default()),
+            PageSort::Manual,
             "never set: 手动排序"
         );
         let s: crate::store::Settings =
             serde_json::from_str(r#"{"home_sort":"visited","home_sort_dir":"asc"}"#).unwrap();
-        assert!(
-            !crate::app::Workspace::sorts_by_hand(&s),
+        assert_eq!(
+            PageSort::saved(&s),
+            PageSort::Visited,
             "a 最近访问时间 picked stays"
         );
         assert_eq!(
@@ -1903,7 +1864,7 @@ mod sort_tests {
         let mut v = vec![
             page("a", "A", 10, 10, 2, false),
             page("b", "B", 99, 99, 1, false),
-            // Never placed by hand: above the placed ones, newest first.
+            // Never placed by hand: above the placed ones, the newest made first.
             page("c", "C", 50, 50, 0, false),
         ];
         sort_entries(

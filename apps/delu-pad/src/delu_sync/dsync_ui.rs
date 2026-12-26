@@ -232,6 +232,14 @@ fn key_start_over_button(cx: &Context<Workspace>) -> AnyElement {
         .into_any_element()
 }
 
+/// When a round last started, or input last asked for one, in any window.
+#[derive(Clone, Copy)]
+struct LastLook(crate::clock::Instant);
+impl gpui::Global for LastLook {}
+
+/// How old the last look is before the person's input asks again.
+const LOOK_AFTER: std::time::Duration = std::time::Duration::from_secs(60);
+
 impl Workspace {
     /// The library Delu Sync effectively runs for now: on for it, not paused,
     /// and not still undecided at the git-on warning. `None` while off here.
@@ -2105,6 +2113,7 @@ impl Workspace {
         if !self.flush_inner(true, cx) {
             return;
         }
+        cx.set_global(LastLook(crate::clock::now()));
         // This round takes what waits; an edit made while it runs keeps its own wait.
         self.sync.native.delu_debounce.committed();
         self.sync.native.delu_running = true;
@@ -2634,6 +2643,37 @@ impl Workspace {
                 w.dsync_run_soon(cx);
             }
         });
+    }
+
+    /// The person did something (a key, a press, a scroll, the Sync page opened): a window in
+    /// front looks for changes when the last round started over a minute ago. Nobody there, no
+    /// request. Asked for every input event, so the answer "not yet" is one clock read and no
+    /// allocation.
+    pub(crate) fn dsync_look(&mut self, cx: &mut Context<Self>) {
+        // No round has started: nothing here syncs, or the one opening starts is on its way.
+        let Some(&LastLook(at)) = cx.try_global::<LastLook>() else {
+            return;
+        };
+        let now = crate::clock::now();
+        if now.duration_since(at) <= LOOK_AFTER {
+            return;
+        }
+        cx.set_global(LastLook(now));
+        // A round would save what is being written and send half of it. An edit that waits, a
+        // server's pause, a spent daily limit and a failed round's next try keep their own times.
+        let n = &self.sync.native;
+        if self.unsaved
+            || self.autosave.is_some()
+            || self.reader.editing.is_some()
+            || n.delu_running
+            || n.delu_waiting
+            || n.delu_failed.is_some()
+            || n.delu_debounce.pending()
+            || self.dsync_effective_root().is_none()
+        {
+            return;
+        }
+        self.dsync_run(cx);
     }
 
     /// A round now, or as soon as git sync, which is running, is done.
