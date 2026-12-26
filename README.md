@@ -10,7 +10,8 @@
 [![Latest release](https://img.shields.io/github/v/release/zyizmoi/delupad?include_prereleases)](https://github.com/zyizmoi/delupad/releases)
 [![MIT licence](https://img.shields.io/github/license/zyizmoi/delupad)](LICENSE)
 
-Delupad is a writing app with an AI that questions your drafts but never writes a word.<br>
+Delupad is a thinking and writing app that connects ideas and sharpens arguments.<br>
+It reads your draft and asks the questions a good reader would.<br>
 Your notes stay plain Markdown files in a folder you own.<br>
 It is written in Rust and drawn on the GPU by [GPUI](https://gpui.rs), the UI framework behind the [Zed](https://zed.dev) editor.
 
