@@ -60,10 +60,6 @@ struct Case {
     deleted: BTreeSet<String>,
     /// The notes moved, by number.
     renamed: BTreeSet<usize>,
-    /// Who moved which note and has not synced since.
-    moved_unsent: BTreeSet<(usize, usize)>,
-    /// The notes whose old name the device that moved it wrote anew before it synced.
-    rewritten: BTreeSet<usize>,
 }
 
 impl Case {
@@ -96,8 +92,6 @@ impl Case {
             removed_summary: false,
             deleted: BTreeSet::new(),
             renamed: BTreeSet::new(),
-            moved_unsent: BTreeSet::new(),
-            rewritten: BTreeSet::new(),
         };
         case.settle();
         case
@@ -127,9 +121,6 @@ impl Case {
             self.summarised.insert(d);
         }
         self.said |= result.as_ref().is_ok_and(|report| report.came_back);
-        if result.is_ok() {
-            self.moved_unsent.retain(|(of, _)| *of != d);
-        }
         assert!(
             !result.as_ref().is_ok_and(|report| report.nothing_read),
             "an honest server is never unreadable"
@@ -171,9 +162,6 @@ impl Case {
         let did = match choice {
             // A line typed at the end, or a note written again.
             0..=3 => {
-                if text.is_none() && self.moved_unsent.contains(&(d, n)) {
-                    self.rewritten.insert(n);
-                }
                 let text = text.unwrap_or_else(|| format!("# Note {n}\n"));
                 self.w.write(d, &path, &format!("{text}\n{word}\n"));
                 true
@@ -204,7 +192,6 @@ impl Case {
             7 if self.there(d, &format!("moved/{n}.md")) => false,
             7 => text.is_some_and(|text| {
                 self.renamed.insert(n);
-                self.moved_unsent.insert((d, n));
                 self.deleted.insert(path.clone());
                 remove(&self.w.devices[d].vault, &path);
                 self.w.write(d, &format!("moved/{n}.md"), &text);
@@ -339,7 +326,6 @@ struct Run {
     removed_summary: bool,
     deleted: BTreeSet<String>,
     renamed: BTreeSet<usize>,
-    rewritten: BTreeSet<usize>,
 }
 
 fn run(seed: u64, twin: bool, reached: &mut Reached) -> Run {
@@ -354,7 +340,6 @@ fn run(seed: u64, twin: bool, reached: &mut Reached) -> Run {
         removed_summary: case.removed_summary,
         deleted: case.deleted,
         renamed: case.renamed,
-        rewritten: case.rewritten,
     }
 }
 
@@ -408,37 +393,6 @@ fn only_old_names(
     ours == theirs
 }
 
-/// The two without the files of the notes in `rewritten`, when every word typed into them on one
-/// side is on the other. Sync sees files only: a note moved aside and written anew under its old
-/// name before the device synced reads as that note rewritten, where ids tell it, and not where
-/// a removal left only paths. Both keep every word, under different names.
-fn without_rewritten(
-    ours: &BTreeMap<String, Vec<u8>>,
-    theirs: &BTreeMap<String, Vec<u8>>,
-    rewritten: &BTreeSet<usize>,
-) -> (BTreeMap<String, Vec<u8>>, BTreeMap<String, Vec<u8>>) {
-    let (mut ours, mut theirs) = (ours.clone(), theirs.clone());
-    for n in rewritten {
-        let of_it = |path: &String| {
-            *path == note(*n)
-                || *path == format!("moved/{n}.md")
-                || path.starts_with(&format!("moved/{n} ("))
-        };
-        let words = |files: &BTreeMap<String, Vec<u8>>| -> BTreeSet<String> {
-            files
-                .iter()
-                .filter(|(path, _)| of_it(path))
-                .flat_map(|(_, bytes)| typed(bytes))
-                .collect()
-        };
-        if words(&ours) == words(&theirs) {
-            ours.retain(|path, _| !of_it(path));
-            theirs.retain(|path, _| !of_it(path));
-        }
-    }
-    (ours, theirs)
-}
-
 /// What a device that kept both texts may hold besides what its twin holds:
 /// more files and more text, and nothing less.
 fn nothing_less(
@@ -482,21 +436,10 @@ fn a_new_history_ends_as_stopping_the_device_would() {
         let removed = run(seed, false, &mut reached);
         let stopped = run(seed, true, &mut Reached::default());
         let log = removed.log.join("\n");
-        if seed == 19 {
-            // The story `without_rewritten` is for, as it ends today: note 3 was moved aside
-            // and a new one written at its name. By id that is the old note rewritten.
-            assert!(removed.rewritten.contains(&3), "{log}");
-            for ((_, files), (_, expected)) in removed.ends.iter().zip(&stopped.ends) {
-                assert!(files.contains_key(&note(3)), "{log}");
-                assert!(!expected.contains_key(&note(3)), "{log}");
-                assert!(expected.contains_key("moved/3 (2).md"), "{log}");
-            }
-        }
         assert_eq!(removed.ends.len(), stopped.ends.len(), "{log}");
         for ((d, files), (e, expected)) in removed.ends.iter().zip(&stopped.ends) {
             assert_eq!(d, e);
-            let (ours, theirs) = without_rewritten(files, expected, &removed.rewritten);
-            if ours != theirs && !only_old_names(&ours, &theirs, &removed.renamed) {
+            if files != expected && !only_old_names(files, expected, &removed.renamed) {
                 // A removed device's summary that does not hold what a device
                 // had counts for nothing: that device keeps both, and says so.
                 assert!(removed.removed_summary, "device {d}\n{log}");
