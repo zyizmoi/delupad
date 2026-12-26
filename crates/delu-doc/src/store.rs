@@ -8922,15 +8922,42 @@ impl Store {
             return None;
         }
         self.list_with(None, false);
+        let paired = load_paired(&self.paired_file());
         let notes = self
             .index
             .iter()
             .filter(|(_, m)| !m.local() && m.folder.is_none())
             .map(|(id, m)| {
                 let mark = if self.trash.contains_key(id) { "'" } else { "" };
-                (m.rel.clone(), format!("{id}{mark}"))
+                // Carried to another file by a guess: not the file the id was on.
+                let count = paired.get(id).map(|n| format!("+{n}")).unwrap_or_default();
+                (m.rel.clone(), format!("{id}{mark}{count}"))
             });
         Some(notes.collect())
+    }
+
+    fn paired_file(&self) -> PathBuf {
+        self.internal()
+            .join("local")
+            .join(&self.me.id)
+            .join("paired.json")
+    }
+
+    /// Counts that these ids went to other files by what the files read. This computer's alone.
+    fn note_paired(&self, ids: &[String]) -> Result<()> {
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let path = self.paired_file();
+        let mut paired = load_paired(&path);
+        for id in ids {
+            *paired.entry(id.clone()).or_default() += 1;
+        }
+        if let Some(dir) = path.parent() {
+            crate::vfs::create_private_dir_all(dir)?;
+        }
+        crate::vfs::write_private(&path, &serde_json::to_vec(&paired)?)?;
+        Ok(())
     }
 
     /// What `relocate` does, for files the sync engine has already moved. A picture or another
@@ -8979,6 +9006,28 @@ impl Store {
         &mut self,
         hints: &[crate::sync_removed::VanishedHint],
         now_ms: u64,
+    ) -> Result<crate::sync_removed::RemovedReport> {
+        self.finish_removed(hints, now_ms, true)
+    }
+
+    /// [`Self::finish_sync_removed`] after a Delu Sync round: the engine said what was renamed,
+    /// so no text pairs a removed note with a new one.
+    ///
+    /// # Errors
+    /// As [`Self::finish_sync_removed`].
+    pub fn finish_told_removed(
+        &mut self,
+        hints: &[crate::sync_removed::VanishedHint],
+        now_ms: u64,
+    ) -> Result<crate::sync_removed::RemovedReport> {
+        self.finish_removed(hints, now_ms, false)
+    }
+
+    fn finish_removed(
+        &mut self,
+        hints: &[crate::sync_removed::VanishedHint],
+        now_ms: u64,
+        by_text: bool,
     ) -> Result<crate::sync_removed::RemovedReport> {
         use crate::sync_removed::{Classification, NoteSnap, RemovedReport, hash_bytes, line_set};
         let mut report = RemovedReport::default();
@@ -9035,6 +9084,12 @@ impl Store {
             } else {
                 (String::new(), vec![])
             };
+            // With no text, only the path (a change of capitals) pairs it.
+            let (hash, lines) = if by_text {
+                (hash, lines)
+            } else {
+                (String::new(), vec![])
+            };
             before_snaps.push(NoteSnap {
                 id: id.clone(),
                 path: meta.rel.clone(),
@@ -9069,6 +9124,8 @@ impl Store {
         let _lock = self.begin_write()?;
         let deleted_secs = if now_ms > 0 { now_ms / 1000 } else { now() };
         let mut dirty = false;
+        // The ids this pass carries to a file it took for theirs by its text.
+        let mut paired: Vec<String> = vec![];
         for class in classifications {
             match class {
                 Classification::Live(_) => {}
@@ -9089,6 +9146,13 @@ impl Store {
                             self.index.remove(&fresh);
                             let mut carried = meta;
                             carried.rel = to_path.clone();
+                            // Another name, not only other capitals: its text told it.
+                            if before_meta
+                                .get(&from)
+                                .is_some_and(|was| was.rel.to_lowercase() != to_path.to_lowercase())
+                            {
+                                paired.push(from.clone());
+                            }
                             self.index.insert(from.clone(), carried);
                             dirty = true;
                             report.renamed.push((from, to_path));
@@ -9178,6 +9242,11 @@ impl Store {
                 self.warnings
                     .push(format!("Sync-removed pass could not save the index: {e}"));
             }
+        }
+        // Never fails a pass that has done its work: without the count, sync may take the
+        // pairing for a rename, as before.
+        if let Err(e) = self.note_paired(&paired) {
+            self.warnings.push(format!("paired.json: {e}"));
         }
         Ok(report)
     }
@@ -22691,6 +22760,14 @@ mod web_rename_tests {
         assert_eq!(rename_top("Old", "Old", "New"), "New");
         assert_eq!(rename_top("Oldish/x", "Old", "New"), "Oldish/x");
     }
+}
+
+/// How many times each id went to another file by what the files read (`paired.json`).
+fn load_paired(path: &Path) -> BTreeMap<String, u32> {
+    crate::vfs::read(path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
 }
 
 /// What `note_ids` promises Delu Sync (sync-protocol section 4), each time on a library opened

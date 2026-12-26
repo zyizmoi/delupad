@@ -548,6 +548,42 @@ mod tests {
         );
     }
 
+    const LIKE: &str = "# Plan\n\nMine.\nMore.\n";
+
+    /// A Delu Sync round says what it renamed: a note it removed was deleted, whatever arrived.
+    #[test]
+    fn a_note_deleted_elsewhere_keeps_its_versions_from_one_like_it() {
+        let (mut store, root, id, hint) = lib_with_note(b"# Plan\n\nMine.\n");
+        std::fs::remove_file(root.join("Plan.md")).unwrap();
+        std::fs::write(root.join("Next.md"), LIKE).unwrap();
+        let report = store
+            .finish_told_removed(&[hint], crate::time::now_ms())
+            .unwrap();
+        assert_eq!(report.trashed, vec![(id.clone(), "Plan.md".to_string())]);
+        assert!(report.renamed.is_empty());
+        let next = store.ids_at("Next.md").into_iter().next().unwrap();
+        assert_ne!(next, id);
+        let internal = root.join(crate::store::INTERNAL);
+        assert!(crate::versions::list(&internal, &next, false).is_empty());
+        assert_eq!(crate::versions::list(&internal, &id, true).len(), 1);
+    }
+
+    /// Git says nothing, so its pass still pairs by text, and tells sync the id is on another
+    /// file now.
+    #[test]
+    fn an_id_paired_by_text_is_not_a_rename_to_sync() {
+        let (mut store, root, id, hint) = lib_with_note(b"# Plan\n\nMine.\n");
+        assert_eq!(store.note_ids().unwrap()["Plan.md"], id);
+        std::fs::remove_file(root.join("Plan.md")).unwrap();
+        std::fs::write(root.join("Next.md"), LIKE).unwrap();
+        let report = store
+            .finish_sync_removed(&[hint], crate::time::now_ms())
+            .unwrap();
+        assert_eq!(report.renamed, vec![(id.clone(), "Next.md".to_string())]);
+        let mut again = crate::store::Store::open_library(root).unwrap();
+        assert_eq!(again.note_ids().unwrap()["Next.md"], format!("{id}+1"));
+    }
+
     #[test]
     fn rename_same_content_keeps_history_and_skips_trash() {
         let (mut store, root, id, hint) = lib_with_note(b"# Plan\n\nMine.\n");
