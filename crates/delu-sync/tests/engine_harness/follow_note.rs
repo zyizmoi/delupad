@@ -240,21 +240,25 @@ impl Run {
                 if a == b {
                     return Ok(());
                 }
-                // A device with nothing to send would read past the first one's change and
-                // never ask again, which no server does.
-                // A cut round may have sent it already.
-                let sends = !self.cut.contains(&b)
-                    && (self.unsent.values().any(|maker| *maker == b)
-                        || self.edits.keys().any(|(at, _)| *at == b));
+                let key = format!("state/{}", self.w.vault_id);
+                let cursor = self.w.saved_state(b)["cursor"].clone();
                 let since = self.w.last_seq();
                 let first = self.w.round(a);
                 prop_assert!(first.is_ok(), "device {a}: {first:?}");
                 let rows: Vec<_> = self.w.rows_after(since).iter().map(|(_, id)| *id).collect();
-                if sends {
-                    self.w.h.server.lock().unwrap().hidden_rows.extend(rows);
-                }
+                let sent = rows.len();
+                self.w.h.server.lock().unwrap().hidden_rows.extend(rows);
                 let second = self.w.round(b);
                 self.w.h.server.lock().unwrap().hidden_rows.clear();
+                // A device that sends nothing of its own would read past the first one's change
+                // and never ask again, which no server does: it reads from where it was.
+                if self.w.rows_after(since).len() == sent {
+                    let mut state = self.w.saved_state(b);
+                    state["cursor"] = cursor;
+                    let bytes = serde_json::to_vec(&state).expect("state encodes");
+                    let put = self.w.devices[b].state.put(&key, &bytes);
+                    futures::executor::block_on(put).expect("state saves");
+                }
                 prop_assert!(second.is_ok(), "device {b}: {second:?}");
                 self.synced(a);
                 self.synced(b);
