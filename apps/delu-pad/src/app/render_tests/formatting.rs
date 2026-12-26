@@ -1087,6 +1087,116 @@ fn dragging_part_of_a_highlight_leaves_the_rest_and_undo_restores_it(cx: &mut Te
     motion::set_test_level(None);
 }
 
+/// A drop moves the comments it touched and no other: one elsewhere on the very words that are
+/// dragged stays where it is, and only the touched comment is written beside the sync.
+#[gpui::test]
+fn a_word_drop_moves_only_the_comments_it_touched(cx: &mut TestAppContext) {
+    use crate::design::motion;
+    use delu_annot::Kind;
+    motion::set_test_level(Some(motion::Level::Off));
+    motion::freeze(Some(std::time::Duration::from_millis(500)));
+    let mut note = "# N\n\nsample the rent four\n\nsix seven eight\n".to_owned();
+    for i in 0..20 {
+        note.push_str(&format!("\nLine {i} holds claim {i} about the rent.\n"));
+    }
+    let (ws, cx) = open_with_text(cx, &note);
+    draw(cx, &ws, (1440., 900.));
+    // (quote, the words before it, the words after it)
+    let mut places = vec![(
+        "the rent".to_owned(),
+        "sample ".to_owned(),
+        " four".to_owned(),
+    )];
+    for i in [3, 7] {
+        let before = format!("Line {i} holds claim {i} about ");
+        places.push(("the rent".to_owned(), before, ".".to_owned()));
+    }
+    for i in 0..18 {
+        let before = format!("Line {i} holds ");
+        places.push((format!("claim {i}"), before, " about".to_owned()));
+    }
+    cx.update(|_, cx| {
+        ws.update(cx, |w, cx| {
+            let path = w.reader.path.clone().expect("a note is open");
+            let bridge = w.reader.bridge.as_mut().expect("bridge");
+            for (quote, before, after) in &places {
+                bridge
+                    .annotate_user(&path, Kind::Comment, quote, before, after, "c")
+                    .expect("the comment");
+            }
+            w.reader_refresh(cx);
+        })
+    });
+    let settle = |cx: &mut VisualTestContext| {
+        for _ in 0..4 {
+            cx.executor()
+                .advance_clock(std::time::Duration::from_secs(1));
+            cx.run_until_parked();
+        }
+    };
+    settle(cx);
+    draw(cx, &ws, (1440., 900.));
+    let writes = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
+        ws.read_with(cx, |w, _| {
+            let bridge = w.reader.bridge.as_ref().expect("bridge");
+            bridge.work_counts().append_writes
+        })
+    };
+    let before_writes = writes(&ws, cx);
+
+    let source = block_with_text(&ws, cx, "sample the rent");
+    let target = block_with_text(&ws, cx, "six seven");
+    let at = body_text(&ws, cx, source)
+        .find("the rent")
+        .expect("the moved words");
+    select_text(&ws, cx, source, at, at + "the rent".len());
+    draw(cx, &ws, (1440., 900.));
+    let press = caret_point(&ws, cx, source, at + 1) + point(px(1.), px(6.));
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(
+        press + point(px(20.), px(0.)),
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    let slot = body_text(&ws, cx, target)
+        .find("seven")
+        .expect("the target word");
+    let aim = caret_point(&ws, cx, target, slot) + point(px(1.), px(6.));
+    cx.simulate_mouse_move(aim, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
+    cx.simulate_mouse_up(aim, gpui::MouseButton::Left, gpui::Modifiers::none());
+    settle(cx);
+    assert!(body_text(&ws, cx, target).contains("the rent"));
+
+    assert_eq!(
+        writes(&ws, cx) - before_writes,
+        2,
+        "the sync's one write and the touched comment's"
+    );
+    let found = ws.read_with(cx, |w, _| {
+        let path = w.reader.path.clone().expect("a note is open");
+        let bridge = w.reader.bridge.as_ref().expect("bridge");
+        bridge.annotations(&path)
+    });
+    assert_eq!(found.len(), places.len());
+    for (quote, before, after) in &places[1..] {
+        assert!(
+            found.iter().any(|a| a.anchor.exact == *quote
+                && a.anchor.prefix.ends_with(before.as_str())
+                && a.anchor.suffix.starts_with(after.as_str())),
+            "{quote:?} stays after {before:?}: {found:?}"
+        );
+    }
+    assert!(
+        found.iter().any(|a| a.anchor.exact == "the rent"
+            && a.anchor.prefix.ends_with("six ")
+            && a.anchor.suffix.starts_with(" seven")),
+        "the dragged comment went with its words: {found:?}"
+    );
+    motion::freeze(None);
+    motion::set_test_level(None);
+}
+
 /// The phone toolbar's "+" opens the block menu wherever the caret is, types nothing, and never
 /// takes a word with it: the word still being composed is kept, also in the title, and so is a
 /// selection.

@@ -2280,32 +2280,13 @@ impl Workspace {
         if let Some((_, marks)) = restore {
             self.reader_restore_move(&path, &marks);
         }
-        let moved = self.reader.pending_move.is_some();
-        let mut updates = self
+        // The drop's own map moves the comments it touched; the sync places all the others.
+        let updates = self
             .reader
             .pending_move
             .as_ref()
             .map(|m| m.remapped.clone())
             .unwrap_or_default();
-        if moved {
-            let annotations = self
-                .reader
-                .bridge
-                .as_ref()
-                .map(|b| b.annotations(&path))
-                .unwrap_or_default();
-            for a in annotations {
-                let id = a.id.to_string();
-                if updates.iter().any(|(seen, _, _, _)| *seen == id) {
-                    continue;
-                }
-                if let Some((before, after)) =
-                    moved_context(&md, &a.anchor.exact, &a.anchor.prefix, &a.anchor.suffix)
-                {
-                    updates.push((id, a.anchor.exact.clone(), before, after));
-                }
-            }
-        }
         let changed = self
             .reader
             .bridge
@@ -7122,21 +7103,6 @@ fn wake_delay(
     })
 }
 
-/// The text around the occurrence of `exact` in `md` that the annotation's stored `prefix` and
-/// `suffix` point at, at most 32 characters each side (as an author's highlight stores it), for
-/// re-anchoring an annotation after a paragraph move. The first occurrence put a quote that sat on
-/// a later repeat onto the first one (A09-04).
-fn moved_context(md: &str, exact: &str, prefix: &str, suffix: &str) -> Option<(String, String)> {
-    let (_, at) = anchor::locate(&[md], exact, prefix, suffix)?;
-    let before = md.get(..at.start)?;
-    let after = md.get(at.end..)?;
-    let skip = before.chars().count().saturating_sub(32);
-    Some((
-        before.chars().skip(skip).collect(),
-        after.chars().take(32).collect(),
-    ))
-}
-
 /// Whether an edit may refresh the remembered text of the caret's block: not when the caret has
 /// moved to another block (Enter), whose text the caret observer still needs from the old one.
 fn keeps_caret_text(remembered: Option<u64>, now: Option<u64>) -> bool {
@@ -7352,22 +7318,6 @@ mod source_tests {
         assert_eq!(asked.get(), 0, "the library was not read");
         let _ = source_title(None, library);
         assert_eq!(asked.get(), 1, "a source the mirror lacks still asks it");
-    }
-}
-
-#[cfg(test)]
-mod move_tests {
-    use super::moved_context;
-
-    /// A09-04: a quote on the second "the price" stays on the second after a move elsewhere.
-    #[test]
-    fn a_moved_note_keeps_the_occurrence_its_context_names() {
-        let md = "# N\n\nRaise the price now.\n\nOther words.\n\nLater we cut the price again.\n";
-        let (before, after) = moved_context(md, "the price", "Later we cut ", " again.").unwrap();
-        assert!(before.ends_with("Later we cut "), "{before:?}");
-        assert!(after.starts_with(" again."), "{after:?}");
-        assert!(before.chars().count() <= 32 && after.chars().count() <= 32);
-        assert_eq!(moved_context(md, "absent", "", ""), None);
     }
 }
 

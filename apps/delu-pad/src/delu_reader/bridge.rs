@@ -2380,6 +2380,12 @@ impl Bridge {
         Ok(made.len())
     }
 
+    /// What the sidecar's appends did so far, for tests outside this module.
+    #[cfg(test)]
+    pub(crate) fn work_counts(&self) -> super::vault::WorkCounts {
+        self.vault.work_counts()
+    }
+
     /// The note's current annotations.
     pub(crate) fn annotations(&self, path: &str) -> Vec<Annotation> {
         Self::path(path)

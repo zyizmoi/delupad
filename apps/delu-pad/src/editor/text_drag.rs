@@ -248,8 +248,10 @@ pub(crate) struct MovedRun {
     pub block: BlockId,
     /// Annotations that sat on the run, as (id, quote, before, after) in `old`.
     pub marks: Vec<(String, String, String, String)>,
-    /// The same annotations mapped by the frame: (id, new quote, before, after).
+    /// Every comment the frame's map moved: (id, new quote, before, after).
     pub remapped: Vec<(String, String, String, String)>,
+    /// Where each comment on the source block stood, as the margin paints it.
+    pub painted: Vec<(String, Range<usize>)>,
 }
 /// The floating copy and the paragraphs a cross-block drag paints. At a valid
 /// slot the frames are the dropped document; the copy folds into the tint.
@@ -4997,16 +4999,26 @@ impl Editor {
                             block: src,
                             marks: Vec::new(),
                             remapped: Vec::new(),
+                            painted: Vec::new(),
                         })
                     });
                     let mut move_info = move_info;
                     if let (Some(info), Some(frame)) = (move_info.as_mut(), stored.as_ref()) {
                         for (block, marks) in &self.margin.by_block {
+                            let block = delu_doc::model::BlockId(*block);
                             for mark in marks {
-                                let mapped = frame.map.mark_range(
-                                    delu_doc::model::BlockId(*block),
-                                    mark.range.clone(),
-                                );
+                                // As painting has it: a range that typing has pushed off its
+                                // words says nothing about where they are.
+                                let text = self.core.text_of(block);
+                                if text.and_then(|t| t.text.get(mark.range.clone()))
+                                    != Some(mark.quote.as_str())
+                                {
+                                    continue;
+                                }
+                                if block == info.block {
+                                    info.painted.push((mark.ann.clone(), mark.range.clone()));
+                                }
+                                let mapped = frame.map.mark_range(block, mark.range.clone());
                                 if let Some((new_block, range)) = mapped
                                     && let Some(text) =
                                         frame.blocks.iter().find(|b| b.id == new_block)
