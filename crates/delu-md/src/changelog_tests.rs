@@ -1,5 +1,6 @@
 use super::*;
 use proptest::prelude::*;
+use std::collections::BTreeSet;
 
 const SECTION: &str = "# Changelog
 
@@ -109,18 +110,36 @@ fn the_repositorys_changelog_is_read_whole() {
         .filter(|l| !l.trim().is_empty() && !l.starts_with("!["))
         .collect();
     let count = |prefix: &str| body.iter().filter(|l| l.starts_with(prefix)).count();
+    // an entry may be for some systems only: each is read for one of them at least
+    let (mut groups, mut titles) = (BTreeSet::new(), BTreeSet::new());
+    for system in [
+        System::Mac,
+        System::Linux,
+        System::Windows,
+        System::Android,
+        System::Web,
+    ] {
+        for r in releases(file, system) {
+            for group in &r.groups {
+                groups.insert((r.version, group.kind.name()));
+                for entry in &group.entries {
+                    titles.insert((r.version, entry.title.clone()));
+                }
+            }
+        }
+    }
     assert_eq!(
         read.len(),
         count("## "),
         "every heading is a version and a day"
     );
     assert_eq!(
-        read.iter().map(|r| r.groups.len()).sum::<usize>(),
+        groups.len(),
         count("### "),
         "every group is one of the four, once, with an entry"
     );
     assert_eq!(
-        read.iter().map(|r| r.titles().count()).sum::<usize>(),
+        titles.len(),
         count("- "),
         "every entry opens with a bold sentence, under a group"
     );
