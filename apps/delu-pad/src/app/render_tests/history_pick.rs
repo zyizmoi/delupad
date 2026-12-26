@@ -1096,6 +1096,8 @@ fn deleting_the_body_says_both_versions_went(cx: &mut TestAppContext, first: &st
     let (ws, cx, id, _v1) = clash_fixture_with(cx, &local, &live, &other, "phone", "laptop");
     cx.update(|_, cx| ws.update(cx, |w, cx| w.refresh_clash_info(cx)));
     draw(cx, &ws, (1280., 800.));
+    // the keys as the app maps them at its start: ⌘ on the Mac, Ctrl elsewhere
+    cx.update(|_, cx| crate::shortcuts::init(cx));
     let tail = block_saying(&ws, cx, "Tail");
     put_caret(&ws, cx, tail, 0);
     keys(&ws, cx, "secondary-a secondary-a backspace");
@@ -1723,6 +1725,8 @@ fn redoing_a_choice_does_not_say_both_versions_went(cx: &mut TestAppContext) {
 fn deleting_the_body_does_not_say_both_values_of_a_property_went(cx: &mut TestAppContext) {
     set_test_level(Some(Level::Playful));
     let (ws, cx, id) = property_clash_note(cx);
+    // the keys as the app maps them at its start: ⌘ on the Mac, Ctrl elsewhere
+    cx.update(|_, cx| crate::shortcuts::init(cx));
     let body = block_saying(&ws, cx, "Body");
     put_caret(&ws, cx, body, 0);
     keys(&ws, cx, "secondary-a secondary-a backspace");
