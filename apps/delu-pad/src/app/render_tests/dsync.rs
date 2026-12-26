@@ -1757,10 +1757,15 @@ mod restored_server {
     fn an_edit_during_a_round_stays_waiting(cx: &mut TestAppContext) {
         let _serial = serial_guard();
         let (mut app, _peer) = synced_pair(cx);
-        app.ws.update(app.cx, |w, cx| w.dsync_run(cx));
+        // A round that has already looked at the disk: one that has not would send the edit.
+        app.ws
+            .update(app.cx, |w, _| w.sync.native.delu_running = true);
         app.write("During.md", "typed while it ran\n");
         reported(&mut app, "During.md");
         assert!(!waiting(&app), "held until the round ends");
+        app.ws.update(app.cx, |w, cx| {
+            w.dsync_round_done(Ok(delu_sync::engine::RoundReport::default()), 1, cx);
+        });
         app.cx.run_until_parked();
         assert!(waiting(&app));
         assert_eq!(app.status(), Status::Waiting);
