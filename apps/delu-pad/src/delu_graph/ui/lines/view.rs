@@ -59,6 +59,8 @@ struct Meas {
     words: Vec<Option<Rect>>,
     /// Each part's top in the text, and its height.
     parts: Vec<[f32; 2]>,
+    /// The height of each part's line of text.
+    leads: Vec<f32>,
     text: f32,
     /// The words of each of its lines, in the order of [`Sheet::lines`]: the part they are in, and
     /// their place from that part's top. Empty when the line stands on the title.
@@ -652,6 +654,12 @@ fn measure(
         });
         let h = tall(el, inner, window, cx);
         out.parts.push([out.text, h]);
+        // a fold is one line, there whole or not
+        out.leads.push(
+            words
+                .as_ref()
+                .map_or(h, |(layout, _)| f32::from(layout.line_height())),
+        );
         out.text += h + air;
         let (Some((layout, words)), Part::Words { para, range, .. }) = (words, part) else {
             continue;
@@ -939,11 +947,27 @@ impl Laid {
         }
     }
 
-    /// The height the held note's text shows in, wide panes only: the rest of it is scrolled.
-    fn window(&self, held: &Rect) -> [f32; 2] {
+    /// How far down its sheet the held note's text shows, wide panes only: to the end of the last
+    /// line that is there whole when the text is scrolled up by `deep`. The rest is scrolled.
+    fn shows(&self, held: &Rect, deep: f32) -> f32 {
+        let room = (held.h - self.held.head - FOOT * self.scale).max(0.);
+        let low = deep + room;
+        let cut = self.held.parts.iter().zip(&self.held.leads).enumerate();
+        for (i, ([_, tall], lead)) in cut {
+            let top = self.placed.parts[i];
+            if top < low && low < top + tall {
+                // a half px: line tops are sums of floats
+                return top + ((low - top + 0.5) / lead).floor() * lead - deep;
+            }
+        }
+        room
+    }
+
+    /// The part of the held note's sheet its lines' words are seen in.
+    fn window(&self, held: &Rect, deep: f32) -> [f32; 2] {
         [
             held.y + self.held.head + 3.,
-            held.y + held.h - FOOT * self.scale - 2.,
+            held.y + self.held.head + self.shows(held, deep) - 2.,
         ]
     }
 
@@ -981,7 +1005,7 @@ impl Laid {
         };
         let x = r.x + if right { at.x + at.w } else { at.x };
         let own = y(*part, at);
-        let [lo, hi] = self.window(r);
+        let [lo, hi] = self.window(r, shown.deep);
         let clips = mine && !self.stage.phone;
         let out = clips && !(lo..=hi).contains(&own);
         // words scrolled out of the held note: the line ends at its edge, on the side they went
@@ -1192,7 +1216,7 @@ impl Laid {
                 let (x, y) = (p[0] - r.x - b.x, p[1] - r.y - y - b.y);
                 (-2.0..b.w + 2.).contains(&x) && (0.0..b.h).contains(&y)
             };
-            let [lo, hi] = self.window(r);
+            let [lo, hi] = self.window(r, shown.deep);
             let clipped = mine && !self.stage.phone && !(lo..hi).contains(&p[1]);
             let words: Vec<usize> = sheet
                 .lines
@@ -1712,17 +1736,23 @@ impl Workspace {
         let bare = leg.is_some_and(|l| l.bare);
         let foot = FOOT * laid.scale;
         let room = (r.h - m.head - foot).max(0.);
+        let shows = if phone {
+            room
+        } else {
+            laid.shows(&r, shown.deep)
+        };
         let mut text = div()
+            .debug_selector(|| "lines-held-text".into())
             .absolute()
             .left_0()
             .right_0()
             .top(px(m.head))
-            .h(px(room + if phone { 0. } else { 4. }))
+            .h(px(shows))
             .when(!phone, |d| d.overflow_hidden());
         for i in 0..content.held.parts.len() {
             let top = laid.placed.parts[i] - shown.deep;
             let y = shown.held.y + m.head + top;
-            if y > laid.stage.h || y + m.parts[i][1] < 0. || !phone && top > room {
+            if y > laid.stage.h || y + m.parts[i][1] < 0. || !phone && top >= shows {
                 continue;
             }
             text = text.child(

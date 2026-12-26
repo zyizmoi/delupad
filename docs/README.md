@@ -12,6 +12,7 @@ Start with [CONSTITUTION.md](../CONSTITUTION.md) (the core values) and [spec/BRI
 | [spec/list-saves.md](spec/list-saves.md) | Design: a save keeps the lines of a list you did not touch |
 | [spec/note-identity.md](spec/note-identity.md) | Design: two folders can each hold a note of the same name |
 | [spec/note-move.md](spec/note-move.md) | Design: a move never loses a word, and Undo gives back what was there |
+| [spec/word-drop-speed.md](spec/word-drop-speed.md) | Design: dropping words in a very long note stays under a frame |
 | [sync-server.md](sync-server.md) | Running your own Delu Sync server: start, data, TLS, backup, restore, update |
 | [architecture/ARCHITECTURE.md](architecture/ARCHITECTURE.md) | Crates, the app, the editing flow, undo and rendering |
 | [architecture/FORMAT.md](architecture/FORMAT.md) | The library layout, per-device metadata, Markdown and DocxXML files, version history |
