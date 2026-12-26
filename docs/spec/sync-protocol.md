@@ -169,11 +169,11 @@ Settling is a pure function of the lists, so two devices settle the same way and
 
 | Cut after | What the next round sees |
 |---|---|
-| Their rename is made on disk, base not saved | A file with the note's text, or at the path the note has there: the same note |
-| A renamed file is written, the record of it not saved | Its apply intent has the path and the hash (or the path, after more typing): the same note |
-| Some of two trading files have moved | Each is found by its text, and the trade is finished |
+| Their rename is made on disk, base not saved | The host says the note moved; without ids, a file at the path the note has there is that note |
+| A renamed file is written, the record of it not saved, also when typed into since | The host's id: the same note. The apply intent gives its merge base |
+| Some of two trading files have moved | Each note is found by its id, and the trade is finished. A picture in its place is taken; one may stay as a numbered copy |
 | The base is saved, or some records are written | Base, disk and ids agree |
-| Our rename or number, before it is published | The base has the server's path: read as our rename again |
+| Our rename or number, before it is published | The host's id: our note, moved |
 | Published, state not saved | Their list has our path and id: the base moves |
 | A new note uploaded, not published | No list has its id, and it gets another |
 
@@ -183,34 +183,52 @@ The library gives a renamed note its new path as each file is renamed, so its ve
 
 ### Which note a file on this disk is
 
-A disk has no ids. The last synced list (the base) says which note was at which path. A file is **settled** when its path is in the base and its bytes are the base's, and it is that note. All others are **loose**, and so is each base note without a settled file. Only loose files are looked at ([`own_notes`](../../crates/delu-sync/src/names.rs)).
+A disk has no ids, but the note store does: it knows which note a file is, through renames by the app and by other programs. The engine asks it ([`HistoryHook::note_ids`](../../crates/delu-sync/src/engine.rs): path to an id that stays with the note) and never guesses from text. Shared lines and equal bytes prove nothing: a note pasted into another, or one made from the template of a deleted one, would be taken for it. The host's ids mean nothing to the engine and never leave the device. A host that answers `None` has no ids, and a path is its note.
 
-**First, what a cut round recorded.** A round journals an apply intent before it writes a note: the path, the hash the file will hold, and their entry with its ids. A loose file with the path and hash of a pending intent is that intent's note. This is a record, not a guess, and it is the only thing that can name a file holding a merged text after the old base text is gone. It works because:
+**What the note store can promise.** It lists the folder when it is asked, so a rename made a second ago, or while the app was closed, is in the answer.
 
-- the intent is stored before the write it describes, and before a round renames a file that has one, it is journaled again under the new path;
-- it stays until the base is saved: compaction keeps every uncommitted intent, and several for one path replay as the last one;
-- it is read before the round clears any;
-- a finished one names nothing: committed ones are skipped, a round that needs no plan for one drops it, one committed under the server's spelling is dropped as well, and journals are kept per vault id, so a vault set up again reads none.
+| Case | The store's answer |
+|---|---|
+| Renamed or moved in the app, or by another program | Same id (outside the app by the file's number and birth time) |
+| Moved aside by another program and a new file put at the old name before the store looks | The id stays at the path: the new file has it, the moved one is new |
+| The same in the app, or after the store saw the move | The moved note keeps its id, the new file gets another |
+| Deleted and made again under the same name | A new id when made in the app, the old id when found on the disk |
+| A copy, or a file restored from a backup | A new id at a new path, the id of the path at its old one |
+| A deleted note's id on another file, because the store found the name again, or paired a git delete and add by their text | The answer marks it: `id'` for an id that is also in the Trash, `id+n` for one paired by text `n` times |
+| Two devices find one file | The same id, made from the path |
+| Another device's record for the path arrives | The id at the path can change to the older one |
+| A disk that numbers no files (the web build) | Renames by other programs are not known |
+| Pictures and other files that are no notes | No id |
 
-A person may type into the file after the cut. Then the path matches and the hash does not: if step 1 gives the file no other note and the intent's note has no other file, it is still that note, edited. A note deleted and made again there under the same name falls under "The limit". So does a file renamed and rewritten here that the round had not yet written: there is no record of it.
+So an id proves a move, and only a move: at the same path the path decides.
 
-Then, for the files that are left:
+**The port.** The app opens a store and lists the folder without reading notes. A folder that is no library answers `None`. A store that will not open ends the round before anything is sent: read as unknown, every rename would go out as a delete. The pass after a git sync pairs a removed note with a new file by their text and counts it in `.delu/library/local/<device>/paired.json`, which is never synced. After a Delu Sync round the pass pairs nothing by text: the engine has said what was renamed, so what it removed was deleted.
 
-1. A loose file picks the loose note whose base text it shares most lines with. Blank lines do not count. Files that are not notes, and notes whose base text is not stored here, share all or nothing, by hash. On a tie the note at the file's own path wins, then the first path in byte order.
-2. A file whose own path is in the base picks another note by sharing more lines with it than with its own. At any other path, a new spelling included, it needs at least half of the lines of the longer text, as in [git's rename detection](https://git-scm.com/docs/git-diff#Documentation/git-diff.txt--Mltngt). A pick of another path's note counts only if no file is at that note's own path, or the file there picked another note too (two names swapped). If several files pick one note, the one at its own path wins, then the most lines, then the first path.
-3. A file whose pick does not count is the note at exactly its own path, if that note is still free. This is the plain edit, however large.
-4. Else, if their list has at exactly this path a note that is missing here, it is that note (a round was cut after its rename). Equal bytes alone never join a file to a note that is somewhere else.
-5. Else it is new, with no id yet.
+**The tie.** The state holds, beside the last synced list (the base), the host's id of each note in it, saved in the same write. It is asked for after the scan, only when there is something to tell, and again at the end of a round that wrote files, so that a note which has just arrived is followed when renamed. A rename between the scan and the answer makes the round scan and ask once more, and then end as a cut round does.
 
-So a note renamed here keeps its id, edited or not, and so does one that took the name of a deleted note. Base texts come from the local store and are never fetched for this. Lines are counted through one index from line hash to loose notes. A line that more than 8 loose notes have is counted only against the note at the file's own path, so the work is one pass over the loose texts.
+**The rules** ([`known_notes`](../../crates/delu-sync/src/names.rs)), in this order, each note given once:
+
+1. The file is not as last synced, and its path and bytes are exactly those of their list: their note. It came by git or iCloud, or a cut round wrote it.
+2. The file's host id is tied to a note whose synced path is another one: it is that note, moved.
+3. The path is in the base: that note, however it reads now.
+4. Their list has a note at this path and no file here is it: that note. A cut round renamed it on a host without ids, or it is a picture.
+5. Else it is new.
+
+A cut round also leaves an apply intent for the file it was writing (path, hash, their entry). It gives the merge base of a file that holds a merged text, and says nothing about which note a file is.
 
 **When an id tells a move.** A file at another path with the same id is that note, moved, only when the other side's history holds every change this device last synced, named by id and hash. Otherwise the history was not seen: a removal started a new one, the server was restored, or a removed device's summary stands in for it. Files are then matched by path, as if they had no ids, and ids are only carried. After a removal, the id of a note whose path the new history lacks is dropped with its base text.
 
-Matched by path, a file here and their file at its path that share no id are still known to be two notes in two cases. (a) This device's last synced list holds both ids: both stay, one numbered. (b) Their list has our id at another path: our note lives there, and the edit goes with it. Where neither holds, nothing is known and the two are one file by path. Its last synced text is then no ancestor of their file, so an edit made here is joined to theirs with both texts whole and marked, never merged into it unsaid.
+Matched by path, a file here and their file at its path that share no id are still known to be two notes in two cases. (a) This device's last synced list holds both ids: both stay, one numbered. (b) Their list has our id at another path: our note lives there, and the edit goes with it. Where neither holds, nothing is known and the two are one file by path. Its last synced text is then no ancestor of their file, so an edit made here is joined to theirs with both texts whole and marked, never merged into it unsaid. A note renamed here, across history this device has not seen, is matched by path the same way: the old name goes there if nobody edited it, and stays beside the new one if somebody did. So a paragraph one device removed can come back where another moved the same note across a removal.
 
-**The limit.** Before a device syncs, only text tells its own files apart. If a person deletes a note and makes a new one with exactly its name before the next round, that reads as a rewrite, and both versions stay in one note, as for two new notes of one name. If they rename a note and replace more than half of it before the next round, it reads as a new note, and an edit made elsewhere stays in a note of its own. If they move a synced note aside and make a new one at its old name, or swap it with a new one, the new one reads as that note rewritten (rule 2 counts no pick, since the old path is not empty). Two notes that a round brought and was cut before saving have no last synced text yet: if the person swaps their names before the next round, both read as rewritten and the two can end in one note. If it took exactly another synced note's name and shares no more lines with its old text than with that note's, it reads as a rewrite of that note. No text is lost in any of these. Where the history was not seen, a note renamed elsewhere while this device was away can come as a second note: the old name stays beside the new one. No text is lost, and none goes into another note.
+**The limit.** None of these loses text.
 
-A note moved aside and written anew under its old name before the device syncs is a case of the above: the engine sees files only, while the app knows which note it renamed. Where ids tell moves, the new text reads as the old note rewritten and can meet another device's move of it, with clash markers. After a removal both stay under their paths.
+1. Another program moves a note aside and writes a new file at its name before Delupad looks: the path wins. Programs that save by moving the old file away and writing a new one do just this, and there the path is right.
+2. Deleted and made again at the same path between two rounds reads as a rewrite.
+3. A rename the host cannot know is a delete and a new file, and an edit made elsewhere brings the old name back: the web build, a picture, a rename git or iCloud made, and a file replaced and then renamed by other programs before Delupad looked. Where git carried the rename and both devices then edited the note before Delu Sync ran, it can end as two notes, one numbered.
+4. Two notes that a round brought and was cut before saving have no tie yet: swapped before the next round, both read as rewritten.
+5. A trade of two pictures cut in the middle can leave a numbered copy.
+6. Across unseen history a renamed note can come as a second one.
+7. If the store's id for a note changes and the note is renamed before the next round, the rename reads as a delete and a new note.
 
 ### Conflict copies made by other tools
 
