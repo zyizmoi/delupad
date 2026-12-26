@@ -4,11 +4,16 @@
     reason = "char counts are far below 2^52; scores are heuristics"
 )]
 
+use std::ops::Range;
+
 use similar::{Algorithm, DiffOp, DiffTag, capture_diff_slices};
 
 use crate::log::Event;
-use crate::model::{Anchor, Annotation, EventId, State};
-use crate::text::{block_ranges, find_all, find_normalized, fold_char, same_block, slice, squash};
+use crate::model::{Anchor, Annotation, CONTEXT_LEN, EventId, State};
+use crate::text::{
+    block_ranges, find_all, find_normalized, fold_char, hash_of, is_hash_of, same_block, slice,
+    squash,
+};
 
 /// Default minimum similarity (0..=1) for a fuzzy match.
 pub const DEFAULT_MIN_SCORE: f64 = 0.75;
@@ -606,10 +611,7 @@ fn rebuild_found(
 /// ```
 #[must_use]
 pub fn state_on(ann: &Annotation, text: &str) -> State {
-    if !matches!(
-        ann.state,
-        State::Open | State::Stale | State::Uncertain | State::Detached
-    ) {
+    if !follows_the_text(ann.state) {
         return ann.state;
     }
     let hay: Vec<char> = text.chars().collect();
@@ -639,7 +641,8 @@ pub fn state_on(ann: &Annotation, text: &str) -> State {
 /// Only Open, Stale, Uncertain and Detached notes change state; Accepted, Dismissed and Pinned keep theirs
 /// (their anchors still move when found).
 ///
-/// The note is diffed once for all annotations. An annotation that is already Detached is
+/// The note is diffed once for all annotations, and one whose paragraph the change did not touch
+/// moves with its stretch of the text, without a search. An annotation that is already Detached is
 /// looked for by exact and normalised search only, not the costly fuzzy search, so a sync does
 /// not rerun it for every lost quote; it comes back when its quote does (or by reattaching).
 ///
@@ -655,47 +658,153 @@ pub fn reanchor_all(annotations: &[Annotation], old_text: &str, new_text: &str) 
     if old_text == new_text {
         return annotations.to_vec();
     }
-    let old: Vec<char> = old_text.chars().collect();
-    let new: Vec<char> = new_text.chars().collect();
-    let squashed_new = Squashed::new(&new);
-    let ops = capture_diff_slices(Algorithm::Myers, &old, &new);
+    let change = Change::new(old_text, new_text);
     annotations
         .iter()
-        .map(|ann| {
-            let mut out = ann.clone();
-            let mut hint = ann.anchor.clone();
-            if let Some((s, e)) = remap_with(&ops, &ann.anchor, new.len()) {
-                hint.start = s;
-                hint.end = e;
-            }
-            let movable = matches!(
-                ann.state,
-                State::Open | State::Stale | State::Uncertain | State::Detached
-            );
-            let mut set_state = |st: State| {
-                if movable {
-                    out.state = st;
-                }
-            };
-            let min_score = (ann.state != State::Detached).then_some(DEFAULT_MIN_SCORE);
-            match locate_in(&new, &hint, min_score) {
-                Located::Exact { start, end } | Located::Fuzzy { start, end, .. } => {
-                    let (found, stale) =
-                        rebuild_found(ann, old_text, new_text, start, end, &squashed_new);
-                    set_state(if stale { State::Stale } else { State::Open });
-                    out.anchor = found;
-                }
-                Located::Uncertain { start, end, .. } => {
-                    let (found, _) =
-                        rebuild_found(ann, old_text, new_text, start, end, &squashed_new);
-                    out.anchor = found;
-                    set_state(State::Uncertain);
-                }
-                Located::NotFound => set_state(State::Detached),
-            }
-            out
-        })
+        .map(|ann| change.shifted(ann).unwrap_or_else(|| change.searched(ann)))
         .collect()
+}
+
+/// Accepted, Dismissed and Pinned are the author's decisions; only the others follow the text.
+fn follows_the_text(state: State) -> bool {
+    matches!(
+        state,
+        State::Open | State::Stale | State::Uncertain | State::Detached
+    )
+}
+
+/// The unchanged chars a paragraph must have on each side for its annotations to move unsearched:
+/// a whole stored context, and the line break before or after it.
+const UNCHANGED_MARGIN: usize = CONTEXT_LEN + 1;
+
+/// One change of a note, worked out once for all its annotations.
+struct Change<'a> {
+    old_text: &'a str,
+    new_text: &'a str,
+    old: Vec<char>,
+    new: Vec<char>,
+    old_blocks: Vec<Range<usize>>,
+    new_blocks: Vec<Range<usize>>,
+    squashed_new: Squashed,
+    ops: Vec<DiffOp>,
+}
+
+impl<'a> Change<'a> {
+    fn new(old_text: &'a str, new_text: &'a str) -> Change<'a> {
+        let old: Vec<char> = old_text.chars().collect();
+        let new: Vec<char> = new_text.chars().collect();
+        Change {
+            old_blocks: block_ranges(old_text),
+            new_blocks: block_ranges(new_text),
+            squashed_new: Squashed::new(&new),
+            ops: capture_diff_slices(Algorithm::Myers, &old, &new),
+            old_text,
+            new_text,
+            old,
+            new,
+        }
+    }
+
+    /// The short way, for an annotation nothing touched: its quote stands at its stored place,
+    /// and its paragraph, with [`UNCHANGED_MARGIN`] around it, lies in one unchanged stretch of the
+    /// diff. It moves by that stretch's shift, as [`Change::searched`] would have it. `None` when
+    /// any of this does not hold.
+    fn shifted(&self, ann: &Annotation) -> Option<Annotation> {
+        let anchor = &ann.anchor;
+        let quote = self.old.get(anchor.start..anchor.end)?;
+        if quote.iter().all(|c| c.is_whitespace())
+            || !quote.iter().copied().eq(anchor.exact.chars())
+        {
+            return None;
+        }
+        let at = self.old_blocks.partition_point(|b| b.end <= anchor.start);
+        let block = self
+            .old_blocks
+            .get(at)
+            .filter(|b| b.start <= anchor.start)?;
+        let (lo, hi) = (block.start, block.end.max(anchor.end));
+        // The stretches are in order: the one that can hold `lo..hi` is the last to start by `lo`.
+        let after = self.ops.partition_point(|op| op.old_range().start <= lo);
+        let (tag, was, is) = self.ops.get(..after)?.last()?.as_tag_tuple();
+        let before_kept = match lo.checked_sub(UNCHANGED_MARGIN) {
+            Some(from) => was.start <= from,
+            None => was.start == 0 && is.start == 0,
+        };
+        let after_kept = if hi + UNCHANGED_MARGIN <= self.old.len() {
+            hi + UNCHANGED_MARGIN <= was.end
+        } else {
+            was.end == self.old.len() && is.end == self.new.len()
+        };
+        if tag != DiffTag::Equal || !before_kept || !after_kept {
+            return None;
+        }
+        let shift = |p: usize| is.start + (p - was.start);
+        let now = shift(block.start)..shift(block.end);
+        // Still a paragraph of its own: a line far up the margin could have joined it to more.
+        let i = self.new_blocks.partition_point(|b| b.start < now.start);
+        if self.new_blocks.get(i) != Some(&now) {
+            return None;
+        }
+        let text_of = |chars: &[char], r: Range<usize>| {
+            slice(chars, r.start, r.end).iter().collect::<String>()
+        };
+        if let Some(then) = &anchor.block_hash
+            && !is_hash_of(then, &text_of(&self.old, block.clone()))
+        {
+            return None;
+        }
+        let (start, end) = (shift(anchor.start), shift(anchor.end));
+        let mut out = ann.clone();
+        out.anchor = Anchor {
+            exact: anchor.exact.clone(),
+            prefix: text_of(&self.new, start.saturating_sub(CONTEXT_LEN)..start),
+            suffix: text_of(&self.new, end..(end + CONTEXT_LEN).min(self.new.len())),
+            start,
+            end,
+            block_hash: anchor
+                .block_hash
+                .as_ref()
+                .map(|_| hash_of(&text_of(&self.new, now))),
+        };
+        if follows_the_text(out.state) {
+            out.state = State::Open;
+        }
+        Some(out)
+    }
+
+    /// The long way: maps the old place through the diff, then looks for the quote.
+    fn searched(&self, ann: &Annotation) -> Annotation {
+        let (old_text, new_text, new) = (self.old_text, self.new_text, &self.new);
+        let squashed_new = &self.squashed_new;
+        let mut out = ann.clone();
+        let mut hint = ann.anchor.clone();
+        if let Some((s, e)) = remap_with(&self.ops, &ann.anchor, new.len()) {
+            hint.start = s;
+            hint.end = e;
+        }
+        let movable = follows_the_text(ann.state);
+        let mut set_state = |st: State| {
+            if movable {
+                out.state = st;
+            }
+        };
+        let min_score = (ann.state != State::Detached).then_some(DEFAULT_MIN_SCORE);
+        match locate_in(new, &hint, min_score) {
+            Located::Exact { start, end } | Located::Fuzzy { start, end, .. } => {
+                let (found, stale) =
+                    rebuild_found(ann, old_text, new_text, start, end, squashed_new);
+                set_state(if stale { State::Stale } else { State::Open });
+                out.anchor = found;
+            }
+            Located::Uncertain { start, end, .. } => {
+                let (found, _) = rebuild_found(ann, old_text, new_text, start, end, squashed_new);
+                out.anchor = found;
+                set_state(State::Uncertain);
+            }
+            Located::NotFound => set_state(State::Detached),
+        }
+        out
+    }
 }
 
 /// Turns the difference between annotations before and after [`reanchor_all`] into log events
@@ -760,6 +869,204 @@ mod tests {
         );
         a.state = State::Detached;
         a
+    }
+
+    /// A small deterministic generator: the tests take no randomness from outside.
+    struct Dice(u64);
+
+    impl Dice {
+        fn below(&mut self, n: usize) -> usize {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            usize::try_from(self.0 % n as u64).unwrap()
+        }
+
+        fn pick<'a>(&mut self, of: &[&'a str]) -> &'a str {
+            of[self.below(of.len())]
+        }
+
+        fn paragraph(&mut self) -> String {
+            const WORDS: [&str; 14] = [
+                "the",
+                "rent",
+                "the",
+                "price",
+                "of",
+                "homes",
+                "Cities",
+                "ended",
+                "it.",
+                "“so”",
+                "房租",
+                "很高。",
+                "naïve",
+                "😀",
+            ];
+            let mut out = String::new();
+            for i in 0..=1 + self.below(17) {
+                if i > 0 {
+                    out.push_str(match self.below(16) {
+                        0 => "\n",
+                        1 => "\\\n",
+                        2 => "<br>",
+                        3 => "  ",
+                        _ => " ",
+                    });
+                }
+                out.push_str(self.pick(&WORDS));
+            }
+            out
+        }
+
+        fn gap(&mut self) -> &'static str {
+            self.pick(&["\n\n", "\n\n", "\n\n", "\n\n\n", "\n   \n", "\r\n\r\n"])
+        }
+
+        /// Up to three edits: words typed, cut, pasted elsewhere, a line broken or joined.
+        fn edited(&mut self, text: &str) -> String {
+            let mut chars: Vec<char> = text.chars().collect();
+            for _ in 0..=self.below(2) {
+                let at = self.below(chars.len() + 1);
+                let to = (at + self.below(30)).min(chars.len());
+                match self.below(5) {
+                    0 => {
+                        chars.splice(at..at, self.paragraph().chars());
+                    }
+                    1 => {
+                        chars.drain(at..to);
+                    }
+                    2 => {
+                        let cut: Vec<char> = chars.drain(at..to).collect();
+                        let into = self.below(chars.len() + 1);
+                        chars.splice(into..into, cut);
+                    }
+                    3 => {
+                        let piece = self.pick(&["\n", "\n\n", " ", "\\\n", "x", "。"]);
+                        chars.splice(at..at, piece.chars());
+                    }
+                    _ => {
+                        let n = usize::from(at < chars.len());
+                        chars.splice(at..at + n, self.pick(&["", "Q", " "]).chars());
+                    }
+                }
+            }
+            chars.into_iter().collect()
+        }
+
+        /// A comment on `text`, now and then with a place or a hash that is wrong.
+        fn comment(&mut self, id: usize, text: &str) -> Annotation {
+            let len = text.chars().count();
+            let start = self.below(len.max(1));
+            let end = (start + 1 + self.below(24)).min(len);
+            let mut anchor = Anchor::from_range(text, start, end);
+            if self.below(4) != 0 {
+                anchor = anchor.with_block_hash(text);
+            }
+            match self.below(20) {
+                0 => {
+                    anchor.start += 1 + self.below(8);
+                    anchor.end += 8;
+                }
+                1 => anchor.block_hash = Some("fnv1a:0000000000000000".into()),
+                2 => anchor.exact = "never written".into(),
+                3 => anchor.exact = anchor.exact.to_uppercase(),
+                _ => {}
+            }
+            let mut ann = Annotation::new(
+                format!("a{id}"),
+                "n",
+                Kind::Comment,
+                Author::User,
+                anchor,
+                0,
+            );
+            ann.state = [
+                State::Open,
+                State::Open,
+                State::Stale,
+                State::Uncertain,
+                State::Detached,
+                State::Accepted,
+                State::Dismissed,
+                State::Pinned,
+            ][self.below(8)];
+            ann
+        }
+    }
+
+    /// Whatever moved the short way has the anchor and state the long way gives it, and that way
+    /// is taken often enough for this to say something.
+    #[test]
+    fn the_short_way_agrees_with_the_search() {
+        let mut dice = Dice(0x2545_f491_4f6c_dd1d);
+        let (mut short, mut all) = (0_usize, 0_usize);
+        for round in 0..1_500 {
+            let mut old = String::new();
+            for _ in 0..6 + dice.below(12) {
+                old.push_str(&dice.paragraph());
+                old.push_str(dice.gap());
+            }
+            let new = dice.edited(&old);
+            if old == new {
+                continue;
+            }
+            let comments: Vec<Annotation> = (0..12).map(|i| dice.comment(i, &old)).collect();
+            let change = Change::new(&old, &new);
+            for ann in &comments {
+                all += 1;
+                if let Some(moved) = change.shifted(ann) {
+                    short += 1;
+                    assert_eq!(
+                        moved,
+                        change.searched(ann),
+                        "round {round}\n{old:?}\n{new:?}\n{ann:?}"
+                    );
+                }
+            }
+        }
+        assert!(short * 3 >= all, "{short} of {all} took the short way");
+    }
+
+    /// Words dragged far down a note with 100 comments: only those in the two paragraphs the
+    /// change touched are searched for.
+    #[test]
+    fn a_far_move_searches_only_the_touched_comments() {
+        let paragraph = |i: usize| {
+            format!(
+                "Paragraph {i} opens with these words, keeps a claim number {i} in the middle, \
+                 and closes on a tail long enough to stand apart from the next one."
+            )
+        };
+        let paragraphs: Vec<String> = (0..100).map(paragraph).collect();
+        let old = paragraphs.join("\n\n");
+        let mut moved = paragraphs;
+        moved[5] = moved[5].replace("keeps a claim ", "");
+        moved[90] = moved[90].replace("in the middle, ", "in the middle, keeps a claim ");
+        let new = moved.join("\n\n");
+        let comments: Vec<Annotation> = (0..100)
+            .map(|i| {
+                let quote = format!("number {i} in");
+                let at = old[..old.find(&quote).unwrap()].chars().count();
+                let anchor =
+                    Anchor::from_range(&old, at, at + quote.chars().count()).with_block_hash(&old);
+                Annotation::new(format!("a{i}"), "n", Kind::Comment, Author::User, anchor, 0)
+            })
+            .collect();
+        let change = Change::new(&old, &new);
+        let searched: Vec<usize> = (0..100)
+            .filter(|&i| change.shifted(&comments[i]).is_none())
+            .collect();
+        assert_eq!(searched, [5, 90]);
+        let out = reanchor_all(&comments, &old, &new);
+        for (i, ann) in out.iter().enumerate() {
+            let at: String = new
+                .chars()
+                .skip(ann.anchor.start)
+                .take(ann.anchor.end - ann.anchor.start)
+                .collect();
+            assert_eq!(at, format!("number {i} in"));
+        }
     }
 
     #[test]

@@ -235,7 +235,17 @@ fn block_range(c: &[char], pos: usize) -> (usize, usize) {
 /// ```
 #[must_use]
 pub fn block_hash(text: &str, pos: usize) -> String {
-    fnv(&br_spelled(&block_at(text, pos)))
+    hash_of(&block_at(text, pos))
+}
+
+/// [`block_hash`] of a block already cut out of its note, as [`block_ranges`] cuts it.
+pub(crate) fn hash_of(block: &str) -> String {
+    fnv(&br_spelled(block.trim()))
+}
+
+/// [`same_block`] for a block already cut out of its note.
+pub(crate) fn is_hash_of(stored: &str, block: &str) -> bool {
+    hash_of(block) == stored || fnv(block.trim()) == stored
 }
 
 /// Whether the block at `pos` is the one `stored` was taken from. (Earlier builds hashed a
@@ -248,8 +258,7 @@ pub fn block_hash(text: &str, pos: usize) -> String {
 /// ```
 #[must_use]
 pub fn same_block(stored: &str, text: &str, pos: usize) -> bool {
-    let block = block_at(text, pos);
-    fnv(&br_spelled(&block)) == stored || fnv(&block) == stored
+    is_hash_of(stored, &block_at(text, pos))
 }
 
 fn block_at(text: &str, pos: usize) -> String {
