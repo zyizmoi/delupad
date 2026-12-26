@@ -53,6 +53,9 @@ pub(crate) fn skip_line(skip: &SkipRecord) -> Option<String> {
         SkipReason::HistoryRefused => format!(
             "Could not save \"{path}\" here, because the version before it could not be kept. Check that there is free space."
         ),
+        SkipReason::NameTaken => format!(
+            "Could not save \"{path}\" here. Another file's name differs only in capitals or accents."
+        ),
         SkipReason::ChangedDuringRound => {
             format!("\"{path}\" changed while it was syncing. Delupad tries again soon.")
         }

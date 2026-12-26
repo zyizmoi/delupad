@@ -35,6 +35,8 @@ struct State {
 #[derive(Debug, Clone, Default)]
 pub struct MemoryVault {
     state: Arc<Mutex<State>>,
+    /// Set on a disk that takes two spellings for one file: what they have in common.
+    fold: Option<fn(&str) -> String>,
 }
 
 impl MemoryVault {
@@ -42,6 +44,90 @@ impl MemoryVault {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// A vault like macOS's or Windows' disk: a file is found by any spelling of its name
+    /// that `fold` makes the same, and is listed as it was given. A folder keeps the spelling
+    /// it was made with; a rename to another spelling of a name respells it in place.
+    ///
+    /// ```
+    /// use delu_ports::MemoryVault;
+    /// let vault = MemoryVault::folding(str::to_lowercase);
+    /// vault.put("Notes/a.md", "one")?;
+    /// vault.put("notes/A.md", "two")?;
+    /// assert_eq!(vault.get_string("NOTES/a.md").as_deref(), Some("two"));
+    /// assert_eq!(vault.paths()[0].as_str(), "Notes/a.md");
+    /// # Ok::<(), delu_ports::PathError>(())
+    /// ```
+    #[must_use]
+    pub fn folding(fold: fn(&str) -> String) -> Self {
+        Self {
+            state: Arc::default(),
+            fold: Some(fold),
+        }
+    }
+
+    /// The path the disk has for `path`: its file's, else `path` with each folder as the
+    /// disk already spells it.
+    fn found(&self, st: &State, path: &VaultPath) -> VaultPath {
+        let Some(fold) = self.fold else {
+            return path.clone();
+        };
+        if st.files.contains_key(path) {
+            return path.clone();
+        }
+        let same = fold(path.as_str());
+        if let Some(held) = st.files.keys().find(|held| fold(held.as_str()) == same) {
+            return held.clone();
+        }
+        let mut spelled: Vec<&str> = path.as_str().split('/').collect();
+        for end in (1..spelled.len()).rev() {
+            let folder = fold(&spelled[..end].join("/"));
+            let held = st.files.keys().find_map(|held| {
+                let parts: Vec<&str> = held.as_str().split('/').collect();
+                (parts.len() > end && fold(&parts[..end].join("/")) == folder)
+                    .then(|| parts[..end].to_vec())
+            });
+            if let Some(held) = held {
+                spelled[..end].copy_from_slice(&held);
+                break;
+            }
+        }
+        VaultPath::new(spelled.join("/")).unwrap_or_else(|_| path.clone())
+    }
+
+    /// Spells the folders of `from` as `to` does, then the file: one file under its new name.
+    fn respell(st: &mut State, from: &VaultPath, to: &VaultPath) {
+        let old: Vec<&str> = from.as_str().split('/').collect();
+        let new: Vec<&str> = to.as_str().split('/').collect();
+        for end in 1..old.len() {
+            if old[end - 1] == new[end - 1] {
+                continue;
+            }
+            let folder = format!(
+                "{}/",
+                [&new[..end - 1], &old[end - 1..end]].concat().join("/")
+            );
+            let spelled = format!("{}/", new[..end].join("/"));
+            let inside: Vec<VaultPath> = st
+                .files
+                .keys()
+                .filter(|held| held.as_str().starts_with(&folder))
+                .cloned()
+                .collect();
+            for held in inside {
+                let moved = format!("{spelled}{}", &held.as_str()[folder.len()..]);
+                if let (Ok(moved), Some(file)) = (VaultPath::new(moved), st.files.remove(&held)) {
+                    st.files.insert(moved, file);
+                }
+            }
+        }
+        let held = format!("{}/{}", new[..new.len() - 1].join("/"), old[old.len() - 1]);
+        if let Ok(held) = VaultPath::new(held.trim_start_matches('/'))
+            && let Some(file) = st.files.remove(&held)
+        {
+            st.files.insert(to.clone(), file);
+        }
     }
 
     fn lock(&self) -> Result<MutexGuard<'_, State>, PortError> {
@@ -71,6 +157,7 @@ impl MemoryVault {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         Self {
             state: Arc::new(Mutex::new(state.clone())),
+            fold: self.fold,
         }
     }
 
@@ -87,6 +174,7 @@ impl MemoryVault {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         st.tick += 1;
         let modified_ms = st.tick;
+        let path = self.found(&st, &path);
         st.files.insert(
             path,
             File {
@@ -102,6 +190,7 @@ impl MemoryVault {
     pub fn get_string(&self, path: &str) -> Option<String> {
         let path = VaultPath::new(path).ok()?;
         let st = self.lock().ok()?;
+        let path = self.found(&st, &path);
         String::from_utf8(st.files.get(&path)?.bytes.clone()).ok()
     }
 
@@ -125,7 +214,7 @@ impl MemoryVault {
     fn do_read(&self, path: &VaultPath) -> Result<Vec<u8>, PortError> {
         let st = self.lock()?;
         st.files
-            .get(path)
+            .get(&self.found(&st, path))
             .map(|f| f.bytes.clone())
             .ok_or_else(|| PortError::NotFound(path.to_string()))
     }
@@ -134,6 +223,7 @@ impl MemoryVault {
         let mut st = self.lock()?;
         st.tick += 1;
         let modified_ms = st.tick;
+        let path = &self.found(&st, path);
         match st.files.get_mut(path) {
             Some(f) if append => {
                 f.bytes.extend_from_slice(bytes);
@@ -158,31 +248,44 @@ impl MemoryVault {
 
     fn do_remove(&self, path: &VaultPath) -> Result<(), PortError> {
         let mut st = self.lock()?;
+        let held = self.found(&st, path);
         st.files
-            .remove(path)
+            .remove(&held)
             .map(|_| ())
             .ok_or_else(|| PortError::NotFound(path.to_string()))
     }
 
     fn do_rename(&self, from: &VaultPath, to: &VaultPath) -> Result<(), PortError> {
         let mut st = self.lock()?;
-        if st.files.contains_key(to) {
+        let source = self.found(&st, from);
+        if !st.files.contains_key(&source) {
+            return Err(PortError::NotFound(from.to_string()));
+        }
+        if self
+            .fold
+            .is_some_and(|fold| fold(from.as_str()) == fold(to.as_str()))
+        {
+            Self::respell(&mut st, &source, to);
+            return Ok(());
+        }
+        let target = self.found(&st, to);
+        if st.files.contains_key(&target) {
             return Err(PortError::AlreadyExists(to.to_string()));
         }
         let mut file = st
             .files
-            .remove(from)
+            .remove(&source)
             .ok_or_else(|| PortError::NotFound(from.to_string()))?;
         st.tick += 1;
         file.modified_ms = st.tick;
-        st.files.insert(to.clone(), file);
+        st.files.insert(target, file);
         Ok(())
     }
 
     fn do_stat(&self, path: &VaultPath) -> Result<Meta, PortError> {
         let st = self.lock()?;
         st.files
-            .get(path)
+            .get(&self.found(&st, path))
             .map(|f| Meta {
                 len: f.bytes.len() as u64,
                 modified_ms: f.modified_ms,

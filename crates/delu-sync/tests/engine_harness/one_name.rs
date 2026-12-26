@@ -1,0 +1,190 @@
+//! One name is one name on every device: capitals and accents are one spelling each, on a disk
+//! that takes two spellings for one file and on one that does not.
+
+use super::*;
+
+fn plain() -> MemoryVault {
+    MemoryVault::new()
+}
+
+fn folding() -> MemoryVault {
+    MemoryVault::folding(delu_sync::fold)
+}
+
+/// One folding and one ordinary vault, then two of each.
+fn on_every_disk(run: impl Fn(&Harness, &mut Stores)) {
+    for (a, b) in [
+        (folding(), plain()),
+        (plain(), folding()),
+        (folding(), folding()),
+        (plain(), plain()),
+    ] {
+        let h = Harness::new();
+        let mut s = Stores::new();
+        (s.vault_a, s.vault_b) = (a, b);
+        run(&h, &mut s);
+    }
+}
+
+fn rename(vault: &MemoryVault, from: &str, to: &str) {
+    futures::executor::block_on(
+        vault.rename(&VaultPath::new(from).unwrap(), &VaultPath::new(to).unwrap()),
+    )
+    .unwrap();
+}
+
+/// Both hold `files` and nothing else, and another round of each sends nothing.
+fn settled_as(pair: &mut Pair<'_>, files: &[&str]) {
+    for _ in 0..2 {
+        for device in [&mut pair.a, &mut pair.b] {
+            let report = round(device);
+            assert!(report.published.is_none(), "{report:?}");
+            assert!(report.skip_reasons.is_empty(), "{report:?}");
+        }
+    }
+    assert_eq!(files_in(pair.vault_a), files);
+    assert_eq!(files_in(pair.vault_b), files);
+}
+
+#[test]
+fn a_capitals_only_rename_never_leaves_the_note_missing() {
+    on_every_disk(|h, s| {
+        let mut pair = synced_pair(h, s, &["other.md", "trial.md"]);
+        rename(pair.vault_a, "trial.md", "Trial.md");
+        let sent = round(&mut pair.a);
+        assert_eq!(sent.upload, None, "the bytes are on the server already");
+        let report = round(&mut pair.b);
+        assert!(report.skip_reasons.is_empty(), "{report:?}");
+        assert!(report.remote_deletes.is_empty(), "{report:?}");
+        assert_eq!(read_text(pair.vault_b, "Trial.md"), "the note trial.md\n");
+        // The folder watcher reports both names: neither is an edit of the person's.
+        let written: Vec<&str> = report.written.iter().map(|w| w.path.as_str()).collect();
+        assert_eq!(written, ["trial.md", "Trial.md"]);
+        assert!(!futures::executor::block_on(pair.b.has_unsent()).unwrap());
+        settled_as(&mut pair, &["Trial.md", "other.md"]);
+    });
+}
+
+#[test]
+fn an_edit_made_under_the_old_spelling_goes_with_the_new_one() {
+    on_every_disk(|h, s| {
+        let mut pair = synced_pair(h, s, &["trial.md"]);
+        rename(pair.vault_a, "trial.md", "Trial.md");
+        round(&mut pair.a);
+        seed(pair.vault_b, "trial.md", b"the note trial.md\n\nMore.\n");
+        let report = round(&mut pair.b);
+        assert!(report.conflicts.is_empty(), "{report:?}");
+        round(&mut pair.a);
+        assert_eq!(
+            read_text(pair.vault_a, "Trial.md"),
+            "the note trial.md\n\nMore.\n"
+        );
+        settled_as(&mut pair, &["Trial.md"]);
+    });
+}
+
+#[test]
+fn a_folder_spelling_is_published_once() {
+    on_every_disk(|h, s| {
+        let mut pair = synced_pair(h, s, &["notes/a.md", "notes/deep/b.md"]);
+        rename(pair.vault_a, "notes/a.md", "Notes/a.md");
+        rename(pair.vault_a, "notes/deep/b.md", "Notes/deep/b.md");
+        round(&mut pair.a);
+        // Every file under it moved, and none of them reads as deleted.
+        let report = round(&mut pair.b);
+        assert!(report.remote_deletes.is_empty(), "{report:?}");
+        settled_as(&mut pair, &["Notes/a.md", "Notes/deep/b.md"]);
+    });
+}
+
+#[test]
+fn the_same_new_note_under_two_spellings_is_one() {
+    on_every_disk(|h, s| {
+        let mut pair = synced_pair(h, s, &["a.md"]);
+        seed(pair.vault_a, "Twin.md", b"the same\n");
+        seed(pair.vault_b, "twin.md", b"the same\n");
+        round(&mut pair.a);
+        let report = round(&mut pair.b);
+        assert_eq!(report.upload, None, "{report:?}");
+        settled_as(&mut pair, &["Twin.md", "a.md"]);
+    });
+}
+
+#[test]
+fn two_new_spellings_of_one_note_end_as_one() {
+    on_every_disk(|h, s| {
+        let mut pair = synced_pair(h, s, &["trial.md"]);
+        rename(pair.vault_a, "trial.md", "TRIAL.md");
+        rename(pair.vault_b, "trial.md", "Trial.md");
+        round(&mut pair.a);
+        round(&mut pair.b);
+        settled_as(&mut pair, &["TRIAL.md"]);
+    });
+}
+
+/// What the server has not taken is still this device's rename in the next round, not the
+/// other devices' to take back.
+#[test]
+fn a_new_spelling_is_not_taken_back_when_sending_it_fails() {
+    on_every_disk(|h, s| {
+        let mut pair = synced_pair(h, s, &["trial.md"]);
+        rename(pair.vault_a, "trial.md", "Trial.md");
+        h.arm_manifest_failure();
+        let _ = futures::executor::block_on(pair.a.sync_round());
+        h.disarm_manifest_failure();
+        h.wait_a_minute();
+        round(&mut pair.a);
+        assert_eq!(files_in(pair.vault_a), ["Trial.md"]);
+        round(&mut pair.b);
+        settled_as(&mut pair, &["Trial.md"]);
+    });
+}
+
+#[test]
+fn a_rename_that_cannot_be_made_skips_both_spellings_and_deletes_nothing() {
+    on_every_disk(|h, s| {
+        let text = format!("{NO_VERSION}\n");
+        seed(&s.vault_a, "trial.md", text.as_bytes());
+        let mut pair = paired(h, s);
+        round(&mut pair.b);
+        rename(pair.vault_a, "trial.md", "Trial.md");
+        round(&mut pair.a);
+        for _ in 0..2 {
+            let report = round(&mut pair.b);
+            assert_eq!(report.skipped_dirty, ["trial.md", "Trial.md"]);
+            assert_eq!(report.skip_reasons.len(), 1, "one line for one file");
+            assert_eq!(files_in(pair.vault_b), ["trial.md"]);
+            assert_eq!(read_text(pair.vault_b, "trial.md"), text);
+        }
+        let report = round(&mut pair.a);
+        assert!(report.remote_deletes.is_empty(), "{report:?}");
+        assert_eq!(files_in(pair.vault_a), ["Trial.md"]);
+    });
+}
+
+/// Two different notes that nothing relates are not one: neither is written over the other or
+/// deleted, whatever this disk can hold.
+#[test]
+fn two_notes_of_one_name_are_not_written_over_each_other() {
+    let h = Harness::new();
+    let mut s = Stores::new();
+    s.vault_b = folding();
+    seed(&s.vault_a, "twin.md", b"lower\n");
+    seed(&s.vault_a, "Twin.md", b"upper\n");
+    let mut pair = paired(&h, &mut s);
+    for _ in 0..3 {
+        round(&mut pair.b);
+        round(&mut pair.a);
+    }
+    assert_eq!(read_text(pair.vault_a, "twin.md"), "lower\n");
+    assert_eq!(read_text(pair.vault_a, "Twin.md"), "upper\n");
+    assert_eq!(files_in(pair.vault_b).len(), 1);
+    // The one this disk cannot hold is never left without a word.
+    let report = round(&mut pair.b);
+    let told: Vec<_> = report.skip_reasons.iter().map(|skip| skip.reason).collect();
+    assert_eq!(
+        told,
+        [delu_sync::engine::SkipReason::NameTaken],
+        "{report:?}"
+    );
+}

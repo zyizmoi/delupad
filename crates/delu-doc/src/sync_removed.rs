@@ -481,6 +481,19 @@ mod tests {
     }
 
     #[test]
+    fn a_note_renamed_by_sync_keeps_its_id_and_versions() {
+        let (mut store, root, id, _) = lib_with_note(b"# Plan\n\nMine.\n");
+        std::fs::rename(root.join("Plan.md"), root.join("plan.md")).unwrap();
+        store
+            .follow_sync_renames(&[("Plan.md".into(), "plan.md".into())])
+            .unwrap();
+        let _ = store.list();
+        assert_eq!(store.ids_at("plan.md"), vec![id.clone()]);
+        let internal = root.join(crate::store::INTERNAL);
+        assert!(!crate::versions::list(&internal, &id, false).is_empty());
+    }
+
+    #[test]
     fn rename_same_content_keeps_history_and_skips_trash() {
         let (mut store, root, id, hint) = lib_with_note(b"# Plan\n\nMine.\n");
         std::fs::rename(root.join("Plan.md"), root.join("Renamed.md")).unwrap();

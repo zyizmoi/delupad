@@ -131,6 +131,10 @@ A file that cannot hold both versions (not UTF-8 text, or one of Delupad's own f
 | `.delu/graph/relations.jsonl` | Union by `eid`, lossless, same rule (section 2) |
 | `.delu/format.json` | The larger epoch wins |
 | `.delu/library/format.json` | One device's file is taken whole, never merged: the newer `format`, else the synced one. Each device creates its own, and a mix of two would not parse |
+| `.delu/library/meta/<device>/00…3f.json`, the older `<device>.json` | For each item and field the later stamp, as the app reads them |
+| `.delu/library/meta/<device>/device.json`, `.delu/library/.gitignore` | The synced one. The device it names writes `device.json` again when its name changes, and every new library has the same `.gitignore` |
+| `.delu/graph/places.json` | The entries of both; where both have one, the synced one |
+| `.delu/folder-order` | The synced file, then the lines of this device's that it lacks |
 | Other UTF-8 text files | Merged by line and by word. Where both changed the same words, both versions of that line sit in a clash pair |
 | Files that are not UTF-8 text, and other synced files under `.delu/` | Keep both: this device's file stays at its path, the other device's goes to a conflict copy beside it |
 | One side deleted, the other edited | The edit wins and is kept. The person is told, nothing is deleted |
@@ -138,7 +142,35 @@ A file that cannot hold both versions (not UTF-8 text, or one of Delupad's own f
 | Both sides made the identical change | Take it |
 | No common ancestor (two vaults that started apart) | Merge as if both sides had added every file, with an empty base |
 
-A path is classified by [`classify`](../../crates/delu-sync/src/strategy.rs): `.md` (not a dot-file) is a note, `.jsonl` under `.delu/annotations/` or `.delu/graph/` is a log, the two format files have their own rules, and everything else is "other". A note that is not valid UTF-8 is treated as not text.
+A path is classified by [`classify`](../../crates/delu-sync/src/strategy.rs): `.md` (not a dot-file) is a note, `.jsonl` under `.delu/annotations/` or `.delu/graph/` is a log, the files under `.delu/` named in the table have their own rules, and everything else is "other". A note that is not valid UTF-8 is treated as not text.
+
+**The app's metadata files** ([`own_files.rs`](../../crates/delu-sync/src/own_files.rs)). A device that joins with a copy of the library has every app file too, some of them older than the synced ones, and no last synced list. The rules above join them without a second file, and each is a pure function of the two files' bytes, so every device writes the same one. The shard's shape is `{v, items: {id: {field: [value, stamp]}}}`; at one stamp the larger value bytes win, and fields of the file that are not known come from the synced one. A shard or places file that does not parse gives way to the other one; where neither parses, the synced one stays. The union cannot see a removal: a field that its own device had dropped can come back, and that device drops it again when it next writes the shard.
+
+### One name on every device
+
+macOS, Windows and Android's shared storage take "trial.md" and "Trial.md" for one file. So **one name is one name on every device**: two paths are the same name when they are equal after Unicode case folding and canonical decomposition (NFD), as [ext4 folders with casefold](https://www.kernel.org/doc/html/latest/admin-guide/ext4.html) compare and as [APFS](https://developer.apple.com/library/archive/documentation/FileManagement/Conceptual/APFS_Guide/FAQ/FAQ.html) does. No disk is probed: a Linux device follows the same rule, or its notes could not reach the others. Before paths are matched, the three lists (last synced, here, there) are settled, folders first ([`settle`](../../crates/delu-sync/src/names.rs), the one place that holds these rules):
+
+1. **A folder** has one spelling: that of the side that renamed it, theirs where both did. A new file in a second spelling of a folder that is still there is no rename of it.
+2. **One note, new spelling.** The last synced list has the name once and each side has it at most once: it is the same note. Its spelling is settled as in rule 1, and its text merges as always. A difference only in how an accent is stored is never sent as a rename.
+3. **Same bytes, no history.** Both sides have it and the last synced list does not: one note, their spelling.
+
+A list that has two files of one name, and two different notes that nothing relates, are left as they are: neither is written over or deleted. Delupad's own files under `.delu/` are left out.
+
+Settling is a pure function of the lists, so two devices settle the same way and nothing bounces. A rename reuses the file's blobs, is published whole or not at all, and is never counted as a delete. On the device, each file is renamed before anything is planned, its version kept first as before an overwrite. Where a rename is refused, or the folder still lists the old name after it, both spellings are skipped and nothing is written over either.
+
+**One name, one entry, however a round is cut.** Replayed commit records go into the saved base when a round starts, before any rename. The disk is renamed next, then the base is saved with the server's current spelling of each name, and only then is the round's first record written, keyed the same. A published list has one spelling: where this device could not write a note that two heads spell differently, the merge's one entry is published, and this device's base keeps the old entry, also when a resend applies the change later.
+
+| Cut after | Saved base | Disk | Server | The next round |
+|---|---|---|---|---|
+| Their rename is made on disk | old | new | new | settles the base |
+| The base is saved, or some records are written | new | new | new | replays onto the same name |
+| Our rename, at any point until it is published | old | new | old | reads our rename again |
+| Our upload, before the state is saved | old | new | new | settles the base |
+| Part of a folder is renamed | old | both | either | rule 1 finishes it |
+
+A list that already holds two different files of one name is left as it is, on every device that can keep both. A disk that cannot lists the other as a skipped file.
+
+The library gives a renamed note its new path as each file is renamed, so its versions, colour and place stay with it. An edit saved in the instant between the two writes the old name; on a disk that keeps both, both texts stay.
 
 ### Conflict copies made by other tools
 
@@ -391,6 +423,7 @@ A round runs on app start, focus return, edits settling (120 s), leaving the app
 
 **Android** may stop an app in the background: from Android 14 it [freezes one 10 seconds after it is cached](https://source.android.com/docs/core/perf/cached-apps-freezer), and it may end it at any time. The words and any rename are on disk first, so then nothing is lost, and the next open sends it: always on this device, usually on the others within seconds, otherwise when Delupad is next opened here. There is no background service and no scheduled job: they cost battery and a permission or a notice. A failed round is tried again: every 2 minutes while the app is in front, growing to 30 minutes while it is not, and at once when the person comes back to the app. A spent daily limit waits for midnight UTC instead. That is how a server that is back is found on the desktop, which has no "network is back" event here; Zed reconnects the same way, with a doubling wait and a fixed cap. It pulls (changes, blobs, graph fold, three-way apply) and then pushes (diff, blob uploads, sealed manifest), and never blocks typing.
 
+- **The person's files first.** An upload sends notes and pictures before the app's own files under `.delu/`. After a library's first upload, which is one round, at most 50 of the app's own files go in one (`OWN_FILES_A_ROUND`), and the rest go in rounds that start at once. So a note written while they go out waits for at most 50 of them. All the person's files and all deletes go in the round that finds them: a rename arrives whole and is never taken for a delete. What a merge of two published heads wrote is not held back.
 - **One folder's record.** What a device remembers of its last sync holds for one folder, at one path: the record carries the path and a stamp the folder has under `.delu/library/`, and counts only when both match. A folder moved, renamed or copied, or put back from an older backup, is synced as new, which keeps both sides: nothing is deleted, changed notes keep both versions, and a note deleted while the folder was away comes back.
 - **Pulling never overwrites typing.** The round hashes each local file when it plans, and again before replacing it. A changed file is skipped and left for the next round. Writes go through a temporary file and a rename, the history hook keeps the previous text as a version first, and an open note takes the merged text through the same path as the folder watcher.
 - **Two commits and a journal.** A sealed manifest is journaled before it is sent. One the server did not acknowledge waits, and is sent again byte for byte at the start of the next round: it may be on the server already, when only the reply was lost or an error came after it was stored. It is dropped in one case, when both of these hold: this device has since taken in changes it does not build on, and the server never took it. Sent then, it would put the merge base back to before those changes, and they would be added to a note a second time. The device knows the server never took it from the change feed: it checks the newest row it knows and the keys, then reads the feed to its end, and the manifest's blob id is in no row, there or in any earlier read since it was sealed. When that read fails or is not whole, it does not know, and sends the manifest again as it was. After a drop the same round sends the changes from the files, where they still are, in a new manifest. A manifest has no number of its own; its blob id is random and new each time, so no id ever names two contents. A server that hid the stored one and shows it later shows a side branch by an enrolled device, which merges like any other. No text is lost, but a line can stand twice, and an edit or a delete the person took back since can be made again; the text it replaces is in History or the Trash. The manifest PUT is the push's commit point, and data blobs uploaded before it are inert until it lands. A killed round resumes without repeating a conflict. While a manifest the server answered with 429 or a 5xx is still waiting, the app never shows the library as synced: after a 429 it says "Syncing", after a 5xx it says why.

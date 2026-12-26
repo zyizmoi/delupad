@@ -1,6 +1,6 @@
 # Sync never misses a note, never strands the last edit, never litters
 
-Status: design, 26 December 2026. Slices 1, 3 and 5 are built. It covers three faults a two-device trial found. Sync has not been switched on for anyone, so nothing here migrates or cleans up an old library. The merge of two versions of one note does not change ([sync protocol](sync-protocol.md), section 3).
+Status: design, 26 December 2026. Slices 1 and 3 are built. It covers three faults a two-device trial found. Sync has not been switched on for anyone, so nothing here migrates or cleans up an old library. The merge of two versions of one note does not change ([sync protocol](sync-protocol.md), section 3).
 
 **Waits for the owner:** the numbering in 1.3, rule 4, and the sentence for the constitution in 1.6. Everything else can be built now.
 
@@ -8,7 +8,7 @@ What a person can rely on:
 
 1. Every note reaches every device, whatever its name. A file that could not be saved here is named on the Sync page, and the page never says plain "Synced" while there is one.
 2. The last edit is on disk before you leave the app, and it is sent then or at the next open. It is never forgotten.
-3. Joining a synced copy adds no files of the app's own making.
+3. Joining a synced copy adds no files of the app's own making. **Built.**
 
 ## 1. Names that differ only in capitals
 
@@ -34,39 +34,25 @@ We follow Dropbox. A device that may be a phone has nobody to rename files by ha
 
 **One name is one name on every device.** Two paths are the same name when they are equal after Unicode case folding and canonical decomposition (NFD). That is how [ext4 folders with casefold](https://www.kernel.org/doc/html/latest/admin-guide/ext4.html) compare, and APFS is [insensitive to both](https://developer.apple.com/library/archive/documentation/FileManagement/Conceptual/APFS_Guide/FAQ/FAQ.html). So "é" typed as one character or as two is the same name. No disk is probed: a Linux device follows the same rule, or its notes could not reach the others.
 
-Before a round plans anything, the three lists (last synced, here, there) are settled, folders first:
+Rules 1 to 3 (folders, one note with a new spelling, the same bytes with no history) are built: [sync protocol](sync-protocol.md), "One name on every device". `settle` holds them, and takes rules 4 and 5.
 
-1. **A folder** has one spelling. If only one side changed it, that side's; if both did, theirs.
-2. **One note, new spelling.** The last synced list has the name once and each side has it at most once: it is the same note. Its spelling is settled as in rule 1, and its text merges as always. A difference only in how an accent is stored is never sent as a rename; theirs stays.
-3. **Same bytes, no history.** Both sides have it and the last synced list does not: one note, their spelling.
+The app learns of renames as they are made, through `HistoryHook::after_rename`, not from a list in the round's report: a round that fails later would lose the report, and with it the renamed note's id.
+
 4. **Two notes** *(waits for the owner)*. The texts differ and there is no history: both stay. The one that is not in the synced copy yet becomes "Trial twin (2)", the app's own numbering, with the first free number. Of two on one device, the one that is not in the last synced list is numbered; if neither is, the later in byte order.
 5. **A numbering made elsewhere is followed.** If a synced note here is gone from their list, a twin stands there, and their list has a new numbered name with the text we last synced, this device's note moves to that name, with any edit made since. Without this rule the edit would merge into the other note.
 
-Pictures and other files follow the same rules. The app's own files under `.delu/` are left out: the app names them.
-
-**Two devices at once.** When both publish before either pulls, each device merges the same two lists in the same order (by manifest id). The rules are a pure function of those lists: no clock, device name or random number. Both therefore write the same names and bytes, and the next merge finds nothing to do. Nothing bounces, because a spelling that this disk cannot take is mapped again before each plan and is never published.
+Pictures and other files follow the same rules.
 
 **Exactly the same name today**, for comparison: two new notes called "Trial twin" on two devices become one note that shows both versions; two pictures become two files. That stays. It also covers the rare third device that picks the same number at the same moment: one note with both versions, and no text lost.
 
 **If the owner chooses "one note with both versions" instead:** rule 4 across devices becomes "rename ours to their spelling", and the ordinary merge does the rest. That is one arm of `settle`, and rule 5 and the links in 1.4 are not built. Two on one device are still numbered.
 
-### 1.4 The change
+### 1.4 What rules 4 and 5 still need
 
 | Where | What |
 |---|---|
-| `crates/delu-sync/src/names.rs`, new | `fold(path) -> String`: NFD, case fold, NFD. An ASCII path takes a short way. `unicase` (`UniCase::to_folded_case`) and `unicode-normalization`; both are in `Cargo.lock` already. Lower-casing is not enough: "Straße" and "STRASSE" are one name on some of these disks |
-| same | `settle(base, ours, theirs) -> Settled { base_moves, our_moves, their_moves }`, the only place that holds rules 1 to 5. Each move is (from, to) |
-| same | `numbered(path, taken)`: "name (2).ext", then 3 and on. `taken` compares folded names in all three lists |
-| `resolve_remote_once`, `engine.rs:2703` | Calls `settle` on (base, acc, head) before `merge_head_entries`, re-keys the three lists and `left_out`, and keeps the old spelling for `resolve_entry_conflict`, which looks versions up by path. A renamed entry keeps its blob: nothing is uploaded again |
-| `sync_round`, before `plan_paths` (about `engine.rs:5085`) | Calls `settle` on (last synced, local, remote). Does `our_moves` on disk, then re-keys the lists. The plan that follows is an ordinary one, so `planner.rs` does not change and no new intent is needed: after a crash the next round finds the file at its new name |
-| the same step | If a move is refused, both paths are skipped with that reason. The other file is not written |
-| `rename_now`, `crates/delu-native/src/fs_vault.rs:145` | If `to` exists and is the same file as `from`, renames in place, each folder of the path whose spelling differs first. Today it answers `AlreadyExists` |
-| `HistoryHook`, `engine.rs:225` | New `before_rename(path, bytes)`: keeps a version, as before an overwrite. The rename itself runs in `EditorLockedVault` under the library lock |
-| `RoundReport` | New `renamed: Vec<(String, String)>`: the moves done on this disk |
-| `Store::finish_sync_removed`, `crates/delu-doc/src/store.rs:8835` | Takes `renamed` and gives each note its new path before it lists the folder, so its versions, colour and place stay with it. Without this, the note's id would stay on the old name, which now holds the other note |
-| same, after it | Links follow a numbered note (rule 4 or 5; a new spelling needs nothing, links ignore case). It builds the `relink::Rewrite` that a rename in the app builds (`store.rs:5710`), and leaves out the notes this round wrote: a link in those means the other note. An Obsidian vault set not to update links is respected, as it is today |
-
-An open note is saved before a round starts (`flush_inner` in `dsync_run`). If someone types while the file is renamed, the next save finds other text at the old name and takes the existing "changed on disk" path; it never writes over the other note.
+| `crates/delu-sync/src/names.rs` | Rules 4 and 5 in `settle`, and `numbered(path, taken)`: "name (2).ext", then 3 and on. `taken` compares folded names in all three lists |
+| `Store::follow_sync_renames`, `crates/delu-doc/src/store.rs` | Links follow a numbered note (rule 4 or 5; a new spelling needs nothing, links ignore case). It builds the `relink::Rewrite` that a rename in the app builds, and leaves out the notes this round wrote: a link in those means the other note. An Obsidian vault set not to update links is respected, as it is today |
 
 ### 1.5 A skipped file is shown
 
@@ -82,61 +68,31 @@ The reason: without it, one of the two notes cannot exist on the other device at
 
 ## 2. The last edit before you leave
 
-Built: leaving the app and quitting it, see [sync protocol](sync-protocol.md), section 7.6.
+Leaving the app sends the last edit: built, see [sync protocol](sync-protocol.md), section 7.6. What is left is quitting.
+
+### 2.4 Quitting a computer app
+
+| | |
+|---|---|
+| macOS | ⌘Q saves and hides the app at once. If `has_unsent` says so, or a round is running, the app stays hidden for at most 5 seconds until the round ends, then quits. With nothing unsent it quits at once. A click in the Dock or a second launch in that time reaches the same process: the quit is cancelled and the window comes back as it was |
+| Windows, Linux | Quits at once and sends at the next open. GPUI cannot hide the app there (`hide` is empty on both), and a second launch starts a second process (`main.rs:584`: no single-instance guard) that would run a round on the same sync state as the one still leaving. Switching to another window before quitting sends the edit already |
+| Logging out, shutting down, a restart for an update | Quits at once and sends at the next open |
+
+Built in `quit` (`app.rs:926`): after `save_for_close`, on macOS only, `cx.hide()` and a wait on the round raced with `SEND_WAIT` (5 s), in the shape of the `QuitDeadline` wait that is there. Becoming active again clears the wait. `cx.hide()` makes the window inactive, which must not start a second check.
+
+**At the next open** the round that starts with the app already compares the disk with the last synced list, so it sends what was left. Nothing new is needed.
 
 ## 3. Joining a synced copy
 
-### 3.1 Cause
+Built. The rules are in the [sync protocol](sync-protocol.md) (sections 4 and 7.6).
 
-A new device that already has a copy of the library has every app file too, some of them older than the synced ones, and no last synced list. `classify` (`crates/delu-sync/src/strategy.rs:46`) knows a rule for logs and two format files. All other app files get "keep both": a second file "05 (conflict …).json" for each of the 64 shards of each device. That made 262 files, and most of 520 uploads.
+## 4. Slices
 
-The extra shards change nothing a person sees, but they are read for ever: `kind_of` (`crates/delu-doc/src/meta.rs`) takes such a file for the shard it is a copy of. Any other extra file is never read.
-
-A note written meanwhile waits because the list of files is published once, after the last upload. Sending notes first in the same round would not help: the round listed the files before that note existed.
-
-### 3.2 Which file is what
-
-| Under `.delu/` | Kind | When two versions meet without history |
-|---|---|---|
-| `library/meta/<device>/00…3f.json`, the older `<device>.json` | One writer; everyone reads | **Union:** for each item and field the later stamp, as the app does when it reads them |
-| `library/meta/<device>/device.json` | One writer; no stamp | **Theirs.** The device it names writes it again when its name changes |
-| `library/.gitignore` | Derived: the same text in every new library | **Theirs** |
-| `graph/places.json` | Shared | **Union:** entries of both; where both have one, theirs |
-| `folder-order` | Shared | **Theirs, then our lines that it lacks.** A second file is never read |
-| `annotations/*.jsonl`, `graph/*.jsonl` | Shared logs | Union of lines, as today |
-| `format.json`, `library/format.json` | Shared | As today |
-| `drafts/`, `voice/`, `orphaned/`, `repairs/`, `library/trash/`, `library/themes/` | The person's words or files, one file for each thing | Keep both, as today. Two versions are rare, and dropping one could lose words |
-| Everything else | This device only | Never sent (`is_synced`) |
-
-The union of a shard is safe although it cannot see a removal: a field that its own device had dropped can come back, and that device drops it again when it next writes the shard (`clean` in `meta.rs`).
-
-### 3.3 The change
-
-| Where | What |
-|---|---|
-| `MergeStrategy`, `classify` | Three new arms, for paths under `.delu/` only: `StampedUnion` (shards), `EntryUnion` (`places.json`, `folder-order`), `TakeTheirs` (`device.json`, `.gitignore`) |
-| `crates/delu-sync/src/own_files.rs`, new | The two unions as pure functions of the bytes. Stamped: `{v, items: {id: {field: [value, stamp]}}}`; at an equal stamp the larger bytes win, so both devices agree. Fields it does not know come from theirs. A file that does not parse gives way to the other one; if neither parses, theirs. The JSON shape is written down here, as `delu-sync` does not depend on `delu-doc` or `delu-graph` |
-| `planner.rs`, the last arm | The unions plan as `Merged(text)`, the third as `TakeTheirs`. The same code settles two published versions in `resolve_entry_conflict` |
-| push, `engine.rs:5744` | `to_send` is sorted: the person's files first (notes, pictures), then the app's. At most 50 of the app's own files (`OWN_FILES_A_ROUND`) go in one round. The rest go in `push_skips`, which already keeps a path out of the published list, and `RoundReport.more` (new) is set |
-| `dsync_round_done` | `more` starts the next round at once, with a new look at the disk, and the status stays "Syncing…" |
-
-All the person's files and all deletes go in the round that finds them, so a rename arrives whole and is never taken for a delete. A note written while the app's files go out waits for at most 50 of them: about 40 s at the trial's speed, instead of 7 minutes. The first upload of a whole library is still one round.
-
-## 4. What goes
-
-- "Keep both" for the files in 3.2 that have a rule now.
-- `Places::merged` (`crates/delu-graph/src/places.rs:84`), written for syncing and called by nobody, with its tests.
-
-## 5. Slices
-
-Each can be merged by itself. Slices 1 (leaving sends the last edit), 3 (a skipped file is shown) and 5 (quitting on a Mac sends first) are built.
+Each can be merged by itself. Slices 1 (leaving sends the last edit), 2 (joining adds no files), 3 (a skipped file is shown) and 5 (quitting on a Mac sends first) are built.
 
 | | Slice | Proved by |
 |---|---|---|
-| 2 | **Joining adds no files** (3.3) | `joining_with_an_older_copy_makes_no_second_file`, `a_note_does_not_wait_for_the_apps_own_files`, `a_rename_goes_whole_while_own_files_wait` (`engine_harness/joining.rs`); `the_later_stamp_wins_both_ways_round`, `a_damaged_shard_gives_way` (`own_files.rs`) |
-| 4 | **One name everywhere** (1.4). Rules 1 to 3 can start; rules 4 and 5 and the links wait for the owner | `names.rs`: `accents_and_capitals_fold_to_one_name`, `settling_is_the_same_on_both_devices` (random lists; settling twice changes nothing). `engine_harness/one_name.rs`: `twins_made_on_two_devices_both_reach_both`, `twins_published_at_once_settle_without_a_bounce`, `an_edit_follows_its_note_to_the_numbered_name`, `a_capitals_only_rename_never_leaves_the_note_missing`, `a_folder_spelling_is_published_once`, `twin_pictures_both_stay`. `fs_vault.rs`: `a_new_spelling_renames_in_place`. `delu-doc`: `a_numbered_note_keeps_its_versions_and_its_links` |
-
-The engine tests need a disk that ignores capitals on every machine that runs them: `MemoryVault::folding()` in `crates/delu-ports/src/testing.rs`, which finds a file by its folded name and lists the spelling it was given. Each engine test runs with one folding and one ordinary vault, then with two of each.
+| 4 | **One name everywhere**: rules 4 and 5 and the links, which wait for the owner (rules 1 to 3 are built) | `engine_harness/one_name.rs`: `twins_made_on_two_devices_both_reach_both`, `an_edit_follows_its_note_to_the_numbered_name`, `twin_pictures_both_stay`. `delu-doc`: `a_numbered_note_keeps_its_versions_and_its_links` |
 
 **Once on real devices,** after slice 4: the trial's own steps with a phone and a computer. Rename by title, then Home, five times; twins made on both while offline; join with an older copy, then write a note at once.
 

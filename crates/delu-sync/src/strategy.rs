@@ -13,6 +13,13 @@ pub enum MergeStrategy {
     EpochMax,
     /// `.delu/library/format.json`: one whole copy wins, the newer layout, else the synced one.
     LibraryMarker,
+    /// One device's library metadata under `.delu/library/meta/`: for each item and field the
+    /// later stamp.
+    StampedUnion,
+    /// `.delu/graph/places.json` and `.delu/folder-order`: the entries of both.
+    EntryUnion,
+    /// A file that is derived, or that its own device writes again: the synced one.
+    TakeTheirs,
     /// Anything else: both sides are kept, as a clash pair in a text file and as a second
     /// file for the rest, and for Delupad's own files under `.delu/`.
     ConflictCopy,
@@ -34,7 +41,8 @@ fn file_name(path: &str) -> &str {
 ///
 /// `.md` files merge three-way, `.jsonl` files under `.delu/annotations/` are unioned,
 /// `.delu/format.json` keeps the larger epoch, `.delu/library/format.json` is taken whole,
-/// and everything else keeps both copies.
+/// the app's metadata files have rules of their own (section 4 of the sync protocol), and
+/// everything else keeps both copies.
 ///
 /// ```
 /// use delu_sync::{MergeStrategy, classify};
@@ -52,6 +60,12 @@ pub fn classify(path: &str) -> MergeStrategy {
     if lower == LIBRARY_MARKER || lower.ends_with("/.delu/library/format.json") {
         return MergeStrategy::LibraryMarker;
     }
+    let own = lower
+        .strip_prefix(".delu/")
+        .or_else(|| lower.split_once("/.delu/").map(|(_, rest)| rest));
+    if let Some(rule) = own.and_then(own_file_rule) {
+        return rule;
+    }
     let ext = std::path::Path::new(name)
         .extension()
         .and_then(|e| e.to_str());
@@ -62,6 +76,31 @@ pub fn classify(path: &str) -> MergeStrategy {
         }
         _ => MergeStrategy::ConflictCopy,
     }
+}
+
+/// The rule for the file at `rest` (lower case) under a `.delu/` folder, where it has one of
+/// its own.
+fn own_file_rule(rest: &str) -> Option<MergeStrategy> {
+    match rest {
+        "folder-order" | "graph/places.json" => return Some(MergeStrategy::EntryUnion),
+        "library/.gitignore" => return Some(MergeStrategy::TakeTheirs),
+        _ => {}
+    }
+    let meta = rest.strip_prefix("library/meta/")?;
+    let Some((_, name)) = meta.split_once('/') else {
+        // The one file a device had before shards.
+        return std::path::Path::new(meta)
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
+            .then_some(MergeStrategy::StampedUnion);
+    };
+    if name == "device.json" {
+        return Some(MergeStrategy::TakeTheirs);
+    }
+    let shard = name.strip_suffix(".json")?;
+    let number = u8::from_str_radix(shard, 16).ok()?;
+    (shard.len() == 2 && shard.bytes().all(|b| b.is_ascii_hexdigit()) && number < 64)
+        .then_some(MergeStrategy::StampedUnion)
 }
 
 fn sanitize(s: &str) -> String {
@@ -173,6 +212,28 @@ mod tests {
             classify(".delu/library/format.json"),
             MergeStrategy::LibraryMarker
         );
+    }
+
+    #[test]
+    fn the_apps_own_files_have_rules() {
+        use MergeStrategy::{ConflictCopy, EntryUnion, StampedUnion, TakeTheirs};
+        for (path, rule) in [
+            (".delu/library/meta/ab12/00.json", StampedUnion),
+            (".delu/library/meta/ab12/3F.json", StampedUnion),
+            ("v/.delu/library/meta/ab12.json", StampedUnion),
+            (".delu/library/meta/ab12/device.json", TakeTheirs),
+            (".delu/library/.gitignore", TakeTheirs),
+            (".delu/graph/places.json", EntryUnion),
+            (".delu/folder-order", EntryUnion),
+            (".delu/library/meta/ab12/40.json", ConflictCopy),
+            (".delu/library/meta/ab12/00 2.json", ConflictCopy),
+            (".delu/library/meta/ab12/+1.json", ConflictCopy),
+            (".delu/library/themes/a.json", ConflictCopy),
+            ("library/meta/ab12/00.json", ConflictCopy),
+            ("folder-order", ConflictCopy),
+        ] {
+            assert_eq!(classify(path), rule, "{path}");
+        }
     }
 
     #[test]

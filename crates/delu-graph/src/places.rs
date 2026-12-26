@@ -74,29 +74,6 @@ impl Places {
         p
     }
 
-    /// Merges another device's places into these: aliases and tracked notes from both
-    /// sides survive, and where the two sides disagree (the same old path now leads to
-    /// two places, or a tracked note was seen differently) the other side's entry wins
-    /// only when this side has none — a local rename is never silently undone. The caps
-    /// are applied to the result. For syncing `places.json`, whose edits would otherwise
-    /// overwrite each other wholesale.
-    #[must_use]
-    pub fn merged(&self, other: &Self) -> Self {
-        let mut next = self.clone();
-        for (from, to) in &other.aliases {
-            next.aliases
-                .entry(from.clone())
-                .or_insert_with(|| to.clone());
-        }
-        for (path, seen) in &other.tracked {
-            next.tracked
-                .entry(path.clone())
-                .or_insert_with(|| seen.clone());
-        }
-        next.cap();
-        next
-    }
-
     /// The file's text.
     #[must_use]
     pub fn to_json(&self) -> String {
@@ -352,16 +329,5 @@ mod tests {
         let p = Places::parse(&text);
         assert_eq!(p.aliases().count(), MAX_ALIASES);
         assert_eq!(p.tracked.len(), MAX_TRACKED);
-    }
-
-    #[test]
-    fn merging_keeps_both_sides_and_never_undoes_a_local_rename() {
-        let mine = Places::default().moved([("a.md", "mine/a.md")]);
-        let theirs = Places::default()
-            .moved([("b.md", "theirs/b.md")])
-            .moved([("a.md", "theirs/a.md")]);
-        let both = mine.merged(&theirs);
-        assert_eq!(both.resolve("b.md"), "theirs/b.md");
-        assert_eq!(both.resolve("a.md"), "mine/a.md", "the local rename wins");
     }
 }

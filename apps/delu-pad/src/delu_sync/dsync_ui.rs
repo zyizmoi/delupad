@@ -2495,7 +2495,9 @@ impl Workspace {
                 } else {
                     told.clone().filter(|_| !held || n.delu_busy > 1)
                 };
-                if held && !unknown {
+                // The app's own files left for later go now, a round at a time.
+                let more = report.more && told.is_none() && !unknown;
+                if more || (held && !unknown) {
                     self.sync.status = Status::Syncing;
                 } else if let Some(why) = n.delu_failed.as_ref().filter(|_| told.is_some()) {
                     self.sync.status = Status::Failed(said(why, &[]));
@@ -2512,6 +2514,9 @@ impl Workspace {
                 self.sync_rescan(cx);
                 self.sync_refresh_open(cx);
                 self.dsync_refresh_devices(cx);
+                if more {
+                    self.dsync_run(cx);
+                }
             }
             Err(e) => {
                 crate::logging::write(&format!("Delu Sync failed: {e}"));
