@@ -1,6 +1,6 @@
 // Short tests of the real Android app on a phone (README.md).
 //   node flows.mjs [flow|all] [runs] [check-to-break]     flow: newnote selection back drawer clipboard
-//   rotate title resume
+//   rotate title resume link
 import * as phone from './lib.mjs';
 import { check, sleep, summary } from '../mac-ui/shared.mjs';
 import { changed } from '../mac-ui/lib.mjs';
@@ -147,6 +147,21 @@ const FLOWS = {
       await leave();
     }
     await check('kept', saved(title, want), 1500);
+  },
+
+  /**
+   * A link closed, and Return, at machine speed: the letters right behind them arrive. Each is one
+   * `input` command, so its keys follow one another with no pause.
+   */
+  async link() {
+    const title = newTitle();
+    await newNote(title, 'maple stone');
+    await check('typed', holds(title, 'maple stone'));
+    phone.input(`text '%s[[Ink]]abcdef%s[[Oak]]ghijkl'`);
+    phone.input('keyevent ENTER M N O P Q R');
+    if (broken !== 'letters') phone.input(`text 'stu'`);
+    await leave();
+    await check('letters', saved(title, 'maple stone [[Ink]]abcdef [[Oak]]ghijkl\n\nmnopqrstu'));
   },
 
   /** Hold a word, drag the selection's handle, Aa, Bold, then Undo. */

@@ -750,17 +750,18 @@ impl AndroidWindow {
         Some(ShownField { field, text, anchor, head, composing })
     }
 
-    /// Tell the keyboard what the editor holds now. It starts over only if that is not what its
-    /// own calls left.
+    /// Tell the keyboard what the editor holds now. It starts over only if the calls it makes for
+    /// the text it knows count no more ([`ImeSession::oldest`]).
     fn report_to_keyboard(&self) {
         let Some(shown) = self.read_field() else {
             return;
         };
-        let (seq, secret) = {
+        let (oldest, seq, secret) = {
             let state = self.state.borrow();
-            (state.keyboard.seq, state.secret_input)
+            let oldest = state.keyboard.session.oldest();
+            (oldest, state.keyboard.seq, state.secret_input)
         };
-        super::ime_queue::report(&shown, seq, secret);
+        super::ime_queue::report(&shown, oldest, seq, secret);
         let mut state = self.state.borrow_mut();
         state.keyboard.session.told(&shown.text, shown.anchor..shown.head);
         state.keyboard.shown = Some(shown);

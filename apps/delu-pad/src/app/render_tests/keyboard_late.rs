@@ -561,3 +561,42 @@ fn random_edits_with_a_late_keyboard_undo_to_the_opened_note(cx: &mut TestAppCon
         assert_eq!(texts(&phone.lines(cx)), texts(&last), "{}", phone.story);
     }
 }
+
+/// `ImeActivity`'s rule for a report: whether it starts the keyboard's connection over. Android
+/// takes nothing from the connection it replaces, so a key on its way there is lost.
+fn restarts(held: i32, phone: &Phone) -> bool {
+    held < phone.session.oldest()
+}
+
+impl Phone {
+    /// The keyboard sends `op`, and `next` before it has heard what the editor made of it.
+    #[track_caller]
+    fn and_at_once(&mut self, cx: &mut VisualTestContext, op: ImeOp, next: &str) {
+        let held = self.known.0;
+        self.call(op);
+        self.hear(cx);
+        assert!(!restarts(held, self), "the key after it is lost");
+        self.queue.push_back((held, commit(next)));
+        self.hear(cx);
+    }
+}
+
+/// A shortcut that rewrites the line, and Return, which moves to another one, leave the keyboard
+/// connected: the next letter arrives.
+#[gpui::test]
+fn a_letter_right_after_the_keyboards_own_change_of_text_arrives(cx: &mut TestAppContext) {
+    let (mut phone, cx) = Phone::on_line(cx, "see\n", 1);
+    for letter in [" ", "[", "[", "I", "n", "k", "]"] {
+        phone.call(commit(letter));
+        phone.hear(cx);
+    }
+    phone.and_at_once(cx, commit("]"), "a");
+    assert_eq!(phone.body(cx), ["see Inka"]);
+    phone.and_at_once(cx, commit("\n"), "b");
+    assert_eq!(phone.body(cx), ["see Inka", "b"]);
+    // the writer's finger on another line is not the keyboard's doing: it starts over
+    let held = phone.known.0;
+    phone.tap(cx, 1, 0);
+    phone.hear(cx);
+    assert!(restarts(held, &phone));
+}
