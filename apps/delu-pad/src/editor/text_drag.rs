@@ -250,7 +250,7 @@ pub(crate) struct MovedRun {
     pub marks: Vec<(String, String, String, String)>,
     /// Every comment the frame's map moved: (id, new quote, before, after).
     pub remapped: Vec<(String, String, String, String)>,
-    /// Where each comment on the source block stood, as the margin paints it.
+    /// Where each comment on the source block stood, painted or waiting on its Undo.
     pub painted: Vec<(String, Range<usize>)>,
 }
 /// The floating copy and the paragraphs a cross-block drag paints. At a valid
@@ -5004,33 +5004,35 @@ impl Editor {
                     });
                     let mut move_info = move_info;
                     if let (Some(info), Some(frame)) = (move_info.as_mut(), stored.as_ref()) {
-                        for (block, marks) in &self.margin.by_block {
-                            let block = delu_doc::model::BlockId(*block);
-                            for mark in marks {
-                                // As painting has it: a range that typing has pushed off its
-                                // words says nothing about where they are.
-                                let text = self.core.text_of(block);
-                                if text.and_then(|t| t.text.get(mark.range.clone()))
-                                    != Some(mark.quote.as_str())
-                                {
-                                    continue;
-                                }
-                                if block == info.block {
-                                    info.painted.push((mark.ann.clone(), mark.range.clone()));
-                                }
-                                let mapped = frame.map.mark_range(block, mark.range.clone());
-                                if let Some((new_block, range)) = mapped
-                                    && let Some(text) =
-                                        frame.blocks.iter().find(|b| b.id == new_block)
-                                    && let Some(quote) = text.text.text.get(range.clone())
-                                {
-                                    info.remapped.push((
-                                        mark.ann.clone(),
-                                        quote.to_owned(),
-                                        text.text.text[..range.start].to_owned(),
-                                        text.text.text[range.end..].to_owned(),
-                                    ));
-                                }
+                        let drawn = self.margin.by_block.iter().flat_map(|(block, marks)| {
+                            marks
+                                .iter()
+                                .map(move |m| (*block, &m.ann, &m.range, &m.quote))
+                        });
+                        let unshown = self.margin.unshown.iter();
+                        let unshown = unshown.map(|(block, a, r, q)| (*block, a, r, q));
+                        for (block, ann, was, words) in drawn.chain(unshown) {
+                            let block = delu_doc::model::BlockId(block);
+                            // As painting has it: a range that typing has pushed off its words
+                            // says nothing about where they are.
+                            let text = self.core.text_of(block);
+                            if text.and_then(|t| t.text.get(was.clone())) != Some(words.as_str()) {
+                                continue;
+                            }
+                            if block == info.block {
+                                info.painted.push((ann.clone(), was.clone()));
+                            }
+                            let mapped = frame.map.mark_range(block, was.clone());
+                            if let Some((new_block, range)) = mapped
+                                && let Some(text) = frame.blocks.iter().find(|b| b.id == new_block)
+                                && let Some(quote) = text.text.text.get(range.clone())
+                            {
+                                info.remapped.push((
+                                    ann.clone(),
+                                    quote.to_owned(),
+                                    text.text.text[..range.start].to_owned(),
+                                    text.text.text[range.end..].to_owned(),
+                                ));
                             }
                         }
                     }

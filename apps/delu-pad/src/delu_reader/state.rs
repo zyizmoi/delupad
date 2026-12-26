@@ -1128,6 +1128,9 @@ pub(crate) struct DeluReader {
     /// Dropped runs and the quotes they took with them, so one undo puts the
     /// author's marks back on the words they were on. Bounded: the last 8 drags.
     pub(crate) move_history: Vec<(String, Vec<(String, String, String, String)>)>,
+    /// A drop just saved its marks' old places: the next change may be its Undo, which finds
+    /// them only if it is synced before anything else is typed.
+    pub(crate) drop_unanswered: bool,
     pub(crate) spend: super::runtime::SharedSpend,
     /// The provider and model the session runs on now (rebuilt when the settings change).
     pub(crate) choice: Option<super::provider::Choice>,
@@ -1255,6 +1258,7 @@ impl DeluReader {
             pending_move: None,
             changed_library: false,
             move_history: Vec::new(),
+            drop_unanswered: false,
             spend: {
                 let p = crate::settings::prefs().reader;
                 let mut s =

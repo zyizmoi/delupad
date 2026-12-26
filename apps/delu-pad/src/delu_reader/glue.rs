@@ -1157,6 +1157,7 @@ impl Workspace {
         self.reader.left_waiting.clear();
         self.reader.pending_move = None;
         self.reader.move_history.clear();
+        self.reader.drop_unanswered = false;
         self.reader.wake_at = None;
         self.reader.gate_nothing = false;
         self.reader.nothing_until = 0;
@@ -2378,6 +2379,7 @@ impl Workspace {
         }
         if !moved.marks.is_empty() && !moved.old_md.is_empty() {
             self.reader.move_history.push((moved.old_md, moved.marks));
+            self.reader.drop_unanswered = true;
             if self.reader.move_history.len() > 8 {
                 self.reader.move_history.remove(0);
             }
@@ -5926,6 +5928,19 @@ impl Workspace {
                 });
             }
         }
+        let unshown = cx
+            .try_global::<UndoList>()
+            .into_iter()
+            .flat_map(UndoList::running)
+            .filter_map(|(id, ..)| anchors.get(id).map(|(_, segs)| (id, segs)))
+            .flat_map(|(id, segs)| {
+                segs.iter().filter_map(move |(i, r)| {
+                    let (block, text) = texts.get(*i)?;
+                    let quote = text.get(r.clone())?.to_owned();
+                    Some((*block, id.to_owned(), r.clone(), quote))
+                })
+            })
+            .collect();
         let highlights = self.reader.highlights.iter();
         let told = self
             .reader
@@ -5952,6 +5967,7 @@ impl Workspace {
         ed.update(cx, |e, cx| {
             e.core.anchored = anchored;
             e.margin.by_block = by_block;
+            e.margin.unshown = unshown;
             e.margin.told = told;
             e.margin.active = active;
             e.margin.selected = selected;
