@@ -57,6 +57,10 @@ fn a_capitals_only_rename_never_leaves_the_note_missing() {
         assert!(report.skip_reasons.is_empty(), "{report:?}");
         assert!(report.remote_deletes.is_empty(), "{report:?}");
         assert_eq!(read_text(pair.vault_b, "Trial.md"), "the note trial.md\n");
+        // The folder watcher reports both names: neither is an edit of the person's.
+        let written: Vec<&str> = report.written.iter().map(|w| w.path.as_str()).collect();
+        assert_eq!(written, ["trial.md", "Trial.md"]);
+        assert!(!futures::executor::block_on(pair.b.has_unsent()).unwrap());
         settled_as(&mut pair, &["Trial.md", "other.md"]);
     });
 }
@@ -160,6 +164,7 @@ fn a_rename_that_cannot_be_made_skips_both_spellings_and_deletes_nothing() {
         for _ in 0..2 {
             let report = round(&mut pair.b);
             assert_eq!(report.skipped_dirty, ["trial.md", "Trial.md"]);
+            assert_eq!(report.skip_reasons.len(), 1, "one line for one file");
             assert_eq!(files_in(pair.vault_b), ["trial.md"]);
             assert_eq!(read_text(pair.vault_b, "trial.md"), text);
         }

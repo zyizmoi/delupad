@@ -836,7 +836,7 @@ mod restored_server {
 
         fn assert_synced(&mut self) {
             let status = self.status();
-            assert!(matches!(status, Status::Synced(_)), "{status:?}");
+            assert!(matches!(status, Status::Synced(..)), "{status:?}");
         }
 
         fn write(&self, name: &str, text: &str) {
@@ -928,7 +928,7 @@ mod restored_server {
 
         let (why, _, status) = done(&mut app, false);
         assert_eq!(why, None);
-        assert!(matches!(status, Status::Synced(_)), "{status:?}");
+        assert!(matches!(status, Status::Synced(..)), "{status:?}");
         let left_out = delu_sync::engine::RoundReport {
             unread: true,
             ..Default::default()
@@ -1505,8 +1505,324 @@ mod restored_server {
         app.http.server.lock().unwrap().net.offline = false;
         app.ws.update(app.cx, |w, cx| {
             w.sync_catch_up_on_focus(crate::time::now_ms(), cx);
-            assert!(w.sync.native.delu_debounce.due(crate::time::now_ms()));
         });
+        app.cx.run_until_parked();
+        app.assert_synced();
+    }
+
+    /// Another device of the same library: what reached the server, and what it sends.
+    struct Peer {
+        http: FakeHttp,
+        secrets: MemorySecretStore,
+        notes: MemoryVault,
+        state: MemorySyncStateStore,
+        vault: VaultId,
+    }
+
+    impl Peer {
+        /// Joins the library the window is bound to, and takes what is there.
+        fn join(app: &App<'_>, session: &mut VaultSession) -> Peer {
+            let secrets = MemorySecretStore::new();
+            pair(&app.http, &app.secrets, session, &secrets, "Phone");
+            let peer = Peer {
+                http: app.http.clone(),
+                secrets,
+                notes: MemoryVault::new(),
+                state: MemorySyncStateStore::new(),
+                vault: session.vault_id,
+            };
+            peer.round();
+            peer
+        }
+
+        fn round(&self) {
+            let session = with_client(&self.http, &self.secrets, "Phone", |c| {
+                block_on(c.load_session(self.vault))
+                    .expect("load")
+                    .expect("session")
+            });
+            let clock = PlatformClock::default();
+            let mut rng = platform_random();
+            let mut engine = SyncEngine::new(
+                &self.http,
+                &self.secrets,
+                &self.notes,
+                &self.state,
+                &clock,
+                &mut rng,
+                NoopHistory,
+                config("Phone"),
+                session,
+                false,
+            );
+            block_on(engine.sync_round()).expect("phone round");
+        }
+
+        fn write(&self, name: &str, text: &str) {
+            let path = VaultPath::new(name).expect("path");
+            block_on(self.notes.write_if_unchanged(&path, "", text.as_bytes())).expect("write");
+        }
+
+        /// The note as the server has it.
+        fn reads(&self, name: &str) -> Option<String> {
+            self.round();
+            self.notes.get_string(name)
+        }
+    }
+
+    /// A window synced once, and another device to see what reaches the server.
+    fn synced_pair(cx: &mut TestAppContext) -> (App<'_>, Peer) {
+        let mut app = App::open(cx);
+        let mut session = create(&app.http, &app.secrets);
+        app.bind(session.vault_id);
+        app.sync();
+        app.assert_synced();
+        let peer = Peer::join(&app, &mut session);
+        app.sync();
+        app.assert_synced();
+        (app, peer)
+    }
+
+    /// The window goes to the background.
+    fn leave(app: &mut App<'_>) {
+        app.ws.update_in(app.cx, |w, window, cx| {
+            w.flush_on_window_inactive(window, cx)
+        });
+        app.cx.run_until_parked();
+    }
+
+    /// The watcher names `name`.
+    fn reported(app: &mut App<'_>, name: &str) {
+        let root = app.root.clone();
+        let paths = std::collections::BTreeSet::from([name.to_owned()]);
+        app.ws
+            .update(app.cx, |w, cx| w.dsync_reported(&root, &paths, false, cx));
+    }
+
+    fn waiting(app: &App<'_>) -> bool {
+        app.ws
+            .read_with(app.cx, |w, _| w.sync.native.delu_debounce.pending())
+    }
+
+    /// The Sync page's words for a note a folder of the same name keeps from being saved.
+    const KEPT_OUT: &str = "Could not save \"Theirs.md\" here. Check that there is free space and that the folder can be changed.";
+
+    /// A window whose last round could not save the phone's note.
+    fn skipped(cx: &mut TestAppContext) -> (App<'_>, Peer) {
+        let (mut app, peer) = synced_pair(cx);
+        std::fs::create_dir(app.root.join("Theirs.md")).expect("in the way");
+        peer.write("Theirs.md", "from the phone\n");
+        peer.round();
+        app.sync();
+        (app, peer)
+    }
+
+    fn page_says(app: &mut App<'_>) -> Vec<String> {
+        listen(app.cx, &app.ws, (1100., TALL));
+        said(app.cx).into_iter().map(|node| node.name).collect()
+    }
+
+    #[gpui::test]
+    fn a_skipped_file_is_never_plain_synced(cx: &mut TestAppContext) {
+        let _serial = serial_guard();
+        let (mut app, _peer) = skipped(cx);
+        assert!(matches!(app.status(), Status::Synced(_, 1)));
+        let names = page_says(&mut app);
+        assert!(names.iter().any(|n| n == KEPT_OUT), "{names:#?}");
+        assert!(
+            names
+                .iter()
+                .any(|n| n.contains("Synced just now, except 1 file")),
+            "{names:#?}"
+        );
+    }
+
+    #[gpui::test]
+    fn the_line_goes_when_the_file_is_through(cx: &mut TestAppContext) {
+        let _serial = serial_guard();
+        let (mut app, _peer) = skipped(cx);
+        std::fs::remove_dir(app.root.join("Theirs.md")).expect("out of the way");
+        app.sync();
+        assert!(app.root.join("Theirs.md").is_file());
+        assert!(matches!(app.status(), Status::Synced(_, 0)));
+        let names = page_says(&mut app);
+        assert!(!names.iter().any(|n| n == KEPT_OUT), "{names:#?}");
+    }
+
+    #[gpui::test]
+    fn a_skipped_file_is_tried_again(cx: &mut TestAppContext) {
+        let _serial = serial_guard();
+        let (app, _peer) = synced_pair(cx);
+        let changed = || {
+            let mut report = delu_sync::engine::RoundReport::default();
+            report.skip_reasons.push(delu_sync::engine::SkipRecord {
+                path: "Plan.md".to_owned(),
+                reason: delu_sync::engine::SkipReason::ChangedDuringRound,
+            });
+            report
+        };
+        app.ws.update(app.cx, |w, cx| {
+            w.dsync_round_done(Ok(changed()), 1, cx);
+            assert!(w.sync.native.delu_running, "once at once");
+            // That try meets the same: the next waits.
+            w.dsync_round_done(Ok(changed()), 2, cx);
+            assert!(!w.sync.native.delu_running);
+            let wait = w
+                .sync
+                .native
+                .delu_debounce
+                .wait_ms(crate::time::now_ms())
+                .expect("a try is armed");
+            assert!(wait > 60_000, "{wait}");
+        });
+        app.cx.run_until_parked();
+    }
+
+    fn asked(app: &App<'_>) -> usize {
+        app.http.server.lock().unwrap().net.asked.len()
+    }
+
+    #[gpui::test]
+    fn leaving_with_only_a_refused_file_asks_the_server_nothing(cx: &mut TestAppContext) {
+        let _serial = serial_guard();
+        // A note that never landed here.
+        let (mut app, _peer) = skipped(cx);
+        app.sync();
+        let before = asked(&app);
+        leave(&mut app);
+        assert_eq!(asked(&app), before);
+    }
+
+    #[cfg(unix)]
+    #[gpui::test]
+    fn leaving_with_an_edit_that_cannot_be_merged_here_asks_the_server_nothing(
+        cx: &mut TestAppContext,
+    ) {
+        use std::os::unix::fs::PermissionsExt as _;
+        let _serial = serial_guard();
+        let (mut app, peer) = synced_pair(cx);
+        let folder = app.root.join("Kept");
+        std::fs::create_dir(&folder).expect("folder");
+        app.write("Kept/Note.md", "one\n");
+        app.sync();
+        peer.round();
+        let path = VaultPath::new("Kept/Note.md").expect("path");
+        let old = block_on(peer.notes.read(&path)).expect("read");
+        let old = delu_crypt::content_hash(&old).to_string();
+        block_on(peer.notes.write_if_unchanged(&path, &old, b"theirs\n")).expect("write");
+        peer.round();
+        app.write("Kept/Note.md", "mine\n");
+        let allow = |mode| std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(mode));
+        allow(0o555).expect("read only");
+        app.sync();
+        app.sync();
+        let skipped = app
+            .ws
+            .read_with(app.cx, |w, _| w.sync.native.delu_skips.len());
+        let before = asked(&app);
+        leave(&mut app);
+        let after = asked(&app);
+        allow(0o755).expect("writable again");
+        assert_eq!(skipped, 1);
+        assert_eq!(after, before);
+    }
+
+    #[gpui::test]
+    fn a_rename_by_title_then_leaving_is_sent(cx: &mut TestAppContext) {
+        let _serial = serial_guard();
+        let (mut app, peer) = synced_pair(cx);
+        app.ws.update(app.cx, |w, cx| {
+            let ed = w.editor.clone().expect("the open note");
+            ed.update(cx, |e, _| {
+                e.core.doc.title = crate::model::RichText::plain("Renamed");
+            });
+        });
+        leave(&mut app);
+        assert!(peer.reads("Renamed.md").is_some(), "the new name arrived");
+        assert_eq!(peer.notes.get_string("Plan.md"), None);
+    }
+
+    #[gpui::test]
+    fn an_edit_just_after_a_round_is_sent_on_leaving(cx: &mut TestAppContext) {
+        let _serial = serial_guard();
+        let (mut app, peer) = synced_pair(cx);
+        app.sync();
+        // The clock has not moved since the round, and no watcher has spoken.
+        app.write("Late.md", "typed at once\n");
+        leave(&mut app);
+        assert_eq!(peer.reads("Late.md").as_deref(), Some("typed at once\n"));
+    }
+
+    #[gpui::test]
+    fn an_edit_during_a_round_stays_waiting(cx: &mut TestAppContext) {
+        let _serial = serial_guard();
+        let (mut app, _peer) = synced_pair(cx);
+        app.ws.update(app.cx, |w, cx| w.dsync_run(cx));
+        app.write("During.md", "typed while it ran\n");
+        reported(&mut app, "During.md");
+        assert!(!waiting(&app), "held until the round ends");
+        app.cx.run_until_parked();
+        assert!(waiting(&app));
+        assert_eq!(app.status(), Status::Waiting);
+    }
+
+    #[gpui::test]
+    fn leaving_during_a_round_sends_what_came_after(cx: &mut TestAppContext) {
+        let _serial = serial_guard();
+        let (mut app, peer) = synced_pair(cx);
+        // A round that has already looked at the disk.
+        app.ws
+            .update(app.cx, |w, _| w.sync.native.delu_running = true);
+        app.write("After.md", "after the look\n");
+        leave(&mut app);
+        assert_eq!(peer.reads("After.md"), None);
+        app.ws.update(app.cx, |w, cx| {
+            w.dsync_round_done(Ok(delu_sync::engine::RoundReport::default()), 1, cx);
+        });
+        app.cx.run_until_parked();
+        assert_eq!(peer.reads("After.md").as_deref(), Some("after the look\n"));
+    }
+
+    #[gpui::test]
+    fn coming_back_receives_with_an_edit_waiting(cx: &mut TestAppContext) {
+        let _serial = serial_guard();
+        let (mut app, peer) = synced_pair(cx);
+        peer.write("Theirs.md", "from the phone\n");
+        peer.round();
+        app.write("Mine.md", "still waiting\n");
+        reported(&mut app, "Mine.md");
+        assert!(waiting(&app));
+        app.ws.update(app.cx, |w, cx| {
+            w.sync_catch_up_on_focus(crate::time::now_ms(), cx);
+        });
+        app.cx.run_until_parked();
+        assert!(app.root.join("Theirs.md").exists());
+        assert!(!waiting(&app));
+        assert_eq!(peer.reads("Mine.md").as_deref(), Some("still waiting\n"));
+    }
+
+    #[gpui::test]
+    fn a_pull_is_not_an_edit(cx: &mut TestAppContext) {
+        let _serial = serial_guard();
+        let (mut app, peer) = synced_pair(cx);
+        peer.write("Theirs.md", "from the phone\n");
+        peer.round();
+        app.sync();
+        reported(&mut app, "Theirs.md");
+        assert!(!waiting(&app), "the round's own write");
+        app.write("Theirs.md", "changed here\n");
+        reported(&mut app, "Theirs.md");
+        assert!(waiting(&app));
+    }
+
+    #[gpui::test]
+    fn leaving_with_nothing_unsent_asks_the_server_nothing(cx: &mut TestAppContext) {
+        let _serial = serial_guard();
+        let (mut app, _peer) = synced_pair(cx);
+        app.sync();
+        let asked = app.http.server.lock().unwrap().net.asked.len();
+        leave(&mut app);
+        assert_eq!(app.http.server.lock().unwrap().net.asked.len(), asked);
     }
 
     /// The sign as drawn on the open note: the status bar's words, or a
@@ -2103,7 +2419,7 @@ mod restored_server {
             app.cx.run_until_parked();
             assert_eq!(stop(&app), Some(DeluFailure::KeyOwed { full: true }));
             let status = app.status();
-            assert!(!matches!(status, Status::Synced(_)), "{status:?}");
+            assert!(!matches!(status, Status::Synced(..)), "{status:?}");
             draw(app.cx, &app.ws, (1100., 820.));
             assert!(app.cx.debug_bounds("delu-start-over").is_some());
             app.http.server.lock().unwrap().refuse_manifests = None;

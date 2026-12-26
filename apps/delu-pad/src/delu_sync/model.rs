@@ -1,6 +1,8 @@
 //! The pure part of sync: status text, dates and the list of things that need a look.
 //! No GPUI and no file system, so it is unit-tested on its own and compiles for the web.
 
+use delu_sync::engine::{SkipReason, SkipRecord};
+
 /// Where the built-in sync is, as the status line tells it.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(crate) enum Status {
@@ -13,8 +15,8 @@ pub(crate) enum Status {
     Waiting,
     /// A sync is running.
     Syncing,
-    /// The last sync worked, at this time (Unix seconds).
-    Synced(u64),
+    /// The last sync worked, at this time (Unix seconds), but for this many files.
+    Synced(u64, usize),
     /// The last sync failed; the sentence is for the person (no git words).
     Failed(String),
 }
@@ -26,6 +28,63 @@ pub(crate) fn ago_secs(now: u64, then: u64) -> String {
         return "just now".into();
     }
     crate::ui::when_at(now, then)
+}
+
+/// "Synced 3 min ago", and how many files did not make it.
+pub(crate) fn synced_words(ago: &str, except: usize) -> String {
+    match except {
+        0 => format!("Synced {ago}"),
+        1 => format!("Synced {ago}, except 1 file"),
+        n => format!("Synced {ago}, except {n} files"),
+    }
+}
+
+/// What the Sync page says about a file the last round skipped. `None`: said elsewhere (an
+/// unknown version is "update Delupad").
+pub(crate) fn skip_line(skip: &SkipRecord) -> Option<String> {
+    let path = &skip.path;
+    Some(match skip.reason {
+        SkipReason::NameNotAllowed => {
+            format!("Could not save \"{path}\" here. This device does not allow that name.")
+        }
+        SkipReason::UnwritablePath => format!(
+            "Could not save \"{path}\" here. Check that there is free space and that the folder can be changed."
+        ),
+        SkipReason::HistoryRefused => format!(
+            "Could not save \"{path}\" here, because the version before it could not be kept. Check that there is free space."
+        ),
+        SkipReason::ChangedDuringRound => {
+            format!("\"{path}\" changed while it was syncing. Delupad tries again soon.")
+        }
+        SkipReason::BadEntry => format!(
+            "\"{path}\" arrived damaged, so your copy was left as it is. Save it again on the device that changed it."
+        ),
+        _ => return None,
+    })
+}
+
+/// Whether the next round may get this file through by itself.
+pub(crate) fn tried_again(skip: &SkipRecord) -> bool {
+    matches!(
+        skip.reason,
+        SkipReason::ChangedDuringRound | SkipReason::HistoryRefused
+    )
+}
+
+/// The skips the person is told of: one for each path. A file of the app's own that changed
+/// while a round ran is nothing to say.
+pub(crate) fn told_skips(skips: &[SkipRecord]) -> Vec<SkipRecord> {
+    let mut seen = std::collections::BTreeSet::new();
+    skips
+        .iter()
+        .filter(|skip| {
+            !(skip.reason == SkipReason::ChangedDuringRound
+                && skip.path.split('/').any(|part| part == ".delu"))
+                && skip_line(skip).is_some()
+                && seen.insert(skip.path.as_str())
+        })
+        .cloned()
+        .collect()
 }
 
 /// `YYYY-MM-DD` for a Unix time in seconds (UTC), without a calendar crate.

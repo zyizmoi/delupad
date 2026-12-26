@@ -319,6 +319,14 @@ impl Workspace {
             });
         } else {
             rows.push(self.dsync_switch_row(on_here, cx));
+            // The files the last round could not take, one line each.
+            if on_here && !p.delu_paused {
+                let lines = self.sync.native.delu_skips.iter();
+                rows.extend(lines.filter_map(super::model::skip_line).map(|line| {
+                    crate::settings::row_named(line, None, div(), "sync-skip-line")
+                        .into_any_element()
+                }));
+            }
         }
         // Beside the row above, which says how sync goes on the new copy.
         if old_left && !unfinished {
@@ -410,9 +418,9 @@ impl Workspace {
         } else if n.delu_running || n.delu_waiting {
             "Syncing\u{2026}".into()
         } else if p.delu_last_sync_secs > 0 {
-            format!(
-                "Synced {}",
-                super::model::ago_secs(super::ui::now_secs_pub(), p.delu_last_sync_secs)
+            super::model::synced_words(
+                &super::model::ago_secs(super::ui::now_secs_pub(), p.delu_last_sync_secs),
+                n.delu_skips.len(),
             )
             .into()
         } else {
