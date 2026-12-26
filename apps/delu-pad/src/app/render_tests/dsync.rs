@@ -1815,6 +1815,24 @@ mod restored_server {
         assert!(waiting(&app));
     }
 
+    /// The watcher can be late: it reports an edit after the round that sent it.
+    #[gpui::test]
+    fn a_report_of_what_the_round_sent_is_not_an_edit(cx: &mut TestAppContext) {
+        let _serial = serial_guard();
+        let (mut app, peer) = synced_pair(cx);
+        app.write("Mine.md", "typed, then left at once\n");
+        app.sync();
+        assert_eq!(
+            peer.reads("Mine.md").as_deref(),
+            Some("typed, then left at once\n")
+        );
+        reported(&mut app, "Mine.md");
+        assert!(!waiting(&app), "the round sent it");
+        app.write("Mine.md", "typed after the round\n");
+        reported(&mut app, "Mine.md");
+        assert!(waiting(&app));
+    }
+
     #[gpui::test]
     fn leaving_with_nothing_unsent_asks_the_server_nothing(cx: &mut TestAppContext) {
         let _serial = serial_guard();

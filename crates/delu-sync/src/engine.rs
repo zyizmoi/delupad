@@ -839,8 +839,8 @@ pub struct RoundReport {
     /// Devices the server signed out when this round made that change, beyond
     /// those signed out at the Recover: one let in since gets no key.
     pub signed_out: Vec<String>,
-    /// Each path the round wrote or removed, as it left it: a watcher that
-    /// reports one is not reporting an edit.
+    /// Each path the round wrote or removed, as it left it, and each it sent,
+    /// as it was when read: a watcher that reports one is not reporting an edit.
     pub written: Vec<Written>,
 }
 
@@ -6321,6 +6321,19 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                 Ok(published) => published,
             };
             report.published = Some(published);
+            // What was sent is told too, as the scan that chose it saw it: a watcher may
+            // report the edit only now. A file changed after that look is still one.
+            let held_here =
+                |path: &str| skipped.contains(path) || push_skips.iter().any(|skip| skip == path);
+            for path in changed.keys().chain(&deleted).filter(|p| !held_here(p)) {
+                self.written.push(Written {
+                    path: path.clone(),
+                    left: post_index.get(path).map(|file| Meta {
+                        len: file.size,
+                        modified_ms: file.modified_ms,
+                    }),
+                });
+            }
             // Push commit (RC2): only now, after the manifest PUT
             // succeeded, do base texts advance to the published
             // entries' bytes (re-read and hash-verified on store).
