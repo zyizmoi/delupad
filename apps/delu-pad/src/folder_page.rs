@@ -227,6 +227,10 @@ impl PageSort {
             _ => Self::Manual,
         }
     }
+    /// Never set: 手动排序, the sidebar's own order; one picked stays as it was saved.
+    fn saved(s: &crate::store::Settings) -> Self {
+        s.page_sort.as_deref().map_or(Self::Manual, Self::of)
+    }
 }
 impl PageSort {
     fn label(self) -> &'static str {
@@ -914,12 +918,7 @@ impl Workspace {
         let s = self.store.settings();
         self.folder_page.grid = !s.page_list;
         self.folder_page.folders_first = s.page_folders_first;
-        // Never set: 手动排序, the sidebar's own order; one picked stays as it was saved.
-        self.folder_page.sort = s
-            .page_sort
-            .as_deref()
-            .map(PageSort::of)
-            .unwrap_or(PageSort::Manual);
+        self.folder_page.sort = PageSort::saved(&s);
         release_visits(None);
         // Settings from before directions existed keep the order they used to show.
         self.folder_page.sort_dir = s
@@ -1664,14 +1663,16 @@ mod sort_tests {
 
     #[test]
     fn manual_unless_picked() {
-        assert!(
-            crate::app::Workspace::sorts_by_hand(&crate::store::Settings::default()),
+        assert_eq!(
+            PageSort::saved(&crate::store::Settings::default()),
+            PageSort::Manual,
             "never set: 手动排序"
         );
         let s: crate::store::Settings =
             serde_json::from_str(r#"{"home_sort":"visited","home_sort_dir":"asc"}"#).unwrap();
-        assert!(
-            !crate::app::Workspace::sorts_by_hand(&s),
+        assert_eq!(
+            PageSort::saved(&s),
+            PageSort::Visited,
             "a 最近访问时间 picked stays"
         );
         assert_eq!(

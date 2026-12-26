@@ -25,12 +25,12 @@ use crate::design::{Button, Checkbox, Separator};
 const GUIDE: &str = "https://github.com/zyizmoi/delupad/blob/main/docs/sync-server.md";
 
 /// What step 1 says when the server wants its setup password. The words between
-/// the two halves are what a server calls it: a file on one you run yourself, a
-/// secret on Cloudflare.
+/// the two halves are the file that holds it on a server that is a computer of
+/// yours; Cloudflare never shows it again.
 const ASKS_PASSWORD: [&str; 3] = [
-    "This server wants its setup password, the ",
+    "This server wants its setup password. On a computer of your own, it is in the file ",
     "creation-secret",
-    " made when it was set up.",
+    ".",
 ];
 /// The password typed was not taken.
 pub(super) const WRONG_PASSWORD: &str = "That is not this server\u{2019}s setup password.";
