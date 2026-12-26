@@ -239,17 +239,11 @@ fn start(
     let progress = Arc::new(ListProgress::default());
     let counted = progress.clone();
     let started = crate::clock::now();
-    // 手动排序 numbers every page the first time a folder is opened: for a
-    // big library that is a write of every entry, done here too.
-    let by_hand = crate::app::Workspace::sorts_by_hand(&store.settings());
     let task = cx.background_executor().spawn(async move {
         writers
             .into_iter()
             .map(|(k, mut w)| {
-                let mut e = w.list_with(Some(&counted), true);
-                if by_hand && w.initialize_manual_order().is_ok_and(|c| c) {
-                    e = w.list();
-                }
+                let e = w.list_with(Some(&counted), true);
                 (k, w, e)
             })
             .collect::<Vec<_>>()

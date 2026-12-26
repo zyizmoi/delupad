@@ -496,7 +496,7 @@ impl Merged {
         self.max = self.max.max(w.ts);
         let slot = self.items.entry(item.to_string()).or_default();
         let (wins, loser) = match slot.get(field) {
-            Some(o) if (o.ts, &o.dev) >= (w.ts, &w.dev) => {
+            Some(o) if !beats(field, &w, o) => {
                 (false, (o.dev != w.dev && !w.v.is_null()).then_some(()))
             }
             Some(o) => (true, (o.dev != w.dev && !o.v.is_null()).then_some(())),
@@ -571,7 +571,11 @@ impl Merged {
         }
         let mut objs = vec![];
         for (path, mut ids) in by_path {
-            let first = |id: &String| self.items[id].values().map(|w| w.ts).min().unwrap_or(0);
+            // Times only found say nothing about which id is older.
+            let first = |id: &String| {
+                let stamps = self.items[id].values().map(|w| w.ts);
+                stamps.filter(|ts| *ts != FOUND).min().unwrap_or(0)
+            };
             ids.sort_by(|a, b| (first(a), *a).cmp(&(first(b), *b)));
             let mut fields: BTreeMap<&str, &Won> = BTreeMap::new();
             for id in &ids {
@@ -580,7 +584,7 @@ impl Merged {
                         continue;
                     }
                     match fields.get(k.as_str()) {
-                        Some(o) if (o.ts, &o.dev) >= (w.ts, &w.dev) => {}
+                        Some(o) if !beats(k, w, o) => {}
                         _ => {
                             fields.insert(k, w);
                         }
@@ -1038,6 +1042,40 @@ fn read_shard(root: &Path, me: &str, rel: &str, merged: &mut Merged, warnings: &
 /// (another computer's clock ahead): a year, in milliseconds.
 const FUTURE_STAMPS: u64 = 365 * 24 * 3600 * 1000;
 
+/// The stamp of the times a device read off a file it only found: every time a device recorded
+/// beats it, and never the other way round.
+pub(super) const FOUND: u64 = 1;
+/// A file time before 1990 is a file system's mistake, not when a note was made or changed.
+const EARLIEST_SECS: u64 = 631_152_000;
+
+/// The stamp of a time read off a found file whose id has the record `fields`: [`FOUND`], or just
+/// past its deletion when the note was deleted before. The id comes from the path, so a new file
+/// under a deleted note's name has that note's id, but not its day.
+fn found_stamp(fields: &BTreeMap<String, Won>) -> u64 {
+    ["gone", "trashed", "purged"]
+        .iter()
+        .filter_map(|k| fields.get(*k))
+        .map(|w| w.ts.saturating_add(1))
+        .max()
+        .unwrap_or(FOUND)
+}
+
+/// Whether `new` takes field `field` from `old`: the later stamp, ties to the larger device id.
+/// Between two times that were only found the earlier one stands, as the later is the day the file
+/// arrived.
+fn beats(field: &str, new: &Won, old: &Won) -> bool {
+    if new.ts == FOUND && old.ts == FOUND && matches!(field, "created" | "modified") {
+        let rank = |w: &Won| {
+            let t = w.v.as_u64().unwrap_or(0);
+            (t < EARLIEST_SECS, t)
+        };
+        if rank(new) != rank(old) {
+            return rank(new) < rank(old);
+        }
+    }
+    (new.ts, &new.dev) > (old.ts, &old.dev)
+}
+
 /// A stamp later than every one seen (a hybrid logical clock): this
 /// computer's time in milliseconds, or one past the latest seen when the
 /// clock is behind.
@@ -1072,11 +1110,32 @@ pub(super) fn commit_over(
     changes: Vec<(String, String, Value)>,
     warnings: &mut Vec<String>,
 ) -> Result<()> {
+    let none = HashSet::new();
+    commit_found(root, me, clock, merged, changes, &none, warnings)
+}
+
+/// `commit_over`, the times of the items in `found` (read off files no device recorded here)
+/// stamped [`FOUND`].
+pub(super) fn commit_found(
+    root: &Path,
+    me: &Device,
+    clock: &std::cell::Cell<u64>,
+    merged: &mut Merged,
+    changes: Vec<(String, String, Value)>,
+    found: &HashSet<String>,
+    warnings: &mut Vec<String>,
+) -> Result<()> {
     refresh(root, &me.id, merged, warnings);
     let shards: BTreeSet<u8> = changes.iter().map(|c| shard_of(&c.0)).collect();
     if !changes.is_empty() {
         let ts = stamp(clock, merged.max);
         for (item, field, v) in changes {
+            let time = matches!(field.as_str(), "created" | "modified");
+            let ts = if time && found.contains(&item) {
+                merged.items.get(&item).map_or(FOUND, found_stamp)
+            } else {
+                ts
+            };
             merged.put(
                 &item,
                 &field,
@@ -1721,6 +1780,8 @@ pub(super) fn retire(
             let slot = rest.items.entry(item.clone()).or_default();
             // `gone` beat everyone, so only a tie at its stamp can come out differently.
             let ts = match slot.get(k) {
+                // A time only found stays one: between those the value decides.
+                _ if w.ts == FOUND => w.ts,
                 Some(o) if o.dev != me.id && (o.ts, &o.dev) >= (w.ts, &me.id) => {
                     o.ts.saturating_add(1)
                 }

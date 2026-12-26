@@ -254,15 +254,21 @@ fn is_zero(n: &u64) -> bool {
 impl Meta {
     /// Where a page or folder sits among its siblings: the sidebar's order, the
     /// numbers a drop writes and a folder page's manual order all use it. Those never
-    /// placed by hand come first, most recently changed first; then the placed
-    /// ones in their order. Callers break remaining ties by id.
+    /// placed by hand come first, the newest made on top, so an edit moves nothing;
+    /// then the placed ones in their order (one number twice: the latest changed
+    /// first). Callers break remaining ties by id.
     pub fn place(&self) -> (bool, u64, std::cmp::Reverse<u64>) {
         let placed = if self.parent.is_none() {
             self.top_order.unwrap_or(0)
         } else {
             self.order
         };
-        (placed > 0, placed, std::cmp::Reverse(self.modified))
+        let recent = if placed > 0 {
+            self.modified
+        } else {
+            self.created
+        };
+        (placed > 0, placed, std::cmp::Reverse(recent))
     }
 }
 
@@ -341,8 +347,6 @@ pub struct Settings {
     pub page_sort_dir: Option<String>,
     #[serde(default, rename = "home_folders_first")]
     pub page_folders_first: bool,
-    #[serde(default, rename = "home_manual_initialized")]
-    pub manual_initialized: bool,
     /// Main window size, remembered like the quick note window's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub window_size: Option<[f32; 2]>,
@@ -720,6 +724,9 @@ pub struct Store {
     v6: bool,
     /// FORMAT 6: the 回收站 records as last read or written, by id.
     seen_trash: std::cell::RefCell<HashMap<String, serde_json::Value>>,
+    /// Ids of files found with no record, until theirs is written: the times read off such a
+    /// file are stamped `meta::FOUND`.
+    found: std::cell::RefCell<HashSet<String>>,
     /// Pages leaving the 回收站 for good: written as `purged`, not restored.
     purging: std::cell::RefCell<HashSet<String>>,
     /// FORMAT 5: the library as `load_meta` last took it in or `save_meta`
@@ -3368,6 +3375,7 @@ impl Store {
             place_by_hand: true,
             v6,
             seen_trash: Default::default(),
+            found: Default::default(),
             purging: Default::default(),
             synced: Default::default(),
             name_later: Default::default(),
@@ -3761,14 +3769,21 @@ impl Store {
         }
         if !changes.is_empty() {
             let read = self.merged.borrow().read;
-            meta::commit_over(
+            let written: Vec<String> = changes.iter().map(|c| c.0.clone()).collect();
+            meta::commit_found(
                 &self.top_dir,
                 &self.me,
                 &self.clock,
                 &mut self.merged.borrow_mut(),
                 changes,
+                &self.found.borrow(),
                 &mut vec![],
             )?;
+            let mut found = self.found.borrow_mut();
+            for id in written {
+                found.remove(&id);
+            }
+            drop(found);
             let mut seen = self.seen.borrow_mut();
             match gone {
                 Some(gone) => {
@@ -6499,6 +6514,7 @@ impl Store {
             } else {
                 String::new()
             };
+            self.found.get_mut().insert(id.clone());
             disk.insert(
                 key.clone(),
                 Attached {
@@ -6830,6 +6846,7 @@ impl Store {
         self.inodes.extend(std::mem::take(&mut from.inodes));
         from.inodes_due.set(false);
         self.inodes_due.set(true);
+        self.found.get_mut().extend(from.found.take());
         let mut old_meta = (
             replace(&mut self.seen, take(&mut from.seen)),
             replace(&mut self.merged, take(&mut from.merged)),
@@ -13922,7 +13939,6 @@ mod tests {
         let a = s.create_from_in(&doc("a"), Some(&f)).unwrap();
         let sub = s.create_folder("子夹", Some(&f)).unwrap();
         let b = s.create_from_in(&doc("b"), Some(&f)).unwrap();
-        s.initialize_manual_order().unwrap();
         s.move_in_tree(&a, Some(&f), None).unwrap();
         s.move_in_tree(&sub, Some(&f), None).unwrap();
         assert_eq!(
@@ -13990,7 +14006,7 @@ mod tests {
         }
         let dest = s.create_folder("Dest", None).unwrap();
         s.list();
-        s.initialize_manual_order().unwrap();
+        // Never numbered: Undo gives that back too.
         let first = in_order(&mut s, None);
         let notes: Vec<String> = first.iter().filter(|id| **id != dest).cloned().collect();
         let mut sets: Vec<Vec<String>> = notes.iter().map(|id| vec![id.clone()]).collect();
@@ -14019,6 +14035,68 @@ mod tests {
             }
             s.apply_file_history(&changes, false).unwrap();
         }
+    }
+
+    /// Orders people already have stay: numbered, half numbered and never numbered libraries
+    /// open in the same order as before, and opening them writes nothing. A note never placed
+    /// stands by the day it was made, so an edit does not move it.
+    #[test]
+    fn opening_keeps_every_order_and_numbers_nothing() {
+        for numbered in [0, 2, 3] {
+            let lib = Lib::new("orders");
+            let put = |name: &str, made: u64| {
+                let p = lib.0.join(format!("{name}.md"));
+                crate::vfs::write(&p, "x\n").unwrap();
+                crate::vfs::set_modified(&p, made).unwrap();
+            };
+            crate::vfs::create_dir_all(&lib.0).unwrap();
+            put("A", 1_600_000_001);
+            put("B", 1_600_000_002);
+            put("C", 1_600_000_003);
+            let mut s = lib.open();
+            s.list();
+            let titled = |s: &mut Store| {
+                let mut list = s.list();
+                list.sort_by(|a, b| (a.meta.place(), &a.id).cmp(&(b.meta.place(), &b.id)));
+                list.iter().map(|e| e.title.clone()).collect::<Vec<_>>()
+            };
+            let id =
+                |s: &mut Store, t: &str| s.list().into_iter().find(|e| e.title == t).unwrap().id;
+            // The whole folder placed: A B C.
+            if numbered == 3 {
+                for t in ["A", "B", "C"] {
+                    let note = id(&mut s, t);
+                    s.move_in_tree(&note, None, None).unwrap();
+                }
+                assert_eq!(titled(&mut s), ["A", "B", "C"]);
+            }
+            // Two placed (A B), then one made since.
+            if numbered == 2 {
+                let (a, c) = (id(&mut s, "A"), id(&mut s, "C"));
+                s.move_in_tree(&a, None, None).unwrap();
+                s.move_in_tree(&c, None, Some(&a)).unwrap();
+                put("D", 1_600_000_004);
+                assert_eq!(titled(&mut s), ["D", "B", "C", "A"]);
+            }
+            if numbered == 0 {
+                assert_eq!(titled(&mut s), ["C", "B", "A"]);
+                let a = id(&mut s, "A");
+                let doc = s.load(&a).unwrap();
+                s.save(&a, &doc).unwrap();
+                assert_eq!(titled(&mut s), ["C", "B", "A"], "an edit moves nothing");
+            }
+            let (order, kept) = (titled(&mut s), view(&lib));
+            assert_eq!(titled(&mut lib.open()), order, "{numbered}");
+            assert_eq!(view(&lib), kept, "{numbered}: opening wrote nothing");
+        }
+    }
+
+    /// A settings file from a build that numbered folders on opening still opens.
+    #[test]
+    fn settings_that_say_folders_were_numbered_still_open() {
+        let s: Settings =
+            serde_json::from_str(r#"{"home_manual_initialized":true,"home_list":true}"#).unwrap();
+        assert!(s.page_list);
     }
 
     /// Moved beside a namesake, a note or folder is numbered and both are kept; Undo gives it its
@@ -15810,7 +15888,7 @@ mod tests {
         let x = a.create_from(&doc("甲")).unwrap();
         let y = a.create_from(&doc("乙")).unwrap();
         a.set_pinned(&x, true).unwrap();
-        a.initialize_manual_order().unwrap();
+        a.move_in_tree(&x, None, None).unwrap();
         a.list();
         let (fx, fy) = (a.path(&x), a.path(&y));
         let (tx, ty) = (
@@ -16556,6 +16634,174 @@ mod tests {
         // Deleted in the app: gone for every device, even before the file is.
         a.delete(&x, None).unwrap();
         assert_eq!(meta::load(&lib.0, "", &mut vec![]).get(&x, "path"), None);
+    }
+
+    /// What sync carries of device `by` in `from` to `to`, as another device gets it: how many files.
+    fn carry(from: &Lib, to: &Lib, by: &str) -> usize {
+        let mut sent = 0;
+        let mut dirs = vec![from.0.clone()];
+        while let Some(dir) = dirs.pop() {
+            for e in crate::vfs::read_dir(&dir).unwrap().flatten() {
+                let (p, rel) = (e.path(), e.path());
+                if p.fs_is_dir() {
+                    dirs.push(p);
+                    continue;
+                }
+                let rel = rel.strip_prefix(&from.0).unwrap().to_str().unwrap();
+                let own = rel.starts_with(".delu/");
+                if !delu_annot::is_synced(rel) || (own && !rel.contains(by)) {
+                    continue;
+                }
+                let (there, bytes) = (to.0.join(rel), crate::vfs::read(&p).unwrap());
+                if crate::vfs::read(&there).ok().as_ref() != Some(&bytes) {
+                    crate::vfs::create_dir_all(there.parent().unwrap()).unwrap();
+                    crate::vfs::write(&there, &bytes).unwrap();
+                    sent += 1;
+                }
+            }
+        }
+        sent
+    }
+
+    /// A made-up library of 100 notes, as device `aaaa` has listed it. Each note is years old.
+    fn library_of_another(name: &str) -> (Lib, Store) {
+        let lib = Lib::new(name);
+        let dir = lib.0.join("Trial");
+        crate::vfs::create_dir_all(&dir).unwrap();
+        for n in 1..=100 {
+            let p = dir.join(format!("Made-up note {n:03}.md"));
+            crate::vfs::write(&p, format!("# Made-up note {n:03}\n\nWords.\n")).unwrap();
+            let f = std::fs::File::options().write(true).open(&p).unwrap();
+            f.set_modified(UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000 + n))
+                .unwrap();
+        }
+        let mut a = Store::open_as(lib.0.clone(), &library_key(&lib.0), dev("aaaa")).unwrap();
+        a.list();
+        (lib, a)
+    }
+
+    /// How many files device `d` keeps for the others in `lib`: each is an upload.
+    fn own_files_of(lib: &Lib, d: &str) -> usize {
+        crate::vfs::read_dir(meta::dir(&lib.0).join(d)).map_or(0, |files| {
+            files
+                .flatten()
+                .filter(|e| {
+                    let name = e.file_name().to_string_lossy().into_owned();
+                    delu_annot::is_synced(&format!(".delu/library/meta/{d}/{name}"))
+                })
+                .count()
+        })
+    }
+
+    /// Notes that only arrived are no news to the other devices, so a device that opens its
+    /// library after they came writes nothing about them.
+    #[test]
+    fn opening_after_notes_arrived_writes_nothing_to_send() {
+        let (x, _a) = library_of_another("arrived-from");
+        let y = Lib::new("arrived-to");
+        let open = || Store::open_as(y.0.clone(), &library_key(&y.0), dev("bbbb")).unwrap();
+        open().list();
+        carry(&x, &y, "aaaa");
+        let mut b = open();
+        assert_eq!(
+            b.list().iter().filter(|e| e.meta.folder.is_none()).count(),
+            100
+        );
+        assert_eq!(own_files_of(&y, "bbbb"), 0, "listing");
+        open().list();
+        assert_eq!(own_files_of(&y, "bbbb"), 0, "opening again");
+    }
+
+    /// A note can arrive before what its device recorded about it (a round sends the notes first
+    /// and at most 50 of the app's own files). It keeps the day it was made, on both devices.
+    #[test]
+    fn a_note_that_arrives_before_its_record_keeps_its_date() {
+        let (x, mut a) = library_of_another("dates-from");
+        let y = Lib::new("dates-to");
+        let mut b = Store::open_as(y.0.clone(), &library_key(&y.0), dev("bbbb")).unwrap();
+        carry(&x, &y, "no device");
+        b.list();
+        carry(&x, &y, "aaaa");
+        carry(&y, &x, "bbbb");
+        for s in [&mut a, &mut b] {
+            let new = |e: &&Entry| e.meta.folder.is_none() && e.meta.created > 1_600_001_000;
+            assert_eq!(s.list().iter().filter(new).count(), 0);
+        }
+    }
+
+    /// A date a device recorded stands over any file time: a copy dated 1970 does not make it
+    /// older, one dated ahead does not move it either.
+    #[test]
+    fn a_found_file_never_dates_a_note_its_maker_recorded() {
+        for (name, wrong) in [("from-1970", 0), ("clock-ahead", now() + 400 * 86_400)] {
+            let (x, y) = (Lib::new(name), Lib::new("found-there"));
+            let mut a = Store::open_as(x.0.clone(), &library_key(&x.0), dev("aaaa")).unwrap();
+            let id = a.create_markdown(&doc("甲"), "").unwrap();
+            a.list();
+            let made = a.index[&id].created;
+            let mut b = Store::open_as(y.0.clone(), &library_key(&y.0), dev("bbbb")).unwrap();
+            carry(&x, &y, "no device");
+            let rel = a.index[&id].rel.clone();
+            crate::vfs::set_modified(&y.0.join(&rel), wrong).unwrap();
+            b.list();
+            carry(&x, &y, "aaaa");
+            carry(&y, &x, "bbbb");
+            for s in [&mut a, &mut b] {
+                let list = s.list();
+                assert_eq!(list.len(), 1, "{name}");
+                assert_eq!(list[0].meta.created, made, "{name}");
+            }
+        }
+    }
+
+    /// A new file under the name of a note in the Trash has its own day, not that note's.
+    #[test]
+    fn a_new_file_under_a_trashed_notes_name_has_its_own_day() {
+        let lib = Lib::new("name-again");
+        let p = lib.0.join("note.md");
+        let put = |t: u64| {
+            crate::vfs::create_dir_all(&lib.0).unwrap();
+            crate::vfs::write(&p, "x\n").unwrap();
+            crate::vfs::set_modified(&p, t).unwrap();
+        };
+        put(1_600_000_000);
+        let mut s = lib.open();
+        assert_eq!(s.list()[0].meta.created, 1_600_000_000);
+        s.trash_files(&["note.md"]).1.unwrap();
+        assert!(s.list().is_empty());
+        put(1_700_000_000);
+        assert_eq!(s.list()[0].meta.created, 1_700_000_000);
+        let again = lib.open().list();
+        assert_eq!(again[0].meta.created, 1_700_000_000);
+        assert_eq!(again[0].meta.modified, 1_700_000_000);
+    }
+
+    /// Two devices that only found a note (git sync, another tool's folder) agree on the earlier
+    /// day, and a file dated before 1990 does not count as the earlier one.
+    #[test]
+    fn of_two_found_dates_the_earlier_real_one_stands() {
+        for (first, second, stands) in [
+            (1_600_000_000, 1_700_000_000, 1_600_000_000),
+            (1_700_000_000, 1_600_000_000, 1_600_000_000),
+            (1_600_000_000, 0, 1_600_000_000),
+        ] {
+            let (x, y) = (Lib::new("found-once"), Lib::new("found-twice"));
+            let found = |lib: &Lib, d: &str, t: u64| {
+                let p = lib.0.join("note.md");
+                crate::vfs::create_dir_all(&lib.0).unwrap();
+                crate::vfs::write(&p, "x\n").unwrap();
+                crate::vfs::set_modified(&p, t).unwrap();
+                let mut s = Store::open_as(lib.0.clone(), &library_key(&lib.0), dev(d)).unwrap();
+                s.list();
+                s
+            };
+            let (mut a, mut b) = (found(&x, "aaaa", first), found(&y, "bbbb", second));
+            carry(&x, &y, "aaaa");
+            carry(&y, &x, "bbbb");
+            for s in [&mut a, &mut b] {
+                assert_eq!(s.list()[0].meta.created, stands, "{first} {second}");
+            }
+        }
     }
 
     #[test]
@@ -18113,14 +18359,13 @@ mod tests {
         );
         assert_eq!(now.len(), 7);
         assert!(now.iter().any(|e| e.id == late && e.title == "晚到"));
-        // What the writer read and wrote stands: numbering pages there, the main store reads nothing again.
+        // What the writer read and wrote stands: placing a page there, the main store reads nothing again.
         let mut w = s.tree_writer();
         let _ = w.list();
-        assert!(w.initialize_manual_order().unwrap());
+        w.move_in_tree(&late, None, None).unwrap();
         let _ = w.list();
         s.adopt(w);
         let before = loads();
-        assert!(!s.initialize_manual_order().unwrap());
         let _ = s.list();
         assert_eq!(loads(), before, "nothing read again");
     }
@@ -18177,6 +18422,7 @@ mod tests {
             place_by_hand: true,
             v6: false,
             seen_trash: Default::default(),
+            found: Default::default(),
             purging: Default::default(),
             synced: Default::default(),
             name_later: Default::default(),
@@ -20548,7 +20794,7 @@ mod tests {
         let mid = s.create_from(&doc("中")).unwrap();
         let new = s.create_from(&doc("新")).unwrap();
         for (id, t) in [(&old, 100), (&mid, 200), (&new, 300)] {
-            s.index.get_mut(id).unwrap().modified = t;
+            s.index.get_mut(id).unwrap().created = t;
         }
         s.save_index().unwrap();
         let order = |s: &mut Store| {
@@ -20562,7 +20808,7 @@ mod tests {
         assert_eq!(
             order(&mut s),
             ["新", "中", "旧"],
-            "by last change, the folder takes the page's"
+            "by the day made, the folder takes the page's"
         );
         // Placed by hand: the folder takes the page's position.
         s.move_in_tree(&old, None, Some(&new)).unwrap();

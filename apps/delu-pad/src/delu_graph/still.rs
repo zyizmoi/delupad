@@ -10,9 +10,10 @@ use std::time::Duration;
 use futures::channel::oneshot;
 use gpui::{
     App, AppLifecyclePhase, AsyncApp, Global, IntoElement, MouseDownEvent, ScrollEvent,
-    Styled as _, canvas,
+    Styled as _, WeakEntity, canvas,
 };
 
+use crate::app::Workspace;
 use crate::clock::Instant;
 
 /// No key, press, scroll or edit for this long: the app is at rest.
@@ -49,18 +50,22 @@ pub(crate) fn set_away(away: bool, cx: &mut App) {
 }
 
 /// Hears every press and scroll in the window it is drawn in, whatever takes it. It has no size.
-pub(crate) fn ear() -> impl IntoElement {
+/// A tap and a touch scroll arrive as these too, so sync looks for changes from here as well.
+pub(crate) fn ear(workspace: WeakEntity<Workspace>) -> impl IntoElement {
     canvas(
         |_, _, _| {},
-        |_, _, window, _| {
-            window.on_mouse_event(|_: &MouseDownEvent, phase, _, cx| {
+        move |_, _, window, _| {
+            let ws = workspace.clone();
+            window.on_mouse_event(move |_: &MouseDownEvent, phase, _, cx| {
                 if phase.capture() {
                     touched(cx);
+                    let _ = ws.update(cx, |w, cx| w.dsync_look(cx));
                 }
             });
-            window.on_mouse_event(|_: &ScrollEvent, phase, _, cx| {
+            window.on_mouse_event(move |_: &ScrollEvent, phase, _, cx| {
                 if phase.capture() {
                     touched(cx);
+                    let _ = workspace.update(cx, |w, cx| w.dsync_look(cx));
                 }
             });
         },

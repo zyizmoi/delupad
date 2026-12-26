@@ -748,9 +748,10 @@ impl VaultObject {
         );
     }
 
-    /// Sets/clears the purge alarm to match the vault's state. The
-    /// alarm exists only while a deletion is pending (C3): an Active
-    /// vault has none, a Deleting one fires at `since + grace`.
+    /// Sets the alarm to match the vault's state. A Deleting vault's fires at
+    /// `since + grace` (C3). An Active one has no purge to wait for: its alarm
+    /// comes no later than a pairing sweep, which a waiting pairing still needs
+    /// and which drops it once run.
     async fn sync_alarm(&self, vault_id: &VaultId, store: &SharedStore) {
         // An unreadable row is not "no vault": leave the alarm alone
         // rather than clearing it on a transient SQL failure (m3).
@@ -764,10 +765,13 @@ impl VaultObject {
                 let offset = (since_ms + DELETE_GRACE_MS - now_ms()).max(PURGE_RETRY_MS);
                 let _ = storage.set_alarm(offset).await;
             }
-        } else if matches!(state, Some(VaultState::Active))
-            && storage.get_alarm().await.unwrap_or(None).is_some()
-        {
-            let _ = storage.delete_alarm().await;
+        } else if matches!(state, Some(VaultState::Active)) {
+            let sweep_at = now_ms().saturating_add(PAIRING_SWEEP_MS);
+            if let Ok(Some(at)) = storage.get_alarm().await
+                && at > sweep_at
+            {
+                let _ = storage.set_alarm(PAIRING_SWEEP_MS).await;
+            }
         }
     }
 }
