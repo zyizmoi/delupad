@@ -17,7 +17,7 @@ It is written in Rust and drawn on the GPU by [GPUI](https://gpui.rs), the UI fr
 <p><picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/readme/hero-dark.png">
   <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/readme/hero-light.png">
-  <img src="docs/screenshots/readme/hero-light.png" alt="Delupad's writing page: a paragraph of an essay, and beside it a short comment from the AI asking a question about the argument" width="900">
+  <img src="docs/screenshots/readme/hero-light.png" alt="Delupad's writing page: an essay called A street is a room without a ceiling, with the writer's own note beside a highlighted line and, further down, a counterpoint from the AI beside an underlined claim" width="900">
 </picture></p>
 
 ## Light and fast
