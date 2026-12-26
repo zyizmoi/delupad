@@ -13,11 +13,13 @@ use std::fmt::Write as _;
 const HALF_WRITTEN: [&str; 2] = [".delu-tmp-*", "*.delu-part"];
 
 /// Names never shared under `.delu/`, at any depth, whatever folder they are in: a damaged file
-/// set aside, a half-written one, an old form of a device's metadata, and the system's litter.
-const LITTER: [&str; 5] = [
+/// set aside, a half-written one, an old form of a device's metadata, the version before that is kept
+/// beside a metadata file, and the system's litter.
+const LITTER: [&str; 6] = [
     "*.corrupt-*",
     "*.tmp",
     "*.json.single",
+    "*.json.bak",
     ".DS_Store",
     "Thumbs.db",
 ];
@@ -186,6 +188,7 @@ mod tests {
             ".delu/library/trash/index.json.v5",
             ".delu/library/meta/dev1.tmp/07.json",
             ".delu/library/meta/dev1.json.single",
+            ".delu/library/meta/dev1/07.json.bak",
             ".delu/identity.jsonl",
             ".delu/move-records.jsonl",
             ".delu/move-journal.json",
