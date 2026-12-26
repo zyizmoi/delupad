@@ -219,3 +219,84 @@ fn two_files_of_one_name_on_one_device_are_numbered() {
     }
     settled_as(&mut pair, &["Twin.md", "twin (2).md"]);
 }
+
+/// Both hold the same files, and another round of each sends nothing.
+fn alike(pair: &mut Pair<'_>) -> Vec<String> {
+    for _ in 0..2 {
+        round(&mut pair.a);
+        round(&mut pair.b);
+    }
+    for device in [&mut pair.a, &mut pair.b] {
+        let report = round(device);
+        assert!(report.published.is_none(), "{report:?}");
+    }
+    let files = files_in(pair.vault_a);
+    assert_eq!(files_in(pair.vault_b), files);
+    for path in &files {
+        assert_eq!(read_text(pair.vault_a, path), read_text(pair.vault_b, path));
+    }
+    files
+}
+
+fn delete(vault: &MemoryVault, path: &str) {
+    futures::executor::block_on(vault.remove(&VaultPath::new(path).unwrap())).unwrap();
+}
+
+#[test]
+fn an_edit_follows_a_rename_made_elsewhere() {
+    on_every_disk(|h, s| {
+        let mut pair = synced_pair(h, s, &["other.md", "trial.md"]);
+        rename(pair.vault_a, "trial.md", "Renamed.md");
+        round(&mut pair.a);
+        seed(pair.vault_b, "trial.md", b"the note trial.md\nand more\n");
+        assert_eq!(alike(&mut pair), ["Renamed.md", "other.md"]);
+        assert!(read_text(pair.vault_a, "Renamed.md").contains("and more"));
+    });
+}
+
+#[test]
+fn a_note_made_again_under_its_old_name_is_another() {
+    on_every_disk(|h, s| {
+        let mut pair = synced_pair(h, s, &["other.md", "trial.md"]);
+        delete(pair.vault_a, "trial.md");
+        round(&mut pair.a);
+        seed(pair.vault_a, "trial.md", b"a new note\n");
+        round(&mut pair.a);
+        seed(pair.vault_b, "trial.md", b"the note trial.md\nand more\n");
+        let files = alike(&mut pair);
+        assert_eq!(files.len(), 3, "{files:?}");
+        let texts: Vec<String> = files.iter().map(|p| read_text(pair.vault_a, p)).collect();
+        let holding = |text: &str| texts.iter().filter(|t| t.contains(text)).count();
+        assert_eq!(holding("a new note"), 1, "{texts:?}");
+        assert_eq!(holding("and more"), 1, "{texts:?}");
+        assert!(
+            !texts
+                .iter()
+                .any(|t| t.contains("a new note") && t.contains("and more"))
+        );
+    });
+}
+
+/// Equal bytes do not join notes that only look alike: one deleted here, one new here.
+#[test]
+fn an_empty_note_deleted_beside_a_new_empty_one_stays_deleted() {
+    on_every_disk(|h, s| {
+        seed(&s.vault_a, "empty.md", b"");
+        seed(&s.vault_a, "other.md", b"other\n");
+        let mut pair = paired(h, s);
+        round(&mut pair.b);
+        delete(pair.vault_b, "empty.md");
+        seed(pair.vault_b, "new.md", b"");
+        assert_eq!(alike(&mut pair), ["new.md", "other.md"]);
+    });
+}
+
+#[test]
+fn two_new_notes_of_the_same_bytes_under_two_names_stay_two() {
+    on_every_disk(|h, s| {
+        let mut pair = synced_pair(h, s, &["other.md"]);
+        seed(pair.vault_a, "theirs.md", b"the same\n");
+        seed(pair.vault_b, "mine.md", b"the same\n");
+        assert_eq!(alike(&mut pair), ["mine.md", "other.md", "theirs.md"]);
+    });
+}

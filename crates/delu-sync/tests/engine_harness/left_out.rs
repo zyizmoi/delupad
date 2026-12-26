@@ -382,6 +382,37 @@ fn a_later_edit_keeps_the_name() {
     assert!(w.all_of(0).contains("second"), "{:?}", w.all_of(0));
 }
 
+/// A base entry whose text is lost is still its note: theirs is not a second one of the name.
+#[test]
+fn a_dropped_base_keeps_the_note() {
+    let mut w = lost_newer_version();
+    w.remove(0, 1).expect("removed");
+    settle(&mut w, &[2, 0]);
+    let files = files_in(&w.devices[0].vault);
+    assert_eq!(files_in(&w.devices[2].vault), files);
+    assert!(!files.iter().any(|path| path.contains(" (2)")), "{files:?}");
+}
+
+/// And it is followed to the name another device gives it.
+#[test]
+fn a_dropped_base_follows_its_note_to_a_new_name() {
+    let mut w = lost_newer_version();
+    w.remove(0, 1).expect("removed");
+    let name = |name| VaultPath::new(name).expect("a path");
+    futures::executor::block_on(
+        w.devices[0]
+            .vault
+            .rename(&name("top.md"), &name("renamed.md")),
+    )
+    .expect("renamed");
+    w.round(0).expect("sends");
+    settle(&mut w, &[2, 0]);
+    let files = files_in(&w.devices[0].vault);
+    assert_eq!(files_in(&w.devices[2].vault), files);
+    assert!(!files.iter().any(|path| path == "top.md"), "{files:?}");
+    assert!(w.all_of(0).contains("second"), "{:?}", w.all_of(0));
+}
+
 /// Deleting the older version a new history kept is not deleting the newer
 /// one: whoever holds it sends it again.
 #[test]

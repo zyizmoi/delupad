@@ -21,12 +21,23 @@ Not chosen: **reading the change history.** A change lists deleted and added pat
 
 ## Which note a file on this disk is
 
-A disk has no ids. The last synced list (the base) says which note was at which path. A file is **settled** when its path is in the base and its bytes are the base's, and it is that note. All others are **loose**, and so is each base note without a settled file. Only loose files are looked at (`own_notes`, a new pure function in `names.rs`):
+A disk has no ids. The last synced list (the base) says which note was at which path. A file is **settled** when its path is in the base and its bytes are the base's, and it is that note. All others are **loose**, and so is each base note without a settled file. Only loose files are looked at (`own_notes`, a new pure function in `names.rs`).
+
+**First, what a cut round recorded.** A round journals an apply intent before it writes a note: the path, the hash the file will hold, and their entry with its ids. A loose file with the path and hash of a pending intent is that intent's note. This is a record, not a guess, and it is the only thing that can name a file holding a merged text after the old base text is gone. It works because:
+
+- the intent is stored before the write it describes (`crates/delu-sync/src/engine.rs:5945`, the write at 5957), and before a round renames a file that has one, it is journaled again under the new path (5464, the rename at 5467);
+- it stays until the base is saved: compaction keeps every uncommitted intent (`compact_journal`, 1446), and several for one path replay as the last one (`apply_record`, 571);
+- it is read before the round clears any (`notes_here` at 3344 runs before the pending pass at 5740);
+- a finished one names nothing: committed ones are skipped, the round that needs no plan for one drops it (5812), one committed under the server's spelling is dropped as well (6039), and journals are kept per vault id (973), so a vault set up again reads none.
+
+A person may type into the file after the cut. Then the path matches and the hash does not: if step 1 gives the file no other note and the intent's note has no other file, it is still that note, edited. A note deleted and made again there under the same name falls under "The limit". So does a file renamed and rewritten here that the round had not yet written: there is no record of it.
+
+Then, for the files that are left:
 
 1. A loose file picks the loose note whose base text it shares most lines with. Blank lines do not count. Files that are not notes, and notes whose base text is not stored here, share all or nothing, by hash. On a tie the note at the file's own path wins, then the first path in byte order.
 2. A file whose own path is in the base picks another note by sharing more lines with it than with its own. At any other path, a new spelling included, it needs at least half of the lines of the longer text, as in [git's rename detection](https://git-scm.com/docs/git-diff#Documentation/git-diff.txt--Mltngt). A pick of another path's note counts only if no file is at that note's own path, or the file there picked another note too (two names swapped). If several files pick one note, the one at its own path wins, then the most lines, then the first path.
 3. A file whose pick does not count is the note at exactly its own path, if that note is still free. This is the plain edit, however large.
-4. Else, if their list has at exactly this path a note that is missing here, it is that note (a round was cut after its rename).
+4. Else, if their list has at exactly this path a note that is missing here, it is that note (a round was cut after its rename). Equal bytes alone never join a file to a note that is somewhere else.
 5. Else it is new, with no id yet.
 
 So a note renamed here keeps its id, edited or not, and so does one that took the name of a deleted note. Base texts come from the local store and are never fetched for this. Lines are counted through one index from line hash to loose notes. A line that more than 8 loose notes have is counted only against the note at the file's own path, so the work is one pass over the loose texts.
@@ -42,6 +53,8 @@ So a note renamed here keeps its id, edited or not, and so does one that took th
 Links on this device follow each move to another name, as `renumbered` already tells, numbered or not. The renaming device may have made the same change to them, and two identical changes are one.
 
 If two files here trade names, one goes to a free numbered name first and then to its own. `respell_file` never renames onto a file.
+
+**What a list left out** (sync-protocol.md §7.2) is named by path, and the name moves with the note. A device that has not heard of the new name yet finds its own base entry for it by their id, so it still knows its text is the named one and does not take the older text over it.
 
 **Deleted:** rule 5 with `follow_numbers`, `number_of`, the `held` argument, `graph_held`, and the "same bytes, so it was numbered before" test in `number`. The tables of moves, `respell`, `as_sent` and the publishing "whole or not at all" stay. `two_spellings` also counts a note the heads hold at two paths, by id.
 
@@ -70,6 +83,8 @@ The order stays: replay, rename on disk, save the base, first record. No new sta
 | Cut after | What the next round sees |
 |---|---|
 | A file moved on disk, base not saved | A loose file with the note's text, or at the path the note has there (steps 1 and 4): the same note |
+| A renamed file was written, the record of it not saved | Its intent has the path and the hash (or the path, after more typing): the same note |
+| Some of two trading files have moved, one rename refused | The round ends there, as if cut: the next reads the folder afresh |
 | One of two trading files is at its free name | Step 1 finds both by text and finishes |
 | An edited, deleted note has its number | Step 1: the same note, so the id is kept |
 | The base is saved, or some records are written | Base, disk and ids agree |

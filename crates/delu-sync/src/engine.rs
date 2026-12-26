@@ -235,10 +235,10 @@ pub trait HistoryHook {
     /// # Errors
     /// Returning `Err` skips the path dirty, untouched.
     fn before_remove(&mut self, path: &str, old_bytes: &[u8]) -> Result<(), String>;
-    /// A file was given the other devices' spelling of its name, or, where `numbered`, a number
-    /// (sync-protocol section 4), after [`Self::before_overwrite`] kept its version. Said as it
+    /// A file was given the other devices' spelling of its name, or, where `renamed`, another
+    /// name: theirs, or a number (sync-protocol section 4), after [`Self::before_overwrite`] kept its version. Said as it
     /// happens, before the round writes anything, so a round that fails later does not lose it.
-    fn after_rename(&mut self, _from: &str, _to: &str, _numbered: bool) {}
+    fn after_rename(&mut self, _from: &str, _to: &str, _renamed: bool) {}
     /// Called after `path`'s conditional delete has landed (the file
     /// is gone), with the same bytes `before_remove` saw. Default: no-op.
     /// The app records a removed-note hint here — the post-round pass
@@ -1919,7 +1919,7 @@ fn apply_resent_delta(
     deletes: &[String],
     keep: &[String],
 ) {
-    let kept = |path: &str| keep.contains(&names::fold(path));
+    let kept = |path: &str| !keep.is_empty() && keep.contains(&names::fold(path));
     for (path, entry) in upserts {
         if !kept(path) {
             base.insert(path.clone(), entry.clone());
@@ -2856,7 +2856,9 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         for (before, head) in folded.heads.iter().enumerate().skip(1) {
             let mut head_files = snapshot_at(graph, head)?;
             // One name is one name before the entries are matched by path.
-            let (settled, base) = settle_heads(graph, &base_files, &mut acc, &mut head_files);
+            let (settled, base) = settle_heads(&base_files, &mut acc, &mut head_files);
+            texts.retain(|path, _| !settled.ours_gone.contains(path));
+            left_out.retain(|path, _| !settled.base_gone.contains(path));
             names::respell(&mut texts, &settled.ours);
             for moves in [&settled.base, &settled.theirs] {
                 names::respell(&mut left_out, moves);
@@ -3099,55 +3101,93 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
     }
 }
 
-/// Whether any manifest of `graph` lists `path` with the bytes of `hash`.
-fn graph_held(graph: &BTreeMap<String, GraphManifest>, path: &str, hash: &str) -> bool {
-    let is = |entry: Option<&ManifestEntry>| entry.is_some_and(|entry| entry.h == hash);
-    graph.values().any(|node| {
-        is(node.snapshot.as_ref().and_then(|s| s.files.get(path)))
-            || is(node.delta.as_ref().and_then(|d| d.upserts.get(path)))
-    })
+/// A list as [`names::settle`] takes it.
+fn listed(list: &BTreeMap<String, ManifestEntry>) -> names::Files<'_> {
+    list.iter()
+        .map(|(path, entry)| {
+            let file = names::File {
+                hash: &entry.h,
+                ids: &entry.n,
+            };
+            (path.as_str(), file)
+        })
+        .collect()
+}
+
+/// The files here as [`names::settle`] takes them, with the ids of the note each one is.
+fn listed_here<'a>(
+    local: &'a BTreeMap<String, LocalFile>,
+    mine: &'a BTreeMap<String, BTreeSet<NoteId>>,
+) -> names::Files<'a> {
+    static NEW: BTreeSet<NoteId> = BTreeSet::new();
+    local
+        .iter()
+        .map(|(path, file)| {
+            let file = names::File {
+                hash: &file.hash,
+                ids: mine.get(path).unwrap_or(&NEW),
+            };
+            (path.as_str(), file)
+        })
+        .collect()
 }
 
 /// Settles the names of two heads' lists and their common ancestor's, which is returned with
 /// them.
 fn settle_heads(
-    graph: &BTreeMap<String, GraphManifest>,
     ancestor: &BTreeMap<String, ManifestEntry>,
     acc: &mut BTreeMap<String, ManifestEntry>,
     head: &mut BTreeMap<String, ManifestEntry>,
 ) -> (names::Settled, BTreeMap<String, ManifestEntry>) {
     let settled = names::settle(
-        &names::hashes(ancestor, |e| &e.h),
-        &names::hashes(acc, |e| &e.h),
-        &names::hashes(head, |e| &e.h),
+        &listed(ancestor),
+        &listed(acc),
+        &listed(head),
         names::Numbered::Theirs,
-        &|path, hash| graph_held(graph, path, hash),
     );
     let mut base = ancestor.clone();
-    names::respell(&mut base, &settled.base);
-    names::respell(acc, &settled.ours);
-    names::respell(head, &settled.theirs);
+    for (list, gone, moves) in [
+        (&mut base, &settled.base_gone, &settled.base),
+        (&mut *acc, &settled.ours_gone, &settled.ours),
+        (head, &settled.theirs_gone, &settled.theirs),
+    ] {
+        list.retain(|path, _| !gone.contains(path));
+        names::respell(list, moves);
+    }
     (settled, base)
 }
 
-/// The names, folded, among `paths` that `list` holds under more than one spelling.
+/// The names, folded, that `list` holds for more than one file, where one of `paths` is one of
+/// them: two spellings of a name, or one note under two names.
 fn two_spellings<'a>(
     list: &BTreeMap<String, ManifestEntry>,
     paths: impl Iterator<Item = &'a str>,
-) -> Vec<String> {
-    let skipped: BTreeSet<String> = paths
-        .filter(|path| !is_own_file(path))
-        .map(names::fold)
-        .collect();
-    skipped
-        .into_iter()
-        .filter(|name| {
-            list.keys()
-                .filter(|path| names::fold(path) == *name)
-                .count()
-                > 1
-        })
-        .collect()
+) -> BTreeSet<String> {
+    let paths: BTreeSet<&str> = paths.filter(|path| !is_own_file(path)).collect();
+    let mut held = BTreeSet::new();
+    if paths.is_empty() {
+        return held;
+    }
+    let mut named: BTreeMap<String, usize> = BTreeMap::new();
+    let mut holding: BTreeMap<NoteId, Vec<&str>> = BTreeMap::new();
+    for (path, entry) in list {
+        *named.entry(names::fold(path)).or_default() += 1;
+        for id in &entry.n {
+            holding.entry(*id).or_default().push(path);
+        }
+    }
+    for path in paths {
+        let name = names::fold(path);
+        if named.get(&name).is_some_and(|count| *count > 1) {
+            held.insert(name);
+        }
+        for id in list.get(path).into_iter().flat_map(|entry| &entry.n) {
+            if let Some(under) = holding.get(id).filter(|under| under.len() > 1) {
+                held.extend(under.iter().map(|path| names::fold(path)));
+            }
+        }
+    }
+    held
 }
 
 /// The remote snapshot after head merging.
@@ -3229,6 +3269,88 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             }
             Err(error) => Ok(Err(refused(&error))),
         }
+    }
+
+    /// Which note each file here is (`names::own_notes`). Texts come from this device's store,
+    /// and are read only where a file is not as last synced.
+    async fn notes_here(
+        &self,
+        base: &BTreeMap<String, ManifestEntry>,
+        local: &BTreeMap<String, LocalFile>,
+        theirs: &BTreeMap<String, ManifestEntry>,
+        intents: &[ApplyIntent],
+    ) -> Result<BTreeMap<String, BTreeSet<NoteId>>, EngineError> {
+        let is_note = |path: &str| {
+            !is_own_file(path)
+                && crate::strategy::classify(path) == crate::strategy::MergeStrategy::Markdown3Way
+        };
+        let as_synced =
+            |path: &str, file: &LocalFile| base.get(path).is_some_and(|e| e.h == file.hash);
+        let loose: Vec<&String> = local
+            .iter()
+            .filter(|(path, file)| !is_own_file(path) && !as_synced(path, file))
+            .map(|(path, _)| path)
+            .collect();
+        let mut files: BTreeMap<&str, String> = BTreeMap::new();
+        let mut notes: BTreeMap<&str, String> = BTreeMap::new();
+        if !loose.is_empty() {
+            for path in loose.into_iter().filter(|path| is_note(path)) {
+                match self.local_bytes(path).await {
+                    Ok(bytes) => {
+                        let text = String::from_utf8(bytes).ok();
+                        files.extend(text.map(|text| (path.as_str(), text)));
+                    }
+                    Err(EngineError::Port(PortError::NotFound(_))) => {}
+                    Err(error) => return Err(error),
+                }
+            }
+            for (path, entry) in base {
+                if !is_note(path)
+                    || entry.h.is_empty()
+                    || local.get(path).is_some_and(|file| file.hash == entry.h)
+                {
+                    continue;
+                }
+                if let Some(bytes) = self.base_text(&entry.h).await? {
+                    let text = String::from_utf8(bytes).ok();
+                    notes.extend(text.map(|text| (path.as_str(), text)));
+                }
+            }
+        }
+        let known = base
+            .iter()
+            .map(|(path, entry)| {
+                let known = names::Known {
+                    hash: &entry.h,
+                    ids: &entry.n,
+                    text: notes.get(path.as_str()).map(String::as_str),
+                };
+                (path.as_str(), known)
+            })
+            .collect();
+        let here = local
+            .iter()
+            .map(|(path, file)| {
+                let file = names::Here {
+                    hash: &file.hash,
+                    text: files.get(path.as_str()).map(String::as_str),
+                };
+                (path.as_str(), file)
+            })
+            .collect();
+        // What a cut round was writing: one record to a path, the last.
+        let written = intents
+            .iter()
+            .filter(|intent| !intent.committed && !intent.hash.is_empty())
+            .filter_map(|intent| {
+                let file = names::File {
+                    hash: &intent.hash,
+                    ids: &intent.remote.as_ref()?.n,
+                };
+                Some((intent.path.as_str(), file))
+            })
+            .collect();
+        Ok(names::own_notes(&known, &here, &listed(theirs), &written))
     }
 
     /// Gives a file the other spelling of its name, with its version kept first as before an
@@ -5250,13 +5372,22 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         // nothing is deleted. Remembered for what this round sends.
         let mut dropped: BTreeMap<String, String> = BTreeMap::new();
         for (path, named) in &remote.left_out {
-            let Some(base) = state.snapshot.get(path) else {
+            // The note may have another name since this device synced it: their id finds it.
+            let theirs = remote.files.get(path);
+            let renamed = theirs.and_then(|theirs| {
+                state
+                    .snapshot
+                    .iter()
+                    .find(|(_, base)| !base.n.is_disjoint(&theirs.n))
+            });
+            let Some((at, base)) = renamed.or_else(|| state.snapshot.get_key_value(path)) else {
                 continue;
             };
-            if named.contains(&base.h) && remote.files.get(path).is_none_or(|e| e.h != base.h) {
-                dropped.insert(path.clone(), base.h.clone());
+            if named.contains(&base.h) && theirs.is_none_or(|e| e.h != base.h) {
+                let at = at.clone();
+                dropped.insert(at.clone(), base.h.clone());
                 for list in [&mut state.snapshot, &mut old_snapshot] {
-                    if let Some(entry) = list.get_mut(path) {
+                    if let Some(entry) = list.get_mut(&at) {
                         entry.lose_text();
                     }
                 }
@@ -5268,15 +5399,19 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         // One name is one name (sync-protocol section 4): the three lists are settled
         // before anything is matched by path. What is done on this disk is done first, so a
         // round cut short finds each file at its new name.
+        let mut mine = self
+            .notes_here(
+                &state.snapshot,
+                &local,
+                &remote.files,
+                &journal.apply_intents,
+            )
+            .await?;
         let mut settled = names::settle(
-            &names::hashes(&state.snapshot, |e| &e.h)
-                .into_iter()
-                .filter(|(_, hash)| !hash.is_empty())
-                .collect(),
-            &names::hashes(&local, |f| &f.hash),
-            &names::hashes(&remote.files, |e| &e.h),
+            &listed(&state.snapshot),
+            &listed_here(&local, &mine),
+            &listed(&remote.files),
             names::Numbered::Ours,
-            &|path, hash| graph_held(&graph, path, hash),
         );
         // Mass-delete guard: a wiped or unmounted library must not sync
         // as "delete everything". It pauses before anything is applied
@@ -5298,27 +5433,90 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         // skipped, and nothing is written over either.
         let mut refused: Vec<String> = Vec::new();
         let mut links_moved = false;
-        for (from, to) in &settled.ours {
-            let hash = local.get(from).map_or("", |f| f.hash.as_str());
-            if let Err(reason) = self.respell_file(from, to, hash).await {
+        for path in &settled.ours_gone {
+            let hash = local.get(path).map_or("", |f| f.hash.as_str());
+            if let Err(reason) = self.remove_path(path, hash).await? {
+                record_skip(
+                    &mut report.skipped_dirty,
+                    &mut report.skip_reasons,
+                    path,
+                    reason,
+                );
+                refused.push(path.clone());
+                continue;
+            }
+            local.remove(path);
+            new_index.remove(path);
+            mine.remove(path);
+        }
+        let mut stuck_moves: BTreeSet<usize> = BTreeSet::new();
+        let mut moved = false;
+        for (from, to, of) in names::in_turn(&settled.ours, local.keys()) {
+            let Some((was, is)) = settled.ours.get(of) else {
+                continue;
+            };
+            if stuck_moves.contains(&of) {
+                continue;
+            }
+            let hash = local.get(was).map_or("", |f| f.hash.as_str());
+            // What a cut round left to say which note this file is goes with it, first.
+            let record = journal
+                .apply_intents
+                .iter()
+                .find(|i| !i.committed && i.path == from && i.hash == hash)
+                .cloned();
+            if let Some(record) = record {
+                let moved = ApplyIntent {
+                    path: to.clone(),
+                    ..record
+                };
+                self.append_journal(&mut journal, JournalRecord::Intent(moved))
+                    .await?;
+            }
+            if let Err(reason) = self.respell_file(&from, &to, hash).await {
+                // With files already moved, what this round knows of the disk no longer
+                // holds: it ends as a cut one does, and the next reads the folder afresh.
+                if moved {
+                    return Err(EngineError::Port(PortError::Io(
+                        "a note could not take its new name".into(),
+                    )));
+                }
                 // Told once, of the file that is here.
                 record_skip(
                     &mut report.skipped_dirty,
                     &mut report.skip_reasons,
-                    from,
+                    &from,
                     reason,
                 );
-                report.skipped_dirty.push(to.clone());
-                refused.extend([from.clone(), to.clone()]);
+                report.skipped_dirty.push(is.clone());
+                refused.extend([was.clone(), is.clone()]);
+                stuck_moves.insert(of);
             } else {
-                links_moved |= names::renumbered(from, to);
+                moved = true;
+                links_moved |= names::renumbered(&from, &to);
             }
         }
         settled.leave(&refused);
+        // What the server still has of a note this round deletes, until it is sent.
+        let kept_there: Vec<(String, ManifestEntry)> = settled
+            .theirs_gone
+            .iter()
+            .filter_map(|path| Some((path.clone(), state.snapshot.get(path)?.clone())))
+            .collect();
+        let mut no_base: Vec<String> = Vec::new();
+        for path in &settled.base_gone {
+            old_snapshot.remove(path);
+            no_base.extend(state.snapshot.remove(path).map(|entry| entry.h));
+        }
+        for path in &settled.theirs_gone {
+            remote.files.remove(path);
+            remote.texts.remove(path);
+        }
         names::respell(&mut state.snapshot, &settled.base);
         names::respell(&mut old_snapshot, &settled.base);
         names::respell(&mut dropped, &settled.base);
         names::respell(&mut local, &settled.ours);
+        names::respell(&mut mine, &settled.ours);
         names::respell(&mut new_index, &settled.ours);
         names::respell(&mut remote.files, &settled.theirs);
         names::respell(&mut remote.texts, &settled.theirs);
@@ -5341,22 +5539,28 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         let as_sent = |base: &BTreeMap<String, ManifestEntry>| {
             let mut base = base.clone();
             names::respell(&mut base, &unpublished);
+            base.extend(kept_there.iter().cloned());
             base
         };
+        // The notes the synced list knows, to tell which of theirs are new.
+        let synced_ids: BTreeSet<NoteId> = state
+            .snapshot
+            .values()
+            .flat_map(|entry| entry.n.iter().copied())
+            .collect();
         // The saved base takes the new spellings now, after the disk and before the first
         // record of this round, which is keyed the same: one name, one entry, however the
         // round is cut.
-        if !settled.base.is_empty() {
+        if !settled.base.is_empty() || !settled.base_gone.is_empty() {
             let mut saved = state.clone();
             saved.snapshot = as_sent(&state.snapshot);
             self.save_state(&saved).await?;
         }
-        let sent_key = |path: &str| {
-            unpublished
-                .iter()
-                .find(|(to, _)| to == path)
-                .map_or_else(|| path.to_owned(), |(_, was)| was.clone())
-        };
+        let sent_names: BTreeMap<&str, &str> = unpublished
+            .iter()
+            .map(|(to, was)| (to.as_str(), was.as_str()))
+            .collect();
+        let sent_key = |path: &str| (*sent_names.get(path).unwrap_or(&path)).to_owned();
         // Planner inputs are hash-only; texts load on demand for paths
         // both sides changed, through the loader map filled below.
         let mut base_states: FileStates = BTreeMap::new();
@@ -5836,6 +6040,17 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                         },
                     )
                     .await?;
+                    // A commit under the server's spelling leaves the intent under ours: a
+                    // later round must not take it for a write it never recorded.
+                    if sent_key(&plan.path) != plan.path {
+                        self.append_journal(
+                            &mut journal,
+                            JournalRecord::DropIntent {
+                                path: plan.path.clone(),
+                            },
+                        )
+                        .await?;
+                    }
                     commits_since_save += 1;
                     if commits_since_save >= 64 {
                         state.snapshot = as_sent(&working);
@@ -6066,10 +6281,12 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             }
         }
         // A file the disk holds under another spelling is not one that changed.
+        let mut held_names: Option<BTreeSet<String>> = None;
         for skip in &mut report.skip_reasons {
             if skip.reason == SkipReason::ChangedDuringRound && !local.contains_key(&skip.path) {
-                let name = names::fold(&skip.path);
-                if local.keys().any(|path| names::fold(path) == name) {
+                let held = held_names
+                    .get_or_insert_with(|| local.keys().map(|path| names::fold(path)).collect());
+                if held.contains(&names::fold(&skip.path)) {
                     skip.reason = SkipReason::NameTaken;
                 }
             }
@@ -6101,7 +6318,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         self.save_state_and_compact(&state, &mut journal).await?;
         // Only now that no saved base names them: a restore before this reads
         // them.
-        for hash in dropped.values() {
+        for hash in dropped.values().chain(&no_base) {
             self.delete_base_text_unref(hash, &state.snapshot, None)
                 .await?;
         }
@@ -6167,7 +6384,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         let mut to_send: Vec<&String> = post_local
             .iter()
             .filter(|(path, file)| {
-                !skipped_names.contains(&names::fold(path))
+                (skipped_names.is_empty() || !skipped_names.contains(&names::fold(path)))
                     && !intended
                         .get(*path)
                         .is_some_and(|e| e.h == file.hash && !e.b.is_empty())
@@ -6223,8 +6440,13 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                 Err(error) => return self.held_back(error, report, &state),
                 Ok(entry) => entry,
             };
-            if let Some(known) = intended.get(path).or_else(|| pull_snapshot.get(path)) {
-                entry.n.clone_from(&known.n);
+            // The note this file is, and, where a new one of theirs is joined to it here,
+            // that one too.
+            entry.n = mine.get(path).cloned().unwrap_or_default();
+            if let Some(theirs) = remote.files.get(path)
+                && !theirs.n.iter().any(|id| synced_ids.contains(id))
+            {
+                entry.n.extend(&theirs.n);
             }
             // No base text yet (RC2): it is stored only at the push
             // commit, after the manifest PUT succeeds.
@@ -6300,27 +6522,30 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             &reader_base,
             skipped.iter().chain(&push_skips).map(String::as_str),
         );
-        let mut keep = held.clone();
-        for name in &held {
-            // The file of that name, and each one of it that took a number.
+        let mut keep: Vec<String> = held.iter().cloned().collect();
+        if !held.is_empty() {
+            // Each file of those names, and each one of them that took another.
             let numbered: BTreeSet<&String> = remote
                 .respelled
                 .iter()
                 .chain(settled.all())
-                .filter(|(from, to)| names::fold(from) == *name && names::renumbered(from, to))
+                .filter(|(from, to)| {
+                    names::renumbered(from, to) && held.contains(&names::fold(from))
+                })
                 .map(|(_, to)| to)
                 .collect();
             let merged: Vec<(&String, &ManifestEntry)> = remote
                 .files
                 .iter()
-                .filter(|(path, _)| names::fold(path) == *name || numbered.contains(path))
+                .filter(|(path, _)| held.contains(&names::fold(path)) || numbered.contains(path))
                 .collect();
-            reader_intended.retain(|path, _| names::fold(path) != *name);
+            reader_intended.retain(|path, _| !held.contains(&names::fold(path)));
             for (path, entry) in merged {
                 let mut entry = entry.clone();
                 if entry.b.is_empty()
                     && let Some(text) = remote.texts.get(path)
                 {
+                    let ids = entry.n;
                     entry = match self.upload_file(path, text.as_bytes(), &mut journal).await {
                         Err(error) if is_stale_epoch(&error) => {
                             return Ok(self.cut_short(report, &state));
@@ -6328,6 +6553,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                         Err(error) => return self.held_back(error, report, &state),
                         Ok(entry) => entry,
                     };
+                    entry.n = ids;
                 }
                 reader_intended.insert(path.clone(), entry);
             }

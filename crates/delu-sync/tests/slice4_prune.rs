@@ -1334,7 +1334,7 @@ fn x1_prune_behind_snapshot_with_sibling_delta() {
     k_files.remove("keep.md");
     k_files.insert("k.md".into(), serde_json::from_str(&k_entry).unwrap());
     let k_body = format!(
-        r#"{{"v":1,"key_epoch":{epoch},"at":{},"device":"x","device_name":"Phone","parents":["{d1}"],"files":{},"roster":{roster}}}"#,
+        r#"{{"v":2,"key_epoch":{epoch},"at":{},"device":"x","device_name":"Phone","parents":["{d1}"],"files":{},"roster":{roster}}}"#,
         NOW + 1,
         serde_json::Value::Object(k_files)
     );
@@ -1349,7 +1349,7 @@ fn x1_prune_behind_snapshot_with_sibling_delta() {
         5,
     );
     let p_body = format!(
-        r#"{{"v":1,"parents":["{d1}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"Tablet","upserts":{{"p.md":{p_entry},"a.md":{a_entry},"keep.md":{keep_entry}}},"deletes":["del.md"]}}"#,
+        r#"{{"v":2,"parents":["{d1}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"Tablet","upserts":{{"p.md":{p_entry},"a.md":{a_entry},"keep.md":{keep_entry}}},"deletes":["del.md"]}}"#,
         NOW + 2
     );
     put_manifest(
@@ -1501,7 +1501,7 @@ fn x2_prune_two_snapshot_heads_then_merge() {
         ([255u8; 16], s2_files, 2, 6u64),
     ] {
         let body = format!(
-            r#"{{"v":1,"key_epoch":{epoch},"at":{},"device":"x","device_name":"Phone","parents":["{d1}"],"files":{},"roster":{roster}}}"#,
+            r#"{{"v":2,"key_epoch":{epoch},"at":{},"device":"x","device_name":"Phone","parents":["{d1}"],"files":{},"roster":{roster}}}"#,
             NOW + at,
             serde_json::Value::Object(files)
         );
@@ -1658,7 +1658,7 @@ fn x3_pin_two_behind_pruned_snapshot_two_heads_failed_push() {
     );
     let id = |n: u8| BlobId::from_bytes([n; 16]).to_string();
     let d2_body = format!(
-        r#"{{"v":1,"parents":["{d1}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"Laptop","upserts":{{"x.md":{x_entry}}},"deletes":[]}}"#,
+        r#"{{"v":2,"parents":["{d1}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"Laptop","upserts":{{"x.md":{x_entry}}},"deletes":[]}}"#,
         NOW + 1
     );
     put_manifest(
@@ -1674,7 +1674,7 @@ fn x3_pin_two_behind_pruned_snapshot_two_heads_failed_push() {
     let mut s_files = st["snapshot"].as_object().unwrap().clone();
     s_files.insert("x.md".into(), serde_json::from_str(&x_entry).unwrap());
     let s_body = format!(
-        r#"{{"v":1,"key_epoch":{epoch},"at":{},"device":"x","device_name":"Laptop","parents":["{}"],"files":{},"roster":{roster}}}"#,
+        r#"{{"v":2,"key_epoch":{epoch},"at":{},"device":"x","device_name":"Laptop","parents":["{}"],"files":{},"roster":{roster}}}"#,
         NOW + 2,
         id(10),
         serde_json::Value::Object(s_files)
@@ -1694,7 +1694,7 @@ fn x3_pin_two_behind_pruned_snapshot_two_heads_failed_push() {
         (40u8, &h2_entry, "h2.md", 9u64),
     ] {
         let body = format!(
-            r#"{{"v":1,"parents":["{}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"Laptop","upserts":{{"{name}":{entry}}},"deletes":[]}}"#,
+            r#"{{"v":2,"parents":["{}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"Laptop","upserts":{{"{name}":{entry}}},"deletes":[]}}"#,
             id(20),
             NOW + 3
         );
@@ -1825,7 +1825,7 @@ fn x3b_read_only_pin_behind_pruned_snapshot_never_rolls_back() {
     );
     let id = |n: u8| BlobId::from_bytes([n; 16]).to_string();
     let d2_body = format!(
-        r#"{{"v":1,"parents":["{d1}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"Laptop","upserts":{{"x.md":{x_entry}}},"deletes":[]}}"#,
+        r#"{{"v":2,"parents":["{d1}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"Laptop","upserts":{{"x.md":{x_entry}}},"deletes":[]}}"#,
         NOW + 1
     );
     put_manifest(
@@ -1841,7 +1841,7 @@ fn x3b_read_only_pin_behind_pruned_snapshot_never_rolls_back() {
     let mut s_files = st["snapshot"].as_object().unwrap().clone();
     s_files.insert("x.md".into(), serde_json::from_str(&x_entry).unwrap());
     let s_body = format!(
-        r#"{{"v":1,"key_epoch":{epoch},"at":{},"device":"x","device_name":"Laptop","parents":["{}"],"files":{},"roster":{roster}}}"#,
+        r#"{{"v":2,"key_epoch":{epoch},"at":{},"device":"x","device_name":"Laptop","parents":["{}"],"files":{},"roster":{roster}}}"#,
         NOW + 2,
         id(10),
         serde_json::Value::Object(s_files)
@@ -1861,7 +1861,7 @@ fn x3b_read_only_pin_behind_pruned_snapshot_never_rolls_back() {
         (40u8, &h2_entry, "h2.md", 9u64),
     ] {
         let body = format!(
-            r#"{{"v":1,"parents":["{}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"Laptop","upserts":{{"{name}":{entry}}},"deletes":[]}}"#,
+            r#"{{"v":2,"parents":["{}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"Laptop","upserts":{{"{name}":{entry}}},"deletes":[]}}"#,
             id(20),
             NOW + 3
         );
@@ -1964,7 +1964,7 @@ fn x4_late_sibling_delta_arrives_after_prune() {
     k_files.remove("keep.md");
     k_files.insert("k.md".into(), serde_json::from_str(&k_entry).unwrap());
     let k_body = format!(
-        r#"{{"v":1,"key_epoch":{epoch},"at":{},"device":"x","device_name":"Phone","parents":["{d1}"],"files":{},"roster":{roster}}}"#,
+        r#"{{"v":2,"key_epoch":{epoch},"at":{},"device":"x","device_name":"Phone","parents":["{d1}"],"files":{},"roster":{roster}}}"#,
         NOW + 1,
         serde_json::Value::Object(k_files)
     );
@@ -2001,7 +2001,7 @@ fn x4_late_sibling_delta_arrives_after_prune() {
         4,
     );
     let p_body = format!(
-        r#"{{"v":1,"parents":["{d1}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"Tablet","upserts":{{"p.md":{p_entry},"a.md":{a_entry},"keep.md":{keep_entry}}},"deletes":["del.md"]}}"#,
+        r#"{{"v":2,"parents":["{d1}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"Tablet","upserts":{{"p.md":{p_entry},"a.md":{a_entry},"keep.md":{keep_entry}}},"deletes":["del.md"]}}"#,
         NOW + 2
     );
     put_manifest(
@@ -2112,7 +2112,7 @@ fn x5_future_snapshot_fork_merges_against_refetched_base() {
     let mut k_files = base_files.clone();
     k_files.insert("k.md".into(), serde_json::from_str(&k_entry).unwrap());
     let k_body = format!(
-        r#"{{"v":1,"key_epoch":{epoch},"at":{},"device":"x","device_name":"Phone","parents":["{d1}"],"files":{},"roster":{roster}}}"#,
+        r#"{{"v":2,"key_epoch":{epoch},"at":{},"device":"x","device_name":"Phone","parents":["{d1}"],"files":{},"roster":{roster}}}"#,
         NOW + 1,
         serde_json::Value::Object(k_files)
     );
@@ -2185,7 +2185,7 @@ fn x5_future_snapshot_fork_merges_against_refetched_base() {
         ([255u8; 16], s2_files, 3, 8u64),
     ] {
         let body = format!(
-            r#"{{"v":1,"key_epoch":{epoch},"at":{},"device":"x","device_name":"Phone","parents":["{d1}"],"files":{},"roster":{roster}}}"#,
+            r#"{{"v":2,"key_epoch":{epoch},"at":{},"device":"x","device_name":"Phone","parents":["{d1}"],"files":{},"roster":{roster}}}"#,
             NOW + at,
             serde_json::Value::Object(files)
         );
@@ -2322,7 +2322,7 @@ fn x6_pruned_snapshot_is_parent_of_kept_delta() {
     let mut k1_files = base_files.clone();
     k1_files.insert("k1.md".into(), serde_json::from_str(&k1_entry).unwrap());
     let k1_body = format!(
-        r#"{{"v":1,"key_epoch":{epoch},"at":{},"device":"x","device_name":"Phone","parents":["{d1}"],"files":{},"roster":{roster}}}"#,
+        r#"{{"v":2,"key_epoch":{epoch},"at":{},"device":"x","device_name":"Phone","parents":["{d1}"],"files":{},"roster":{roster}}}"#,
         NOW + 1,
         serde_json::Value::Object(k1_files.clone())
     );
@@ -2340,7 +2340,7 @@ fn x6_pruned_snapshot_is_parent_of_kept_delta() {
     k2_files.insert("x.md".into(), serde_json::from_str(&x_entry).unwrap());
     k2_files.remove("keep.md");
     let k2_body = format!(
-        r#"{{"v":1,"key_epoch":{epoch},"at":{},"device":"x","device_name":"Phone","parents":["{}"],"files":{},"roster":{roster}}}"#,
+        r#"{{"v":2,"key_epoch":{epoch},"at":{},"device":"x","device_name":"Phone","parents":["{}"],"files":{},"roster":{roster}}}"#,
         NOW + 2,
         kid(11),
         serde_json::Value::Object(k2_files)
@@ -2356,7 +2356,7 @@ fn x6_pruned_snapshot_is_parent_of_kept_delta() {
         7,
     );
     let p_body = format!(
-        r#"{{"v":1,"parents":["{}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"Tablet","upserts":{{"p.md":{p_entry},"a.md":{a_entry},"keep.md":{keep_entry}}},"deletes":["del.md"]}}"#,
+        r#"{{"v":2,"parents":["{}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"Tablet","upserts":{{"p.md":{p_entry},"a.md":{a_entry},"keep.md":{keep_entry}}},"deletes":["del.md"]}}"#,
         kid(11),
         NOW + 3
     );
@@ -2509,7 +2509,7 @@ fn x7_three_snapshot_fork_merges_against_real_base() {
         ([255u8; 16], s3_files, 3, 9u64),
     ] {
         let body = format!(
-            r#"{{"v":1,"key_epoch":{epoch},"at":{},"device":"x","device_name":"Phone","parents":["{d1}"],"files":{},"roster":{roster}}}"#,
+            r#"{{"v":2,"key_epoch":{epoch},"at":{},"device":"x","device_name":"Phone","parents":["{d1}"],"files":{},"roster":{roster}}}"#,
             NOW + at,
             serde_json::Value::Object(files)
         );
@@ -2956,7 +2956,7 @@ fn property_forks_across_snapshots_reach_prune_and_converge() {
                     );
                     files.remove(witness.as_str());
                     let k_body = format!(
-                        r#"{{"v":1,"key_epoch":{epoch},"at":{at},"device":"x","device_name":"Phone","parents":["{head}"],"files":{},"roster":{roster}}}"#,
+                        r#"{{"v":2,"key_epoch":{epoch},"at":{at},"device":"x","device_name":"Phone","parents":["{head}"],"files":{},"roster":{roster}}}"#,
                         serde_json::Value::Object(files)
                     );
                     put_snapshot(
@@ -2972,7 +2972,7 @@ fn property_forks_across_snapshots_reach_prune_and_converge() {
                     let deletes_json =
                         earlier.map_or_else(|| "[]".to_string(), |j| format!(r#"["k{j}.md"]"#));
                     let p_body = format!(
-                        r#"{{"v":1,"parents":["{head}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"Tablet","upserts":{{"p{inj}.md":{p_entry},"keep.md":{keep_entry},"{witness}":{witness_entry}}},"deletes":{deletes_json}}}"#,
+                        r#"{{"v":2,"parents":["{head}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"Tablet","upserts":{{"p{inj}.md":{p_entry},"keep.md":{keep_entry},"{witness}":{witness_entry}}},"deletes":{deletes_json}}}"#,
                         at + 1
                     );
                     put_manifest(
@@ -3030,7 +3030,7 @@ fn property_forks_across_snapshots_reach_prune_and_converge() {
                     s2_files.remove("del.md");
                     for files in [s1_files, s2_files] {
                         let body = format!(
-                            r#"{{"v":1,"key_epoch":{epoch},"at":{at},"device":"x","device_name":"Phone","parents":["{head}"],"files":{},"roster":{roster}}}"#,
+                            r#"{{"v":2,"key_epoch":{epoch},"at":{at},"device":"x","device_name":"Phone","parents":["{head}"],"files":{},"roster":{roster}}}"#,
                             serde_json::Value::Object(files)
                         );
                         put_snapshot(
@@ -3072,7 +3072,7 @@ fn property_forks_across_snapshots_reach_prune_and_converge() {
                         100 + inj,
                     );
                     let p_body = format!(
-                        r#"{{"v":1,"parents":["{old_head}"],"key_epoch":{epoch},"at":{at},"device":"x","device_name":"Tablet","upserts":{{"late{inj}.md":{p_entry}}},"deletes":["del.md"]}}"#,
+                        r#"{{"v":2,"parents":["{old_head}"],"key_epoch":{epoch},"at":{at},"device":"x","device_name":"Tablet","upserts":{{"late{inj}.md":{p_entry}}},"deletes":["del.md"]}}"#,
                     );
                     put_manifest(
                         &pair.h,
@@ -3266,7 +3266,7 @@ fn x8_x9_run(late_is_snapshot: bool, label: &str) {
     // D2 (delta on D1), then K (snapshot on D2): the fork point D1 is
     // K's grandparent — the depth-2 form x4/x5 do not cover.
     let d2_body = format!(
-        r#"{{"v":1,"parents":["{d1}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"Laptop","upserts":{{"x.md":{x_entry}}},"deletes":[]}}"#,
+        r#"{{"v":2,"parents":["{d1}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"Laptop","upserts":{{"x.md":{x_entry}}},"deletes":[]}}"#,
         NOW + 1
     );
     put_manifest(
@@ -3283,7 +3283,7 @@ fn x8_x9_run(late_is_snapshot: bool, label: &str) {
     k_files.insert("x.md".into(), serde_json::from_str(&x_entry).unwrap());
     k_files.insert("k.md".into(), serde_json::from_str(&k_entry).unwrap());
     let k_body = format!(
-        r#"{{"v":1,"key_epoch":{epoch},"at":{},"device":"x","device_name":"Laptop","parents":["{}"],"files":{},"roster":{roster}}}"#,
+        r#"{{"v":2,"key_epoch":{epoch},"at":{},"device":"x","device_name":"Laptop","parents":["{}"],"files":{},"roster":{roster}}}"#,
         NOW + 2,
         id(10),
         serde_json::Value::Object(k_files)
@@ -3339,7 +3339,7 @@ fn x8_x9_run(late_is_snapshot: bool, label: &str) {
         late_files.remove("del.md");
         late_files.insert("late.md".into(), serde_json::from_str(&late_entry).unwrap());
         let body = format!(
-            r#"{{"v":1,"key_epoch":{epoch},"at":{},"device":"x","device_name":"Tablet","parents":["{d1}"],"files":{},"roster":{roster}}}"#,
+            r#"{{"v":2,"key_epoch":{epoch},"at":{},"device":"x","device_name":"Tablet","parents":["{d1}"],"files":{},"roster":{roster}}}"#,
             NOW + 3,
             serde_json::Value::Object(late_files)
         );
@@ -3355,7 +3355,7 @@ fn x8_x9_run(late_is_snapshot: bool, label: &str) {
         );
     } else {
         let body = format!(
-            r#"{{"v":1,"parents":["{d1}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"Tablet","upserts":{{"late.md":{late_entry}}},"deletes":["del.md"]}}"#,
+            r#"{{"v":2,"parents":["{d1}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"Tablet","upserts":{{"late.md":{late_entry}}},"deletes":["del.md"]}}"#,
             NOW + 3
         );
         put_manifest(
@@ -3488,7 +3488,7 @@ fn x10_pending_resend_parent_pruned() {
         4,
     );
     let d2_body = format!(
-        r#"{{"v":1,"parents":["{d1}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"Phone","upserts":{{"x.md":{x_entry}}},"deletes":[]}}"#,
+        r#"{{"v":2,"parents":["{d1}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"Phone","upserts":{{"x.md":{x_entry}}},"deletes":[]}}"#,
         NOW + 1
     );
     put_manifest(
@@ -3505,7 +3505,7 @@ fn x10_pending_resend_parent_pruned() {
     k_files.insert("x.md".into(), serde_json::from_str(&x_entry).unwrap());
     k_files.insert("k.md".into(), serde_json::from_str(&k_entry).unwrap());
     let k_body = format!(
-        r#"{{"v":1,"key_epoch":{epoch},"at":{},"device":"x","device_name":"Phone","parents":["{}"],"files":{},"roster":{roster}}}"#,
+        r#"{{"v":2,"key_epoch":{epoch},"at":{},"device":"x","device_name":"Phone","parents":["{}"],"files":{},"roster":{roster}}}"#,
         NOW + 2,
         id(10),
         serde_json::Value::Object(k_files)
@@ -3634,7 +3634,7 @@ fn x11_prune_resumes_after_the_fork_is_merged() {
     );
     k_files.insert("k.md".into(), serde_json::from_str(&k_entry).unwrap());
     let k_body = format!(
-        r#"{{"v":1,"key_epoch":{epoch},"at":{},"device":"x","device_name":"Phone","parents":["{d1}"],"files":{},"roster":{roster}}}"#,
+        r#"{{"v":2,"key_epoch":{epoch},"at":{},"device":"x","device_name":"Phone","parents":["{d1}"],"files":{},"roster":{roster}}}"#,
         NOW + 1,
         serde_json::Value::Object(k_files)
     );
@@ -3649,7 +3649,7 @@ fn x11_prune_resumes_after_the_fork_is_merged() {
         5,
     );
     let p_body = format!(
-        r#"{{"v":1,"parents":["{d1}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"Tablet","upserts":{{"p.md":{p_entry}}},"deletes":[]}}"#,
+        r#"{{"v":2,"parents":["{d1}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"Tablet","upserts":{{"p.md":{p_entry}}},"deletes":[]}}"#,
         NOW + 2
     );
     put_manifest(
@@ -3697,7 +3697,7 @@ fn x11_prune_resumes_after_the_fork_is_merged() {
     );
     merged_files.insert("k2.md".into(), serde_json::from_str(&merged_entry).unwrap());
     let merged_body = format!(
-        r#"{{"v":1,"key_epoch":{epoch},"at":{},"device":"x","device_name":"Phone","parents":["{merged_head}"],"files":{},"roster":{roster}}}"#,
+        r#"{{"v":2,"key_epoch":{epoch},"at":{},"device":"x","device_name":"Phone","parents":["{merged_head}"],"files":{},"roster":{roster}}}"#,
         NOW + 3,
         serde_json::Value::Object(merged_files)
     );
@@ -3806,7 +3806,7 @@ fn x12_pin_attempt(n: usize) -> bool {
         );
         let id = |m: u8| BlobId::from_bytes([m; 16]).to_string();
         let d2_body = format!(
-            r#"{{"v":1,"parents":["{d1}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"Laptop","upserts":{{"x.md":{x_entry}}},"deletes":[]}}"#,
+            r#"{{"v":2,"parents":["{d1}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"Laptop","upserts":{{"x.md":{x_entry}}},"deletes":[]}}"#,
             NOW + 1
         );
         put_manifest(
@@ -3822,7 +3822,7 @@ fn x12_pin_attempt(n: usize) -> bool {
         let mut s_files = st["snapshot"].as_object().unwrap().clone();
         s_files.insert("x.md".into(), serde_json::from_str(&x_entry).unwrap());
         let s_body = format!(
-            r#"{{"v":1,"key_epoch":{epoch},"at":{},"device":"x","device_name":"Laptop","parents":["{}"],"files":{},"roster":{roster}}}"#,
+            r#"{{"v":2,"key_epoch":{epoch},"at":{},"device":"x","device_name":"Laptop","parents":["{}"],"files":{},"roster":{roster}}}"#,
             NOW + 2,
             id(10),
             serde_json::Value::Object(s_files)
@@ -3842,7 +3842,7 @@ fn x12_pin_attempt(n: usize) -> bool {
             (40u8, &h2_entry, "h2.md", 9u64),
         ] {
             let body = format!(
-                r#"{{"v":1,"parents":["{}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"Laptop","upserts":{{"{name}":{entry}}},"deletes":[]}}"#,
+                r#"{{"v":2,"parents":["{}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"Laptop","upserts":{{"{name}":{entry}}},"deletes":[]}}"#,
                 id(20),
                 NOW + 3
             );
@@ -3942,7 +3942,7 @@ fn x12_refetch_attempt(n: usize) -> bool {
         );
         k_files.insert("k.md".into(), serde_json::from_str(&k_entry).unwrap());
         let k_body = format!(
-            r#"{{"v":1,"key_epoch":{epoch},"at":{},"device":"x","device_name":"Phone","parents":["{d1}"],"files":{},"roster":{roster}}}"#,
+            r#"{{"v":2,"key_epoch":{epoch},"at":{},"device":"x","device_name":"Phone","parents":["{d1}"],"files":{},"roster":{roster}}}"#,
             NOW + 1,
             serde_json::Value::Object(k_files)
         );
@@ -3975,7 +3975,7 @@ fn x12_refetch_attempt(n: usize) -> bool {
             4,
         );
         let p_body = format!(
-            r#"{{"v":1,"parents":["{d1}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"Tablet","upserts":{{"p.md":{p_entry}}},"deletes":["del.md"]}}"#,
+            r#"{{"v":2,"parents":["{d1}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"Tablet","upserts":{{"p.md":{p_entry}}},"deletes":["del.md"]}}"#,
             NOW + 2
         );
         put_manifest(
@@ -4132,7 +4132,7 @@ fn x13_rollback_still_detected_after_the_pin_moved() {
     );
     let id = |m: u8| BlobId::from_bytes([m; 16]).to_string();
     let d2_body = format!(
-        r#"{{"v":1,"parents":["{d1}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"Laptop","upserts":{{"x.md":{x_entry}}},"deletes":[]}}"#,
+        r#"{{"v":2,"parents":["{d1}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"Laptop","upserts":{{"x.md":{x_entry}}},"deletes":[]}}"#,
         NOW + 1
     );
     put_manifest(
@@ -4148,7 +4148,7 @@ fn x13_rollback_still_detected_after_the_pin_moved() {
     let mut s_files = st["snapshot"].as_object().unwrap().clone();
     s_files.insert("x.md".into(), serde_json::from_str(&x_entry).unwrap());
     let s_body = format!(
-        r#"{{"v":1,"key_epoch":{epoch},"at":{},"device":"x","device_name":"Laptop","parents":["{}"],"files":{},"roster":{roster}}}"#,
+        r#"{{"v":2,"key_epoch":{epoch},"at":{},"device":"x","device_name":"Laptop","parents":["{}"],"files":{},"roster":{roster}}}"#,
         NOW + 2,
         id(10),
         serde_json::Value::Object(s_files)
@@ -4168,7 +4168,7 @@ fn x13_rollback_still_detected_after_the_pin_moved() {
         (40u8, &h2_entry, "h2.md", 9u64),
     ] {
         let body = format!(
-            r#"{{"v":1,"parents":["{}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"Laptop","upserts":{{"{name}":{entry}}},"deletes":[]}}"#,
+            r#"{{"v":2,"parents":["{}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"Laptop","upserts":{{"{name}":{entry}}},"deletes":[]}}"#,
             id(20),
             NOW + 3
         );
@@ -4286,7 +4286,7 @@ fn ordinary_fork_merge_publishes_delta_not_snapshot() {
         );
         files.insert(fname.clone(), serde_json::from_str(&entry).unwrap());
         let body = format!(
-            r#"{{"v":1,"parents":["{prev}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"Laptop","upserts":{{"{fname}":{entry}}},"deletes":[]}}"#,
+            r#"{{"v":2,"parents":["{prev}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"Laptop","upserts":{{"{fname}":{entry}}},"deletes":[]}}"#,
             NOW + i64::from(i)
         );
         put_manifest(
@@ -4302,7 +4302,7 @@ fn ordinary_fork_merge_publishes_delta_not_snapshot() {
         prev = BlobId::from_bytes(bid(0xA2, i)).to_string();
     }
     let snap_body = format!(
-        r#"{{"v":1,"key_epoch":{epoch},"at":{},"device":"x","device_name":"Laptop","parents":["{prev}"],"files":{},"roster":{roster}}}"#,
+        r#"{{"v":2,"key_epoch":{epoch},"at":{},"device":"x","device_name":"Laptop","parents":["{prev}"],"files":{},"roster":{roster}}}"#,
         NOW + 500,
         serde_json::Value::Object(files)
     );
@@ -4348,7 +4348,7 @@ fn ordinary_fork_merge_publishes_delta_not_snapshot() {
         4000,
     );
     let tablet_body = format!(
-        r#"{{"v":1,"parents":["{snap_id}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"Tablet","upserts":{{"b.md":{b_entry}}},"deletes":[]}}"#,
+        r#"{{"v":2,"parents":["{snap_id}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"Tablet","upserts":{{"b.md":{b_entry}}},"deletes":[]}}"#,
         NOW + 600
     );
     put_manifest(
@@ -4441,7 +4441,7 @@ fn x14_late_delta_same_anchor_edit_clash_exact() {
         4,
     );
     let main_body = format!(
-        r#"{{"v":1,"parents":["{d1}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"Laptop","upserts":{{"keep.md":{main_entry}}},"deletes":[]}}"#,
+        r#"{{"v":2,"parents":["{d1}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"Laptop","upserts":{{"keep.md":{main_entry}}},"deletes":[]}}"#,
         NOW + 1
     );
     put_manifest(
@@ -4455,7 +4455,7 @@ fn x14_late_delta_same_anchor_edit_clash_exact() {
         5,
     );
     let late_body = format!(
-        r#"{{"v":1,"parents":["{d1}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"Tablet","upserts":{{"keep.md":{late_entry}}},"deletes":["del.md"]}}"#,
+        r#"{{"v":2,"parents":["{d1}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"Tablet","upserts":{{"keep.md":{late_entry}}},"deletes":["del.md"]}}"#,
         NOW + 2
     );
     put_manifest(
@@ -4561,7 +4561,7 @@ fn frontier_walk_batches_saves_within_budget() {
         );
         files.insert(fname.clone(), serde_json::from_str(&entry).unwrap());
         let body = format!(
-            r#"{{"v":1,"parents":["{prev}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"Laptop","upserts":{{"{fname}":{entry}}},"deletes":[]}}"#,
+            r#"{{"v":2,"parents":["{prev}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"Laptop","upserts":{{"{fname}":{entry}}},"deletes":[]}}"#,
             NOW + i64::from(i)
         );
         put_manifest(
@@ -4577,7 +4577,7 @@ fn frontier_walk_batches_saves_within_budget() {
         prev = BlobId::from_bytes(bid(0xB2, i)).to_string();
         if i % 100 == 0 {
             let snap_body = format!(
-                r#"{{"v":1,"key_epoch":{epoch},"at":{},"device":"x","device_name":"Laptop","parents":["{prev}"],"files":{},"roster":{roster}}}"#,
+                r#"{{"v":2,"key_epoch":{epoch},"at":{},"device":"x","device_name":"Laptop","parents":["{prev}"],"files":{},"roster":{roster}}}"#,
                 NOW + 500 + i64::from(i),
                 serde_json::Value::Object(files.clone())
             );
@@ -4621,7 +4621,7 @@ fn frontier_walk_batches_saves_within_budget() {
         4000,
     );
     let late_body = format!(
-        r#"{{"v":1,"parents":["{d1}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"Tablet","upserts":{{"late300.md":{late_entry}}},"deletes":["del.md"]}}"#,
+        r#"{{"v":2,"parents":["{d1}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"Tablet","upserts":{{"late300.md":{late_entry}}},"deletes":["del.md"]}}"#,
         NOW + 600
     );
     put_manifest(
@@ -4689,7 +4689,7 @@ fn n9_stalled_fork_fold_memory_budget() {
     let gid = |n: usize| format!("{n:026}");
     let mut graph: BTreeMap<String, GraphManifest> = BTreeMap::new();
     let snap0 = SnapshotManifest {
-        v: 1,
+        v: 2,
         key_epoch: 1,
         at: 0,
         device: "d".into(),
@@ -4703,7 +4703,7 @@ fn n9_stalled_fork_fold_memory_budget() {
     };
     graph.insert(gid(0), GraphManifest::from_snapshot(snap0));
     let d1 = DeltaManifest {
-        v: 1,
+        v: 2,
         parents: vec![gid(0)],
         parent_hashes: BTreeMap::new(),
         key_epoch: 1,
@@ -4720,7 +4720,7 @@ fn n9_stalled_fork_fold_memory_budget() {
     s1_files.insert(path(0), entry(9_000));
     s1_files.insert("Notes/s1.md".to_string(), entry(9_001));
     let s1 = SnapshotManifest {
-        v: 1,
+        v: 2,
         key_epoch: 1,
         at: 2,
         device: "d".into(),
@@ -4737,7 +4737,7 @@ fn n9_stalled_fork_fold_memory_budget() {
     s2_files.insert(path(0), entry(9_000));
     s2_files.remove(&path(1));
     let s2 = SnapshotManifest {
-        v: 1,
+        v: 2,
         key_epoch: 1,
         at: 3,
         device: "d".into(),
@@ -4751,7 +4751,7 @@ fn n9_stalled_fork_fold_memory_budget() {
     };
     graph.insert(gid(1002), GraphManifest::from_snapshot(s2));
     let merge = DeltaManifest {
-        v: 1,
+        v: 2,
         parents: vec![gid(1001), gid(1002)],
         parent_hashes: BTreeMap::new(),
         key_epoch: 1,
@@ -4767,7 +4767,7 @@ fn n9_stalled_fork_fold_memory_budget() {
     for n in 0..99usize {
         let idn = 1004 + n;
         let delta = DeltaManifest {
-            v: 1,
+            v: 2,
             parents: vec![gid(idn - 1)],
             parent_hashes: BTreeMap::new(),
             key_epoch: 1,
@@ -4958,7 +4958,7 @@ fn frontier_walk_cap_falls_back_to_refold_and_converges() {
         );
         files.insert(fname.clone(), serde_json::from_str(&entry).unwrap());
         let body = format!(
-            r#"{{"v":1,"parents":["{prev}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"Laptop","upserts":{{"{fname}":{entry}}},"deletes":[]}}"#,
+            r#"{{"v":2,"parents":["{prev}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"Laptop","upserts":{{"{fname}":{entry}}},"deletes":[]}}"#,
             NOW + i64::from(i)
         );
         put_manifest(
@@ -4974,7 +4974,7 @@ fn frontier_walk_cap_falls_back_to_refold_and_converges() {
         prev = BlobId::from_bytes(bid(0xC2, i)).to_string();
         if i % 100 == 0 {
             let snap_body = format!(
-                r#"{{"v":1,"key_epoch":{epoch},"at":{},"device":"x","device_name":"Laptop","parents":["{prev}"],"files":{},"roster":{roster}}}"#,
+                r#"{{"v":2,"key_epoch":{epoch},"at":{},"device":"x","device_name":"Laptop","parents":["{prev}"],"files":{},"roster":{roster}}}"#,
                 NOW + 500 + i64::from(i),
                 serde_json::Value::Object(files.clone())
             );
@@ -5018,7 +5018,7 @@ fn frontier_walk_cap_falls_back_to_refold_and_converges() {
         4000,
     );
     let late_body = format!(
-        r#"{{"v":1,"parents":["{d1}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"Tablet","upserts":{{"late600.md":{late_entry}}},"deletes":["del.md"]}}"#,
+        r#"{{"v":2,"parents":["{d1}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"Tablet","upserts":{{"late600.md":{late_entry}}},"deletes":["del.md"]}}"#,
         NOW + 600
     );
     put_manifest(
@@ -5129,7 +5129,7 @@ fn h1_observers_fold_same_heads_to_same_bytes() {
         8,
     );
     let main_body = format!(
-        r#"{{"v":1,"parents":["{d1}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"A-device","upserts":{{"keep.md":{main_entry}}},"deletes":[]}}"#,
+        r#"{{"v":2,"parents":["{d1}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"A-device","upserts":{{"keep.md":{main_entry}}},"deletes":[]}}"#,
         NOW + 1
     );
     put_manifest(
@@ -5143,7 +5143,7 @@ fn h1_observers_fold_same_heads_to_same_bytes() {
         9,
     );
     let late_body = format!(
-        r#"{{"v":1,"parents":["{d1}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"B-device","upserts":{{"keep.md":{late_entry}}},"deletes":[]}}"#,
+        r#"{{"v":2,"parents":["{d1}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"B-device","upserts":{{"keep.md":{late_entry}}},"deletes":[]}}"#,
         NOW + 2
     );
     put_manifest(
@@ -5261,7 +5261,7 @@ fn h1_unknown_head_name_observers_converge() {
         8,
     );
     let main_body = format!(
-        r#"{{"v":1,"parents":["{d1}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"","upserts":{{"keep.md":{main_entry}}},"deletes":[]}}"#,
+        r#"{{"v":2,"parents":["{d1}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"","upserts":{{"keep.md":{main_entry}}},"deletes":[]}}"#,
         NOW + 1
     );
     put_manifest(
@@ -5275,7 +5275,7 @@ fn h1_unknown_head_name_observers_converge() {
         9,
     );
     let late_body = format!(
-        r#"{{"v":1,"parents":["{d1}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"B-device","upserts":{{"keep.md":{late_entry}}},"deletes":[]}}"#,
+        r#"{{"v":2,"parents":["{d1}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"B-device","upserts":{{"keep.md":{late_entry}}},"deletes":[]}}"#,
         NOW + 2
     );
     put_manifest(

@@ -14,6 +14,7 @@ use delu_ports::{
 use delu_sync::client::{Client, ClientConfig, DeviceIdentity, VaultSession};
 use delu_sync::engine::{HistoryHook, LibraryDevices, SyncEngine};
 use delu_sync_server::{CreationGate, Limits, MemoryStore, ServerConfig, Store, handle};
+use futures::FutureExt as _;
 
 const ORIGIN: &str = "https://sync.example";
 const NOW: i64 = 1_700_000_000_000;
@@ -714,9 +715,34 @@ struct RecordingHistory {
     replaced: Arc<Mutex<Vec<String>>>,
     clashes: Arc<Mutex<Vec<ClashCall>>>,
     written: Arc<Mutex<Vec<ClashWrite>>>,
+    /// Set where links follow a note given another name, as the library has them.
+    links: Option<MemoryVault>,
 }
 
 impl HistoryHook for RecordingHistory {
+    fn after_rename(&mut self, from: &str, to: &str, renamed: bool) {
+        let Some(vault) = self.links.as_ref().filter(|_| renamed) else {
+            return;
+        };
+        let link = |path: &str| {
+            let name = path.rsplit('/').next().unwrap_or(path);
+            format!("[[{}]]", name.trim_end_matches(".md"))
+        };
+        // A round is already running: nothing here may start another executor.
+        let files = vault
+            .list("")
+            .now_or_never()
+            .expect("in memory")
+            .expect("lists");
+        for path in files {
+            let text = vault.get_string(path.as_str()).unwrap_or_default();
+            if text.contains(&link(from)) {
+                let linked = text.replace(&link(from), &link(to));
+                vault.put(path.as_str(), &linked).expect("linked");
+            }
+        }
+    }
+
     fn before_overwrite(&mut self, path: &str, old_bytes: &[u8]) -> Result<(), String> {
         self.calls.lock().unwrap().push(format!("overwrite {path}"));
         let old = String::from_utf8_lossy(old_bytes).into_owned();
@@ -1991,7 +2017,7 @@ fn unknown_manifest_field_survives_next_publish() {
         .extra
         .insert("future_entry".into(), serde_json::json!(7));
     let mut delta = delu_sync::manifest::DeltaManifest {
-        v: 1,
+        v: delu_sync::manifest::MANIFEST_VERSION,
         parents: vec![head.to_string()],
         parent_hashes: std::collections::BTreeMap::new(),
         key_epoch: 1,
@@ -2264,7 +2290,7 @@ fn bad_sz_skips_one_path_not_the_round() {
     .unwrap();
     let head: BlobId = a_state.head.expect("a head").parse().unwrap();
     let mut delta = delu_sync::manifest::DeltaManifest {
-        v: 1,
+        v: delu_sync::manifest::MANIFEST_VERSION,
         parents: vec![head.to_string()],
         parent_hashes: std::collections::BTreeMap::new(),
         key_epoch: 1,
@@ -2404,7 +2430,7 @@ fn unknown_data_version_skips_path_stops_push() {
     let mut bad_entry = entry.clone();
     bad_entry.b = vec![bad_blob.to_string()];
     let delta = delu_sync::manifest::DeltaManifest {
-        v: 1,
+        v: delu_sync::manifest::MANIFEST_VERSION,
         parents: vec![head.to_string()],
         parent_hashes: std::collections::BTreeMap::new(),
         key_epoch: 1,
@@ -2782,7 +2808,7 @@ fn snapshot_publish_prunes_sealed_ancestors() {
     };
     for i in 0..100u8 {
         let delta = delu_sync::manifest::DeltaManifest {
-            v: 1,
+            v: delu_sync::manifest::MANIFEST_VERSION,
             parents: vec![parent.to_string()],
             parent_hashes: std::collections::BTreeMap::new(),
             key_epoch: 1,

@@ -180,7 +180,7 @@ fn cut_round(
         &state,
         &w.h.clock,
         &mut rng,
-        RecordingHistory::default(),
+        kept.history.clone(),
         ClientConfig {
             server_origin: ORIGIN.into(),
             device_name: "Device".into(),
@@ -395,6 +395,206 @@ fn numbered_and_edited_elsewhere(w: &mut World) -> Story {
     }
 }
 
+/// A device that has not heard of the number yet, and edited its note.
+struct Numbering {
+    story: Story,
+    /// The numbered file, the other one, and the old name of the numbered one.
+    numbered: String,
+    other: String,
+    old: &'static str,
+    word: &'static str,
+    not: &'static str,
+}
+
+fn numbering(w: &mut World) -> Numbering {
+    let story = numbered_elsewhere(w);
+    let numbered = story.holds[0].0.clone();
+    let other = story.holds[2].0.clone();
+    let word = story.holds[0].1;
+    let (old, not) = if word == "lower" {
+        ("dir/meeting.md", "upper")
+    } else {
+        ("dir/Meeting.md", "lower")
+    };
+    Numbering {
+        story,
+        numbered,
+        other,
+        old,
+        word,
+        not,
+    }
+}
+
+fn move_file(w: &World, device: usize, from: &str, to: &str) {
+    futures::executor::block_on(w.devices[device].vault.rename(
+        &VaultPath::new(from).expect("a path"),
+        &VaultPath::new(to).expect("a path"),
+    ))
+    .expect("renamed");
+}
+
+/// A third device edits the numbered note too, and then changes the names.
+fn third_edits(w: &mut World, numbered: &str) {
+    edit(w, 2, numbered, "more", "more from the third");
+}
+
+/// The other note takes the spelling the numbered one had.
+fn its_old_name_taken(w: &mut World) -> Story {
+    let n = numbering(w);
+    third_edits(w, &n.numbered);
+    move_file(w, 2, &n.other, n.old);
+    w.round(2).expect("sends");
+    let mut files = n.story.files;
+    files.retain(|path| *path != n.other);
+    files.push(n.old.to_owned());
+    files.sort();
+    Story {
+        files,
+        texts: &["upper", "lower", "end of my own", "more from the third"],
+        holds: vec![
+            (n.numbered.clone(), n.word, n.not),
+            (n.numbered, "end of my own", n.not),
+            (n.old.to_owned(), n.not, "of my own"),
+        ],
+        ..n.story
+    }
+}
+
+/// The numbered note is renamed before its writer hears of the number.
+fn numbered_then_renamed(w: &mut World) -> Story {
+    let n = numbering(w);
+    third_edits(w, &n.numbered);
+    let new = "dir/Meeting with Bo.md";
+    move_file(w, 2, &n.numbered, new);
+    w.round(2).expect("sends");
+    let mut files = n.story.files;
+    files.retain(|path| *path != n.numbered);
+    files.push(new.to_owned());
+    files.sort();
+    Story {
+        files,
+        texts: &["upper", "lower", "end of my own", "more from the third"],
+        holds: vec![
+            (new.to_owned(), n.word, n.not),
+            (new.to_owned(), "end of my own", n.not),
+            (n.other, n.not, "of my own"),
+        ],
+        ..n.story
+    }
+}
+
+/// The numbered note is deleted before its writer hears of the number: the edit keeps it.
+fn numbered_then_deleted(w: &mut World) -> Story {
+    let n = numbering(w);
+    futures::executor::block_on(
+        w.devices[2]
+            .vault
+            .remove(&VaultPath::new(&n.numbered).expect("a path")),
+    )
+    .expect("deleted");
+    w.round(2).expect("sends");
+    Story {
+        texts: &["upper", "lower", "end of my own"],
+        ..n.story
+    }
+}
+
+/// Two notes trade names on one device, while another edits one under its old name.
+fn trades_names(w: &mut World) -> Story {
+    move_file(w, 0, "dir/trial.md", "dir/aside.md");
+    move_file(w, 0, "dir/second.md", "dir/trial.md");
+    move_file(w, 0, "dir/aside.md", "dir/second.md");
+    w.round(0).expect("sends");
+    edit(w, 1, "dir/trial.md", "three", "three from the second");
+    Story {
+        device: 1,
+        files: sorted(&["dir/trial.md", "dir/second.md", "z.md"]),
+        texts: &["three from the second"],
+        holds: vec![
+            ("dir/second.md".into(), "three from the second", "zed"),
+            ("dir/trial.md".into(), "second", "three"),
+        ],
+    }
+}
+
+/// A link to the note that is numbered goes with it.
+fn numbered_with_a_link(w: &mut World) -> Story {
+    for device in &mut w.devices {
+        device.history.links = Some(device.vault.clone());
+    }
+    w.write(0, "dir/Meeting.md", "upper\n");
+    w.round(0).expect("sends");
+    w.write(1, "dir/meeting.md", "lower\n");
+    w.write(1, "z.md", "zed\n\nsee [[meeting]]\n");
+    Story {
+        device: 1,
+        files: [
+            "dir/Meeting.md",
+            "dir/meeting (2).md",
+            "dir/second.md",
+            "dir/trial.md",
+            "z.md",
+        ]
+        .map(str::to_owned)
+        .to_vec(),
+        texts: &["upper", "lower"],
+        holds: vec![("z.md".into(), "[[meeting (2)]]", "[[meeting]]")],
+    }
+}
+
+#[test]
+fn a_cut_round_keeps_an_edit_when_the_old_name_is_taken() {
+    cut_everywhere(3, its_old_name_taken);
+}
+
+#[test]
+fn a_cut_round_keeps_an_edit_of_a_numbered_note_renamed_since() {
+    cut_everywhere(3, numbered_then_renamed);
+}
+
+#[test]
+fn a_cut_round_keeps_an_edit_of_a_numbered_note_deleted_since() {
+    cut_everywhere(3, numbered_then_deleted);
+}
+
+#[test]
+fn a_cut_round_keeps_traded_names() {
+    cut_everywhere(2, trades_names);
+}
+
+#[test]
+fn a_cut_round_keeps_a_link_to_its_note() {
+    cut_everywhere(3, numbered_with_a_link);
+}
+
+/// Typed into after the cut, before the next round: still the note the cut round was writing.
+#[test]
+fn typing_after_a_cut_keeps_the_note() {
+    let mut typed = 0;
+    for step in 0.. {
+        let mut w = world(2, 0);
+        let mut told = renamed_and_edited_here(&mut w);
+        let fuse = Fuse::after(step, true);
+        let _ = cut_round(&mut w, told.device, &fuse, None);
+        if !fuse.blown.load(Ordering::SeqCst) {
+            assert!(typed > 0, "no cut left a merged text behind");
+            break;
+        }
+        // Only a note the round had merged their edit into: before that there is no record.
+        let written = files_in(&w.devices[1].vault)
+            .iter()
+            .any(|path| path == "Dir/Trial.md" && w.read(1, path).contains("one from the first"));
+        if !written {
+            continue;
+        }
+        typed += 1;
+        edit(&w, 1, "Dir/Trial.md", "two", "two typed");
+        told.texts = &["one from the first", "two typed", "three from the second"];
+        settles(&mut w, &told, &format!("step {step}"));
+    }
+}
+
 fn spelled_once<'a>(paths: impl Iterator<Item = &'a str>, what: &str) {
     let mut seen = BTreeSet::new();
     for path in paths {
@@ -434,6 +634,12 @@ fn settles(w: &mut World, story: &Story, cut: &str) {
             );
         }
         assert_eq!(all, w.all_of(0), "{cut}: device {device}");
+    }
+    // All is sent: one more round of each publishes nothing.
+    let sent = w.last_seq();
+    for device in 0..devices {
+        w.round(device).expect("still");
+        assert_eq!(w.last_seq(), sent, "{cut}: device {device} publishes again");
     }
 }
 
