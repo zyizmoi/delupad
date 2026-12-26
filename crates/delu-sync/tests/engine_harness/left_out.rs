@@ -742,3 +742,49 @@ fn a_note_made_anew_at_its_name_is_never_merged_unsaid() {
     assert!(both.contains(ADDED) && both.contains(OTHER), "{both:?}");
     assert!(both.contains("<!-- delu-clash -->"), "{both:?}");
 }
+
+/// Runs `first`'s round, then `second`'s without sight of what it sent.
+fn beside(w: &mut World, first: usize, second: usize) {
+    let key = format!("state/{}", w.vault_id);
+    let cursor = w.saved_state(second)["cursor"].clone();
+    let since = w.last_seq();
+    w.round(first).expect("sends");
+    let rows: Vec<_> = w.rows_after(since).iter().map(|(_, id)| *id).collect();
+    let sent = rows.len();
+    w.h.server.lock().unwrap().hidden_rows = rows;
+    w.round(second).expect("sends beside it");
+    w.h.server.lock().unwrap().hidden_rows.clear();
+    if w.rows_after(since).len() == sent {
+        let mut state = w.saved_state(second);
+        state["cursor"] = cursor;
+        let bytes = serde_json::to_vec(&state).expect("state encodes");
+        let put = w.devices[second].state.put(&key, &bytes);
+        futures::executor::block_on(put).expect("state saves");
+    }
+}
+
+/// The device that deleted the note brings it back with the merged text, which it uploads: it is
+/// still that note, or the other device's merge and this one would keep it twice.
+#[test]
+fn an_edit_on_two_devices_and_a_delete_on_a_third_make_one_note() {
+    let mut w = World::new(3);
+    w.ballast();
+    w.write(0, "one.md", "start\n");
+    for device in [0, 1, 2, 0, 1, 2] {
+        w.round(device).expect("shared");
+    }
+    w.write(0, "one.md", "start\nfrom the laptop\n");
+    let gone = VaultPath::new("one.md").expect("a path");
+    futures::executor::block_on(w.devices[2].vault.remove(&gone)).expect("removed");
+    w.write(1, "one.md", "start\nfrom the phone\n");
+    beside(&mut w, 0, 1);
+    beside(&mut w, 2, 0);
+    for device in [0, 1, 2, 0, 1, 2, 0, 1, 2] {
+        w.round(device).expect("settles");
+        let files = files_in(&w.devices[device].vault);
+        assert!(
+            !files.iter().any(|path| path == "one (2).md"),
+            "device {device}: {files:?}"
+        );
+    }
+}

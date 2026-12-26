@@ -6523,10 +6523,11 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                 Ok(entry) => entry,
             };
             // The note this file is, and, where a new one of theirs is joined to it here,
-            // that one too.
+            // that one too. A file that was not here when the round scanned, so one this
+            // round brought back, is their note.
             entry.n = mine.get(path).cloned().unwrap_or_default();
             if let Some(theirs) = remote.files.get(path)
-                && !theirs.n.iter().any(|id| synced_ids.contains(id))
+                && (!local.contains_key(path) || !theirs.n.iter().any(|id| synced_ids.contains(id)))
             {
                 entry.n.extend(&theirs.n);
             }
