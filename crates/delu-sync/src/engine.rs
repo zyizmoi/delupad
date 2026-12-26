@@ -27,8 +27,8 @@ use delu_crypt::{
     split_change, verify_change,
 };
 use delu_ports::{
-    Clock, HttpClient, HttpMethod, PortError, RandomSource, SecretStore, SyncStateStore, Vault,
-    VaultPath,
+    Clock, HttpClient, HttpMethod, Meta, PortError, RandomSource, SecretStore, SyncStateStore,
+    Vault, VaultPath,
 };
 use serde::{Deserialize, Serialize};
 
@@ -344,6 +344,11 @@ pub struct SyncState {
     pub applied: Option<String>,
     /// Last-synced snapshot map (the merge base).
     pub snapshot: BTreeMap<String, ManifestEntry>,
+    /// Paths the last round could not take, with the hash of the file then
+    /// there (empty: none). Until that changes, only a later round's try can
+    /// help, so it is not something waiting to be sent.
+    #[serde(default)]
+    pub refused: BTreeMap<String, String>,
     /// Roster from the newest snapshot manifest folded.
     pub roster: Vec<RosterEntry>,
     /// Highest key epoch seen.
@@ -401,6 +406,7 @@ impl Default for SyncState {
             head: None,
             applied: None,
             snapshot: BTreeMap::new(),
+            refused: BTreeMap::new(),
             roster: Vec::new(),
             epoch: 0,
             since_snapshot: 0,
@@ -668,6 +674,17 @@ pub enum SkipReason {
     /// The path itself cannot be written here (refused by the vault
     /// port): skipped with this reason, round continues (FI5).
     UnwritablePath,
+    /// The system refuses a file of this name.
+    NameNotAllowed,
+}
+
+/// Why the vault port did not take a path.
+fn refused(error: &PortError) -> SkipReason {
+    match error {
+        PortError::Changed(_) => SkipReason::ChangedDuringRound,
+        PortError::NameNotAllowed(_) | PortError::Path(_) => SkipReason::NameNotAllowed,
+        _ => SkipReason::UnwritablePath,
+    }
 }
 
 /// One skipped path with its reason (FM4).
@@ -804,6 +821,18 @@ pub struct RoundReport {
     /// Devices the server signed out when this round made that change, beyond
     /// those signed out at the Recover: one let in since gets no key.
     pub signed_out: Vec<String>,
+    /// Each path the round wrote or removed, as it left it: a watcher that
+    /// reports one is not reporting an edit.
+    pub written: Vec<Written>,
+}
+
+/// What a round left at a path it wrote.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Written {
+    /// The path, relative to the library.
+    pub path: String,
+    /// The size and time of the file there; `None` when the round removed it.
+    pub left: Option<Meta>,
 }
 
 /// Why the key change a Recover owes could not be made (§7.2).
@@ -1032,6 +1061,8 @@ pub struct SyncEngine<'a, V: Vault + Sync, R: RandomSource + Send, H: HistoryHoo
     folder: Option<String>,
     /// The device list the round's merged heads name.
     listed: Vec<RosterEntry>,
+    /// What the running round wrote, for [`RoundReport::written`].
+    written: Vec<Written>,
 }
 
 impl<'a, V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'a, V, R, H> {
@@ -1071,6 +1102,7 @@ impl<'a, V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'a,
             allow_mass_delete: false,
             folder: None,
             listed: Vec::new(),
+            written: Vec::new(),
         }
     }
 
@@ -3002,7 +3034,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         had_old: bool,
     ) -> Result<Result<(), SkipReason>, EngineError> {
         let Ok(vault_path) = VaultPath::new(path) else {
-            return Ok(Err(SkipReason::UnwritablePath));
+            return Ok(Err(SkipReason::NameNotAllowed));
         };
         let mut replaced = None;
         if had_old {
@@ -3011,7 +3043,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                 Ok(_) | Err(PortError::NotFound(_)) => {
                     return Ok(Err(SkipReason::ChangedDuringRound));
                 }
-                Err(_) => return Ok(Err(SkipReason::UnwritablePath)),
+                Err(error) => return Ok(Err(refused(&error))),
             };
             if self.history.before_overwrite(path, &old_bytes).is_err() {
                 return Ok(Err(SkipReason::HistoryRefused));
@@ -3024,6 +3056,13 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             .await
         {
             Ok(()) => {
+                // A file that cannot be looked at is left out: it then reads as an edit.
+                if let Ok(meta) = self.vault.stat(&vault_path).await {
+                    self.written.push(Written {
+                        path: path.to_string(),
+                        left: Some(meta),
+                    });
+                }
                 let mark = CLASH_OPEN.as_bytes();
                 if let Some(old_bytes) = replaced
                     && new_bytes.windows(mark.len()).any(|w| w == mark)
@@ -3034,8 +3073,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                 }
                 Ok(Ok(()))
             }
-            Err(PortError::Changed(_)) => Ok(Err(SkipReason::ChangedDuringRound)),
-            Err(_) => Ok(Err(SkipReason::UnwritablePath)),
+            Err(error) => Ok(Err(refused(&error))),
         }
     }
 
@@ -3081,13 +3119,13 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         expected_hash: &str,
     ) -> Result<Result<(), SkipReason>, EngineError> {
         let Ok(vault_path) = VaultPath::new(path) else {
-            return Ok(Err(SkipReason::UnwritablePath));
+            return Ok(Err(SkipReason::NameNotAllowed));
         };
         let old_bytes = match self.vault.read(&vault_path).await {
             Ok(bytes) if content_hash(&bytes).to_string() == expected_hash => bytes,
             Ok(_) => return Ok(Err(SkipReason::ChangedDuringRound)),
             Err(PortError::NotFound(_)) => return Ok(Ok(())),
-            Err(_) => return Ok(Err(SkipReason::UnwritablePath)),
+            Err(error) => return Ok(Err(refused(&error))),
         };
         if self.history.before_remove(path, &old_bytes).is_err() {
             return Ok(Err(SkipReason::HistoryRefused));
@@ -3098,11 +3136,14 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             .await
         {
             Ok(()) => {
+                self.written.push(Written {
+                    path: path.to_string(),
+                    left: None,
+                });
                 self.history.after_remove(path, &old_bytes);
                 Ok(Ok(()))
             }
-            Err(PortError::Changed(_)) => Ok(Err(SkipReason::ChangedDuringRound)),
-            Err(_) => Ok(Err(SkipReason::UnwritablePath)),
+            Err(error) => Ok(Err(refused(&error))),
         }
     }
 
@@ -4554,10 +4595,52 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
     /// # Errors
     /// [`EngineError`] on transport, graph, manifest, crypto or planner
     /// failure, or [`EngineError::Rollback`] when the pinned head is gone.
+    pub async fn sync_round(&mut self) -> Result<RoundReport, EngineError> {
+        self.written.clear();
+        let mut report = self.round().await?;
+        report.written = std::mem::take(&mut self.written);
+        Ok(report)
+    }
+
+    /// Whether anything here is still to be sent: a file that differs from the
+    /// last synced list, other than as the last round had to leave it, or a
+    /// manifest not yet published. Asks the disk (size and time, reading only
+    /// files that changed), never the server, and writes nothing.
+    ///
+    /// # Errors
+    /// The saved state or the folder cannot be read.
+    pub async fn has_unsent(&mut self) -> Result<bool, EngineError> {
+        if self.read_only {
+            return Ok(false);
+        }
+        let mut state = self.load_state().await?;
+        let journal = self.load_journal().await?;
+        if journal.sealed_manifest.is_some() {
+            return Ok(true);
+        }
+        replay_commits(&journal, &mut state);
+        let (local, _, _) = self
+            .scan_local(&state.local_index, state.last_scan_ms)
+            .await?;
+        let synced = state
+            .snapshot
+            .keys()
+            .filter(|path| is_synced(path) && VaultPath::new(path.as_str()).is_ok());
+        Ok(local.keys().chain(synced).any(|path| {
+            let here = local.get(path).map_or("", |file| file.hash.as_str());
+            let sent = state
+                .snapshot
+                .get(path)
+                .map_or("", |entry| entry.h.as_str());
+            here != sent && state.refused.get(path).is_none_or(|left| left != here)
+        }))
+    }
+
+    /// [`Self::sync_round`] without what it wrote.
     // Reason: one round is one sequence; splitting it would scatter the
     // pull/apply/publish ordering the seal-once journal depends on.
     #[allow(clippy::too_many_lines)]
-    pub async fn sync_round(&mut self) -> Result<RoundReport, EngineError> {
+    async fn round(&mut self) -> Result<RoundReport, EngineError> {
         let mut report = RoundReport::default();
         self.blob_cache.clear();
         // What a Recover owes comes first. While it is not made, the round
@@ -5390,9 +5473,12 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                     // I/O-refused applies keep their intent (FI5): the
                     // retry reuses a landed copy instead of minting a
                     // second one. Other refusals drop it and replan.
-                    let io_skip = report.skip_reasons[reasons_before..]
-                        .iter()
-                        .any(|r| r.reason == SkipReason::UnwritablePath);
+                    let io_skip = report.skip_reasons[reasons_before..].iter().any(|r| {
+                        matches!(
+                            r.reason,
+                            SkipReason::UnwritablePath | SkipReason::NameNotAllowed
+                        )
+                    });
                     if !io_skip {
                         self.append_journal(
                             &mut journal,
@@ -5681,6 +5767,24 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         state.roster = remote.roster.clone();
         state.epoch = state.epoch.max(folded.epoch);
         state.since_snapshot = folded.since_snapshot;
+        state.refused = report
+            .skip_reasons
+            .iter()
+            .filter(|skip| {
+                matches!(
+                    skip.reason,
+                    SkipReason::BadEntry
+                        | SkipReason::HistoryRefused
+                        | SkipReason::UnwritablePath
+                        | SkipReason::NameNotAllowed
+                )
+            })
+            .map(|skip| {
+                let here = post_local.get(&skip.path);
+                let here = here.map_or_else(String::new, |file| file.hash.clone());
+                (skip.path.clone(), here)
+            })
+            .collect();
         state.local_index = post_index.clone();
         state.last_scan_ms = scan2_ms;
         self.save_state_and_compact(&state, &mut journal).await?;
