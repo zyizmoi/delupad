@@ -20,7 +20,7 @@ Sources of truth in code: merge rules in [`crates/delu-sync`](../../crates/delu-
 | `.delu/library/trash/**` except `trash/index.json*` | Trashed documents | Yes. A delete travels with the note files |
 | `.delu/library/themes/**`, `.delu/library/.gitignore` | Shared themes; the rules git reads | Yes |
 | `.delu/library/index.json`, `settings.json`, `.lock`, `history/`, `history-trash/`, `moving/`, `removed-assets/`, `migration.json*`, `before-folders-*/`, `local/<device>/`, `meta/*.tmp/`, `meta/*.json.single`, `*.corrupt-*`, `index.json.bak` | Per-device or transient state: derived index, this-device settings, locks, version history, in-flight moves and migrations | Never. Rebuilt locally or owned by one device; syncing them causes conflicts and churn |
-| `*.tmp`, `*.json.single`, `*.corrupt-*`, `.DS_Store`, `Thumbs.db` under `.delu/` | Half-written and damaged files, the system's own | Never |
+| `*.tmp`, `*.json.single`, `*.json.bak`, `*.corrupt-*`, `.DS_Store`, `Thumbs.db` under `.delu/` | Half-written and damaged files, the version before that is kept beside a metadata file, the system's own | Never |
 | `.delu/identity.jsonl`, `.delu/move-records.jsonl`, `.delu/move-journal.json`, `.delu/pending/`, and **anything else under `.delu/` that is not named above** | What one device knows about its own files and reads | Never |
 | `.assets/thumbs/` | Generated thumbnails | Never |
 | `.gitattributes` | Written by the app in a git vault (section 5) | Yes |
