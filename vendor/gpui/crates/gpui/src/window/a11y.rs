@@ -104,7 +104,9 @@ use crate::*;
 
 pub(crate) mod debug;
 
-use crate::{App, Bounds, FocusId, Hitbox, HitboxBehavior, Pixels, Point, SharedString, Window};
+use crate::{
+    App, Bounds, FocusId, Hitbox, HitboxBehavior, HitboxId, Pixels, Point, SharedString, Window,
+};
 use accesskit::{Action, NodeId, Role, Toggled, TreeUpdate};
 use gpui_util::collections::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
@@ -510,6 +512,8 @@ pub(crate) struct A11yNodeBuilder {
     bare: bool,
     /// delu: a11y-nested-nodes — the synthetic nodes, which go wherever their element goes.
     synthetic: FxHashSet<NodeId>,
+    /// delu: a11y-non-modal — the hitboxes of this frame's layers that are not modal.
+    pub(crate) non_modal: FxHashSet<HitboxId>,
     /// delu: a11y-plain-text — how many texts have been drawn at each place this frame.
     texts: FxHashMap<u64, u32>,
     /// The node that GPUI considers focused. Note that this may be different to
@@ -538,6 +542,7 @@ impl A11yNodeBuilder {
             field: None,
             bare: false,
             synthetic: FxHashSet::default(),
+            non_modal: FxHashSet::default(),
             texts: FxHashMap::default(),
             focus: None,
             active_descendant: None,
@@ -716,6 +721,9 @@ impl A11yNodeBuilder {
     /// centre: a field as big as the page has bars over it while it is typed in, and to drop it
     /// would send the screen reader to the window. A sheet that is to hide it takes the keys, and
     /// a modal layer still does.
+    ///
+    /// delu: a11y-non-modal — a layer that is not modal hides only what a press would reach: a node
+    /// with nothing to press (the page's text) is still read behind it.
     fn hide_unreachable(
         &mut self,
         bounds: &FxHashMap<NodeId, Bounds<Pixels>>,
@@ -724,9 +732,11 @@ impl A11yNodeBuilder {
         self.resolve_provisional_focus();
         let mut covered = FxHashSet::default();
         for &(index, end, on_screen) in &self.extents {
-            let Some((id, _)) = self.all_nodes.get(index) else {
+            let Some((id, node)) = self.all_nodes.get(index) else {
                 continue;
             };
+            // delu: a11y-non-modal
+            let pressable = node.supports_action(Action::Click);
             let under = !on_screen
                 || bounds.get(id).is_some_and(|bounds| {
                     // delu: a11y-keys-node
@@ -736,6 +746,8 @@ impl A11yNodeBuilder {
                     let centre = bounds.center();
                     hitboxes.get(end..).unwrap_or_default().iter().any(|above| {
                         above.behavior != HitboxBehavior::Normal
+                            // delu: a11y-non-modal
+                            && (pressable || !self.non_modal.contains(&above.id))
                             && above
                                 .bounds
                                 .intersect(&above.content_mask.bounds)
@@ -876,6 +888,7 @@ impl A11yNodeBuilder {
         self.field = None;
         self.bare = false;
         self.synthetic.clear();
+        self.non_modal.clear();
         self.texts.clear();
         #[cfg(debug_assertions)]
         self.node_info.clear();

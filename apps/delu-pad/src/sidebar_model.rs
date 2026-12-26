@@ -97,7 +97,7 @@ pub(crate) struct SidebarModel {
     pub twice: std::collections::HashSet<String>,
     /// The list's scroll position, kept across rebuilds.
     pub scroll: UniformListScrollHandle,
-    /// The list is on screen as the docked sidebar's, so a carried card or row can drop in it.
+    /// The list is on screen, docked or in the drawer, so a carried card or row can drop in it.
     pub takes_drops: bool,
     /// Times the tree's rows were built (tests, devtools).
     pub rebuilds: u32,

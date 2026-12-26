@@ -2453,3 +2453,165 @@ fn clash_offscreen() {
         }
     }
 }
+
+/// Pictures of a narrow window at 900 and 700, light and dark, in the folder
+/// `DELU_NARROW_WINDOW_SHOTS`: the sidebar's drawer open, a row held over a folder's row, the note
+/// moved there with the drawer still open, and the Connections panel over or beside the note.
+/// The library is a temporary one the test writes.
+#[test]
+#[ignore = "a picture tool, not a check: run it with cargo xtask shot narrow-window"]
+fn narrow_window_offscreen() {
+    let Ok(dir) = std::env::var("DELU_NARROW_WINDOW_SHOTS") else {
+        return;
+    };
+    let dir = std::path::PathBuf::from(dir);
+    std::fs::create_dir_all(&dir).expect("shots dir");
+    for dark in [false, true] {
+        for width in [900., 700.] {
+            narrow_window_pictures(&dir, width, dark);
+        }
+    }
+}
+
+/// One window of [`narrow_window_offscreen`].
+fn narrow_window_pictures(dir: &std::path::Path, width: f32, dark: bool) {
+    let look = if dark { "dark" } else { "light" };
+    let root = delu_doc::app_dirs::reset_test_root("narrow-window-offscreen");
+    crate::settings::clear_prefs_for_test();
+    crate::settings::set_has_folders(false);
+    delu_doc::store::Store::set_active_dir(&root);
+    crate::settings::load();
+    let lib = root.join("Notes");
+    std::fs::create_dir_all(lib.join("Archive")).expect("the library");
+    for (name, body) in [
+        (
+            "Parking.md",
+            "# Parking\n\nCities copy the same parking quota, and nobody counts the empty spaces. See [[Newsletter]].\n\nA quota set once stays for decades. The street outside pays for it.\n",
+        ),
+        (
+            "Newsletter.md",
+            "# Newsletter\n\nWhat to send on Friday: [[Parking]].\n",
+        ),
+        ("Archive/Old.md", "# Old\n\nKept for later.\n"),
+    ] {
+        std::fs::write(lib.join(name), body).expect("a note");
+    }
+    let text = std::sync::Arc::new(gpui_platform_apple::AppleTextSystem::new());
+    let assets: std::sync::Arc<dyn gpui::AssetSource> = std::sync::Arc::new(crate::assets::Assets);
+    let mut cx = HeadlessAppContext::with_platform(text, assets, || {
+        gpui_platform::current_headless_renderer()
+    });
+    cx.update(|cx| {
+        crate::delu_fonts::load(cx);
+        cx.set_global(SharedStore::with_top_folders(
+            delu_doc::top_folders::TopFolders::transient(),
+        ));
+        cx.global::<SharedStore>()
+            .add_folder(&lib)
+            .expect("the library folder");
+    });
+    cx.run_until_parked();
+    let handle = cx
+        .open_window(gpui::size(px(width), px(800.)), |window, cx| {
+            cx.new(|cx| Workspace::new(window, cx))
+        })
+        .expect("a window");
+    cx.run_until_parked();
+    let mut prefs = crate::settings::prefs();
+    prefs.appearance = look.into();
+    crate::settings::set_prefs_for_test(prefs);
+    cx.update(|cx| {
+        crate::settings::sync_dark(cx);
+        crate::themes::load(&crate::settings::prefs().theme_id(), false, Vec::new);
+    });
+    let ws = handle.root(&mut cx).expect("the workspace root");
+    let any: AnyWindowHandle = handle.into();
+    let key = |cx: &mut HeadlessAppContext, rel: &str| {
+        cx.update(|app| {
+            let w = ws.read(app);
+            let found = w.entries.iter().find(|e| e.meta.rel == rel);
+            found.unwrap_or_else(|| panic!("{rel} is listed")).key()
+        })
+    };
+    let (note, folder) = (key(&mut cx, "Parking.md"), key(&mut cx, "Archive"));
+    let moved = key(&mut cx, "Newsletter.md");
+    handle
+        .update(&mut cx, |w, window, cx| {
+            w.open(note.id(), window, cx);
+            w.reader_open(window, cx);
+        })
+        .expect("the note opens");
+    // the note's arrival runs on the real clock
+    std::thread::sleep(Duration::from_millis(600));
+    settle_frames(&mut cx, any);
+    let shot = |cx: &mut HeadlessAppContext, name: &str| {
+        cx.capture_screenshot(any)
+            .expect("a screenshot")
+            .save(dir.join(format!("{name}-{width}-{look}.png")))
+            .expect("the PNG");
+    };
+    handle
+        .update(&mut cx, |w, window, cx| w.toggle_drawer(window, cx))
+        .expect("the drawer");
+    settle_frames(&mut cx, any);
+    shot(&mut cx, "drawer");
+    let row = |cx: &mut HeadlessAppContext, key: &crate::store::EntryKey| {
+        cx.update(|app| {
+            let w = ws.read(app);
+            let at = w.sidebar_model.rows.iter().position(|r| r.id == key.id());
+            let at = at.expect("a row of the tree");
+            w.tree_row_at(at).expect("the list is drawn").center()
+        })
+    };
+    let (from, to) = (row(&mut cx, &moved), row(&mut cx, &folder));
+    let send = |cx: &mut HeadlessAppContext, event: PlatformInput| {
+        cx.update_window(any, |_, window, cx| {
+            window.dispatch_event(event, cx);
+        })
+        .expect("an event");
+        settle_frames(cx, any);
+    };
+    let moving = |position| {
+        PlatformInput::MouseMove(MouseMoveEvent {
+            position,
+            pressed_button: Some(MouseButton::Left),
+            modifiers: Modifiers::default(),
+        })
+    };
+    send(
+        &mut cx,
+        PlatformInput::MouseDown(MouseDownEvent {
+            button: MouseButton::Left,
+            position: from,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+            first_mouse: false,
+        }),
+    );
+    send(&mut cx, moving(from + point(px(0.), px(8.))));
+    send(&mut cx, moving(to));
+    shot(&mut cx, "dragging");
+    send(
+        &mut cx,
+        PlatformInput::MouseUp(gpui::MouseUpEvent {
+            button: MouseButton::Left,
+            position: to,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+        }),
+    );
+    assert!(lib.join("Archive/Newsletter.md").exists(), "moved");
+    shot(&mut cx, "dropped");
+    handle
+        .update(&mut cx, |w, window, cx| {
+            w.toggle_drawer(window, cx);
+            w.gx.note_connections = true;
+            cx.notify();
+        })
+        .expect("Connections");
+    settle_frames(&mut cx, any);
+    shot(&mut cx, "connections");
+    cx.update_window(any, |_, window, _| window.remove_window())
+        .expect("the window closes");
+    cx.run_until_parked();
+}
