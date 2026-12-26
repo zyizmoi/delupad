@@ -4507,10 +4507,13 @@ impl Workspace {
         let toast = if token == 0 {
             toast
         } else {
-            toast.action(crate::settings::tr("撤销", "Undo"), move |window, cx| {
-                me.update(cx, |w, cx| w.undo_file_change(token, window, cx));
-            })
+            toast
+                .step(token)
+                .action(crate::settings::tr("撤销", "Undo"), move |window, cx| {
+                    me.update(cx, |w, cx| w.undo_file_change(token, window, cx));
+                })
         };
+        self.settle_undo_messages(cx);
         self.show_toast_with(toast, cx);
     }
 
