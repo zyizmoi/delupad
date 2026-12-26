@@ -74,7 +74,7 @@ If two files here trade names, one goes to a free numbered name first and then t
 | Deleted there, then a new note made with the same name, edited here | Two notes, one numbered |
 | This device's sync state is lost | No base: rule 4, as when joining |
 
-**The limit.** Before a device syncs, only text tells its own files apart. If a person deletes a note and makes a new one with exactly its name before the next round, that reads as a rewrite, and both versions stay in one note, as for two new notes of one name. If they rename a note and replace more than half of it before the next round, it reads as a new note, and an edit made elsewhere stays in a note of its own. If it took exactly another synced note's name and shares no more lines with its old text than with that note's, it reads as a rewrite of that note. No text is lost in any of these.
+**The limit.** Before a device syncs, only text tells its own files apart. If a person deletes a note and makes a new one with exactly its name before the next round, that reads as a rewrite, and both versions stay in one note, as for two new notes of one name. If they rename a note and replace more than half of it before the next round, it reads as a new note, and an edit made elsewhere stays in a note of its own. If they move a synced note aside and make a new one at its old name, or swap it with a new one, the new one reads as that note rewritten (rule 2 counts no pick, since the old path is not empty). If it took exactly another synced note's name and shares no more lines with its old text than with that note's, it reads as a rewrite of that note. No text is lost in any of these.
 
 ## A round cut short
 

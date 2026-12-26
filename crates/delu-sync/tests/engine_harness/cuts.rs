@@ -10,6 +10,9 @@ use delu_sync::engine::RoundReport;
 
 use super::*;
 
+#[path = "follow_note.rs"]
+mod follow_note;
+
 /// Fails the write or request after `left` of them; `stops`: and every one after it.
 struct Fuse {
     left: AtomicUsize,
