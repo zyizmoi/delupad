@@ -1810,7 +1810,6 @@ mod restored_server {
     fn later(app: &mut App<'_>, secs: u64) {
         let by = std::time::Duration::from_secs(secs);
         crate::clock::advance(by);
-        app.cx.executor().advance_clock(by);
         app.cx.run_until_parked();
         draw(app.cx, &app.ws, (1100., 820.));
     }
