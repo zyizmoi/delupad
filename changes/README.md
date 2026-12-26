@@ -66,6 +66,7 @@ Android is experimental. One line on where to get it and how to install it.
 - A line that starts with `![` is a picture, under a `New` entry that is easier to see than to read. At most one in a section. It is for GitHub; the app skips it.
 - The Android line is optional. It is a plain paragraph after the last group, starts with `Android`, and is at most 300 characters.
 - Inside a line, only `**bold**` and `[text](https://address)` are Markdown, so write no backticks. Every other character is itself.
+- An entry for some systems only ends in a comment that names them, which GitHub does not show: `<!-- only: mac linux -->`. The names are `mac`, `linux`, `windows`, `android` and `web`. The app leaves the entry out everywhere else, in the card and in the list. A change file writes the same comment, and the release keeps it. The summary and the Android line have none: they are true on every system.
 - A line has at most one link, at its end after a full sentence. The app shows it as a button under the text.
 - Lengths count what a reader sees: not the `**` marks, and not the address of a link.
 

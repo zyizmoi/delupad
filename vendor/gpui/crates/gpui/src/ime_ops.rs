@@ -219,6 +219,13 @@ impl ImeSession {
         self.number
     }
 
+    /// The lowest number whose calls still count. A keyboard that knows a text below it is to
+    /// start over; one that knows a later text stays connected, also after its own calls
+    /// rewrote that text or left it.
+    pub fn oldest(&self) -> i32 {
+        self.oldest
+    }
+
     /// The focused element, as of the last look.
     pub fn focus(&self) -> Option<FocusId> {
         self.place.focus

@@ -1,5 +1,6 @@
 use super::*;
 use proptest::prelude::*;
+use std::collections::BTreeSet;
 
 const SECTION: &str = "# Changelog
 
@@ -32,7 +33,7 @@ The first build.
 
 #[test]
 fn a_section_is_read_as_its_readers_see_it() {
-    let mut all = releases(SECTION);
+    let mut all = releases(SECTION, System::Mac);
     let release = all.next().expect("the newest");
     assert_eq!(release.version, "0.3.0-beta.1");
     assert_eq!(release.date.to_string(), "2 Jan 2027");
@@ -82,7 +83,7 @@ fn what_is_not_in_the_form_is_left_out() {
         ## 0.7.0 - 2027-01-01\n\nSaid.\n\n\
         ### Removed\n\n- **Gone.**\n\n\
         ### Fixed\n\n- no bold\n- **Never closed\n- ** **\n- **Works.**\n";
-    let all: Vec<_> = releases(text).collect();
+    let all: Vec<_> = releases(text, System::Mac).collect();
     assert_eq!(all.len(), 1, "{all:#?}");
     assert_eq!(all[0].version, "0.7.0");
     assert_eq!(all[0].titles().collect::<Vec<_>>(), ["Works"]);
@@ -102,25 +103,43 @@ fn a_mark_that_never_closes_is_itself() {
 #[test]
 fn the_repositorys_changelog_is_read_whole() {
     let file = include_str!("../../../CHANGELOG.md");
-    let read: Vec<_> = releases(file).collect();
+    let read: Vec<_> = releases(file, System::Mac).collect();
     let body: Vec<&str> = file
         .lines()
         .skip_while(|l| !l.starts_with("## "))
         .filter(|l| !l.trim().is_empty() && !l.starts_with("!["))
         .collect();
     let count = |prefix: &str| body.iter().filter(|l| l.starts_with(prefix)).count();
+    // an entry may be for some systems only: each is read for one of them at least
+    let (mut groups, mut titles) = (BTreeSet::new(), BTreeSet::new());
+    for system in [
+        System::Mac,
+        System::Linux,
+        System::Windows,
+        System::Android,
+        System::Web,
+    ] {
+        for r in releases(file, system) {
+            for group in &r.groups {
+                groups.insert((r.version, group.kind.name()));
+                for entry in &group.entries {
+                    titles.insert((r.version, entry.title.clone()));
+                }
+            }
+        }
+    }
     assert_eq!(
         read.len(),
         count("## "),
         "every heading is a version and a day"
     );
     assert_eq!(
-        read.iter().map(|r| r.groups.len()).sum::<usize>(),
+        groups.len(),
         count("### "),
         "every group is one of the four, once, with an entry"
     );
     assert_eq!(
-        read.iter().map(|r| r.titles().count()).sum::<usize>(),
+        titles.len(),
         count("- "),
         "every entry opens with a bold sentence, under a group"
     );
@@ -138,7 +157,7 @@ fn the_repositorys_changelog_is_read_whole() {
 proptest! {
     #[test]
     fn no_text_makes_it_panic(text in "\\PC{0,40}|(## 1\\.0\\.0 - 2026-01-0[0-9]\n|### (New|Fixed)\n|- |\\*\\*|\\[|\\]\\(https://|\\)|\\.|é| |x|\n){0,60}") {
-        for release in releases(&text) {
+        for release in releases(&text, System::Mac) {
             let prose = release
                 .summary
                 .iter()
@@ -151,4 +170,31 @@ proptest! {
             }
         }
     }
+}
+
+#[test]
+fn an_entry_for_some_systems_is_left_out_on_the_others() {
+    let text = "## 1.0.0 - 2027-01-01\n\nOne.\n\n### New\n\n\
+        - **Local AI.** Use it. <!-- only: mac linux -->\n\
+        - **Cards.** For all.\n\n\
+        ### Fixed\n\n\
+        - **Typing on a phone.** [How](https://example.com/how) <!-- only: android -->\n";
+    let titles = |system| {
+        let r = releases(text, system).next().expect("a section");
+        r.titles().map(str::to_owned).collect::<Vec<_>>()
+    };
+    assert_eq!(titles(System::Mac), ["Local AI", "Cards"]);
+    assert_eq!(titles(System::Linux), ["Local AI", "Cards"]);
+    assert_eq!(titles(System::Windows), ["Cards"]);
+    assert_eq!(titles(System::Web), ["Cards"]);
+    assert_eq!(titles(System::Android), ["Cards", "Typing on a phone"]);
+    // the comment is not part of the text, and a link before it still stands last
+    let android = releases(text, System::Android).next().expect("a section");
+    let fixed = &android.groups[1].entries[0].body;
+    assert_eq!(fixed.text, "");
+    assert_eq!(fixed.link.map(|l| l.label), Some("How"));
+    let mac = releases(text, System::Mac).next().expect("a section");
+    assert_eq!(mac.groups[0].entries[0].body.text, "Use it.");
+    // a group with nothing for the system has no heading
+    assert_eq!(mac.groups.len(), 1);
 }

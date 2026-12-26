@@ -5,7 +5,10 @@
 // answers the keyboard itself: every InputConnection call is applied to a copy of the focused
 // text here, so the keyboard reads back at once what it just wrote, and is sent to native code
 // as the same call, in the order made. Native code reports the editor's text back after it has
-// applied them; the keyboard is restarted only when that differs from the copy.
+// applied them, and a text or caret that differs from the copy replaces it. The keyboard is told
+// with updateSelection, as Android's own text fields do when the app edits their text in place:
+// restartInput would replace this connection, and what the keyboard sends meanwhile is lost. It
+// is restarted only when its calls count no more, because something else took the caret away.
 //
 // GameActivity's connection stays in place to show and hide the keyboard and to hold the
 // EditorInfo; no text goes through it, so none of it is written to the log.
@@ -62,14 +65,15 @@ public abstract class ImeActivity extends GameActivity {
 
     /**
      * The editor's text and selection, after `seq` of the keyboard's calls. Called from native
-     * code on any thread. A `field` or text other than the copy's means the app changed it: the
-     * keyboard starts over.
+     * code on any thread. Calls made for a `field` below `oldest` are dropped there, so a keyboard
+     * that holds one starts over.
      */
-    public void deluImeUpdate(long seq, int field, String text, int anchor, int head,
+    public void deluImeUpdate(long seq, int field, int oldest, String text, int anchor, int head,
             int composingStart, int composingEnd, boolean secret) {
         Surface view = surface;
         if (view != null) {
-            view.update(seq, field, text, anchor, head, composingStart, composingEnd, secret);
+            view.update(seq, field, oldest, text, anchor, head, composingStart, composingEnd,
+                    secret);
         }
     }
 
@@ -208,18 +212,21 @@ public abstract class ImeActivity extends GameActivity {
             return connection;
         }
 
-        void update(long seq, int field, String text, int anchor, int head,
+        void update(long seq, int field, int oldest, String text, int anchor, int head,
                 int composingStart, int composingEnd, boolean secret) {
             Runnable apply = () -> {
                 // Calls are on their way: native code reports again once it has applied them.
                 if (seq < sent) {
                     return;
                 }
-                boolean restart = field != this.field || !TextUtils.equals(text, copy);
+                boolean restart = this.field < oldest;
+                boolean replaced = field != this.field || !TextUtils.equals(text, copy);
                 this.field = field;
                 this.secret = secret;
-                if (restart) {
+                if (replaced) {
                     copy.replace(0, copy.length(), text);
+                    // Tell the keyboard even where the caret kept its numbers.
+                    reported[0] = -1;
                 }
                 BaseInputConnection.removeComposingSpans(copy);
                 int length = copy.length();
@@ -228,7 +235,6 @@ public abstract class ImeActivity extends GameActivity {
                     editing.setComposingRegion(composingStart, composingEnd);
                 }
                 if (restart) {
-                    reported[0] = -1;
                     InputMethodManager imm = inputMethods();
                     if (imm != null) {
                         imm.restartInput(this);

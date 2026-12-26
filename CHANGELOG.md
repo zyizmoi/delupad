@@ -4,16 +4,16 @@ What changed in Delupad for the people who write in it, newest first. The git hi
 
 ## 0.3.0-beta.1 - 2026-12-26
 
-Delu can now use AI on your own computer, you can see which words connect two notes and share a note with a link, and moving, renaming and saving notes is much safer.
+On Mac and Linux, Delu can now use AI on your own computer. You can also see which words connect two notes and share a note with a link, and moving, renaming and saving notes is much safer.
 
 ### New
 
-- **Use AI on your own computer.** On Mac or Linux, run Ollama, LM Studio, llama.cpp or others and choose On this computer in Settings › Delu AI. Text goes to that app. No tensions between notes yet.
+- **Use AI on your own computer.** On Mac or Linux, run Ollama, LM Studio, llama.cpp or others and choose On this computer in Settings › Delu AI. Text goes to that app. No tensions between notes yet. <!-- only: mac linux windows -->
 - **See which words connect two notes.** Hold a note's card, or choose Connections in its … menu. Its notes open beside it, with lines from words to words and a way to show them in the Graph.
 - **Drag notes and folders into folders.** It works on a folder's page, and in the sidebar when it stands beside the note. Ticked cards move together, and Undo takes a move back.
-- **Share a note with a link.** Anyone with it can read the note and your later changes until you stop it. You need your own server. [How to set one up](https://github.com/zyizmoi/delupad/blob/main/docs/sync-server.md#read-only-share-links)
+- **Share a note with a link.** Anyone with it can read the note and your later changes until you stop it. You need your own server. [How to set one up](https://github.com/zyizmoi/delupad/blob/main/docs/sync-server.md#read-only-share-links) <!-- only: mac linux windows android -->
 - **See what changed after an update.** A small card in the sidebar opens these notes, and they stay in Settings › About.
-- **Screen readers read your notes.** VoiceOver follows the cursor and your typing, names buttons and menus, and says when you move into a list, table or picture.
+- **Screen readers read your notes.** VoiceOver follows the cursor and your typing, names buttons and menus, and says when you move into a list, table or picture. <!-- only: mac linux windows android -->
 - **Whole words in Chinese and Japanese.** A double-click takes the whole word, and dragged text drops between words. The word list makes the app about 2 MB larger.
 
 ### Improved
@@ -32,12 +32,12 @@ Delu can now use AI on your own computer, you can see which words connect two no
 - **Deleting, cutting and pasting keep your words.** A delete no longer strips the rest of a paragraph, pasting into a title loses no lines, and copied dates and file names come along.
 - **Changes from other apps no longer overwrite or jumble yours.** Your cursor stays with its words and Undo keeps working.
 - **Backspace no longer deletes both versions of a paragraph.** Where Delupad keeps two, they show as one block, and you can keep the first, the second or both.
-- **Android: what you type is no longer logged.** The beta 5 app wrote it, AI keys too, to the phone's log, and Enter could split a word. Replace any AI key you typed in it.
+- **Android: what you type is no longer logged.** The beta 5 app wrote it, AI keys too, to the phone's log, and Enter could split a word. Replace any AI key you typed in it. <!-- only: android -->
 - **Saving leaves the rest of your note alone.** Line breaks, blank lines, spaces and empty bullets stay. Some list edits still restyle the list.
 - **Links, formulas and footnotes survive a save.** Stray text like "^abc" no longer appears, and web addresses with Chinese letters stay whole.
 - **Full-width marks such as ＃ and ＞ stay as you typed them.** Old notes that used them for headings, lists, quotes, tables, bold or links now show plain text there.
 - **Trash and Undo do what they say.** A deleted note is always in Trash, with the time it went. Undoing a move puts the note back under its old name.
-- **PDFs and printouts leave out what you cropped.** The hidden part and a photo's location stayed in the file. The app's log no longer holds your note and folder names.
+- **PDFs and printouts leave out what you cropped.** The hidden part and a photo's location stayed in the file. The app's log no longer holds your note and folder names. <!-- only: mac windows -->
 - **Delu tells you when something is wrong.** It says when your AI service refuses a key, and Check me says why it cannot read a note.
 
 Android is experimental. Its .apk is on the release page beside the Mac and Linux files, and the tester guide says how to install it.
@@ -52,7 +52,7 @@ Saving a note as a Markdown file works on the Mac. **The Android app was removed
 
 ### Fixed
 
-- **Mac: Download as Markdown works.** It said "Export failed" and saved nothing.
+- **Mac: Download as Markdown works.** It said "Export failed" and saved nothing. <!-- only: mac -->
 - **The file you download is your note as you wrote it.** Line breaks and bullets stay, and no heading is added.
 - **Pasting Markdown adds no empty paragraphs.**
 
@@ -64,7 +64,7 @@ Importing a note keeps your text as you wrote it, and typing a space no longer c
 
 - **Typing a space no longer closes Delupad.** It happened after a non-breaking or full-width space, which text pasted from web pages often has.
 - **Importing keeps your text as you wrote it.** Bullets, spacing and the properties at the top stay, and a .txt file becomes a Markdown note.
-- **The delu new command makes a Markdown note.** From the command line or a script it used to make an older Delupad page.
+- **The delu new command makes a Markdown note.** From the command line or a script it used to make an older Delupad page. <!-- only: mac linux windows -->
 
 ### Technical
 
@@ -89,7 +89,7 @@ Delu asks plainer questions, and suggests links between your notes unless you tu
 
 ### Fixed
 
-- **Quit works the first time.** The first ⌘Q saves and quits.
+- **Quit works the first time.** The first ⌘Q saves and quits. <!-- only: mac -->
 
 ## 0.2.0-beta.2 - 2026-12-15
 
@@ -97,7 +97,7 @@ Delu reads a paragraph as soon as you finish it, and a key you paste is checked 
 
 ### New
 
-- **Remove Delupad's data.** A row in Settings › About removes settings, saved keys and downloads. Your note folders always stay.
+- **Remove Delupad's data.** A row in Settings › About removes settings, saved keys and downloads. Your note folders always stay. <!-- only: mac linux windows -->
 - **A first run opens a short tour note.** Later, **Open the tutorial** in Settings › About adds it to your notes.
 
 ### Improved
