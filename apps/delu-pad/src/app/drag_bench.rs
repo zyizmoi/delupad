@@ -5,6 +5,8 @@
 //! ```sh
 //! DRAG_BENCH=50,500,3000 cargo test --release -p delu-pad drag_bench -- --ignored --nocapture
 //! ```
+//!
+//! `DRAG_BENCH_COMMENTS=100` puts that many comments on the note first, spread down it.
 
 use crate::app::Workspace;
 use crate::editor::view::Editor;
@@ -94,10 +96,37 @@ impl Bench {
             any: handle.into(),
             editor,
         };
+        let comments = std::env::var("DRAG_BENCH_COMMENTS")
+            .ok()
+            .and_then(|v| v.parse::<usize>().ok())
+            .unwrap_or(0);
+        handle
+            .update(&mut bench.cx, |w, _, cx| {
+                let Some(path) = w.reader.path.clone() else {
+                    return;
+                };
+                let bridge = w.reader.bridge.as_mut().expect("the reader's mirror");
+                for i in 0..comments {
+                    let quote = format!("P{:04}", i * paragraphs / comments);
+                    bridge
+                        .annotate_user(&path, delu_annot::Kind::Comment, &quote, "", "", "c")
+                        .expect("a comment");
+                }
+                w.reader_refresh(cx);
+            })
+            .expect("the comments");
         for _ in 0..3 {
             bench.frame();
         }
         bench
+    }
+
+    /// The typing pause, and whatever waited for it.
+    fn pause(&mut self) -> Duration {
+        let start = Instant::now();
+        self.cx.advance_clock(Duration::from_millis(400));
+        self.cx.run_until_parked();
+        start.elapsed()
     }
 
     /// One frame as the app's loop draws it, after what it asked for.
@@ -379,6 +408,7 @@ fn scenario(n: usize, wrapped: bool, held: Held) {
     b.drag(at + point(px(0.), px(step)));
     row("drop, far", vec![b.up(at + point(px(0.), px(step)))]);
     row("after the drop", (0..6).map(|_| b.frame()).collect());
+    row("the pause after it", vec![b.pause()]);
     row("one typed letter, to compare", vec![b.type_letter()]);
 }
 
