@@ -12,9 +12,8 @@ use proptest::test_runner::FileFailurePersistence;
 use super::*;
 
 const NAMES: [&str; 5] = ["a.md", "b.md", "c.md", "dir/d.md", "dir/e.md"];
-/// Edits of one note on one device between two of its rounds: past that, a rename with them
-/// would read as a new note ("The limit").
-const EDITS: usize = 4;
+/// What every note made from the template starts as.
+const PLAN: &str = "## Done\n## Doing\n## Blocked\n## Asks\n## News\n## Next\n";
 
 #[derive(Debug, Clone)]
 enum Op {
@@ -24,6 +23,13 @@ enum Op {
     Capitals(usize, usize),
     Swap(usize, usize, usize),
     Delete(usize, usize),
+    /// One note's text put at the end of another, and that note deleted.
+    Paste(usize, usize, usize),
+    /// A note from the template, with a line of its own or not, sometimes right after one made
+    /// from it was deleted.
+    Template(usize, usize, bool, bool),
+    /// A note moved to another name and a new one written at the name it had.
+    Aside(usize, usize, usize),
     Round(usize),
     Together(usize, usize),
     Cut(usize, usize, bool),
@@ -40,6 +46,10 @@ fn op() -> impl Strategy<Value = Op> {
         1 => (d(), pick()).prop_map(|(d, p)| Op::Capitals(d, p)),
         1 => (d(), pick(), pick()).prop_map(|(d, a, b)| Op::Swap(d, a, b)),
         2 => (d(), pick()).prop_map(|(d, p)| Op::Delete(d, p)),
+        1 => (d(), pick(), pick()).prop_map(|(d, a, b)| Op::Paste(d, a, b)),
+        1 => (d(), name(), any::<bool>(), any::<bool>())
+            .prop_map(|(d, n, own, after)| Op::Template(d, n, own, after)),
+        2 => (d(), pick(), name()).prop_map(|(d, p, n)| Op::Aside(d, p, n)),
         4 => d().prop_map(Op::Round),
         1 => (d(), d()).prop_map(|(a, b)| Op::Together(a, b)),
         2 => (d(), 0..24usize, any::<bool>()).prop_map(|(d, s, t)| Op::Cut(d, s, t)),
@@ -65,6 +75,14 @@ fn marks(text: &str) -> BTreeSet<usize> {
         .collect()
 }
 
+/// The name without a number sync gave it.
+fn unnumbered(path: &str) -> String {
+    let name = path
+        .split_once(" (")
+        .map_or_else(|| path.to_owned(), |(stem, _)| format!("{stem}.md"));
+    delu_sync::fold(&name)
+}
+
 struct Run {
     w: World,
     /// The paths each note has had. A device that knows neither of two notes at exactly one
@@ -74,9 +92,20 @@ struct Run {
     written: Vec<String>,
     /// Lines of a file a person deleted.
     deleted: BTreeSet<String>,
-    /// Since a device's last round: names it deleted, and its edits of each note.
+    /// Names a device deleted since its last round.
     gone: BTreeSet<(usize, String)>,
-    edits: BTreeMap<(usize, usize), usize>,
+    /// Notes a person put in one file.
+    joined: BTreeSet<(usize, usize)>,
+    /// Notes whose text a person moved into another.
+    pasted: BTreeSet<usize>,
+    /// New notes each device wrote at a name it moved a note from, since its last round.
+    aside: BTreeSet<(usize, usize)>,
+    /// Those that may read as the moved note rewritten: the device deleted one before it
+    /// synced, which leaves a delete and a new file at that name (limit 2).
+    replaced: BTreeSet<usize>,
+    renamed: BTreeSet<usize>,
+    /// How many times a note was given each name.
+    wanted: BTreeMap<String, usize>,
     /// Devices whose last round was cut.
     cut: BTreeSet<usize>,
     lines: usize,
@@ -110,26 +139,46 @@ impl Run {
         line
     }
 
-    /// Whether the file at `path` was made here and has not been sent: it has no old text to
-    /// be told by.
-    fn fresh(&self, d: usize, path: &str) -> bool {
-        marks(&self.w.read(d, path))
-            .iter()
-            .any(|mark| self.unsent.get(mark) == Some(&d))
-    }
-
-    fn renamed(&mut self, d: usize, from: &str, to: &str) {
+    fn renamed(&mut self, d: usize, to: &str) {
         for mark in marks(&self.w.read(d, to)) {
             self.born[mark].insert(to.to_owned());
+            self.renamed.insert(mark);
         }
-        self.gone.insert((d, delu_sync::fold(from)));
+        *self.wanted.entry(delu_sync::fold(to)).or_default() += 1;
+    }
+
+    /// Whether no new file can go at `path`: one is there, or one deleted since the last round
+    /// was, and the new one would read as that note rewritten.
+    fn held(&self, d: usize, path: &str) -> bool {
+        self.gone.contains(&(d, delu_sync::fold(path)))
+            || self.taken(d, path, "")
+            || self.w.devices[d].vault.get_string(path).is_some()
+    }
+
+    /// A new file at `path`: `head`, then `own` lines of its own.
+    fn make(&mut self, d: usize, path: String, head: &str, own: usize) {
+        *self.wanted.entry(delu_sync::fold(&path)).or_default() += 1;
+        let mark = self.born.len();
+        let lines: String = (0..own).map(|_| self.line(mark) + "\n").collect();
+        self.w.write(d, &path, &format!("{head}{lines}"));
+        if own > 0 {
+            self.born.push(BTreeSet::from([path]));
+            self.unsent.insert(mark, d);
+        }
+    }
+
+    fn delete(&mut self, d: usize, path: &str) {
+        delete(&self.w, d, path);
+        self.gone.insert((d, delu_sync::fold(path)));
+        let new = self.aside.iter().filter(|(at, _)| *at == d);
+        self.replaced.extend(new.map(|(_, mark)| *mark));
     }
 
     fn synced(&mut self, d: usize) {
         self.unsent.retain(|_, maker| *maker != d);
         self.cut.remove(&d);
         self.gone.retain(|(at, _)| *at != d);
-        self.edits.retain(|(at, _), _| *at != d);
+        self.aside.retain(|(at, _)| *at != d);
     }
 
     // Reason: one arm for each thing a person or a device does.
@@ -140,18 +189,9 @@ impl Run {
             Op::New(d, name, upper) => {
                 let d = d % count;
                 let path = spelled(NAMES[name], upper);
-                let again = self.gone.contains(&(d, delu_sync::fold(&path)));
-                if again
-                    || self.files(d).contains(&path)
-                    || self.w.devices[d].vault.get_string(&path).is_some()
-                {
-                    return Ok(());
+                if !self.held(d, &path) {
+                    self.make(d, path, "", 6);
                 }
-                let mark = self.born.len();
-                let text: String = (0..6).map(|_| self.line(mark) + "\n").collect();
-                self.w.write(d, &path, &text);
-                self.born.push(BTreeSet::from([path]));
-                self.unsent.insert(mark, d);
             }
             Op::Edit(d, pick) => {
                 let d = d % count;
@@ -162,11 +202,6 @@ impl Run {
                 let Some(mark) = marks(&text).first().copied() else {
                     return Ok(());
                 };
-                let edits = self.edits.entry((d, mark)).or_default();
-                if *edits == EDITS {
-                    return Ok(());
-                }
-                *edits += 1;
                 let line = self.line(mark);
                 self.w.write(d, &path, &format!("{text}{line}\n"));
             }
@@ -176,13 +211,11 @@ impl Run {
                     return Ok(());
                 };
                 let to = spelled(NAMES[name], upper);
-                // A new note at the name a note has just left reads as that note rewritten.
-                let again = self.fresh(d, &from) && self.gone.contains(&(d, delu_sync::fold(&to)));
-                if from == to || self.taken(d, &to, &from) || again {
+                if from == to || self.taken(d, &to, &from) {
                     return Ok(());
                 }
                 move_file(&self.w, d, &from, &to);
-                self.renamed(d, &from, &to);
+                self.renamed(d, &to);
             }
             Op::Capitals(d, pick) => {
                 let d = d % count;
@@ -199,7 +232,7 @@ impl Run {
                     return Ok(());
                 }
                 move_file(&self.w, d, &from, &to);
-                self.renamed(d, &from, &to);
+                self.renamed(d, &to);
             }
             Op::Swap(d, a, b) => {
                 let d = d % count;
@@ -208,15 +241,14 @@ impl Run {
                 };
                 // Notes a cut round brought have no base yet: swapped, they read as
                 // rewritten.
-                // Swapped with a new note, a note reads as rewritten too.
-                if a == b || self.cut.contains(&d) || self.fresh(d, &a) != self.fresh(d, &b) {
+                if a == b || self.cut.contains(&d) {
                     return Ok(());
                 }
                 move_file(&self.w, d, &a, "aside.md");
                 move_file(&self.w, d, &b, &a);
                 move_file(&self.w, d, "aside.md", &b);
-                self.renamed(d, &b, &a);
-                self.renamed(d, &a, &b);
+                self.renamed(d, &a);
+                self.renamed(d, &b);
             }
             Op::Delete(d, pick) => {
                 let d = d % count;
@@ -225,9 +257,57 @@ impl Run {
                 };
                 let text = self.w.read(d, &path);
                 self.deleted.extend(text.lines().map(str::to_owned));
-                let at = VaultPath::new(&path).expect("a path");
-                futures::executor::block_on(self.w.devices[d].vault.remove(&at)).expect("deleted");
-                self.gone.insert((d, delu_sync::fold(&path)));
+                self.delete(d, &path);
+            }
+            Op::Paste(d, into, from) => {
+                let d = d % count;
+                let (Some(into), Some(from)) = (self.picked(d, into), self.picked(d, from)) else {
+                    return Ok(());
+                };
+                // Into a note that can be told again: one with a mark.
+                if into == from || marks(&self.w.read(d, &into)).is_empty() {
+                    return Ok(());
+                }
+                let (kept, moved) = (self.w.read(d, &into), self.w.read(d, &from));
+                let both = format!("{kept}{moved}");
+                let all: Vec<usize> = marks(&both).into_iter().collect();
+                for (at, a) in all.iter().enumerate() {
+                    self.joined.extend(all[at + 1..].iter().map(|b| (*a, *b)));
+                }
+                self.pasted.extend(marks(&moved));
+                self.w.write(d, &into, &both);
+                self.delete(d, &from);
+            }
+            Op::Template(d, name, own, after) => {
+                let d = d % count;
+                let path = NAMES[name].to_owned();
+                if self.held(d, &path) {
+                    return Ok(());
+                }
+                let used = self
+                    .files(d)
+                    .into_iter()
+                    .find(|at| self.w.read(d, at).starts_with(PLAN));
+                if let Some(used) = used.filter(|_| after) {
+                    let text = self.w.read(d, &used);
+                    self.deleted.extend(text.lines().map(str::to_owned));
+                    self.delete(d, &used);
+                }
+                self.make(d, path, PLAN, usize::from(own));
+            }
+            Op::Aside(d, pick, name) => {
+                let d = d % count;
+                let Some(from) = self.picked(d, pick) else {
+                    return Ok(());
+                };
+                let to = NAMES[name].to_owned();
+                if self.taken(d, &to, "") || self.gone.contains(&(d, delu_sync::fold(&from))) {
+                    return Ok(());
+                }
+                move_file(&self.w, d, &from, &to);
+                self.renamed(d, &to);
+                self.aside.insert((d, self.born.len()));
+                self.make(d, from, "", 6);
             }
             Op::Round(d) => {
                 let d = d % count;
@@ -309,16 +389,59 @@ impl Run {
             prop_assert_eq!(once.len(), ids.len(), "one id twice: {:?}", list);
         }
         for path in &files {
-            let held: Vec<usize> = marks(&self.w.read(0, path)).into_iter().collect();
-            for (at, a) in held.iter().enumerate() {
-                for b in &held[at + 1..] {
-                    prop_assert!(
-                        !self.born[*a].is_disjoint(&self.born[*b]),
-                        "{path} holds notes {a} and {b}: {}",
-                        self.w.read(0, path)
-                    );
-                }
+            // One file's notes hang together: each was given a path another had, or a person
+            // put them in one file. The one that links two may since be deleted.
+            let mut apart = marks(&self.w.read(0, path));
+            let mut unseen: BTreeSet<usize> = (0..self.born.len()).collect();
+            let mut reached: Vec<usize> = apart.pop_first().into_iter().collect();
+            unseen.retain(|b| !reached.contains(b));
+            while let Some(a) = reached.pop() {
+                unseen.retain(|&b| {
+                    let pair = (a.min(b), a.max(b));
+                    let near =
+                        !self.born[a].is_disjoint(&self.born[b]) || self.joined.contains(&pair);
+                    reached.extend(near.then_some(b));
+                    !near
+                });
             }
+            apart.retain(|b| unseen.contains(b));
+            prop_assert!(
+                apart.is_empty(),
+                "{path} holds the notes {apart:?} beside others: {}",
+                self.w.read(0, path)
+            );
+        }
+        for path in &files {
+            // A number only where two notes were given the name without it.
+            let name = unnumbered(path);
+            prop_assert!(
+                name == delu_sync::fold(path)
+                    || self.wanted.contains_key(&delu_sync::fold(path))
+                    || self.wanted.get(&name).is_some_and(|times| *times > 1),
+                "{path} is numbered: {files:?}"
+            );
+        }
+        for (mark, born) in self.born.iter().enumerate() {
+            if self.renamed.contains(&mark)
+                || self.pasted.contains(&mark)
+                || self.replaced.contains(&mark)
+            {
+                continue;
+            }
+            let at: Vec<&String> = files
+                .iter()
+                .filter(|path| marks(&self.w.read(0, path)).contains(&mark))
+                .collect();
+            // Its own name, numbered or not.
+            let own = |path: &&String| born.iter().any(|n| unnumbered(n) == unnumbered(path));
+            // Another note given its name may be one with it, and renamed (rule 4).
+            let shared = born
+                .iter()
+                .any(|name| self.wanted[&delu_sync::fold(name)] > 1);
+            prop_assert!(
+                shared || at.is_empty() || at.iter().any(own),
+                "note {mark} left {born:?}: {at:?}"
+            );
         }
         for line in &self.written {
             prop_assert!(
@@ -344,6 +467,45 @@ fn config() -> ProptestConfig {
     config
 }
 
+/// `ops` on `devices` that have synced, `folding` of them on a disk that folds names.
+fn replay(devices: usize, folding: usize, ops: &[Op]) -> Result<(), TestCaseError> {
+    let mut w = world(devices, folding.min(devices));
+    w.ballast();
+    for device in (0..devices).chain(0..devices) {
+        prop_assert!(w.round(device).is_ok());
+    }
+    let mut run = Run {
+        w,
+        born: Vec::new(),
+        unsent: BTreeMap::new(),
+        written: Vec::new(),
+        deleted: BTreeSet::new(),
+        gone: BTreeSet::new(),
+        joined: BTreeSet::new(),
+        pasted: BTreeSet::new(),
+        aside: BTreeSet::new(),
+        replaced: BTreeSet::new(),
+        renamed: BTreeSet::new(),
+        wanted: BTreeMap::new(),
+        cut: BTreeSet::new(),
+        lines: 0,
+    };
+    // The notes the world starts with get a line of their own too, so that what joins them is
+    // seen.
+    for path in run.files(0) {
+        let text = run.w.read(0, &path);
+        run.make(0, path, &text, 1);
+    }
+    for device in (0..devices).chain(0..devices) {
+        prop_assert!(run.w.round(device).is_ok());
+        run.synced(device);
+    }
+    for op in ops {
+        run.step(op)?;
+    }
+    run.settled()
+}
+
 proptest! {
     #![proptest_config(config())]
 
@@ -353,26 +515,31 @@ proptest! {
         folding in 0..=4usize,
         ops in proptest::collection::vec(op(), 1..40),
     ) {
-        let mut w = world(devices, folding.min(devices));
-        w.ballast();
-        for device in (0..devices).chain(0..devices) {
-            prop_assert!(w.round(device).is_ok());
-        }
-        let mut run = Run {
-            w,
-            born: Vec::new(),
-            unsent: BTreeMap::new(),
-            written: Vec::new(),
-            deleted: BTreeSet::new(),
-            gone: BTreeSet::new(),
-            edits: BTreeMap::new(),
-            cut: BTreeSet::new(),
-            lines: 0,
-        };
-        for op in &ops {
-            run.step(op)?;
-        }
-        run.settled()?;
+        replay(devices, folding, &ops)?;
+    }
+}
+
+/// Runs that failed once, kept as steps: a saved seed means another run when the steps change.
+#[test]
+#[rustfmt::skip]
+fn the_runs_that_failed_once_hold() {
+    use Op::{Capitals, Delete, Edit, New, Rename, Round, Together};
+    let runs: [(usize, &[Op]); 4] = [
+        (4, &[Rename(2, 3, 1, true), New(0, 0, false), New(1, 0, false), Round(2),
+            New(0, 2, false), Round(0), New(0, 2, false), Round(3), Rename(0, 0, 1, false),
+            New(3, 0, true), New(3, 1, false)]),
+        (4, &[Delete(1, 1), Delete(3, 4), Delete(1, 5), New(1, 1, false), Delete(1, 2),
+            New(1, 0, false), Delete(1, 2), Rename(0, 0, 0, false), Rename(2, 2, 0, false),
+            Together(2, 3), Together(0, 1)]),
+        (3, &[New(0, 1, true), New(0, 0, true), New(0, 3, false), New(0, 0, false), Round(0),
+            Round(2), New(0, 0, true), Delete(2, 3), Rename(0, 3, 2, true), Edit(3, 2),
+            New(2, 2, true)]),
+        (4, &[New(3, 3, false), Round(3), Rename(2, 0, 0, false), Round(1), New(3, 4, true),
+            Rename(1, 4, 4, true), Round(0), Delete(3, 1), Round(1), Together(2, 3),
+            Edit(2, 5), Capitals(2, 3), Round(2), New(0, 0, false), Delete(2, 2)]),
+    ];
+    for (devices, ops) in runs {
+        replay(devices, 0, ops).unwrap_or_else(|e| panic!("{ops:?}: {e}"));
     }
 }
 
