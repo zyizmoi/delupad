@@ -862,6 +862,43 @@ fn an_edit_follows_its_note_to_the_numbered_name() {
     }
 }
 
+/// A third device synced the later note before it had a number, and the writer edited it
+/// before merging: no list ever had the numbered name with the text the third one synced.
+#[test]
+fn a_third_devices_edit_follows_its_note_to_the_number() {
+    for folding in [0, 3] {
+        let mut w = world(3, folding);
+        w.write(1, "dir/meeting.md", "lower\n\nmore\n\nend\n");
+        w.round(1).expect("sends");
+        let first = w.rows_after(0).last().expect("a row").1;
+        w.round(2).expect("has the later note only");
+        w.write(0, "dir/Meeting.md", "upper\n\nmore\n\nend\n");
+        w.h.server.lock().unwrap().hidden_rows.push(first);
+        w.round(0).expect("sends beside it");
+        w.h.server.lock().unwrap().hidden_rows.clear();
+        edit(&mut w, 1, "dir/meeting.md", "end", "end of my own");
+        w.round(1).expect("merges and numbers");
+        edit(&mut w, 2, "dir/meeting.md", "more", "more from the third");
+        for _ in 0..4 {
+            for device in [2, 0, 1] {
+                w.round(device).expect("syncs");
+            }
+        }
+        for device in 0..3 {
+            let notes: Vec<String> = files_in(&w.devices[device].vault)
+                .iter()
+                .map(|path| w.read(device, path))
+                .collect();
+            let holds = |word: &str| notes.iter().find(|note| note.contains(word));
+            let edited = holds("more from the third").expect("the edit is kept");
+            assert!(
+                edited.contains("lower") && !edited.contains("upper"),
+                "{folding} folding, device {device}: {notes:?}"
+            );
+        }
+    }
+}
+
 /// Three devices name a new note at once, two of them publishing beside each other.
 #[test]
 fn notes_of_one_name_published_at_once_all_stay() {
