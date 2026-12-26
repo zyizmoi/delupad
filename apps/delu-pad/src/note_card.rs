@@ -386,6 +386,18 @@ fn words(text: &RichText) -> String {
     out
 }
 
+/// The width a line's words have on a card `w` wide: one less than they are drawn, so a rounded
+/// width never wraps once more.
+fn line_width(w: f32, mark: Mark, depth: u8) -> f32 {
+    w - mark.lead() - inset(depth) - 1.
+}
+
+/// `text` with "…" after its last word.
+fn ended(text: &str) -> SharedString {
+    let kept = text.trim_end_matches([' ', ',', ';', ':', '.', '-', '\u{2013}', '\u{2014}']);
+    format!("{kept}\u{2026}").into()
+}
+
 /// How many whole rows of `line` there is room for.
 fn whole(room: f32, line: f32) -> usize {
     (room / line).floor().max(0.) as usize
@@ -427,11 +439,7 @@ fn cut(
     if all <= most {
         return (text.clone(), all);
     }
-    let to = |end: usize| -> SharedString {
-        let kept = text.get(..end).unwrap_or_default();
-        let kept = kept.trim_end_matches([' ', ',', ';', ':', '.', '-', '\u{2013}', '\u{2014}']);
-        format!("{kept}\u{2026}").into()
-    };
+    let to = |end: usize| -> SharedString { ended(text.get(..end).unwrap_or_default()) };
     let fits = |end: &usize| rows(&to(*end), face, w, window) <= most;
     let ends: Vec<usize> = text.match_indices(' ').map(|(i, _)| i).collect();
     let n = ends.partition_point(&fits);
@@ -489,8 +497,7 @@ impl Shown {
                     if most == 0 {
                         break;
                     }
-                    // one less than it is drawn, so a rounded width never wraps once more
-                    let wide = w - mark.lead() - inset(*depth) - 1.;
+                    let wide = line_width(w, *mark, *depth);
                     let (shown, rows) = cut(text, most, &face, wide, window);
                     let all = shown == *text;
                     (shown, rows, rows as f32 * face.tall(), all)
@@ -511,6 +518,16 @@ impl Shown {
         let more = items.get(out.len()).is_some_and(|next| !next.heading());
         if more && out.len() > 1 && out.last().is_some_and(|p| p.item.heading()) {
             out.pop();
+        }
+        // what is left out is said the way a cut paragraph says it (a table has no words to end)
+        let left_out = items.len() > out.len();
+        if let Some(last) = out.last_mut().filter(|_| left_out)
+            && let Item::Line { mark, depth, text } = last.item
+            && last.text == *text
+        {
+            let face = mark.face();
+            let wide = line_width(w, *mark, *depth);
+            (last.text, last.rows) = cut(&ended(text), last.rows, &face, wide, window);
         }
         out
     }
