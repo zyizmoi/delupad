@@ -5241,7 +5241,7 @@ mod tests {
         put_file(&la, "One.md", "one\n");
         let (mut a, mut b) = (la.open(), lb.open());
         let one = entry_at(&mut a, "One.md");
-        a.initialize_manual_order().unwrap();
+        a.move_in_tree(&one, None, None).unwrap();
         let journal = b.track_file_changes();
         a.move_across(&mut b, &one, None, Place::Before(None))
             .unwrap();

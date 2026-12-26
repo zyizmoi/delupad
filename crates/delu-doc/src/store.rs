@@ -254,15 +254,21 @@ fn is_zero(n: &u64) -> bool {
 impl Meta {
     /// Where a page or folder sits among its siblings: the sidebar's order, the
     /// numbers a drop writes and a folder page's manual order all use it. Those never
-    /// placed by hand come first, most recently changed first; then the placed
-    /// ones in their order. Callers break remaining ties by id.
+    /// placed by hand come first, the newest made on top, so an edit moves nothing;
+    /// then the placed ones in their order (one number twice: the latest changed
+    /// first). Callers break remaining ties by id.
     pub fn place(&self) -> (bool, u64, std::cmp::Reverse<u64>) {
         let placed = if self.parent.is_none() {
             self.top_order.unwrap_or(0)
         } else {
             self.order
         };
-        (placed > 0, placed, std::cmp::Reverse(self.modified))
+        let recent = if placed > 0 {
+            self.modified
+        } else {
+            self.created
+        };
+        (placed > 0, placed, std::cmp::Reverse(recent))
     }
 }
 
@@ -341,8 +347,6 @@ pub struct Settings {
     pub page_sort_dir: Option<String>,
     #[serde(default, rename = "home_folders_first")]
     pub page_folders_first: bool,
-    #[serde(default, rename = "home_manual_initialized")]
-    pub manual_initialized: bool,
     /// Main window size, remembered like the quick note window's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub window_size: Option<[f32; 2]>,
@@ -13853,7 +13857,6 @@ mod tests {
         let a = s.create_from_in(&doc("a"), Some(&f)).unwrap();
         let sub = s.create_folder("子夹", Some(&f)).unwrap();
         let b = s.create_from_in(&doc("b"), Some(&f)).unwrap();
-        s.initialize_manual_order().unwrap();
         s.move_in_tree(&a, Some(&f), None).unwrap();
         s.move_in_tree(&sub, Some(&f), None).unwrap();
         assert_eq!(
@@ -13921,7 +13924,7 @@ mod tests {
         }
         let dest = s.create_folder("Dest", None).unwrap();
         s.list();
-        s.initialize_manual_order().unwrap();
+        // Never numbered: Undo gives that back too.
         let first = in_order(&mut s, None);
         let notes: Vec<String> = first.iter().filter(|id| **id != dest).cloned().collect();
         let mut sets: Vec<Vec<String>> = notes.iter().map(|id| vec![id.clone()]).collect();
@@ -13950,6 +13953,68 @@ mod tests {
             }
             s.apply_file_history(&changes, false).unwrap();
         }
+    }
+
+    /// Orders people already have stay: numbered, half numbered and never numbered libraries
+    /// open in the same order as before, and opening them writes nothing. A note never placed
+    /// stands by the day it was made, so an edit does not move it.
+    #[test]
+    fn opening_keeps_every_order_and_numbers_nothing() {
+        for numbered in [0, 2, 3] {
+            let lib = Lib::new("orders");
+            let put = |name: &str, made: u64| {
+                let p = lib.0.join(format!("{name}.md"));
+                crate::vfs::write(&p, "x\n").unwrap();
+                crate::vfs::set_modified(&p, made).unwrap();
+            };
+            crate::vfs::create_dir_all(&lib.0).unwrap();
+            put("A", 1_600_000_001);
+            put("B", 1_600_000_002);
+            put("C", 1_600_000_003);
+            let mut s = lib.open();
+            s.list();
+            let titled = |s: &mut Store| {
+                let mut list = s.list();
+                list.sort_by(|a, b| (a.meta.place(), &a.id).cmp(&(b.meta.place(), &b.id)));
+                list.iter().map(|e| e.title.clone()).collect::<Vec<_>>()
+            };
+            let id =
+                |s: &mut Store, t: &str| s.list().into_iter().find(|e| e.title == t).unwrap().id;
+            // The whole folder placed: A B C.
+            if numbered == 3 {
+                for t in ["A", "B", "C"] {
+                    let note = id(&mut s, t);
+                    s.move_in_tree(&note, None, None).unwrap();
+                }
+                assert_eq!(titled(&mut s), ["A", "B", "C"]);
+            }
+            // Two placed (A B), then one made since.
+            if numbered == 2 {
+                let (a, c) = (id(&mut s, "A"), id(&mut s, "C"));
+                s.move_in_tree(&a, None, None).unwrap();
+                s.move_in_tree(&c, None, Some(&a)).unwrap();
+                put("D", 1_600_000_004);
+                assert_eq!(titled(&mut s), ["D", "B", "C", "A"]);
+            }
+            if numbered == 0 {
+                assert_eq!(titled(&mut s), ["C", "B", "A"]);
+                let a = id(&mut s, "A");
+                let doc = s.load(&a).unwrap();
+                s.save(&a, &doc).unwrap();
+                assert_eq!(titled(&mut s), ["C", "B", "A"], "an edit moves nothing");
+            }
+            let (order, kept) = (titled(&mut s), view(&lib));
+            assert_eq!(titled(&mut lib.open()), order, "{numbered}");
+            assert_eq!(view(&lib), kept, "{numbered}: opening wrote nothing");
+        }
+    }
+
+    /// A settings file from a build that numbered folders on opening still opens.
+    #[test]
+    fn settings_that_say_folders_were_numbered_still_open() {
+        let s: Settings =
+            serde_json::from_str(r#"{"home_manual_initialized":true,"home_list":true}"#).unwrap();
+        assert!(s.page_list);
     }
 
     /// Moved beside a namesake, a note or folder is numbered and both are kept; Undo gives it its
@@ -15741,7 +15806,7 @@ mod tests {
         let x = a.create_from(&doc("甲")).unwrap();
         let y = a.create_from(&doc("乙")).unwrap();
         a.set_pinned(&x, true).unwrap();
-        a.initialize_manual_order().unwrap();
+        a.move_in_tree(&x, None, None).unwrap();
         a.list();
         let (fx, fy) = (a.path(&x), a.path(&y));
         let (tx, ty) = (
@@ -16547,8 +16612,7 @@ mod tests {
     }
 
     /// Notes that only arrived are no news to the other devices, so a device that opens its
-    /// library after they came writes nothing about them. What a launch does while folders are
-    /// sorted by hand, as they are until someone picks another order (`loading.rs` in the app).
+    /// library after they came writes nothing about them.
     #[test]
     fn opening_after_notes_arrived_writes_nothing_to_send() {
         let (x, _a) = library_of_another("arrived-from");
@@ -16562,8 +16626,8 @@ mod tests {
             100
         );
         assert_eq!(own_files_of(&y, "bbbb"), 0, "listing");
-        b.initialize_manual_order().unwrap();
-        assert_eq!(own_files_of(&y, "bbbb"), 0, "opening");
+        open().list();
+        assert_eq!(own_files_of(&y, "bbbb"), 0, "opening again");
     }
 
     /// A note can arrive before what its device recorded about it (a round sends the notes first
@@ -18138,14 +18202,13 @@ mod tests {
         );
         assert_eq!(now.len(), 7);
         assert!(now.iter().any(|e| e.id == late && e.title == "晚到"));
-        // What the writer read and wrote stands: numbering pages there, the main store reads nothing again.
+        // What the writer read and wrote stands: placing a page there, the main store reads nothing again.
         let mut w = s.tree_writer();
         let _ = w.list();
-        assert!(w.initialize_manual_order().unwrap());
+        w.move_in_tree(&late, None, None).unwrap();
         let _ = w.list();
         s.adopt(w);
         let before = loads();
-        assert!(!s.initialize_manual_order().unwrap());
         let _ = s.list();
         assert_eq!(loads(), before, "nothing read again");
     }
@@ -20573,7 +20636,7 @@ mod tests {
         let mid = s.create_from(&doc("中")).unwrap();
         let new = s.create_from(&doc("新")).unwrap();
         for (id, t) in [(&old, 100), (&mid, 200), (&new, 300)] {
-            s.index.get_mut(id).unwrap().modified = t;
+            s.index.get_mut(id).unwrap().created = t;
         }
         s.save_index().unwrap();
         let order = |s: &mut Store| {
@@ -20587,7 +20650,7 @@ mod tests {
         assert_eq!(
             order(&mut s),
             ["新", "中", "旧"],
-            "by last change, the folder takes the page's"
+            "by the day made, the folder takes the page's"
         );
         // Placed by hand: the folder takes the page's position.
         s.move_in_tree(&old, None, Some(&new)).unwrap();

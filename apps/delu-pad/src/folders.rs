@@ -224,10 +224,6 @@ impl Workspace {
             entry.meta = meta;
         }
         self.schedule_view_state(cx);
-        if self.manual_page_sort() {
-            let _s = crate::devtools::span("manual-order");
-            self.prepare_manual_order(false, cx);
-        }
         self.folder_current = Some(id.to_string());
         self.view = View::Folder;
         self.nav_here(cx);

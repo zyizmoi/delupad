@@ -1407,20 +1407,6 @@ impl SharedStore {
         let id = key.id();
         self.on_res(key, |s| s.accept_file_title(id, title))
     }
-    /// True when some top-level folder numbered something.
-    pub fn initialize_manual_order(&mut self) -> Result<bool> {
-        let mut r = Ok(false);
-        self.each(|s| match s.initialize_manual_order() {
-            Err(e) => r = Err(e),
-            Ok(true) => {
-                if let Ok(c) = &mut r {
-                    *c = true
-                }
-            }
-            Ok(false) => {}
-        });
-        r
-    }
     /// One journal of file changes across every top-level folder.
     pub fn track_file_changes(&mut self) -> FileChanges {
         let mut sh = self.0.borrow_mut();
