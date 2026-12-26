@@ -8,7 +8,8 @@ use crate::folder_card::HOLD;
 use crate::nav_history::Dir;
 use crate::store::EntryKey;
 use gpui::{
-    Bounds, Entity, Modifiers, MouseButton, Pixels, TestAppContext, VisualTestContext, point, px,
+    Bounds, Entity, Modifiers, MouseButton, Painted, Pixels, TestAppContext, VisualTestContext,
+    point, px,
 };
 
 const DESK: (f32, f32) = (1360., 900.);
@@ -41,6 +42,47 @@ fn page(cx: &mut TestAppContext, size: (f32, f32)) -> (Entity<Workspace>, &mut V
     draw_until_graph_built(cx, &ws, size);
     draw(cx, &ws, size);
     (ws, cx)
+}
+
+/// A phone on its side has less height than the held note: what shows of it ends on a whole line,
+/// at rest and scrolled.
+#[gpui::test]
+fn the_held_notes_last_line_is_whole_or_not_there(cx: &mut TestAppContext) {
+    let size = (844., 390.);
+    let (ws, cx) = page(cx, size);
+    for by in [0., 40.] {
+        ws.update(cx, |w, cx| {
+            let page = w.lines.as_ref().expect("open");
+            page.scroll.set_offset(point(px(0.), px(-by)));
+            cx.notify();
+        });
+        draw(cx, &ws, size);
+        let text = cx.debug_bounds("lines-held-text").expect("the held note");
+        let records = cx.update(|window, cx| {
+            window.debug_record_paint();
+            window.draw(cx).clear(cx);
+            window.debug_paint_records().to_vec()
+        });
+        // the paragraphs the foot of the held note stands in
+        let across: Vec<_> = records
+            .into_iter()
+            .filter(|r| r.path.iter().any(|p| p == "lines-held-text"))
+            .filter_map(|r| match r.what {
+                Painted::Text { text, .. } => Some((r.bounds, text)),
+                _ => None,
+            })
+            .filter(|(b, _)| b.top() < text.bottom() && text.bottom() < b.bottom())
+            .collect();
+        assert!(!across.is_empty(), "{by}: the note goes on below");
+        for (b, words) in across {
+            // it ends after a whole number of its 25 px lines
+            let lines = f32::from(text.bottom() - b.top()) / 25.;
+            assert!(
+                (lines - lines.round()).abs() < 0.05,
+                "{by}: {lines} of {words}"
+            );
+        }
+    }
 }
 
 fn key(ws: &Entity<Workspace>, cx: &mut VisualTestContext, title: &str) -> EntryKey {
