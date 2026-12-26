@@ -254,8 +254,13 @@ impl Stopped {
 }
 
 /// How long "nothing new" stays on the bar after a read that found nothing
-/// (and after a gate skip): a few seconds, then the count alone.
+/// (and after a gate skip): a few seconds, then the count alone. After a check
+/// the person asked for it stays until the note changes or the next check
+/// (`NOTHING_STAYS`): a press is never left without an answer.
 pub(crate) const NOTHING_MS: u64 = 6_000;
+
+/// `DeluReader::nothing_until` for a check the person asked for.
+pub(crate) const NOTHING_STAYS: u64 = u64::MAX;
 
 /// The stopped reason in one plain line, shared by the bar's popover and the
 /// Connections panel so the same reason reads the same everywhere: the
