@@ -876,9 +876,9 @@ fn a_third_devices_edit_follows_its_note_to_the_number() {
         w.h.server.lock().unwrap().hidden_rows.push(first);
         w.round(0).expect("sends beside it");
         w.h.server.lock().unwrap().hidden_rows.clear();
-        edit(&mut w, 1, "dir/meeting.md", "end", "end of my own");
+        edit(&w, 1, "dir/meeting.md", "end", "end of my own");
         w.round(1).expect("merges and numbers");
-        edit(&mut w, 2, "dir/meeting.md", "more", "more from the third");
+        edit(&w, 2, "dir/meeting.md", "more", "more from the third");
         for _ in 0..4 {
             for device in [2, 0, 1] {
                 w.round(device).expect("syncs");
