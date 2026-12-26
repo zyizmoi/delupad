@@ -193,7 +193,12 @@ impl FsVault {
             folder = target;
         }
         for (old, new) in moves {
-            fs::rename(old, new).map_err(|e| port_error(from.as_str(), &e))?;
+            fs::rename(old, &new).map_err(|e| port_error(from.as_str(), &e))?;
+            // A folder that folds names can report success and keep the old one, which would
+            // later read as a rename back.
+            if !listed(&new).map_err(|e| port_error(from.as_str(), &e))? {
+                return Err(PortError::Io(format!("{from}: the name did not change")));
+            }
         }
         Ok(true)
     }
@@ -315,6 +320,19 @@ fn access_for(path: &VaultPath) -> Access {
 }
 
 /// Whether anything (file, folder or link) is at `abs`. A link is not followed.
+/// Whether its folder lists the entry at `path` under exactly that name.
+fn listed(path: &Path) -> std::io::Result<bool> {
+    let (Some(folder), Some(name)) = (path.parent(), path.file_name()) else {
+        return Ok(false);
+    };
+    for entry in fs::read_dir(folder)? {
+        if entry?.file_name() == name {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// Whether two paths reach one entry of one folder.
 #[cfg(unix)]
 fn same_entry(a: &Path, b: &Path) -> bool {

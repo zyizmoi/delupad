@@ -632,8 +632,6 @@ pub(crate) struct AppHistory {
     /// this round, consumed once by `finish_sync_removed` after the
     /// round lands (advisory only; see `sync_removed`).
     hints: std::sync::Arc<std::sync::Mutex<Vec<delu_doc::sync_removed::VanishedHint>>>,
-    /// Files this round gave another spelling, as (from, to).
-    renamed: std::sync::Arc<std::sync::Mutex<Vec<(String, String)>>>,
 }
 
 /// What [`AppHistory::open`] found at the library root.
@@ -671,7 +669,6 @@ impl AppHistory {
             device,
             clash_local_done: None,
             hints: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
-            renamed: std::sync::Arc::default(),
         }
     }
 
@@ -800,24 +797,6 @@ impl AppHistory {
         }
     }
 
-    /// Gives each note this round renamed on disk its new path in the library, whether the
-    /// round then landed or not.
-    pub(crate) fn follow_renames(&self) -> Result<(), String> {
-        let renamed = self
-            .renamed
-            .lock()
-            .map(|mut r| std::mem::take(&mut *r))
-            .unwrap_or_default();
-        match &self.store {
-            HistoryStore::Ready(store) => store
-                .lock()
-                .map_err(|_| "the library store is locked".to_string())?
-                .follow_sync_renames(&renamed)
-                .map_err(|e| e.to_string()),
-            HistoryStore::NoLibrary | HistoryStore::Broken(_) => Ok(()),
-        }
-    }
-
     /// The post-round pass (sync-removed-notes §2.3): drain this
     /// round's hints and run the shared `delu-doc` classification
     /// through this round's store, before any other rescan of the
@@ -832,8 +811,6 @@ impl AppHistory {
             .lock()
             .map(|mut h| std::mem::take(&mut *h))
             .unwrap_or_default();
-        // Before anything lists the folder: a renamed note keeps its id.
-        self.follow_renames()?;
         match &self.store {
             HistoryStore::Ready(store) => store
                 .lock()
@@ -901,8 +878,20 @@ impl HistoryHook for AppHistory {
     }
 
     fn after_rename(&mut self, from: &str, to: &str) {
-        if let Ok(mut renamed) = self.renamed.lock() {
-            renamed.push((from.to_owned(), to.to_owned()));
+        // At once, not when the round ends: a save in between would write the old name.
+        let HistoryStore::Ready(store) = &self.store else {
+            return;
+        };
+        let followed = store
+            .lock()
+            .map_err(|_| "the library store is locked".to_string())
+            .and_then(|mut store| {
+                store
+                    .follow_sync_renames(&[(from.to_owned(), to.to_owned())])
+                    .map_err(|e| e.to_string())
+            });
+        if let Err(e) = followed {
+            crate::logging::write(&format!("[delu-sync] following a renamed file failed: {e}"));
         }
     }
 
@@ -1915,11 +1904,6 @@ pub(crate) async fn run_round(
     // disk for other reasons are never trashed. Its failures are
     // logged, never turned into a round error.
     let mut trashed: Vec<String> = Vec::new();
-    if result.is_err()
-        && let Err(e) = history.follow_renames()
-    {
-        crate::logging::write(&format!("[delu-sync] following renamed files failed: {e}"));
-    }
     if result.is_ok() {
         let now_ms = u64::try_from(ports.clock.now_ms()).unwrap_or(0);
         match history.finish_sync_removed(now_ms) {

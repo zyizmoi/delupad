@@ -493,6 +493,9 @@ pub struct UploadJournal {
     pub uploads: Vec<JournalUpload>,
     /// Sealed manifest blob id awaiting (re)send, when one is prepared.
     pub sealed_manifest: Option<String>,
+    /// [`JournalRecord::Sealed`]'s `keep`, for the sealed manifest.
+    #[serde(default)]
+    pub sealed_keep: Vec<String>,
     /// Per-path apply intents (round transaction): recorded before
     /// writing a path, committed per path, resumed after a crash.
     #[serde(default)]
@@ -553,6 +556,10 @@ enum JournalRecord {
     Sealed {
         /// Its blob id.
         blob: String,
+        /// Names, folded, whose base entry stays when the change is applied: this device
+        /// could not write what it says of them.
+        #[serde(default)]
+        keep: Vec<String>,
     },
 }
 
@@ -586,8 +593,9 @@ impl UploadJournal {
             JournalRecord::Synced { heads } => {
                 self.synced = Some(heads);
             }
-            JournalRecord::Sealed { blob } => {
+            JournalRecord::Sealed { blob, keep } => {
                 self.sealed_manifest = Some(blob);
+                self.sealed_keep = keep;
             }
         }
     }
@@ -682,6 +690,8 @@ pub enum SkipReason {
     UnwritablePath,
     /// The system refuses a file of this name.
     NameNotAllowed,
+    /// The disk already holds a file whose name differs only in capitals or accents.
+    NameTaken,
 }
 
 /// Why the vault port did not take a path.
@@ -1454,8 +1464,12 @@ impl<'a, V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'a,
                 .await?;
         }
         if let Some(blob) = &live_sealed {
-            self.append_journal(journal, JournalRecord::Sealed { blob: blob.clone() })
-                .await?;
+            let keep = journal.sealed_keep.clone();
+            let sealed = JournalRecord::Sealed {
+                blob: blob.clone(),
+                keep,
+            };
+            self.append_journal(journal, sealed).await?;
         }
         journal.apply_intents.retain(|intent| !intent.committed);
         self.state_store
@@ -1853,17 +1867,23 @@ fn resent_delta(
     }
 }
 
-/// Applies a resent manifest's delta to a base map (FI4).
+/// Applies a resent manifest's delta to a base map (FI4), but for the names in `keep`.
 fn apply_resent_delta(
     base: &mut BTreeMap<String, ManifestEntry>,
     upserts: &BTreeMap<String, ManifestEntry>,
     deletes: &[String],
+    keep: &[String],
 ) {
+    let kept = |path: &str| keep.contains(&names::fold(path));
     for (path, entry) in upserts {
-        base.insert(path.clone(), entry.clone());
+        if !kept(path) {
+            base.insert(path.clone(), entry.clone());
+        }
     }
     for path in deletes {
-        base.remove(path);
+        if !kept(path) {
+            base.remove(path);
+        }
     }
 }
 
@@ -3049,6 +3069,26 @@ fn settle_heads(
     names::respell(acc, &settled.ours);
     names::respell(head, &settled.theirs);
     (settled, base)
+}
+
+/// The names, folded, among `paths` that `list` holds under more than one spelling.
+fn two_spellings<'a>(
+    list: &BTreeMap<String, ManifestEntry>,
+    paths: impl Iterator<Item = &'a str>,
+) -> Vec<String> {
+    let skipped: BTreeSet<String> = paths
+        .filter(|path| !is_own_file(path))
+        .map(names::fold)
+        .collect();
+    skipped
+        .into_iter()
+        .filter(|name| {
+            list.keys()
+                .filter(|path| names::fold(path) == *name)
+                .count()
+                > 1
+        })
+        .collect()
 }
 
 /// The remote snapshot after head merging.
@@ -4747,6 +4787,11 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         let mut state = self.load_state().await?;
         let mut journal = self.load_journal().await?;
         replay_commits(&journal, &mut state);
+        // Records of a round cut short go into the saved base before anything is renamed:
+        // replayed onto a base with the new spellings, they would add the old ones again.
+        if !journal.committed_bases.is_empty() {
+            self.save_state_and_compact(&state, &mut journal).await?;
+        }
         let mut old_snapshot = state.snapshot.clone();
         let seen = self.load_seen().await?;
         // A state saved before the last row was kept has no row to check:
@@ -4868,6 +4913,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                                     &mut state.snapshot,
                                     &resent_upserts,
                                     &resent_deletes,
+                                    &journal.sealed_keep,
                                 );
                                 if !state.manifest_ids.contains(&existing) {
                                     state.manifest_ids.push(existing.clone());
@@ -4992,7 +5038,12 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                 && let Ok(node) = self.decode_manifest(blob_id, &bytes)
                 && let Ok((upserts, deletes)) = resent_delta(&graph, &node)
             {
-                apply_resent_delta(&mut state.snapshot, &upserts, &deletes);
+                apply_resent_delta(
+                    &mut state.snapshot,
+                    &upserts,
+                    &deletes,
+                    &journal.sealed_keep,
+                );
                 state.head = Some(existing.clone());
                 state.synced = vec![(existing.clone(), hex_encode(&node.hash))];
                 journal.sealed_manifest = None;
@@ -5214,6 +5265,20 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             let mut base = base.clone();
             names::respell(&mut base, &unpublished);
             base
+        };
+        // The saved base takes the new spellings now, after the disk and before the first
+        // record of this round, which is keyed the same: one name, one entry, however the
+        // round is cut.
+        if !settled.base.is_empty() {
+            let mut saved = state.clone();
+            saved.snapshot = as_sent(&state.snapshot);
+            self.save_state(&saved).await?;
+        }
+        let sent_key = |path: &str| {
+            unpublished
+                .iter()
+                .find(|(to, _)| to == path)
+                .map_or_else(|| path.to_owned(), |(_, was)| was.clone())
         };
         // Planner inputs are hash-only; texts load on demand for paths
         // both sides changed, through the loader map filled below.
@@ -5438,7 +5503,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                         self.append_journal(
                             &mut journal,
                             JournalRecord::Commit {
-                                path: intent.path.clone(),
+                                path: sent_key(&intent.path),
                                 entry: intent.remote.clone(),
                             },
                         )
@@ -5685,7 +5750,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                     self.append_journal(
                         &mut journal,
                         JournalRecord::Commit {
-                            path: plan.path.clone(),
+                            path: sent_key(&plan.path),
                             entry: working.get(&plan.path).cloned(),
                         },
                     )
@@ -5919,6 +5984,15 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                 state.applied.clone_from(&state.head);
             }
         }
+        // A file the disk holds under another spelling is not one that changed.
+        for skip in &mut report.skip_reasons {
+            if skip.reason == SkipReason::ChangedDuringRound && !local.contains_key(&skip.path) {
+                let name = names::fold(&skip.path);
+                if local.keys().any(|path| names::fold(path) == name) {
+                    skip.reason = SkipReason::NameTaken;
+                }
+            }
+        }
         state.snapshot = as_sent(&pull_snapshot);
         state.roster = remote.roster.clone();
         state.epoch = state.epoch.max(folded.epoch);
@@ -6123,6 +6197,41 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                 }
             }
         }
+        // A name that the heads hold under two spellings, and that could not be written here,
+        // goes out as the head merge's one entry. This device's base keeps what it had, so
+        // the next round merges what is here against it.
+        let held = two_spellings(
+            &reader_base,
+            skipped.iter().chain(&push_skips).map(String::as_str),
+        );
+        for name in &held {
+            let merged: Vec<(&String, &ManifestEntry)> = remote
+                .files
+                .iter()
+                .filter(|(path, _)| names::fold(path) == *name)
+                .collect();
+            if merged.len() > 1 {
+                continue;
+            }
+            reader_intended.retain(|path, _| names::fold(path) != *name);
+            let Some((path, entry)) = merged.first().copied() else {
+                continue;
+            };
+            let mut entry = entry.clone();
+            if entry.b.is_empty()
+                && let Some(text) = remote.texts.get(path)
+            {
+                entry = match self.upload_file(path, text.as_bytes(), &mut journal).await {
+                    Err(error) if is_stale_epoch(&error) => {
+                        return Ok(self.cut_short(report, &state));
+                    }
+                    Err(error) => return self.held_back(error, report, &state),
+                    Ok(entry) => entry,
+                };
+            }
+            reader_intended.insert(path.clone(), entry);
+        }
+        journal.sealed_keep = held;
         let mut delta_upserts: BTreeMap<String, ManifestEntry> = BTreeMap::new();
         for (path, entry) in &reader_intended {
             let same = reader_base
@@ -6147,7 +6256,9 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             .map(String::as_str)
             .chain(push_skips.iter().map(String::as_str))
         {
-            if let Some(kept) = remote.contested.get(path) {
+            if let Some(kept) = remote.contested.get(path)
+                && !journal.sealed_keep.contains(&names::fold(path))
+            {
                 let others = folded.heads.get(1..).unwrap_or_default();
                 let (mut had, _) = versions_since(&graph, others, path, kept.as_deref());
                 had.extend(folded.left_out.get(path).into_iter().flatten().cloned());
@@ -6390,6 +6501,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             journal,
             JournalRecord::Sealed {
                 blob: blob_id.to_string(),
+                keep: journal.sealed_keep.clone(),
             },
         )
         .await?;

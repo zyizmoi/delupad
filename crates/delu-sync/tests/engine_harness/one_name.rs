@@ -122,18 +122,6 @@ fn two_new_spellings_of_one_note_end_as_one() {
     });
 }
 
-/// The disk is renamed and the round dies before it saves anything.
-#[test]
-fn a_round_cut_short_after_a_rename_finds_the_file_at_its_new_name() {
-    on_every_disk(|h, s| {
-        let mut pair = synced_pair(h, s, &["trial.md"]);
-        rename(pair.vault_a, "trial.md", "Trial.md");
-        round(&mut pair.a);
-        rename(pair.vault_b, "trial.md", "Trial.md");
-        settled_as(&mut pair, &["Trial.md"]);
-    });
-}
-
 /// What the server has not taken is still this device's rename in the next round, not the
 /// other devices' to take back.
 #[test]
@@ -191,4 +179,12 @@ fn two_notes_of_one_name_are_not_written_over_each_other() {
     assert_eq!(read_text(pair.vault_a, "twin.md"), "lower\n");
     assert_eq!(read_text(pair.vault_a, "Twin.md"), "upper\n");
     assert_eq!(files_in(pair.vault_b).len(), 1);
+    // The one this disk cannot hold is never left without a word.
+    let report = round(&mut pair.b);
+    let told: Vec<_> = report.skip_reasons.iter().map(|skip| skip.reason).collect();
+    assert_eq!(
+        told,
+        [delu_sync::engine::SkipReason::NameTaken],
+        "{report:?}"
+    );
 }

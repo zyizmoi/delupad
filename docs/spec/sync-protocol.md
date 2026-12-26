@@ -156,7 +156,21 @@ macOS, Windows and Android's shared storage take "trial.md" and "Trial.md" for o
 
 A list that has two files of one name, and two different notes that nothing relates, are left as they are: neither is written over or deleted. Delupad's own files under `.delu/` are left out.
 
-Settling is a pure function of the lists, so two devices settle the same way and nothing bounces. A rename reuses the file's blobs, is published whole or not at all, and is never counted as a delete. On the device, each file is renamed before anything is planned, its version kept first as before an overwrite, so a round cut short finds it at its new name. Where a rename is refused, both spellings are skipped and nothing is written over either. A base saved before the change is published keeps the other devices' spelling, so the next round does not take the rename back. The library then gives the renamed note its new path, so its versions, colour and place stay with it.
+Settling is a pure function of the lists, so two devices settle the same way and nothing bounces. A rename reuses the file's blobs, is published whole or not at all, and is never counted as a delete. On the device, each file is renamed before anything is planned, its version kept first as before an overwrite. Where a rename is refused, or the folder still lists the old name after it, both spellings are skipped and nothing is written over either.
+
+**One name, one entry, however a round is cut.** Replayed commit records go into the saved base when a round starts, before any rename. The disk is renamed next, then the base is saved with the server's current spelling of each name, and only then is the round's first record written, keyed the same. A published list has one spelling: where this device could not write a note that two heads spell differently, the merge's one entry is published, and this device's base keeps the old entry, also when a resend applies the change later.
+
+| Cut after | Saved base | Disk | Server | The next round |
+|---|---|---|---|---|
+| Their rename is made on disk | old | new | new | settles the base |
+| The base is saved, or some records are written | new | new | new | replays onto the same name |
+| Our rename, at any point until it is published | old | new | old | reads our rename again |
+| Our upload, before the state is saved | old | new | new | settles the base |
+| Part of a folder is renamed | old | both | either | rule 1 finishes it |
+
+A list that already holds two different files of one name is left as it is, on every device that can keep both. A disk that cannot lists the other as a skipped file.
+
+The library gives a renamed note its new path as each file is renamed, so its versions, colour and place stay with it. An edit saved in the instant between the two writes the old name; on a disk that keeps both, both texts stay.
 
 ### Conflict copies made by other tools
 

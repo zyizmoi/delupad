@@ -23,6 +23,8 @@ mod attacks;
 mod batched;
 #[path = "conflict_copies.rs"]
 mod copies;
+#[path = "cuts.rs"]
+mod cuts;
 #[path = "removed_deletions.rs"]
 mod deletions;
 #[path = "new_history.rs"]
