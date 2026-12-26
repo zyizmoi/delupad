@@ -600,6 +600,43 @@ fn the_outline_sheet_keeps_a_reader_off_the_note_that_has_the_keys(cx: &mut Test
 }
 
 #[gpui::test]
+fn the_connections_sheet_is_not_modal_and_the_note_is_still_read(cx: &mut TestAppContext) {
+    const NARROW: (f32, f32) = (700., 800.);
+    let (ws, cx) = open_with_note(cx);
+    listen(cx, &ws, NARROW);
+    ws.update(cx, |w, cx| {
+        w.gx.note_connections = true;
+        cx.notify();
+    });
+    draw(cx, &ws, NARROW);
+    draw(cx, &ws, NARROW);
+    assert!(cx.debug_bounds("gx-panel-sheet").is_some());
+    ws.update_in(cx, |w, window, cx| w.gx_focus_panel(true, window, cx));
+    draw(cx, &ws, NARROW);
+    assert!(!the_note_has_the_keys(cx), "the keys are in the panel");
+    let update = cx.update(|window, _| window.a11y_tree_for_test().expect("a tree was sent"));
+    let sheet = update
+        .nodes
+        .iter()
+        .find(|(_, node)| node.role() == Role::Dialog && named(node, "Connections"));
+    assert!(!sheet.expect("told as a dialog").1.is_modal());
+    let tree = said(cx);
+    assert!(reads_the_note(&tree), "{tree:#?}");
+    assert_all_named(&tree);
+
+    // A layer that is modal still takes the note out of reach, sheet or no sheet.
+    ws.update(cx, |w, cx| {
+        w.mobile.drawer = true;
+        cx.notify();
+    });
+    for _ in 0..3 {
+        draw(cx, &ws, NARROW);
+    }
+    let tree = said(cx);
+    assert!(!reads_the_note(&tree), "{tree:#?}");
+}
+
+#[gpui::test]
 fn the_drawers_controls_are_named_and_the_page_behind_is_out_of_reach(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
     listen(cx, &ws, PHONE);
