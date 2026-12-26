@@ -9,6 +9,7 @@ Start with [CONSTITUTION.md](../CONSTITUTION.md) (the core values) and [spec/BRI
 | [spec/sync-settings.md](spec/sync-settings.md) | Settings › Sync: states, words and build slices |
 | [spec/sync-server-button.md](spec/sync-server-button.md) | Setting up a sync server on Cloudflare without tools: ways, limits, build slices |
 | [spec/sync-clash-and-caret.md](spec/sync-clash-and-caret.md) | Design: a clash in the editor, and the caret and undo when a change arrives |
+| [spec/sync-missed-notes.md](spec/sync-missed-notes.md) | Design: sync misses no note, sends the last edit before you leave, and adds no files of its own |
 | [spec/list-saves.md](spec/list-saves.md) | Design: a save keeps the lines of a list you did not touch |
 | [spec/note-identity.md](spec/note-identity.md) | Design: two folders can each hold a note of the same name |
 | [spec/note-move.md](spec/note-move.md) | Design: a move never loses a word, and Undo gives back what was there |

@@ -377,6 +377,8 @@ There is no socket, no log pruning and no server read cache in v1. Replay protec
 
 ### 7.6 Client rounds
 
+Three faults of a round and their design (names that differ only in capitals, the last edit before leaving, extra files on joining): [sync-missed-notes.md](sync-missed-notes.md).
+
 A round runs on app start, focus return, edits settling (120 s), backgrounding, quit with pending changes, Sync now and the browser `online` event. There is no timer at rest. A failed round is tried again: every 2 minutes while the app is in front, growing to 30 minutes while it is not, and at once when the person comes back to the app. A spent daily limit waits for midnight UTC instead. That is how a server that is back is found on the desktop, which has no "network is back" event here; Zed reconnects the same way, with a doubling wait and a fixed cap. It pulls (changes, blobs, graph fold, three-way apply) and then pushes (diff, blob uploads, sealed manifest), and never blocks typing.
 
 - **One folder's record.** What a device remembers of its last sync holds for one folder, at one path: the record carries the path and a stamp the folder has under `.delu/library/`, and counts only when both match. A folder moved, renamed or copied, or put back from an older backup, is synced as new, which keeps both sides: nothing is deleted, changed notes keep both versions, and a note deleted while the folder was away comes back.
