@@ -2984,25 +2984,8 @@ fn comments_stay_on_their_words_across_a_note_switch_inside_the_pause(cx: &mut T
         ("Other".to_owned(), "# Other\n\nElsewhere.\n".to_owned()),
     ];
     let (ws, cx) = open_files(cx, &files);
-    draw(cx, &ws, (1360., 900.));
-    ws.update(cx, |w, _| {
-        let path = w.reader.path.clone().expect("a note is open");
-        let bridge = w.reader.bridge.as_mut().expect("bridge");
-        bridge
-            .annotate_user(&path, delu_annot::Kind::Comment, "Rents rose", "", "", "c")
-            .expect("the comment");
-    });
-    cx.update(|window, cx| {
-        ws.update(cx, |w, cx| {
-            let ed = w.editor.clone().expect("editor");
-            window.focus(&ed.read(cx).focus.clone(), cx);
-        })
-    });
-    put_caret_at_offset(&ws, cx, "The first paragraph", "The first");
-    cx.simulate_input(" and longest");
-    cx.run_until_parked();
-    move_caret_to(&ws, cx, "Rents rose");
-    for name in ["Other.md", "Parking.md"] {
+    // Opens the note of that file name; `open_files` opens whichever is listed first.
+    let open = |cx: &mut VisualTestContext, name: &str| {
         cx.update(|window, cx| {
             ws.update(cx, |w, cx| {
                 let id = w
@@ -3015,7 +2998,38 @@ fn comments_stay_on_their_words_across_a_note_switch_inside_the_pause(cx: &mut T
             })
         });
         draw(cx, &ws, (1360., 900.));
-    }
+    };
+    open(cx, "Parking.md");
+    ws.update(cx, |w, _| {
+        let path = w.reader.path.clone().expect("a note is open");
+        let bridge = w.reader.bridge.as_mut().expect("bridge");
+        bridge
+            .annotate_user(
+                &path,
+                delu_annot::Kind::Comment,
+                "Rents rose",
+                "",
+                " last year.",
+                "c",
+            )
+            .expect("the comment");
+    });
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| {
+            let ed = w.editor.clone().expect("editor");
+            window.focus(&ed.read(cx).focus.clone(), cx);
+        })
+    });
+    put_caret_at_offset(&ws, cx, "The first paragraph", "The first");
+    cx.simulate_input(" and longest");
+    cx.run_until_parked();
+    move_caret_to(&ws, cx, "Rents rose");
+    assert!(
+        !mirror_text(&ws, cx).contains("and longest"),
+        "the sync is still waiting as the note is left"
+    );
+    open(cx, "Other.md");
+    open(cx, "Parking.md");
     pump_seconds(cx, 2);
     assert!(mirror_text(&ws, cx).contains("and longest"));
     let quoted = ws.read_with(cx, |w, _| {
