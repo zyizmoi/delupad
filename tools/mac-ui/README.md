@@ -13,6 +13,10 @@ Short tests that drive Delupad on macOS from outside, with Appium and its [Mac2 
 | `outside` | another program changes the open note, once while it is still and once while you type | `typed shown seen mid-typing merged merged-stays` |
 | `clipboard` | Edit › Copy and Paste through the Mac's pasteboard | `typed copied pasted` |
 | `trash` | deletes a note from its menu and restores it from Trash | `typed deleted restored` |
+| `move` | drags a note's row and a folder's row onto a folder in the sidebar, and two ticked cards on a folder page, each taken back with Undo; moves the open note with Connections showing, then into a second main folder | `docked row-moved row-undone folder-moved folder-undone both-moved both-undone listed open-moved listed-moved open-undone listed-undone quit second-listed second-moved` |
+| `hold` | holds a card to see what it is connected with, goes on to the Graph, and comes back with Esc and with Back | `docked folder-page held-open held-named graph escape-page escape-folder graph-again back-page back-folder` |
+
+`move` and `hold` start from two notes that link each other and two empty folders. They widen the window to 1000 points or more, because a narrower one has its sidebar in a drawer whose rows take no drop. They save a picture after every step to `fail/steps/`, so that the run script copies them out: look at them.
 
 Renaming a note by its title is not here: `render_tests/title_file.rs` already drives it through the whole window on real files.
 
