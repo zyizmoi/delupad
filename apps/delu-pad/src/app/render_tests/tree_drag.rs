@@ -13,6 +13,8 @@ use gpui::{
 use std::path::PathBuf;
 
 const DESK: (f32, f32) = (1360., 900.);
+/// Too narrow for a docked sidebar: it slides over the note as a drawer.
+const NARROW: (f32, f32) = (700., 900.);
 
 /// A window over one library of these notes, the sidebar shown and every folder unfolded.
 fn library<'a>(
@@ -157,21 +159,27 @@ fn lit(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<EntryKey> {
     })
 }
 
+/// Draws the window at the size it has.
+fn redraw(ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
+    let size = cx.update(|window, _| window.viewport_size());
+    draw(cx, ws, (f32::from(size.width), f32::from(size.height)));
+}
+
 fn down(ws: &Entity<Workspace>, cx: &mut VisualTestContext, at: Point<Pixels>) {
     cx.simulate_mouse_move(at, None, Modifiers::none());
     cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
-    draw(cx, ws, DESK);
+    redraw(ws, cx);
 }
 
 fn carry(ws: &Entity<Workspace>, cx: &mut VisualTestContext, at: Point<Pixels>) {
     cx.simulate_mouse_move(at, MouseButton::Left, Modifiers::none());
-    draw(cx, ws, DESK);
+    redraw(ws, cx);
 }
 
 fn up(ws: &Entity<Workspace>, cx: &mut VisualTestContext, at: Point<Pixels>) {
     cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
     cx.run_until_parked();
-    draw(cx, ws, DESK);
+    redraw(ws, cx);
 }
 
 /// Picks up what is at `from` and holds it over `to`.
@@ -897,4 +905,47 @@ fn a_move_queued_behind_a_refused_one_undoes_from_where_its_pages_really_were(
     );
     history(&ws, cx, "cmd-z");
     assert_eq!(there(&root, &all), all[..3]);
+}
+
+/// The window narrowed until the sidebar is a drawer, and the drawer slid in.
+fn drawer_open(ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
+    draw(cx, ws, NARROW);
+    ws.update_in(cx, |w, window, cx| w.toggle_drawer(window, cx));
+    draw(cx, ws, NARROW);
+    crate::clock::advance(std::time::Duration::from_millis(600));
+    draw(cx, ws, NARROW);
+}
+
+fn drawer_is_open(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> bool {
+    ws.read_with(cx, |w, _| w.mobile.drawer)
+}
+
+#[gpui::test]
+fn in_a_narrow_window_a_row_of_the_drawer_drags_into_a_folder(cx: &mut TestAppContext) {
+    let (ws, cx) = library(cx, &["Alpha", "Dest/Keep"]);
+    let root = dir(&ws, cx);
+    let (alpha, dest) = (key(&ws, cx, "Alpha.md"), key(&ws, cx, "Dest"));
+    drawer_open(&ws, cx);
+    let (from, to) = (at_row(&ws, cx, &alpha), at_row(&ws, cx, &dest));
+
+    // Esc drops the drag, not the drawer.
+    hold(&ws, cx, from, to);
+    assert!(carrying(&ws, cx) && !lit(&ws, cx).is_empty());
+    cx.simulate_keystrokes("escape");
+    redraw(&ws, cx);
+    assert!(!carrying(&ws, cx) && drawer_is_open(&ws, cx));
+    up(&ws, cx, to);
+    assert!(root.join("Alpha.md").exists(), "Esc");
+
+    // Over the dimmed note nothing takes it.
+    drag(&ws, cx, from, point(px(600.), px(500.)));
+    fly_back(&ws, cx);
+    assert!(root.join("Alpha.md").exists() && drawer_is_open(&ws, cx));
+
+    drag(&ws, cx, from, to);
+    assert!(root.join("Dest/Alpha.md").exists(), "moved");
+    assert!(drawer_is_open(&ws, cx), "the drawer stays, showing it");
+    cx.simulate_keystrokes("cmd-z");
+    cx.run_until_parked();
+    assert!(root.join("Alpha.md").exists(), "undone from the drawer");
 }

@@ -1,0 +1,116 @@
+Screen readers: a layer that is not modal hides only what a press would reach (delu)
+
+The Connections sheet has no scrim and the note above it stays in use, but it blocks the pointer over the middle of the note, so the centre test dropped the note from the tree unless the note had the keys. An element marked a11y_non_modal hides no node that has nothing to press; a control under it is still out of reach, and modal layers are unchanged.
+
+diff --git a/crates/gpui/src/elements/div.rs b/crates/gpui/src/elements/div.rs
+index 0149e73d52b67ab320b6d581abeb462a122cdc8a..01510fa6fab05aea437bf05b3e86e881a53edcae 100644
+--- a/crates/gpui/src/elements/div.rs
++++ b/crates/gpui/src/elements/div.rs
+@@ -825,6 +825,15 @@ pub trait InteractiveElement: Sized {
+         self
+     }
+ 
++    /// delu: a11y-non-modal — this element is a layer that is not modal (a sheet or panel with no
++    /// scrim, beside which the page stays in use): what it paints over is still read to a screen
++    /// reader. A control under it stays out of reach, as a press there would land on the layer.
++    /// The element must be the one that blocks the pointer (`occlude`).
++    fn a11y_non_modal(mut self) -> Self {
++        self.interactivity().aria.non_modal = true;
++        self
++    }
++
+     /// delu: a11y-nested-nodes — no node is made up for this element or a clickable one inside it.
+     /// For content whose words and presses are told to a screen reader some other way; an element
+     /// with a role of its own keeps its node.
+@@ -2329,6 +2338,8 @@ pub(crate) struct AriaProperties {
+     pub(crate) bare: bool,
+     // delu: a11y-menu-names
+     pub(crate) role_description: Option<SharedString>,
++    // delu: a11y-non-modal
++    pub(crate) non_modal: bool,
+ }
+ 
+ /// The interactivity struct. Powers all of the general-purpose
+@@ -2607,6 +2618,10 @@ impl Interactivity {
+                         |window| {
+                             let hitbox = if self.should_insert_hitbox(&style, window, cx) {
+                                 let hitbox = window.insert_hitbox(bounds, self.hitbox_behavior);
++                                // delu: a11y-non-modal
++                                if self.aria.non_modal && window.a11y.is_active() {
++                                    window.a11y.nodes.non_modal.insert(hitbox.id);
++                                }
+                                 if self.free_pan {
+                                     window.set_hitbox_free_pan(hitbox.id);
+                                 }
+diff --git a/crates/gpui/src/window/a11y.rs b/crates/gpui/src/window/a11y.rs
+index af38ee4b291d605030a2e62eed21fb67d3ab9c14..f95f78711e63a8c9768f17d72f8c3e808e3b5279 100644
+--- a/crates/gpui/src/window/a11y.rs
++++ b/crates/gpui/src/window/a11y.rs
+@@ -104,7 +104,9 @@ use crate::*;
+ 
+ pub(crate) mod debug;
+ 
+-use crate::{App, Bounds, FocusId, Hitbox, HitboxBehavior, Pixels, Point, SharedString, Window};
++use crate::{
++    App, Bounds, FocusId, Hitbox, HitboxBehavior, HitboxId, Pixels, Point, SharedString, Window,
++};
+ use accesskit::{Action, NodeId, Role, Toggled, TreeUpdate};
+ use gpui_util::collections::{FxHashMap, FxHashSet};
+ use smallvec::SmallVec;
+@@ -510,6 +512,8 @@ pub(crate) struct A11yNodeBuilder {
+     bare: bool,
+     /// delu: a11y-nested-nodes — the synthetic nodes, which go wherever their element goes.
+     synthetic: FxHashSet<NodeId>,
++    /// delu: a11y-non-modal — the hitboxes of this frame's layers that are not modal.
++    pub(crate) non_modal: FxHashSet<HitboxId>,
+     /// delu: a11y-plain-text — how many texts have been drawn at each place this frame.
+     texts: FxHashMap<u64, u32>,
+     /// The node that GPUI considers focused. Note that this may be different to
+@@ -538,6 +542,7 @@ impl A11yNodeBuilder {
+             field: None,
+             bare: false,
+             synthetic: FxHashSet::default(),
++            non_modal: FxHashSet::default(),
+             texts: FxHashMap::default(),
+             focus: None,
+             active_descendant: None,
+@@ -716,6 +721,9 @@ impl A11yNodeBuilder {
+     /// centre: a field as big as the page has bars over it while it is typed in, and to drop it
+     /// would send the screen reader to the window. A sheet that is to hide it takes the keys, and
+     /// a modal layer still does.
++    ///
++    /// delu: a11y-non-modal — a layer that is not modal hides only what a press would reach: a node
++    /// with nothing to press (the page's text) is still read behind it.
+     fn hide_unreachable(
+         &mut self,
+         bounds: &FxHashMap<NodeId, Bounds<Pixels>>,
+@@ -724,9 +732,11 @@ impl A11yNodeBuilder {
+         self.resolve_provisional_focus();
+         let mut covered = FxHashSet::default();
+         for &(index, end, on_screen) in &self.extents {
+-            let Some((id, _)) = self.all_nodes.get(index) else {
++            let Some((id, node)) = self.all_nodes.get(index) else {
+                 continue;
+             };
++            // delu: a11y-non-modal
++            let pressable = node.supports_action(Action::Click);
+             let under = !on_screen
+                 || bounds.get(id).is_some_and(|bounds| {
+                     // delu: a11y-keys-node
+@@ -736,6 +746,8 @@ impl A11yNodeBuilder {
+                     let centre = bounds.center();
+                     hitboxes.get(end..).unwrap_or_default().iter().any(|above| {
+                         above.behavior != HitboxBehavior::Normal
++                            // delu: a11y-non-modal
++                            && (pressable || !self.non_modal.contains(&above.id))
+                             && above
+                                 .bounds
+                                 .intersect(&above.content_mask.bounds)
+@@ -876,6 +888,7 @@ impl A11yNodeBuilder {
+         self.field = None;
+         self.bare = false;
+         self.synthetic.clear();
++        self.non_modal.clear();
+         self.texts.clear();
+         #[cfg(debug_assertions)]
+         self.node_info.clear();

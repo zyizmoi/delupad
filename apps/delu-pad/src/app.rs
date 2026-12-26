@@ -6922,9 +6922,14 @@ impl Workspace {
         // the chrome anchored to the pane's left edge (the breadcrumb, the status bar's words,
         // the toggle as it is handed over) glides by this same room, every frame
         crate::delu_mobile::metrics::set_sidebar_move(sb_w, sb_p, sidebar_moving);
-        // the docked desktop sidebar, which a carried card or row can drop in
-        self.sidebar_model.takes_drops =
-            layout == crate::delu_mobile::Layout::Docked && sb_on && !settings_view && !touch;
+        // the desktop sidebar, docked or in the drawer, which a carried card or row can drop in
+        self.sidebar_model.takes_drops = !settings_view
+            && !touch
+            && match layout {
+                crate::delu_mobile::Layout::Docked => sb_on,
+                crate::delu_mobile::Layout::Overlay => self.mobile.drawer,
+                crate::delu_mobile::Layout::Compact => false,
+            };
         let sidebar = match layout {
             // phones have the library screen, overlay widths the drawer (below)
             crate::delu_mobile::Layout::Compact | crate::delu_mobile::Layout::Overlay => None,
