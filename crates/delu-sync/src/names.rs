@@ -4,7 +4,7 @@
 //! same rule, or its notes could not reach the others.
 //!
 //! [`settle`] is the one place that holds the rules. It is a pure function of the last synced
-//! list, this side's and theirs, so two devices that settle the same lists write the same
+//! list, this side's, theirs and the versions they held, so two devices that settle the same lists write the same
 //! names, and settling the result again changes nothing. No clock, device name or random
 //! number.
 
@@ -88,60 +88,270 @@ pub(crate) fn spelled_before<'a>(moves: &'a [(String, String)], path: &'a str) -
 /// The spellings of one name in the last synced list, ours and theirs.
 type Spellings<'a> = [BTreeSet<&'a str>; 3];
 
-/// Settles the spelling of every name in the three lists. Delupad's own files are left out:
-/// the app names them.
+/// Whether a move gives a file another name (rules 4 and 5), not only a new spelling.
+pub(crate) fn renumbered(from: &str, to: &str) -> bool {
+    fold(from) != fold(to)
+}
+
+/// Which side takes the number where two new notes meet (rule 4): the one not in the synced
+/// copy. In a round that is this device's; where two heads are merged, the later head's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Numbered {
+    Ours,
+    Theirs,
+}
+
+const BASE: usize = 0;
+const OURS: usize = 1;
+const THEIRS: usize = 2;
+
+/// One list as it is being settled: by the path each file has now, the path it had and its
+/// hash.
+type Listed<'a> = BTreeMap<String, (&'a str, &'a str)>;
+
+/// Settles every name in the three lists. Delupad's own files are left out: the app names
+/// them.
 ///
 /// 1. A folder has one spelling: that of the side that renamed it, theirs where both did.
 /// 2. A name the last synced list has once, and each side at most once, is one note: its
 ///    spelling is settled the same way. A difference only in how an accent is stored is no
 ///    rename: theirs stays.
 /// 3. With no last synced entry, the same bytes on both sides are one note, in their spelling.
+/// 4. With no last synced entry and different bytes, two spellings are two notes: `numbered`
+///    says which gets a number. One spelling on both sides is one note. Of two files of one
+///    name in one list, the one in the last synced list keeps it, else the first in byte
+///    order.
+/// 5. A numbering made elsewhere is followed: a synced file that one side no longer lists,
+///    where another stands under its name and a new numbered name holds its text, moves to
+///    that name on the other side too. `held` says whether a path ever held a version, so the
+///    numbered file may have been edited since.
 ///
-/// A list that has two files of one name is left as it is, and so are two different notes
-/// that no list relates: both are kept where they are.
-pub(crate) fn settle(base: &Hashes<'_>, ours: &Hashes<'_>, theirs: &Hashes<'_>) -> Settled {
-    let mut names: BTreeMap<String, [Vec<&str>; 3]> = BTreeMap::new();
-    for (side, list) in [base, ours, theirs].into_iter().enumerate() {
-        for path in list.keys().filter(|path| !is_own_file(path)) {
-            names.entry(fold(path)).or_default()[side].push(path);
+/// So no list holds two files of one name afterwards.
+pub(crate) fn settle(
+    base: &Hashes<'_>,
+    ours: &Hashes<'_>,
+    theirs: &Hashes<'_>,
+    numbered: Numbered,
+    held: &dyn Fn(&str, &str) -> bool,
+) -> Settled {
+    let mut lists: [Listed<'_>; 3] = [base, ours, theirs].map(|list| {
+        list.iter()
+            .filter(|(path, _)| !is_own_file(path))
+            .map(|(&path, &hash)| (path.to_owned(), (path, hash)))
+            .collect()
+    });
+    follow_numbers(&mut lists, held);
+    let mut names: BTreeMap<String, [Vec<String>; 3]> = BTreeMap::new();
+    for (side, list) in lists.iter().enumerate() {
+        for path in list.keys() {
+            names.entry(fold(path)).or_default()[side].push(path.clone());
         }
     }
-    names.retain(|_, sides| sides.iter().all(|paths| paths.len() <= 1));
     let mut folders: BTreeMap<String, Spellings<'_>> = BTreeMap::new();
     for sides in names.values() {
-        for (side, path) in sides.iter().enumerate() {
-            let Some(path) = path.first() else { continue };
-            for (folded, spelling) in folders_of(path) {
+        for (side, paths) in sides.iter().enumerate() {
+            for (folded, spelling) in paths.iter().flat_map(|path| folders_of(path)) {
                 folders.entry(folded).or_default()[side].insert(spelling);
             }
         }
     }
-    let mut settled = Settled::default();
+    let mut taken: BTreeSet<String> = names.keys().cloned().collect();
+    // The numbered names given out here.
+    let mut given: BTreeSet<String> = BTreeSet::new();
+    // What goes to which name, applied once every name is chosen.
+    let mut moves: Vec<(usize, String, String)> = Vec::new();
     for sides in names.values() {
-        let [b, o, t] = sides.each_ref().map(|paths| paths.first().copied());
-        let Some(any) = t.or(o).or(b) else { continue };
+        let Some(any) = [THEIRS, OURS, BASE]
+            .into_iter()
+            .find_map(|side| sides[side].first())
+        else {
+            continue;
+        };
         let mut folder = String::new();
         for spellings in folders_of(any).filter_map(|(folded, _)| folders.get(&folded)) {
             folder.push_str(choose(spellings));
             folder.push('/');
         }
-        // Two notes that nothing relates keep their own names.
-        let apart = b.is_none() && o.zip(t).is_some_and(|(o, t)| ours.get(o) != theirs.get(t));
+        if sides.iter().any(|paths| paths.len() > 1) {
+            // Each spelling is a file of its own.
+            let spellings: BTreeSet<&str> = sides.iter().flatten().map(String::as_str).collect();
+            let keeper = sides[BASE].first().map(String::as_str);
+            let keeper = keeper.or_else(|| spellings.first().copied());
+            for spelling in spellings {
+                let holding: Vec<usize> = (0..3)
+                    .filter(|&side| lists[side].contains_key(spelling))
+                    .collect();
+                let to = format!("{folder}{}", leaf(spelling));
+                let to = if Some(spelling) == keeper {
+                    to
+                } else {
+                    number(&to, spelling, &lists, &mut taken, &mut given)
+                };
+                moves.extend(
+                    holding
+                        .into_iter()
+                        .map(|side| (side, spelling.to_owned(), to.clone())),
+                );
+            }
+            continue;
+        }
+        let [b, o, t] = sides
+            .each_ref()
+            .map(|paths| paths.first().map(String::as_str));
+        let apart = b.is_none()
+            && o.zip(t).is_some_and(|(o, t)| {
+                lists[OURS][o].1 != lists[THEIRS][t].1 && !leaf(o).nfc().eq(leaf(t).nfc())
+            });
         let leaves = [b, o, t].map(|path| path.map(leaf).into_iter().collect());
         let name = choose(&leaves);
-        for (path, moves) in [
-            (b, &mut settled.base),
-            (o, &mut settled.ours),
-            (t, &mut settled.theirs),
-        ] {
+        for (side, path) in [(BASE, b), (OURS, o), (THEIRS, t)] {
             let Some(path) = path else { continue };
-            let to = format!("{folder}{}", if apart { leaf(path) } else { name });
-            if to != path {
-                moves.push((path.to_owned(), to));
+            let to = if apart {
+                let own = format!("{folder}{}", leaf(path));
+                let numbered = match numbered {
+                    Numbered::Ours => OURS,
+                    Numbered::Theirs => THEIRS,
+                };
+                if side == numbered {
+                    number(&own, path, &lists, &mut taken, &mut given)
+                } else {
+                    own
+                }
+            } else {
+                format!("{folder}{name}")
+            };
+            moves.push((side, path.to_owned(), to));
+        }
+    }
+    // All taken out before any goes back in.
+    let lifted: Vec<_> = moves
+        .iter()
+        .filter_map(|(side, from, to)| Some((*side, to.clone(), lists[*side].remove(from)?)))
+        .collect();
+    for (side, to, file) in lifted {
+        lists[side].insert(to, file);
+    }
+    let [base, ours, theirs] = lists.map(|list| {
+        list.into_iter()
+            .filter(|(to, (from, _))| to != from)
+            .map(|(to, (from, _))| (from.to_owned(), to))
+            .collect()
+    });
+    Settled { base, ours, theirs }
+}
+
+/// Rule 5.
+fn follow_numbers(lists: &mut [Listed<'_>; 3], held: &dyn Fn(&str, &str) -> bool) {
+    for (side, other) in [(THEIRS, OURS), (OURS, THEIRS)] {
+        let synced: Vec<String> = lists[BASE].keys().cloned().collect();
+        for was in &synced {
+            let name = fold(was);
+            let here: Vec<&String> = lists[side].keys().filter(|p| fold(p) == name).collect();
+            if here.is_empty() || here.iter().any(|p| p.nfc().eq(was.nfc())) {
+                continue;
+            }
+            let hash = lists[BASE][was].1;
+            let new_name = |path: &str| {
+                let folded = fold(path);
+                !lists[BASE].keys().any(|p| fold(p) == folded)
+            };
+            let Some((_, to)) = lists[side]
+                .iter()
+                .filter_map(|(path, file)| Some((number_of(path, was)?, path, file.1)))
+                .filter(|(_, path, now)| new_name(path) && (*now == hash || held(path, hash)))
+                .map(|(number, path, _)| (number, path.clone()))
+                .min()
+            else {
+                continue;
+            };
+            // The other side's file of the synced note: not one this side lists too.
+            let mut theirs: Vec<String> = lists[other]
+                .keys()
+                .filter(|p| fold(p) == name && !lists[side].contains_key(*p))
+                .cloned()
+                .collect();
+            theirs.sort_by_key(|path| !path.nfc().eq(was.nfc()));
+            if let Some(from) = theirs.first()
+                && !lists[other].contains_key(&to)
+                && let Some(file) = lists[other].remove(from)
+            {
+                lists[other].insert(to.clone(), file);
+            }
+            if let Some(file) = lists[BASE].remove(was) {
+                lists[BASE].insert(to, file);
             }
         }
     }
-    settled
+}
+
+/// A file name as its stem and its extension with the dot.
+fn split_extension(name: &str) -> (&str, &str) {
+    match name.rfind('.') {
+        Some(dot) if dot > 0 => name.split_at(dot),
+        _ => (name, ""),
+    }
+}
+
+/// A stem ending in a number as the app writes one, "name (2)", as the name and the number.
+fn split_number(stem: &str) -> Option<(&str, u32)> {
+    let (name, number) = stem.strip_suffix(')')?.rsplit_once(" (")?;
+    let number = number.parse().ok().filter(|n| (2..100).contains(n))?;
+    (!name.is_empty()).then_some((name, number))
+}
+
+/// The number `path` has where it is `was` numbered.
+fn number_of(path: &str, was: &str) -> Option<u32> {
+    let folder = |p: &str| fold(&p[..p.len() - leaf(p).len()]);
+    let ((stem, extension), (was_stem, was_extension)) =
+        (split_extension(leaf(path)), split_extension(leaf(was)));
+    let (name, number) = split_number(stem)?;
+    let is = |other: &str| fold(name) == fold(other);
+    (folder(path) == folder(was)
+        && fold(extension) == fold(was_extension)
+        && (is(was_stem) || split_number(was_stem).is_some_and(|(name, _)| is(name))))
+    .then_some(number)
+}
+
+/// The first free numbered name for `path`, which the file at `from` is to take: "name (2)",
+/// then 3 and on. A name that already ends in a number counts on from the name without it,
+/// where that is taken too. A name a list holds with the same bytes, in a list that does not
+/// hold `from`, is that very file, numbered before.
+fn number(
+    path: &str,
+    from: &str,
+    lists: &[Listed<'_>; 3],
+    taken: &mut BTreeSet<String>,
+    given: &mut BTreeSet<String>,
+) -> String {
+    let folder = &path[..path.len() - leaf(path).len()];
+    let (stem, extension) = split_extension(leaf(path));
+    let stem = split_number(stem)
+        .map(|(name, _)| name)
+        .filter(|name| taken.contains(&fold(&format!("{folder}{name}{extension}"))))
+        .unwrap_or(stem);
+    let hash = lists.iter().find_map(|list| Some(list.get(from)?.1));
+    let mut n = 2u64;
+    loop {
+        let to = format!("{folder}{stem} ({n}){extension}");
+        let same = |list: &Listed<'_>| {
+            list.get(&to)
+                .is_some_and(|file| Some(file.1) == hash && !list.contains_key(from))
+        };
+        let key = fold(&to);
+        let others = |list: &Listed<'_>| list.keys().any(|p| *p != to && fold(p) == key);
+        let free = !taken.contains(&key)
+            || (!given.contains(&key)
+                && lists.iter().any(same)
+                && lists
+                    .iter()
+                    .all(|list| !others(list) && (same(list) || !list.contains_key(&to))));
+        if free {
+            taken.insert(key.clone());
+            given.insert(key);
+            return to;
+        }
+        n += 1;
+    }
 }
 
 fn leaf(path: &str) -> &str {
@@ -149,7 +359,7 @@ fn leaf(path: &str) -> &str {
 }
 
 /// Each folder `path` is in, from the top: what it folds to, and how it is spelled here.
-fn folders_of(path: &str) -> impl Iterator<Item = (String, &str)> {
+pub(crate) fn folders_of(path: &str) -> impl Iterator<Item = (String, &str)> {
     path.match_indices('/').map(|(end, _)| {
         let folder = &path[..end];
         (fold(folder), leaf(folder))
@@ -183,6 +393,10 @@ mod tests {
 
     use super::*;
 
+    fn go(base: &Hashes<'_>, ours: &Hashes<'_>, theirs: &Hashes<'_>) -> Settled {
+        settle(base, ours, theirs, Numbered::Ours, &|_, _| false)
+    }
+
     fn list<'a>(files: &[(&'a str, &'a str)]) -> Hashes<'a> {
         files.iter().copied().collect()
     }
@@ -213,16 +427,16 @@ mod tests {
     fn the_side_that_renamed_a_note_spells_it() {
         let (old, new) = (list(&[("a.md", "1")]), list(&[("A.md", "2")]));
         // Theirs renamed.
-        let s = settle(&old, &old, &new);
+        let s = go(&old, &old, &new);
         assert_eq!(s.base, moves(&[("a.md", "A.md")]));
         assert_eq!(s.ours, moves(&[("a.md", "A.md")]));
         assert_eq!(s.theirs, moves(&[]));
         // Ours renamed.
-        let s = settle(&old, &new, &old);
+        let s = go(&old, &new, &old);
         assert_eq!(s.theirs, moves(&[("a.md", "A.md")]));
         assert_eq!(s.ours, moves(&[]));
         // Both did: theirs.
-        let s = settle(&old, &list(&[("A.MD", "3")]), &new);
+        let s = go(&old, &list(&[("A.MD", "3")]), &new);
         assert_eq!(s.ours, moves(&[("A.MD", "A.md")]));
         assert_eq!(s.theirs, moves(&[]));
     }
@@ -231,7 +445,7 @@ mod tests {
     fn how_an_accent_is_stored_is_no_rename() {
         let composed = list(&[("\u{e9}.md", "1")]);
         let apart = list(&[("e\u{301}.md", "1")]);
-        let s = settle(&composed, &apart, &composed);
+        let s = go(&composed, &apart, &composed);
         assert_eq!((s.theirs, s.base), (moves(&[]), moves(&[])));
         assert_eq!(s.ours, moves(&[("e\u{301}.md", "\u{e9}.md")]));
     }
@@ -246,7 +460,7 @@ mod tests {
             ("NOTES/c.md", "3"),
         ]);
         // A new file beside the old ones is no rename of the folder.
-        let s = settle(&base, &ours, &theirs);
+        let s = go(&base, &ours, &theirs);
         assert_eq!(s.ours, moves(&[]));
         assert_eq!(
             s.theirs,
@@ -261,24 +475,94 @@ mod tests {
     #[test]
     fn the_same_bytes_with_no_history_are_one_note() {
         let none = Hashes::new();
-        let s = settle(&none, &list(&[("a.md", "1")]), &list(&[("A.md", "1")]));
+        let s = go(&none, &list(&[("a.md", "1")]), &list(&[("A.md", "1")]));
         assert_eq!(s.ours, moves(&[("a.md", "A.md")]));
-        // Two different notes stay as they are.
-        let s = settle(&none, &list(&[("a.md", "1")]), &list(&[("A.md", "2")]));
-        assert_eq!(s, Settled::default());
-        // So do two files of one name in one list.
-        let two = list(&[("a.md", "1"), ("A.md", "2")]);
-        assert_eq!(
-            settle(&list(&[("a.md", "1")]), &list(&[("a.md", "1")]), &two),
-            Settled::default()
+    }
+
+    #[test]
+    fn two_new_notes_of_one_name_are_numbered() {
+        let none = Hashes::new();
+        let (ours, theirs) = (list(&[("meeting.md", "1")]), list(&[("Meeting.md", "2")]));
+        let s = go(&none, &ours, &theirs);
+        assert_eq!(s.ours, moves(&[("meeting.md", "meeting (2).md")]));
+        assert_eq!(s.theirs, moves(&[]));
+        let s = settle(&none, &ours, &theirs, Numbered::Theirs, &|_, _| false);
+        assert_eq!(s.theirs, moves(&[("Meeting.md", "Meeting (2).md")]));
+        assert_eq!(s.ours, moves(&[]));
+        // Exactly one name on both is one note with both versions.
+        let same = list(&[("meeting.md", "2")]);
+        assert_eq!(go(&none, &ours, &same), Settled::default());
+        // A note of another folder is another name.
+        let other = list(&[("a/Meeting.md", "2")]);
+        assert_eq!(go(&none, &ours, &other), Settled::default());
+    }
+
+    #[test]
+    fn a_number_is_the_first_free_one() {
+        let none = Hashes::new();
+        let theirs = list(&[("Meeting.md", "2"), ("meeting (2).md", "3")]);
+        let s = go(&none, &list(&[("meeting.md", "1")]), &theirs);
+        assert_eq!(s.ours, moves(&[("meeting.md", "meeting (3).md")]));
+        // A name that ends in a number counts on from the name without it.
+        let theirs = list(&[("Meeting.md", "2"), ("Meeting (2).md", "3")]);
+        let s = go(&none, &list(&[("meeting (2).md", "1")]), &theirs);
+        assert_eq!(s.ours, moves(&[("meeting (2).md", "meeting (3).md")]));
+        // Where there is none, the number is part of the name.
+        let s = go(
+            &none,
+            &list(&[("plan (2).md", "1")]),
+            &list(&[("Plan (2).md", "2")]),
         );
+        assert_eq!(s.ours, moves(&[("plan (2).md", "plan (2) (2).md")]));
+        let s = go(&none, &list(&[("a", "1")]), &list(&[("A", "2")]));
+        assert_eq!(s.ours, moves(&[("a", "a (2)")]));
+    }
+
+    #[test]
+    fn two_files_of_one_name_in_one_list_are_numbered() {
+        let base = list(&[("a.md", "1")]);
+        let two = list(&[("A.md", "2"), ("a.md", "1")]);
+        let s = go(&base, &base, &two);
+        assert_eq!(s.theirs, moves(&[("A.md", "A (2).md")]));
+        assert_eq!((s.base, s.ours), (moves(&[]), moves(&[])));
+        // Neither synced: the first in byte order keeps the name.
+        let s = go(&Hashes::new(), &two, &Hashes::new());
+        assert_eq!(s.ours, moves(&[("a.md", "a (2).md")]));
+        // Numbered here and not yet published: the same number again, no third file.
+        let here = list(&[("A.md", "2"), ("a (2).md", "1")]);
+        let s = go(&Hashes::new(), &here, &two);
+        assert_eq!(s.theirs, moves(&[("a.md", "a (2).md")]));
+    }
+
+    #[test]
+    fn a_numbering_made_elsewhere_is_followed() {
+        let base = list(&[("meeting.md", "1")]);
+        let ours = list(&[("meeting.md", "edit")]);
+        let theirs = list(&[("Meeting.md", "2"), ("meeting (2).md", "1")]);
+        let s = go(&base, &ours, &theirs);
+        assert_eq!(s.base, moves(&[("meeting.md", "meeting (2).md")]));
+        assert_eq!(s.ours, moves(&[("meeting.md", "meeting (2).md")]));
+        assert_eq!(s.theirs, moves(&[]));
+        // Moved on disk by a round that was cut short.
+        let s = go(&base, &list(&[("meeting (2).md", "edit")]), &theirs);
+        assert_eq!(s.base, moves(&[("meeting.md", "meeting (2).md")]));
+        assert_eq!(s.ours, moves(&[]));
+        // Edited since it was numbered: its history holds what was synced.
+        let edited = list(&[("Meeting.md", "2"), ("meeting (2).md", "3")]);
+        let s = settle(&base, &ours, &edited, Numbered::Ours, &|path, hash| {
+            (path, hash) == ("meeting (2).md", "1")
+        });
+        assert_eq!(s.ours, moves(&[("meeting.md", "meeting (2).md")]));
+        // A rename of its capitals is no numbering.
+        let s = go(&base, &ours, &list(&[("Meeting.md", "1")]));
+        assert_eq!(s.ours, moves(&[("meeting.md", "Meeting.md")]));
     }
 
     #[test]
     fn the_apps_own_files_are_not_respelled() {
         let a = list(&[(".delu/drafts/a", "1")]);
         let b = list(&[(".delu/drafts/A", "1")]);
-        assert_eq!(settle(&a, &a, &b), Settled::default());
+        assert_eq!(go(&a, &a, &b), Settled::default());
     }
 
     fn files() -> impl Strategy<Value = BTreeMap<String, String>> {
@@ -286,6 +570,8 @@ mod tests {
             Just("a.md"),
             Just("A.md"),
             Just("b.md"),
+            Just("a (2).md"),
+            Just("A (2).md"),
             Just("\u{e9}.md"),
             Just("E\u{301}.md"),
         ];
@@ -314,15 +600,19 @@ mod tests {
             fn of(list: &BTreeMap<String, String>) -> Hashes<'_> {
                 hashes(list, String::as_str)
             }
-            let s = settle(&of(&base), &of(&ours), &of(&theirs));
-            prop_assert_eq!(&s, &settle(&of(&base), &of(&ours), &of(&theirs)));
+            let s = go(&of(&base), &of(&ours), &of(&theirs));
+            prop_assert_eq!(&s, &go(&of(&base), &of(&ours), &of(&theirs)));
             let (b, o, t) = (
                 apply(&base, &s.base),
                 apply(&ours, &s.ours),
                 apply(&theirs, &s.theirs),
             );
             prop_assert_eq!((b.len(), o.len(), t.len()), (base.len(), ours.len(), theirs.len()));
-            prop_assert_eq!(settle(&of(&b), &of(&o), &of(&t)), Settled::default());
+            prop_assert_eq!(go(&of(&b), &of(&o), &of(&t)), Settled::default());
+            for list in [&b, &o, &t] {
+                let names: BTreeSet<String> = list.keys().map(|path| fold(path)).collect();
+                prop_assert_eq!(names.len(), list.len(), "{:?}", list);
+            }
         }
     }
 }

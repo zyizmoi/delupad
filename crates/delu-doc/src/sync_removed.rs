@@ -485,12 +485,67 @@ mod tests {
         let (mut store, root, id, _) = lib_with_note(b"# Plan\n\nMine.\n");
         std::fs::rename(root.join("Plan.md"), root.join("plan.md")).unwrap();
         store
-            .follow_sync_renames(&[("Plan.md".into(), "plan.md".into())])
+            .follow_sync_renames(&[("Plan.md".into(), "plan.md".into())], false)
             .unwrap();
         let _ = store.list();
         assert_eq!(store.ids_at("plan.md"), vec![id.clone()]);
         let internal = root.join(crate::store::INTERNAL);
         assert!(!crate::versions::list(&internal, &id, false).is_empty());
+    }
+
+    #[test]
+    fn a_numbered_note_keeps_its_versions_and_its_links() {
+        let (mut store, root, id, _) = lib_with_note(b"# Plan\n\nMine.\n");
+        std::fs::write(
+            root.join("Links.md"),
+            "See [[Plan]], [it](Plan.md) and ![](pic.png) ![[pic.png]].\n",
+        )
+        .unwrap();
+        std::fs::write(root.join("pic.png"), [0xff, 1]).unwrap();
+        let _ = store.list();
+        // As the sync engine leaves them: the files moved, the library not yet told.
+        std::fs::rename(root.join("Plan.md"), root.join("Plan (2).md")).unwrap();
+        std::fs::rename(root.join("pic.png"), root.join("pic (2).png")).unwrap();
+        store
+            .follow_sync_renames(&[("Plan.md".into(), "Plan (2).md".into())], true)
+            .unwrap();
+        store
+            .follow_sync_renames(&[("pic.png".into(), "pic (2).png".into())], true)
+            .unwrap();
+        let _ = store.list();
+        assert_eq!(store.ids_at("Plan (2).md"), vec![id.clone()]);
+        let internal = root.join(crate::store::INTERNAL);
+        assert!(!crate::versions::list(&internal, &id, false).is_empty());
+        assert_eq!(
+            std::fs::read_to_string(root.join("Links.md")).unwrap(),
+            "See [[Plan (2)]], [it](Plan%20%282%29.md) and ![](<pic (2).png>) ![[pic (2).png]].\n"
+        );
+    }
+
+    /// The app holds the library open while the sync, through its own copy, numbers the open
+    /// note and writes the other note of that name where it was.
+    #[test]
+    fn an_open_note_that_is_numbered_is_read_and_saved_at_its_new_name() {
+        let (mut app, root, id, _) = lib_with_note(b"# Plan\n\nMine.\n");
+        let mut doc = app.load(&id).unwrap();
+        let mut sync = crate::store::Store::open_library(root.clone()).unwrap();
+        std::fs::rename(root.join("Plan.md"), root.join("plan (2).md")).unwrap();
+        sync.follow_sync_renames(&[("Plan.md".into(), "plan (2).md".into())], true)
+            .unwrap();
+        std::fs::write(root.join("Plan.md"), "# Plan\n\nTheirs.\n").unwrap();
+        app.take_in_moves().unwrap();
+        assert!(app.refresh_external(&id).unwrap().is_none());
+        doc.blocks.last_mut().unwrap().text = crate::model::RichText::plain("Mine, more.");
+        app.save(&id, &doc).unwrap();
+        assert!(
+            std::fs::read_to_string(root.join("plan (2).md"))
+                .unwrap()
+                .contains("Mine, more.")
+        );
+        assert_eq!(
+            std::fs::read_to_string(root.join("Plan.md")).unwrap(),
+            "# Plan\n\nTheirs.\n"
+        );
     }
 
     #[test]

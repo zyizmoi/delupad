@@ -5554,7 +5554,7 @@ impl Store {
     /// first, then the paths of what is inside moved folders, then the links
     /// that pointed at them or out of them, so no mention breaks.
     fn relocate(&mut self, moves: &[(String, String)]) -> Result<()> {
-        let mut plan = self.plan_relocate(moves)?;
+        let mut plan = self.plan_relocate(moves, &[])?;
         // Written down before a file moves, when links will have to follow: a stop is finished
         // from it (`recover_move_journal`).
         let cands: Vec<String> = self
@@ -5613,7 +5613,12 @@ impl Store {
     }
 
     /// What moving `moves` comes to, from the index and the links as listed: nothing is written.
-    fn plan_relocate(&self, moves: &[(String, String)]) -> Result<Moving> {
+    /// `others`: what else moves that the index has no entry for, (path, new path).
+    fn plan_relocate(
+        &self,
+        moves: &[(String, String)],
+        others: &[(String, String)],
+    ) -> Result<Moving> {
         anyhow::ensure!(!self.flat, "An old-format library has no real folders");
         let left: Vec<String> = moves
             .iter()
@@ -5655,6 +5660,7 @@ impl Store {
         let old_rel: HashMap<String, String> = new_rel
             .iter()
             .map(|(k, to)| (self.index[k].rel.clone(), to.clone()))
+            .chain(others.iter().cloned())
             .collect();
         // The same, asked of a path from the top (`relink::Rewrite::moved` asks of a whole one).
         let goes = |p: &str| {
@@ -5682,11 +5688,18 @@ impl Store {
         let stems: HashSet<String> = new_rel
             .keys()
             .filter(|k| self.index[*k].folder.is_none())
-            .filter_map(|k| {
-                Path::new(&self.index[k].rel)
+            .map(|k| self.index[k].rel.as_str())
+            .filter_map(|rel| {
+                Path::new(rel)
                     .file_stem()
                     .map(|s| s.to_string_lossy().to_lowercase())
             })
+            // A `[[…]]` names what is no page with its extension.
+            .chain(
+                others
+                    .iter()
+                    .map(|(from, _)| base_name(from).to_lowercase()),
+            )
             .collect();
         // An Obsidian vault set not to update links when a file moves (`alwaysUpdateLinks` false)
         // keeps its `[[…]]` as they are, as Obsidian would; one per vault, read once.
@@ -5714,6 +5727,7 @@ impl Store {
                     .iter()
                     .filter(|(k, _)| self.index[*k].folder.is_none())
                     .map(|(k, to)| (self.index[k].rel.clone(), to.clone()))
+                    .chain(others.iter().cloned())
                     .collect(),
             ),
             stems,
@@ -5808,7 +5822,12 @@ impl Store {
                         .map_or_else(|| m.rel.as_str().into(), Into::into)
                 })
                 .collect();
-            job.names = Some(relink::Names::new(files.iter().map(AsRef::as_ref)));
+            job.names = Some(relink::Names::new(
+                files
+                    .iter()
+                    .map(AsRef::as_ref)
+                    .chain(others.iter().map(|(from, _)| from.as_str())),
+            ));
         }
         job.cands = cands;
         // What the folder order names by file or title, before the files and the index change.
@@ -8819,9 +8838,18 @@ impl Store {
     /// file, its new path, so its versions, colour and place stay with it. Run before anything
     /// lists the folder: a list would take the new path for a new note.
     ///
+    /// `numbered`: the files took another name, a number, and not only a new spelling of
+    /// theirs, so the links to them follow, as after a rename here (links ignore case, so a new
+    /// spelling needs none). Run before the round writes anything: every link there is means
+    /// this device's file.
+    ///
     /// # Errors
     /// If the library cannot be locked or its index written.
-    pub fn follow_sync_renames(&mut self, renamed: &[(String, String)]) -> Result<()> {
+    pub fn follow_sync_renames(
+        &mut self,
+        renamed: &[(String, String)],
+        numbered: bool,
+    ) -> Result<()> {
         if self.flat || renamed.is_empty() {
             return Ok(());
         }
@@ -8829,7 +8857,10 @@ impl Store {
         // The folders whose spelling changed are read off the files in them.
         let mut moved: HashMap<&str, &str> = HashMap::new();
         for (from, to) in renamed {
-            moved.insert(from, to);
+            // A numbered file is moved below, with its links.
+            if !numbered {
+                moved.insert(from, to);
+            }
             for ((end, _), (new_end, _)) in from.match_indices('/').zip(to.match_indices('/')) {
                 if from[..end] != to[..new_end] {
                     moved.insert(&from[..end], &to[..new_end]);
@@ -8843,11 +8874,49 @@ impl Store {
                 changed = true;
             }
         }
-        if !changed {
-            return Ok(());
+        if changed {
+            derive_tree(&mut self.index);
+            self.save_index()?;
         }
-        derive_tree(&mut self.index);
-        self.save_index()
+        if numbered {
+            self.follow_sync_numbers(renamed)?;
+        }
+        Ok(())
+    }
+
+    /// Reads the index again where another copy of the library wrote it, so a note it moved is
+    /// read where it is now. Before a note's file is looked at for a change from outside: a
+    /// sync that numbered it leaves another note at its old path.
+    ///
+    /// # Errors
+    /// If the library cannot be locked.
+    pub fn take_in_moves(&mut self) -> Result<()> {
+        self.begin_write().map(drop)
+    }
+
+    /// What `relocate` does, for files the sync engine has already moved. A picture or another
+    /// file that is no page is not in the index: only the links to it move.
+    fn follow_sync_numbers(&mut self, renamed: &[(String, String)]) -> Result<()> {
+        let mut moves = vec![];
+        let mut files = vec![];
+        for (from, to) in renamed {
+            match self
+                .index
+                .iter()
+                .find(|(_, m)| !m.local() && m.folder.is_none() && m.rel == *from)
+            {
+                Some((id, _)) => moves.push((id.clone(), to.clone())),
+                None => files.push((from.clone(), to.clone())),
+            }
+        }
+        let mut plan = self.plan_relocate(&moves, &files)?;
+        if !moves.is_empty() {
+            let cands: Vec<String> = plan.job.cands_ids().map(str::to_string).collect();
+            let mut log = self.journal_rename(None, &moves, &plan.new_rel, &cands)?;
+            self.journal_renamed(&mut log);
+            plan.job.log = Some(log);
+        }
+        self.land_relocate(plan)
     }
 
     /// The shared post-sync pass (

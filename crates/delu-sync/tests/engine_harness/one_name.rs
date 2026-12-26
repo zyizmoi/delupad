@@ -162,29 +162,60 @@ fn a_rename_that_cannot_be_made_skips_both_spellings_and_deletes_nothing() {
     });
 }
 
-/// Two different notes that nothing relates are not one: neither is written over the other or
-/// deleted, whatever this disk can hold.
+/// Two new notes of one name stay two, the one that syncs second with a number.
 #[test]
-fn two_notes_of_one_name_are_not_written_over_each_other() {
+fn twins_made_on_two_devices_both_reach_both() {
+    on_every_disk(|h, s| {
+        let mut pair = synced_pair(h, s, &["other.md"]);
+        seed(pair.vault_a, "Meeting.md", b"upper\n");
+        seed(pair.vault_b, "meeting.md", b"lower\n");
+        round(&mut pair.a);
+        let report = round(&mut pair.b);
+        assert!(report.conflicts.is_empty(), "{report:?}");
+        assert!(report.skip_reasons.is_empty(), "{report:?}");
+        round(&mut pair.a);
+        for vault in [pair.vault_a, pair.vault_b] {
+            assert_eq!(read_text(vault, "Meeting.md"), "upper\n");
+            assert_eq!(read_text(vault, "meeting (2).md"), "lower\n");
+        }
+        settled_as(&mut pair, &["Meeting.md", "meeting (2).md", "other.md"]);
+    });
+}
+
+#[test]
+fn twin_pictures_both_stay() {
+    on_every_disk(|h, s| {
+        let mut pair = synced_pair(h, s, &["other.md"]);
+        seed(pair.vault_a, ".assets/Photo.png", &[0xff, 1]);
+        seed(pair.vault_b, ".assets/photo.png", &[0xff, 2]);
+        round(&mut pair.a);
+        round(&mut pair.b);
+        round(&mut pair.a);
+        for vault in [pair.vault_a, pair.vault_b] {
+            assert_eq!(read(vault, ".assets/Photo.png"), Some(vec![0xff, 1]));
+            assert_eq!(read(vault, ".assets/photo (2).png"), Some(vec![0xff, 2]));
+        }
+        settled_as(
+            &mut pair,
+            &[".assets/Photo.png", ".assets/photo (2).png", "other.md"],
+        );
+    });
+}
+
+/// A disk that keeps both has two files of one name: one takes a number, and then every
+/// disk can hold them.
+#[test]
+fn two_files_of_one_name_on_one_device_are_numbered() {
     let h = Harness::new();
     let mut s = Stores::new();
     s.vault_b = folding();
     seed(&s.vault_a, "twin.md", b"lower\n");
     seed(&s.vault_a, "Twin.md", b"upper\n");
     let mut pair = paired(&h, &mut s);
-    for _ in 0..3 {
-        round(&mut pair.b);
-        round(&mut pair.a);
+    round(&mut pair.b);
+    for vault in [pair.vault_a, pair.vault_b] {
+        assert_eq!(read_text(vault, "Twin.md"), "upper\n");
+        assert_eq!(read_text(vault, "twin (2).md"), "lower\n");
     }
-    assert_eq!(read_text(pair.vault_a, "twin.md"), "lower\n");
-    assert_eq!(read_text(pair.vault_a, "Twin.md"), "upper\n");
-    assert_eq!(files_in(pair.vault_b).len(), 1);
-    // The one this disk cannot hold is never left without a word.
-    let report = round(&mut pair.b);
-    let told: Vec<_> = report.skip_reasons.iter().map(|skip| skip.reason).collect();
-    assert_eq!(
-        told,
-        [delu_sync::engine::SkipReason::NameTaken],
-        "{report:?}"
-    );
+    settled_as(&mut pair, &["Twin.md", "twin (2).md"]);
 }

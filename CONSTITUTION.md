@@ -300,6 +300,7 @@ This is the rule of BRIEF §1, §2 rule 3 and Promise 3. It is stated here so it
 2. **The app never damages a note file.** A crash, a full disk, a quit in the middle of a save, or another program writing to the same file leaves a whole, readable note.
 3. **The app never deletes or loses a note unless the user deletes it.** A move, an undo, a sync, a conflict or a recovery step never makes one disappear. When two versions cannot be joined safely, both are kept.
 4. **Links may follow.** When the user renames or moves a note, links to it are updated in other notes. Nothing else in those files changes.
+   Sync may add a number to a file name when two files cannot stand side by side on every device. The text stays as it is, and links to the note follow.
 5. When in doubt, the app leaves the file alone and tells the user.
 
 This article is not on the trade-off table. No feature, speed or saving justifies breaking it.

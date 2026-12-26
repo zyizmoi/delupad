@@ -153,12 +153,18 @@ macOS, Windows and Android's shared storage take "trial.md" and "Trial.md" for o
 1. **A folder** has one spelling: that of the side that renamed it, theirs where both did. A new file in a second spelling of a folder that is still there is no rename of it.
 2. **One note, new spelling.** The last synced list has the name once and each side has it at most once: it is the same note. Its spelling is settled as in rule 1, and its text merges as always. A difference only in how an accent is stored is never sent as a rename.
 3. **Same bytes, no history.** Both sides have it and the last synced list does not: one note, their spelling.
+4. **Two notes.** Two spellings with different bytes and no last synced entry are two notes, and both stay, as [Dropbox keeps both](https://help.dropbox.com/organize/case-conflict). The one that is not in the synced copy yet, so the one that syncs second, takes a number: "Meeting" and "meeting (2)". Where two devices published at once, the later head's takes it. The number is the first free one from 2; a name that already ends in one, "Meeting (2)", counts on from "Meeting" where that is taken too. Exactly the same name on both sides stays one note with both versions, and so does a name that differs only in how an accent is stored. A note of another folder never gets a number, and nor does a note whose capitals were changed.
+5. **A numbering made elsewhere is followed.** A synced file that one side no longer lists, where another file stands under its name and a new numbered name holds its text (or held it, so it may have been edited since), is that file: the other side and the last synced list move it to the numbered name, with any edit made since. Without this the edit would merge into the other note.
 
-A list that has two files of one name, and two different notes that nothing relates, are left as they are: neither is written over or deleted. Delupad's own files under `.delu/` are left out.
+Of two files of one name in one list (a disk that keeps both, or a list from elsewhere), the one in the last synced list keeps the name, else the first in byte order, and the other takes a number. So no list holds one name twice after a round. Pictures and other files follow the same rules.
 
-Settling is a pure function of the lists, so two devices settle the same way and nothing bounces. A rename reuses the file's blobs, is published whole or not at all, and is never counted as a delete. On the device, each file is renamed before anything is planned, its version kept first as before an overwrite. Where a rename is refused, or the folder still lists the old name after it, both spellings are skipped and nothing is written over either.
+Delupad's own files under `.delu/` are left out.
 
-**One name, one entry, however a round is cut.** Replayed commit records go into the saved base when a round starts, before any rename. The disk is renamed next, then the base is saved with the server's current spelling of each name, and only then is the round's first record written, keyed the same. A published list has one spelling: where this device could not write a note that two heads spell differently, the merge's one entry is published, and this device's base keeps the old entry, also when a resend applies the change later.
+**Links follow a number.** Links ignore case, so a new spelling needs nothing, but a link to a numbered note would now mean the other one. They are updated as after a rename in the app, at once and before the round writes anything: every link on the disk then means this device's file. The round scans again, so the changed notes go out with it. An Obsidian vault set not to update links is left as it is.
+
+Settling is a pure function of the lists and of the versions they held, so two devices settle the same way and nothing bounces. A rename reuses the file's blobs, is published whole or not at all, and is never counted as a delete. On the device, each file is renamed before anything is planned, its version kept first as before an overwrite. Where a rename is refused, or the folder still lists the old name after it, both spellings are skipped and nothing is written over either.
+
+**One name, one entry, however a round is cut.** Replayed commit records go into the saved base when a round starts, before any rename. The disk is renamed next, then the base is saved with the server's current spelling of each name, and only then is the round's first record written, keyed the same. A published list has one spelling: where this device could not write a note that two heads spell differently, the merge's one entry is published, and this device's base keeps the old entry, also when a resend applies the change later. A number given where the heads were merged goes out whether or not this disk could write it. A folder's new spelling is sent for all that is in the folder or for none of it, and a file of a skipped name is not sent under its other spelling: on a disk that ignores capitals, renaming one file can change what the others are listed as.
 
 | Cut after | Saved base | Disk | Server | The next round |
 |---|---|---|---|---|
@@ -167,10 +173,12 @@ Settling is a pure function of the lists, so two devices settle the same way and
 | Our rename, at any point until it is published | old | new | old | reads our rename again |
 | Our upload, before the state is saved | old | new | new | settles the base |
 | Part of a folder is renamed | old | both | either | rule 1 finishes it |
+| A file has its number on disk, rule 4 | none | numbered | the other note | sends it as a new file |
+| A file has its number on disk, rule 5 | old name | numbered | both notes | rule 5 moves the base |
 
-A list that already holds two different files of one name is left as it is, on every device that can keep both. A disk that cannot lists the other as a skipped file.
+Where a file will not take its number, it is left under its name and the other note is listed as a skipped file.
 
-The library gives a renamed note its new path as each file is renamed, so its versions, colour and place stay with it. An edit saved in the instant between the two writes the old name; on a disk that keeps both, both texts stay.
+The library gives a renamed note its new path as each file is renamed, so its versions, colour and place stay with it, and the app reads the index again before it looks at an open note's file. An edit saved in the instant between the two writes the old name and both texts stay, the new file numbered at the next round. An app killed in that instant keeps both notes, but links to the numbered one are not updated.
 
 ### Conflict copies made by other tools
 
@@ -408,9 +416,6 @@ A blob the server already has answers as before. A removal does not wait for a r
 There is no socket, no log pruning and no server read cache in v1. Replay protection beyond the clock window covers enrol, removal, approve and delete.
 
 ### 7.6 Client rounds
-
-Three faults of a round and their design (names that differ only in capitals, the last edit before leaving, extra files on joining): [sync-missed-notes.md](sync-missed-notes.md).
-
 **A skipped file is shown.** A file the round could not save here is named on the Sync page with the reason, one line each, and the page then says "Synced 2 minutes ago, except 1 file", never plain "Synced". The reasons: the system refuses the name, the file or folder cannot be written, the version before it could not be kept, it changed while syncing, or it arrived damaged (an unknown version is "update Delupad"). The next round replaces the lines. A file that changed, or whose history could not be kept, is tried again once at once and then with the waits of a failed round; the others wait for the next ordinary round. A file of the app's own under `.delu/` that changed during a round is not named.
 
 **Quitting.** On macOS ⌘Q (and Quit in the menu bar) saves and hides the app at once. If a round is running it ends first; then, if the disk has something unsent, one more round runs. The app stays hidden for at most 5 seconds and then quits. With nothing to send it quits at once. A click in the Dock or a second launch in that time reaches the same process: the quit is cancelled and the window comes back. A second ⌘Q quits at once. Hiding the app makes its window inactive, which starts no look of its own. Windows and Linux quit at once: GPUI cannot hide the app there, and a second launch would start a second process that runs a round on the same sync state. A quit the system asks for (logging out, shutting down, an update's restart, Quit in the Dock menu) is not held. What is left goes with the round the next open runs.

@@ -877,7 +877,7 @@ impl HistoryHook for AppHistory {
         self.snapshot_presync_path(path, old_bytes).map(|_| ())
     }
 
-    fn after_rename(&mut self, from: &str, to: &str) {
+    fn after_rename(&mut self, from: &str, to: &str, numbered: bool) {
         // At once, not when the round ends: a save in between would write the old name.
         let HistoryStore::Ready(store) = &self.store else {
             return;
@@ -887,7 +887,7 @@ impl HistoryHook for AppHistory {
             .map_err(|_| "the library store is locked".to_string())
             .and_then(|mut store| {
                 store
-                    .follow_sync_renames(&[(from.to_owned(), to.to_owned())])
+                    .follow_sync_renames(&[(from.to_owned(), to.to_owned())], numbered)
                     .map_err(|e| e.to_string())
             });
         if let Err(e) = followed {

@@ -235,10 +235,10 @@ pub trait HistoryHook {
     /// # Errors
     /// Returning `Err` skips the path dirty, untouched.
     fn before_remove(&mut self, path: &str, old_bytes: &[u8]) -> Result<(), String>;
-    /// A file was given the other devices' spelling of its name (sync-protocol section 4),
-    /// after [`Self::before_overwrite`] kept its version. Said as it happens, so a round that
-    /// fails later does not lose it.
-    fn after_rename(&mut self, _from: &str, _to: &str) {}
+    /// A file was given the other devices' spelling of its name, or, where `numbered`, a number
+    /// (sync-protocol section 4), after [`Self::before_overwrite`] kept its version. Said as it
+    /// happens, before the round writes anything, so a round that fails later does not lose it.
+    fn after_rename(&mut self, _from: &str, _to: &str, _numbered: bool) {}
     /// Called after `path`'s conditional delete has landed (the file
     /// is gone), with the same bytes `before_remove` saw. Default: no-op.
     /// The app records a removed-note hint here — the post-round pass
@@ -2811,7 +2811,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         for (before, head) in folded.heads.iter().enumerate().skip(1) {
             let mut head_files = snapshot_at(graph, head)?;
             // One name is one name before the entries are matched by path.
-            let (settled, base) = settle_heads(&base_files, &mut acc, &mut head_files);
+            let (settled, base) = settle_heads(graph, &base_files, &mut acc, &mut head_files);
             names::respell(&mut texts, &settled.ours);
             for moves in [&settled.base, &settled.theirs] {
                 names::respell(&mut left_out, moves);
@@ -3052,9 +3052,19 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
     }
 }
 
+/// Whether any manifest of `graph` lists `path` with the bytes of `hash`.
+fn graph_held(graph: &BTreeMap<String, GraphManifest>, path: &str, hash: &str) -> bool {
+    let is = |entry: Option<&ManifestEntry>| entry.is_some_and(|entry| entry.h == hash);
+    graph.values().any(|node| {
+        is(node.snapshot.as_ref().and_then(|s| s.files.get(path)))
+            || is(node.delta.as_ref().and_then(|d| d.upserts.get(path)))
+    })
+}
+
 /// Settles the names of two heads' lists and their common ancestor's, which is returned with
 /// them.
 fn settle_heads(
+    graph: &BTreeMap<String, GraphManifest>,
     ancestor: &BTreeMap<String, ManifestEntry>,
     acc: &mut BTreeMap<String, ManifestEntry>,
     head: &mut BTreeMap<String, ManifestEntry>,
@@ -3063,6 +3073,8 @@ fn settle_heads(
         &names::hashes(ancestor, |e| &e.h),
         &names::hashes(acc, |e| &e.h),
         &names::hashes(head, |e| &e.h),
+        names::Numbered::Theirs,
+        &|path, hash| graph_held(graph, path, hash),
     );
     let mut base = ancestor.clone();
     names::respell(&mut base, &settled.base);
@@ -3201,7 +3213,8 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                         left: self.vault.stat(at).await.ok(),
                     });
                 }
-                self.history.after_rename(from, to);
+                self.history
+                    .after_rename(from, to, names::renumbered(from, to));
                 Ok(())
             }
             Err(PortError::Changed(_) | PortError::NotFound(_) | PortError::AlreadyExists(_)) => {
@@ -5208,6 +5221,8 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             &names::hashes(&state.snapshot, |e| &e.h),
             &names::hashes(&local, |f| &f.hash),
             &names::hashes(&remote.files, |e| &e.h),
+            names::Numbered::Ours,
+            &|path, hash| graph_held(&graph, path, hash),
         );
         // Mass-delete guard: a wiped or unmounted library must not sync
         // as "delete everything". It pauses before anything is applied
@@ -5228,6 +5243,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         // A file that will not take its new name, and the one it would have been: both are
         // skipped, and nothing is written over either.
         let mut refused: Vec<String> = Vec::new();
+        let mut links_moved = false;
         for (from, to) in &settled.ours {
             let hash = local.get(from).map_or("", |f| f.hash.as_str());
             if let Err(reason) = self.respell_file(from, to, hash).await {
@@ -5240,6 +5256,8 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                 );
                 report.skipped_dirty.push(to.clone());
                 refused.extend([from.clone(), to.clone()]);
+            } else {
+                links_moved |= names::renumbered(from, to);
             }
         }
         settled.leave(&refused);
@@ -5253,6 +5271,11 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         names::respell(&mut remote.their_sides, &settled.theirs);
         names::respell(&mut remote.contested, &settled.theirs);
         names::respell(&mut remote.left_out, &settled.theirs);
+        // Links followed a numbered file, before anything of this round was written: the
+        // notes they are in have changed.
+        if links_moved {
+            (local, new_index, _) = self.scan_local(&new_index, scan1_ms).await?;
+        }
         // Where this device's spelling won, the server still has theirs until this round's
         // change is published: a base saved before that keeps their spelling, or the next
         // round would read the rename as theirs and take it back.
@@ -6080,10 +6103,13 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             intended.insert(path.clone(), entry.clone());
         }
         let mut changed: BTreeMap<String, ManifestEntry> = BTreeMap::new();
+        // By name: a folding disk may list what was skipped under its other spelling.
+        let skipped_names: BTreeSet<String> =
+            skipped.iter().map(|path| names::fold(path)).collect();
         let mut to_send: Vec<&String> = post_local
             .iter()
             .filter(|(path, file)| {
-                !skipped.contains(path.as_str())
+                !skipped_names.contains(&names::fold(path))
                     && !intended
                         .get(*path)
                         .is_some_and(|e| e.h == file.hash && !e.b.is_empty())
@@ -6147,10 +6173,19 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                 upload.done += 1;
             }
         }
-        // A new spelling is published whole or not at all: it must never read as a delete.
+        // A new spelling is published whole or not at all: it must never read as a delete. A
+        // folder's is one for all that is in it, or the next round takes it back.
+        let stuck: BTreeSet<String> = skipped
+            .iter()
+            .chain(&push_skips)
+            .flat_map(|path| names::folders_of(path).map(|(folder, _)| folder))
+            .collect();
         for (from, to) in remote.respelled.iter().chain(settled.all()) {
             let left = |path: &String| skipped.contains(path) || push_skips.contains(path);
-            if left(from) || left(to) {
+            let in_stuck_folder = names::folders_of(from)
+                .zip(names::folders_of(to))
+                .any(|((folder, was), (_, is))| was != is && stuck.contains(&folder));
+            if left(from) || left(to) || in_stuck_folder {
                 push_skips.push(from.clone());
                 push_skips.push(to.clone());
             }
@@ -6204,34 +6239,40 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             &reader_base,
             skipped.iter().chain(&push_skips).map(String::as_str),
         );
+        let mut keep = held.clone();
         for name in &held {
+            // The file of that name, and each one of it that took a number.
+            let numbered: BTreeSet<&String> = remote
+                .respelled
+                .iter()
+                .chain(settled.all())
+                .filter(|(from, to)| names::fold(from) == *name && names::renumbered(from, to))
+                .map(|(_, to)| to)
+                .collect();
             let merged: Vec<(&String, &ManifestEntry)> = remote
                 .files
                 .iter()
-                .filter(|(path, _)| names::fold(path) == *name)
+                .filter(|(path, _)| names::fold(path) == *name || numbered.contains(path))
                 .collect();
-            if merged.len() > 1 {
-                continue;
-            }
             reader_intended.retain(|path, _| names::fold(path) != *name);
-            let Some((path, entry)) = merged.first().copied() else {
-                continue;
-            };
-            let mut entry = entry.clone();
-            if entry.b.is_empty()
-                && let Some(text) = remote.texts.get(path)
-            {
-                entry = match self.upload_file(path, text.as_bytes(), &mut journal).await {
-                    Err(error) if is_stale_epoch(&error) => {
-                        return Ok(self.cut_short(report, &state));
-                    }
-                    Err(error) => return self.held_back(error, report, &state),
-                    Ok(entry) => entry,
-                };
+            for (path, entry) in merged {
+                let mut entry = entry.clone();
+                if entry.b.is_empty()
+                    && let Some(text) = remote.texts.get(path)
+                {
+                    entry = match self.upload_file(path, text.as_bytes(), &mut journal).await {
+                        Err(error) if is_stale_epoch(&error) => {
+                            return Ok(self.cut_short(report, &state));
+                        }
+                        Err(error) => return self.held_back(error, report, &state),
+                        Ok(entry) => entry,
+                    };
+                }
+                reader_intended.insert(path.clone(), entry);
             }
-            reader_intended.insert(path.clone(), entry);
+            keep.extend(numbered.iter().map(|path| names::fold(path)));
         }
-        journal.sealed_keep = held;
+        journal.sealed_keep = keep;
         let mut delta_upserts: BTreeMap<String, ManifestEntry> = BTreeMap::new();
         for (path, entry) in &reader_intended {
             let same = reader_base

@@ -1,7 +1,8 @@
 //! A round cut at each of its writes and requests, once as a single failure and once as a
 //! device that stops there, on two and three devices, on disks that fold names and on ones
 //! that do not. Every text written stays on every device, no list holds two spellings of one
-//! name, and the rename is not taken back.
+//! name, and the rename is not taken back. Two new notes of one name both stay, one numbered,
+//! and an edit goes with its own note.
 
 use std::sync::atomic::AtomicBool;
 
@@ -191,7 +192,7 @@ fn cut_round(
     futures::executor::block_on(engine.sync_round())
 }
 
-/// Devices in step on a note and a file listed after it, the first `folding` of them on a
+/// Devices in step on a folder of two notes and a file listed after it, the first `folding` of them on a
 /// disk that takes two spellings for one file.
 fn world(devices: usize, folding: usize) -> World {
     let mut w = World::new(devices);
@@ -204,6 +205,7 @@ fn world(devices: usize, folding: usize) -> World {
         device.vault = disk;
     }
     w.write(0, "dir/trial.md", "one\n\ntwo\n\nthree\n");
+    w.write(0, "dir/second.md", "second\n");
     w.write(0, "z.md", "zed\n");
     for device in (0..devices).chain(0..devices) {
         w.round(device).expect("shared");
@@ -211,12 +213,19 @@ fn world(devices: usize, folding: usize) -> World {
     w
 }
 
+/// Renames the note and, as renaming a folder does, takes what else is in the folder along.
 fn rename_note(w: &World, device: usize, to: &str) {
-    futures::executor::block_on(w.devices[device].vault.rename(
-        &VaultPath::new("dir/trial.md").expect("a path"),
-        &VaultPath::new(to).expect("a path"),
-    ))
-    .expect("renamed");
+    let folder = &to[..=to.rfind('/').expect("in a folder")];
+    for (from, to) in [
+        ("dir/trial.md", to.to_owned()),
+        ("dir/second.md", format!("{folder}second.md")),
+    ] {
+        futures::executor::block_on(w.devices[device].vault.rename(
+            &VaultPath::new(from).expect("a path"),
+            &VaultPath::new(&to).expect("a path"),
+        ))
+        .expect("renamed");
+    }
 }
 
 fn edit(w: &World, device: usize, path: &str, from: &str, to: &str) {
@@ -227,8 +236,28 @@ fn edit(w: &World, device: usize, path: &str, from: &str, to: &str) {
 /// What was done before the round that is cut, and what has to be there afterwards.
 struct Story {
     device: usize,
-    name: &'static str,
+    /// What every device holds afterwards.
+    files: Vec<String>,
     texts: &'static [&'static str],
+    /// (file, text in it, text that is not)
+    holds: Vec<(String, &'static str, &'static str)>,
+}
+
+fn sorted(paths: &[&str]) -> Vec<String> {
+    let mut paths: Vec<String> = paths.iter().map(|path| (*path).to_owned()).collect();
+    paths.sort();
+    paths
+}
+
+impl Story {
+    fn renamed(device: usize, note: &str, texts: &'static [&'static str]) -> Self {
+        Self {
+            device,
+            files: sorted(&[note, "Dir/second.md", "z.md"]),
+            texts,
+            holds: Vec::new(),
+        }
+    }
 }
 
 /// The second device renames; the first one's edits reach it under the old name.
@@ -237,11 +266,11 @@ fn renamed_here(w: &mut World) -> Story {
     edit(w, 0, "dir/trial.md", "one", "one from the first");
     edit(w, 0, "z.md", "zed", "zed from the first");
     w.round(0).expect("sends");
-    Story {
-        device: 1,
-        name: "Dir/Trial.md",
-        texts: &["one from the first", "zed from the first"],
-    }
+    Story::renamed(
+        1,
+        "Dir/Trial.md",
+        &["one from the first", "zed from the first"],
+    )
 }
 
 /// The same, with an edit under the new name.
@@ -265,15 +294,15 @@ fn renamed_there(w: &mut World) -> Story {
     edit(w, 0, "z.md", "zed", "zed from the first");
     w.round(0).expect("sends");
     edit(w, 1, "dir/trial.md", "three", "three from the second");
-    Story {
-        device: 1,
-        name: "Dir/Trial.md",
-        texts: &[
+    Story::renamed(
+        1,
+        "Dir/Trial.md",
+        &[
             "one from the first",
             "three from the second",
             "zed from the first",
         ],
-    }
+    )
 }
 
 /// The first renames and the second edits, neither seeing the other: two heads, merged by
@@ -281,15 +310,88 @@ fn renamed_there(w: &mut World) -> Story {
 fn two_heads(w: &mut World) -> Story {
     rename_note(w, 0, "Dir/Trial.md");
     edit(w, 1, "dir/trial.md", "three", "three from the second");
+    at_once(w);
+    Story::renamed(2, "Dir/Trial.md", &["three from the second"])
+}
+
+/// The first two devices publish without seeing each other.
+fn at_once(w: &mut World) {
     w.round(0).expect("sends");
     let first = w.rows_after(0).last().expect("a row").1;
     w.h.server.lock().unwrap().hidden_rows.push(first);
     w.round(1).expect("sends beside it");
     w.h.server.lock().unwrap().hidden_rows.clear();
+}
+
+/// Each named a new note, in two spellings; the first one's is on the server.
+fn twins(w: &mut World) -> Story {
+    w.write(0, "dir/Meeting.md", "upper\n");
+    w.round(0).expect("sends");
+    w.write(1, "dir/meeting.md", "lower\n");
+    let files = [
+        "dir/Meeting.md",
+        "dir/meeting (2).md",
+        "dir/second.md",
+        "dir/trial.md",
+        "z.md",
+    ];
     Story {
-        device: 2,
-        name: "Dir/Trial.md",
-        texts: &["three from the second"],
+        device: 1,
+        files: files.map(str::to_owned).to_vec(),
+        texts: &["upper", "lower"],
+        holds: vec![
+            ("dir/Meeting.md".into(), "upper", "lower"),
+            ("dir/meeting (2).md".into(), "lower", "upper"),
+        ],
+    }
+}
+
+/// Both published their new note at once and a third device merged them, so one that was
+/// synced has a number. Its writer edits it, under the old name, before hearing of that.
+fn numbered_elsewhere(w: &mut World) -> Story {
+    w.write(0, "dir/Meeting.md", "upper\n\nmore\n\nend\n");
+    w.write(1, "dir/meeting.md", "lower\n\nmore\n\nend\n");
+    at_once(w);
+    w.round(2).expect("merges");
+    let files = files_in(&w.devices[2].vault);
+    let numbered = files
+        .iter()
+        .find(|path| path.contains(" (2)"))
+        .expect("one is numbered")
+        .clone();
+    let other = files
+        .iter()
+        .find(|path| delu_sync::fold(path) == "dir/meeting.md")
+        .expect("the other keeps the name")
+        .clone();
+    let text = w.read(2, &numbered);
+    let (device, old, word, not) = if text.starts_with("lower") {
+        (1, "dir/meeting.md", "lower", "upper")
+    } else {
+        (0, "dir/Meeting.md", "upper", "lower")
+    };
+    edit(w, device, old, "end", "end of my own");
+    Story {
+        device,
+        files,
+        texts: &["upper", "lower", "end of my own"],
+        holds: vec![
+            (numbered.clone(), word, not),
+            (numbered, "end of my own", not),
+            (other, not, "of my own"),
+        ],
+    }
+}
+
+/// The same, where the numbered note was edited again before its writer heard of it.
+fn numbered_and_edited_elsewhere(w: &mut World) -> Story {
+    let story = numbered_elsewhere(w);
+    let numbered = story.holds[0].0.clone();
+    edit(w, 2, &numbered, "more", "more from the third");
+    w.round(2).expect("sends");
+    Story {
+        texts: &["upper", "lower", "end of my own", "more from the third"],
+        ..story
     }
 }
 
@@ -308,7 +410,6 @@ fn settles(w: &mut World, story: &Story, cut: &str) {
                 .unwrap_or_else(|error| panic!("{cut}: device {device}: {error}"));
         }
     }
-    let files = [story.name, "z.md"];
     for device in 0..devices {
         let here = files_in(&w.devices[device].vault);
         let state = w.saved_state(device);
@@ -317,7 +418,14 @@ fn settles(w: &mut World, story: &Story, cut: &str) {
             synced.keys().map(String::as_str),
             &format!("{cut}: device {device}'s list"),
         );
-        assert_eq!(here, files, "{cut}: device {device}");
+        assert_eq!(here, story.files, "{cut}: device {device}");
+        for (path, text, not) in &story.holds {
+            let read = w.read(device, path);
+            assert!(
+                read.contains(text) && !read.contains(not),
+                "{cut}: device {device}: {path}: {read}"
+            );
+        }
         let all = w.all_of(device);
         for text in story.texts {
             assert!(
@@ -415,7 +523,7 @@ fn a_rename_changed_again_between_two_cuts_keeps_one_spelling() {
                             ))
                             .expect("renamed again");
                             w.round(0).expect("sends");
-                            told.name = "Dir/TRIAL.md";
+                            told.files = Story::renamed(1, "Dir/TRIAL.md", &[]).files;
                             let fuse = Fuse::after(again, true);
                             let _ = cut_round(&mut w, 1, &fuse, None);
                             if !fuse.blown.load(Ordering::SeqCst) {
@@ -429,7 +537,7 @@ fn a_rename_changed_again_between_two_cuts_keeps_one_spelling() {
                             ))
                             .expect("renamed a third time");
                             w.round(0).expect("sends");
-                            told.name = "Dir/triAL.md";
+                            told.files = Story::renamed(1, "Dir/triAL.md", &[]).files;
                             let cut = format!("{folding} folding, {step}, {again}");
                             let fuse = Fuse::after(usize::MAX, false);
                             let report = cut_round(&mut w, 1, &fuse, None).expect("round");
@@ -481,6 +589,56 @@ fn typing_during_a_two_head_merge_keeps_every_text_under_one_name() {
             // The one that typed goes first, as it would.
             w.round(2).expect("merges what was typed");
             settles(&mut w, &told, &cut);
+        }
+    }
+}
+
+#[test]
+fn a_cut_round_keeps_twins_apart() {
+    cut_everywhere(2, twins);
+}
+
+#[test]
+fn a_cut_round_follows_a_number_given_elsewhere() {
+    cut_everywhere(3, numbered_elsewhere);
+}
+
+/// Rule 5: the edit follows its note to the numbered name, also where that was edited since.
+#[test]
+fn an_edit_follows_its_note_to_the_numbered_name() {
+    for folding in [0, 3] {
+        for story in [numbered_elsewhere, numbered_and_edited_elsewhere] {
+            let mut w = world(3, folding);
+            let told = story(&mut w);
+            w.round(told.device).expect("follows");
+            settles(&mut w, &told, &format!("{folding} folding"));
+        }
+    }
+}
+
+/// Three devices name a new note at once, two of them publishing beside each other.
+#[test]
+fn notes_of_one_name_published_at_once_all_stay() {
+    for folding in [0, 3] {
+        let mut w = world(3, folding);
+        w.write(0, "dir/Meeting.md", "upper\n");
+        w.write(1, "dir/meeting.md", "lower\n");
+        w.write(2, "dir/MEETING.md", "shouted\n");
+        at_once(&mut w);
+        for _ in 0..4 {
+            for device in [2, 0, 1] {
+                w.round(device).expect("syncs");
+            }
+        }
+        let files = files_in(&w.devices[0].vault);
+        spelled_once(files.iter().map(String::as_str), "the first");
+        assert_eq!(files.len(), 6, "{files:?}");
+        for device in 0..3 {
+            assert_eq!(files_in(&w.devices[device].vault), files);
+            let all = w.all_of(device);
+            for text in ["upper", "lower", "shouted"] {
+                assert_eq!(all.matches(text).count(), 1, "device {device}: {all}");
+            }
         }
     }
 }
