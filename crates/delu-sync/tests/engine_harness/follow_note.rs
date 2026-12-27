@@ -177,6 +177,22 @@ impl Run {
         self.replaced.extend(new.map(|(_, mark)| *mark));
     }
 
+    /// A round that was cut may leave a file it wrote with no record of it. Deleted elsewhere
+    /// before this device's next round, it reads as a note made here, and one that another
+    /// device edited meanwhile then stands beside it under a number.
+    fn was_cut(&mut self, d: usize) {
+        self.cut.insert(d);
+        let state = self.w.saved_state(d);
+        for path in self.files(d) {
+            let made_here = marks(&self.w.read(d, &path))
+                .iter()
+                .any(|mark| self.unsent.get(mark) == Some(&d));
+            if state["snapshot"].get(&path).is_none() && !made_here {
+                *self.wanted.entry(delu_sync::fold(&path)).or_default() += 1;
+            }
+        }
+    }
+
     fn synced(&mut self, d: usize) {
         self.unsent.retain(|_, maker| *maker != d);
         self.cut.remove(&d);
@@ -350,7 +366,7 @@ impl Run {
                 let fuse = Fuse::after(step, stops);
                 let _ = cut_round(&mut self.w, d % count, &fuse, None);
                 if fuse.blown.load(Ordering::SeqCst) {
-                    self.cut.insert(d % count);
+                    self.was_cut(d % count);
                 }
             }
             Op::Refused(d, nth) => {
@@ -358,7 +374,7 @@ impl Run {
                 let rest = Fuse::after(usize::MAX, false);
                 let _ = faulty_round(&mut self.w, d % count, &fuse, &rest, None);
                 if fuse.blown.load(Ordering::SeqCst) {
-                    self.cut.insert(d % count);
+                    self.was_cut(d % count);
                 }
             }
         }
