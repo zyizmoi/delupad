@@ -94,9 +94,21 @@ A further try makes a Worker with its storage, its secrets and three rate limits
 4. **Version number.** Tests for an older, equal and newer server.
 5. **First real try** (question 3). Run on 26 December; the open points above are left.
 6. **Sign in and set up**, no screen, against a fake Cloudflare. Built, see [below](#slice-6-as-built); never run against Cloudflare.
-7. **The screen**, drawn first: [mockup-sync-cloudflare.html](../../design/mockup-sync-cloudflare.html), which waits for the owner. The page keeps three steps (Cloudflare, recovery key, phone) until a second device is in, so a server without a library is a state of its own: go on, or remove it. An account whose email is not confirmed gets its own sentence. Closing the browser leaves it usable. Desktop first; phones join by invite. No sentence names the kind of computer: it is "this device" on every system.
+7. **The screen**, drawn first: [mockup-sync-cloudflare.html](../../design/mockup-sync-cloudflare.html), which waits for the owner. The page keeps three steps (Cloudflare, recovery key, phone) until a second device is in, so a server without a library is a state of its own: go on, or remove it. An account whose email is not confirmed gets its own sentence. Closing the browser leaves it usable. Desktop first; phones join by invite. No sentence names the kind of computer: it is "this device" on every system. What the screen must do beyond the drawing is [below](#slice-7-what-the-screen-must-do).
 8. **Update server, New setup password, Remove server.** An update keeps every file; Remove needs the typed word.
 9. **The guide.** [sync-server.md](../sync-server.md) starts with this way: limits, cost, removal.
+
+### Slice 7: what the screen must do
+
+- **The recovery key stays the same until sync is on** (decided 27 December 2026). Someone can save the key, press Not now and come back a week later; the file they saved has to work. So the prepared copy, with its key, is kept in this device's keychain from the moment the key is shown until "Turn on sync" has succeeded, and through a restart. Continue opens the sheet they left. The key is deleted when sync is on, when the server is removed, and when another server is used. This adds no way in: the same keychain already holds the library's own key from the same moment (`Client::prepare_vault`). Until then the page says "You've saved your key. It works once sync is on." The other way, a new key each time and a line that the old file is void, was turned down: whoever misses that line finds out when every device is lost. Today Not now discards the key (`dsync_recovery_cancel`), and so does a restart (`Client::finish_pending`); both change for this.
+- **The server is saved the moment it is ready**, address and setup password, before the next sheet is drawn. Closing the app then leads to the page with step 1 ticked.
+- **Every ending gives the permission back**, so the way on is always "Continue to Cloudflare", which starts a new set-up. No button says "Try again" once the browser has been open.
+- **Two sentences when something is left.** With `left_behind`, the ending's own sentence is followed by the Worker's name and a button to the Workers page.
+- **A press outside the sheet does nothing** while the browser is open and while the server is made. Coming back from the browser often starts with a press somewhere in the window, and it would cancel the set-up. Cancel and Esc still do.
+- **The second half of a double press is dropped** when the first one changed the sheet: Cancel stands where Next stood.
+- **Cancel can take up to a minute**, so it turns grey and the line says "Cancelling…". When the server was finished first, the set-up is done and the page says so.
+- **The keyboard and a screen reader** go to the new sheet each time it changes, and back to the button that opened it. A step that is done is read as "Done". Only the one line that changes is announced while the server is made.
+- **A sheet too tall for the window** scrolls above its buttons, parted from them by a hairline.
 
 ### Slice 6 as built
 
