@@ -77,14 +77,25 @@ impl LoopbackRedirect {
 /// assert!(parse_redirect_request("POST /auth/callback HTTP/1.1\r\n\r\n").is_none());
 /// ```
 pub fn parse_redirect_request(request: &str) -> Option<CallbackParams> {
+    parse_get_request(request, REDIRECT_PATH)
+}
+
+/// The decoded query pairs of a `GET` for `path`, or `None` for any other request.
+///
+/// ```
+/// use delu_native::parse_get_request;
+/// let p = parse_get_request("GET /callback?code=a HTTP/1.1\r\n\r\n", "/callback").unwrap();
+/// assert_eq!(p.get("code"), Some("a"));
+/// ```
+pub fn parse_get_request(request: &str, path: &str) -> Option<CallbackParams> {
     let line = request.lines().next()?;
     let mut it = line.split_whitespace();
     if it.next()? != "GET" {
         return None;
     }
     let target = it.next()?;
-    let (path, query) = target.split_once('?').unwrap_or((target, ""));
-    if path != REDIRECT_PATH {
+    let (asked, query) = target.split_once('?').unwrap_or((target, ""));
+    if asked != path {
         return None;
     }
     let pairs = query

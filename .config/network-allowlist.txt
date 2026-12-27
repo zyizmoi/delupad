@@ -28,6 +28,11 @@ huggingface.co
 # The redirect target of its model download (observed 2026-12-04; a signed URL, no identifier sent)
 us.aws.cdn.hf.co
 
+# Set up with Cloudflare: the sign-in (dash) and the calls that put the sync server in the
+# person's own account (api). Only when they press the button. See docs/architecture/network.md.
+dash.cloudflare.com
+api.cloudflare.com
+
 # Delu Sync has no row: the app has no built-in server, and a server the user types needs
 # none, exactly as a typed git remote does not.
 

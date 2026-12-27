@@ -84,7 +84,7 @@ pub use keychain::{
     AI_KEYS_LEGACY_SERVICE, AI_KEYS_SERVICE, KeyringSecretStore, MigratingSecretStore,
     MigrationSeen, SYNC_GIT_LEGACY_SERVICE, SYNC_GIT_SERVICE,
 };
-pub use loopback::{LoopbackRedirect, parse_redirect_request};
+pub use loopback::{LoopbackRedirect, parse_get_request, parse_redirect_request};
 pub use random::OsRandomSource;
 pub use secrets::{FileFallback, NativeSecretStore, SecretBackend};
 pub use watch::{

@@ -89,12 +89,42 @@ fn main() {
     // tracked file: the config stays on the release machine until the repo is published.
     // A build without them compiles with empty values and the updater stays unavailable.
     release_config();
+    sync_server();
     // rc.exe comes with the MSVC toolchain; the windows-gnu target is only type-checked (CI's quick job), never shipped.
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows")
         && std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc")
     {
         windows_resources();
     }
+}
+
+/// The finished Cloudflare sync server (`scripts/sync-worker-build.sh`), compressed, for
+/// `delu_sync/cloudflare.rs`: `sync_server.rs` in OUT_DIR. A packaging script names the built
+/// folder in `DELU_SYNC_SERVER_DIR` at build time; without it the build carries none and the
+/// set-up is not available. The app reads no such variable when it runs.
+fn sync_server() {
+    println!("cargo:rerun-if-env-changed=DELU_SYNC_SERVER_DIR");
+    let out_dir = std::env::var("OUT_DIR").expect("OUT_DIR");
+    let out = Path::new(&out_dir);
+    let mut server = "None".to_owned();
+    if let Some(dir) = std::env::var_os("DELU_SYNC_SERVER_DIR") {
+        for name in ["index.js", "index_bg.wasm"] {
+            let file = Path::new(&dir).join(name);
+            println!("cargo:rerun-if-changed={}", file.display());
+            let bytes = std::fs::read(&file).expect("reading the files in DELU_SYNC_SERVER_DIR");
+            let packed = miniz_oxide::deflate::compress_to_vec_zlib(&bytes, 9);
+            std::fs::write(out.join(format!("{name}.z")), packed).expect("writing the server");
+        }
+        server = "Some(ServerFiles {\n    \
+                  script: include_bytes!(concat!(env!(\"OUT_DIR\"), \"/index.js.z\")),\n    \
+                  wasm: include_bytes!(concat!(env!(\"OUT_DIR\"), \"/index_bg.wasm.z\")),\n})"
+            .to_owned();
+    }
+    std::fs::write(
+        out.join("sync_server.rs"),
+        format!("const SERVER: Option<ServerFiles> = {server};\n"),
+    )
+    .expect("writing sync_server.rs");
 }
 
 /// The `personal` feature: write `personal_key.rs` for `delu_settings` to include.
