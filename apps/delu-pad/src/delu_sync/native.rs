@@ -417,7 +417,7 @@ impl Workspace {
             self.sync
                 .native
                 .debounce
-                .edited(crate::time::now_ms().saturating_sub(COMMIT_IDLE_MS));
+                .edited(now_ms.saturating_sub(COMMIT_IDLE_MS));
         }
         // Delu Sync on open: the same one look, for the encrypted remote.
         if self.sync.native.delu_started_for.is_none()
@@ -427,7 +427,7 @@ impl Workspace {
             self.sync
                 .native
                 .delu_debounce
-                .edited(crate::time::now_ms().saturating_sub(COMMIT_IDLE_MS));
+                .edited(now_ms.saturating_sub(COMMIT_IDLE_MS));
         }
     }
 
