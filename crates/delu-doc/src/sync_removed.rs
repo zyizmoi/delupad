@@ -537,8 +537,11 @@ mod tests {
         assert!(app.refresh_external(&id).unwrap().is_none());
         doc.blocks.last_mut().unwrap().text = crate::model::RichText::plain("Mine, more.");
         app.save(&id, &doc).unwrap();
+        // The save gives the file its title's capitals. Only a disk that tells capitals apart
+        // has nothing at the old spelling.
+        assert_eq!(app.ids_at("Plan (2).md"), vec![id]);
         assert!(
-            std::fs::read_to_string(root.join("plan (2).md"))
+            std::fs::read_to_string(root.join("Plan (2).md"))
                 .unwrap()
                 .contains("Mine, more.")
         );
