@@ -45,7 +45,7 @@ fn paired() -> Pair {
 
 /// One round of a device in `vault`, with a session and an engine of its
 /// own, as the app makes them for every round.
-fn sync<V: Vault + Sync>(
+fn sync<V: Vault + Sync + Disk>(
     h: &Harness,
     secrets: &MemorySecretStore,
     vault: &V,
@@ -74,7 +74,7 @@ fn sync<V: Vault + Sync>(
 }
 
 impl Pair {
-    fn laptop<V: Vault + Sync>(&self, vault: &V) -> Result<(), String> {
+    fn laptop<V: Vault + Sync + Disk>(&self, vault: &V) -> Result<(), String> {
         sync(
             &self.h,
             &self.s.secrets_a,
@@ -135,6 +135,12 @@ fn remove(vault: &MemoryVault, path: &str) {
 struct Placed<'a> {
     inner: &'a MemoryVault,
     place: &'a str,
+}
+
+impl Disk for Placed<'_> {
+    fn disk(&self) -> &MemoryVault {
+        self.inner
+    }
 }
 
 impl Vault for Placed<'_> {

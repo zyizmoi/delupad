@@ -5569,7 +5569,7 @@ impl Store {
     /// first, then the paths of what is inside moved folders, then the links
     /// that pointed at them or out of them, so no mention breaks.
     fn relocate(&mut self, moves: &[(String, String)]) -> Result<()> {
-        let mut plan = self.plan_relocate(moves)?;
+        let mut plan = self.plan_relocate(moves, &[])?;
         // Written down before a file moves, when links will have to follow: a stop is finished
         // from it (`recover_move_journal`).
         let cands: Vec<String> = self
@@ -5628,7 +5628,12 @@ impl Store {
     }
 
     /// What moving `moves` comes to, from the index and the links as listed: nothing is written.
-    fn plan_relocate(&self, moves: &[(String, String)]) -> Result<Moving> {
+    /// `others`: what else moves that the index has no entry for, (path, new path).
+    fn plan_relocate(
+        &self,
+        moves: &[(String, String)],
+        others: &[(String, String)],
+    ) -> Result<Moving> {
         anyhow::ensure!(!self.flat, "An old-format library has no real folders");
         let left: Vec<String> = moves
             .iter()
@@ -5670,6 +5675,7 @@ impl Store {
         let old_rel: HashMap<String, String> = new_rel
             .iter()
             .map(|(k, to)| (self.index[k].rel.clone(), to.clone()))
+            .chain(others.iter().cloned())
             .collect();
         // The same, asked of a path from the top (`relink::Rewrite::moved` asks of a whole one).
         let goes = |p: &str| {
@@ -5697,11 +5703,18 @@ impl Store {
         let stems: HashSet<String> = new_rel
             .keys()
             .filter(|k| self.index[*k].folder.is_none())
-            .filter_map(|k| {
-                Path::new(&self.index[k].rel)
+            .map(|k| self.index[k].rel.as_str())
+            .filter_map(|rel| {
+                Path::new(rel)
                     .file_stem()
                     .map(|s| s.to_string_lossy().to_lowercase())
             })
+            // A `[[…]]` names what is no page with its extension.
+            .chain(
+                others
+                    .iter()
+                    .map(|(from, _)| base_name(from).to_lowercase()),
+            )
             .collect();
         // An Obsidian vault set not to update links when a file moves (`alwaysUpdateLinks` false)
         // keeps its `[[…]]` as they are, as Obsidian would; one per vault, read once.
@@ -5729,6 +5742,7 @@ impl Store {
                     .iter()
                     .filter(|(k, _)| self.index[*k].folder.is_none())
                     .map(|(k, to)| (self.index[k].rel.clone(), to.clone()))
+                    .chain(others.iter().cloned())
                     .collect(),
             ),
             stems,
@@ -5823,7 +5837,12 @@ impl Store {
                         .map_or_else(|| m.rel.as_str().into(), Into::into)
                 })
                 .collect();
-            job.names = Some(relink::Names::new(files.iter().map(AsRef::as_ref)));
+            job.names = Some(relink::Names::new(
+                files
+                    .iter()
+                    .map(AsRef::as_ref)
+                    .chain(others.iter().map(|(from, _)| from.as_str())),
+            ));
         }
         job.cands = cands;
         // What the folder order names by file or title, before the files and the index change.
@@ -8836,9 +8855,18 @@ impl Store {
     /// file, its new path, so its versions, colour and place stay with it. Run before anything
     /// lists the folder: a list would take the new path for a new note.
     ///
+    /// `numbered`: the files took another name, a number, and not only a new spelling of
+    /// theirs, so the links to them follow, as after a rename here (links ignore case, so a new
+    /// spelling needs none). Run before the round writes anything: every link there is means
+    /// this device's file.
+    ///
     /// # Errors
     /// If the library cannot be locked or its index written.
-    pub fn follow_sync_renames(&mut self, renamed: &[(String, String)]) -> Result<()> {
+    pub fn follow_sync_renames(
+        &mut self,
+        renamed: &[(String, String)],
+        numbered: bool,
+    ) -> Result<()> {
         if self.flat || renamed.is_empty() {
             return Ok(());
         }
@@ -8846,7 +8874,10 @@ impl Store {
         // The folders whose spelling changed are read off the files in them.
         let mut moved: HashMap<&str, &str> = HashMap::new();
         for (from, to) in renamed {
-            moved.insert(from, to);
+            // A numbered file is moved below, with its links.
+            if !numbered {
+                moved.insert(from, to);
+            }
             for ((end, _), (new_end, _)) in from.match_indices('/').zip(to.match_indices('/')) {
                 if from[..end] != to[..new_end] {
                     moved.insert(&from[..end], &to[..new_end]);
@@ -8860,11 +8891,98 @@ impl Store {
                 changed = true;
             }
         }
-        if !changed {
+        if changed {
+            derive_tree(&mut self.index);
+            self.save_index()?;
+        }
+        if numbered {
+            self.follow_sync_numbers(renamed)?;
+        }
+        Ok(())
+    }
+
+    /// Reads the index again where another copy of the library wrote it, so a note it moved is
+    /// read where it is now. Before a note's file is looked at for a change from outside: a
+    /// sync that numbered it leaves another note at its old path.
+    ///
+    /// # Errors
+    /// If the library cannot be locked.
+    pub fn take_in_moves(&mut self) -> Result<()> {
+        self.begin_write().map(drop)
+    }
+
+    /// Which note each file is, by path: what Delu Sync is told, so that it follows a note that
+    /// was moved or renamed, here or by another app. Lists the folder first, reading no note.
+    /// `None` in a folder that is no library.
+    ///
+    /// An id that is also in the Trash is on another file here (a name used again): it is given
+    /// with a mark, so it is not taken for the note that was deleted.
+    pub fn note_ids(&mut self) -> Option<BTreeMap<String, String>> {
+        if self.flat {
+            return None;
+        }
+        self.list_with(None, false);
+        let paired = load_paired(&self.paired_file());
+        let notes = self
+            .index
+            .iter()
+            .filter(|(_, m)| !m.local() && m.folder.is_none())
+            .map(|(id, m)| {
+                let mark = if self.trash.contains_key(id) { "'" } else { "" };
+                // Carried to another file by a guess: not the file the id was on.
+                let count = paired.get(id).map(|n| format!("+{n}")).unwrap_or_default();
+                (m.rel.clone(), format!("{id}{mark}{count}"))
+            });
+        Some(notes.collect())
+    }
+
+    fn paired_file(&self) -> PathBuf {
+        self.internal()
+            .join("local")
+            .join(&self.me.id)
+            .join("paired.json")
+    }
+
+    /// Counts that these ids went to other files by what the files read. This computer's alone.
+    fn note_paired(&self, ids: &[String]) -> Result<()> {
+        if ids.is_empty() {
             return Ok(());
         }
-        derive_tree(&mut self.index);
-        self.save_index()
+        let path = self.paired_file();
+        let mut paired = load_paired(&path);
+        for id in ids {
+            *paired.entry(id.clone()).or_default() += 1;
+        }
+        if let Some(dir) = path.parent() {
+            crate::vfs::create_private_dir_all(dir)?;
+        }
+        crate::vfs::write_private(&path, &serde_json::to_vec(&paired)?)?;
+        Ok(())
+    }
+
+    /// What `relocate` does, for files the sync engine has already moved. A picture or another
+    /// file that is no page is not in the index: only the links to it move.
+    fn follow_sync_numbers(&mut self, renamed: &[(String, String)]) -> Result<()> {
+        let mut moves = vec![];
+        let mut files = vec![];
+        for (from, to) in renamed {
+            match self
+                .index
+                .iter()
+                .find(|(_, m)| !m.local() && m.folder.is_none() && m.rel == *from)
+            {
+                Some((id, _)) => moves.push((id.clone(), to.clone())),
+                None => files.push((from.clone(), to.clone())),
+            }
+        }
+        let mut plan = self.plan_relocate(&moves, &files)?;
+        if !moves.is_empty() {
+            let cands: Vec<String> = plan.job.cands_ids().map(str::to_string).collect();
+            let mut log = self.journal_rename(None, &moves, &plan.new_rel, &cands)?;
+            self.journal_renamed(&mut log);
+            plan.job.log = Some(log);
+        }
+        self.land_relocate(plan)
     }
 
     /// The shared post-sync pass (
@@ -8888,6 +9006,28 @@ impl Store {
         &mut self,
         hints: &[crate::sync_removed::VanishedHint],
         now_ms: u64,
+    ) -> Result<crate::sync_removed::RemovedReport> {
+        self.finish_removed(hints, now_ms, true)
+    }
+
+    /// [`Self::finish_sync_removed`] after a Delu Sync round: the engine said what was renamed,
+    /// so no text pairs a removed note with a new one.
+    ///
+    /// # Errors
+    /// As [`Self::finish_sync_removed`].
+    pub fn finish_told_removed(
+        &mut self,
+        hints: &[crate::sync_removed::VanishedHint],
+        now_ms: u64,
+    ) -> Result<crate::sync_removed::RemovedReport> {
+        self.finish_removed(hints, now_ms, false)
+    }
+
+    fn finish_removed(
+        &mut self,
+        hints: &[crate::sync_removed::VanishedHint],
+        now_ms: u64,
+        by_text: bool,
     ) -> Result<crate::sync_removed::RemovedReport> {
         use crate::sync_removed::{Classification, NoteSnap, RemovedReport, hash_bytes, line_set};
         let mut report = RemovedReport::default();
@@ -8944,6 +9084,12 @@ impl Store {
             } else {
                 (String::new(), vec![])
             };
+            // With no text, only the path (a change of capitals) pairs it.
+            let (hash, lines) = if by_text {
+                (hash, lines)
+            } else {
+                (String::new(), vec![])
+            };
             before_snaps.push(NoteSnap {
                 id: id.clone(),
                 path: meta.rel.clone(),
@@ -8978,6 +9124,8 @@ impl Store {
         let _lock = self.begin_write()?;
         let deleted_secs = if now_ms > 0 { now_ms / 1000 } else { now() };
         let mut dirty = false;
+        // The ids this pass carries to a file it took for theirs by its text.
+        let mut paired: Vec<String> = vec![];
         for class in classifications {
             match class {
                 Classification::Live(_) => {}
@@ -8998,6 +9146,13 @@ impl Store {
                             self.index.remove(&fresh);
                             let mut carried = meta;
                             carried.rel = to_path.clone();
+                            // Another name, not only other capitals: its text told it.
+                            if before_meta
+                                .get(&from)
+                                .is_some_and(|was| was.rel.to_lowercase() != to_path.to_lowercase())
+                            {
+                                paired.push(from.clone());
+                            }
                             self.index.insert(from.clone(), carried);
                             dirty = true;
                             report.renamed.push((from, to_path));
@@ -9087,6 +9242,11 @@ impl Store {
                 self.warnings
                     .push(format!("Sync-removed pass could not save the index: {e}"));
             }
+        }
+        // Never fails a pass that has done its work: without the count, sync may take the
+        // pairing for a rename, as before.
+        if let Err(e) = self.note_paired(&paired) {
+            self.warnings.push(format!("paired.json: {e}"));
         }
         Ok(report)
     }
@@ -22599,5 +22759,150 @@ mod web_rename_tests {
         assert_eq!(rename_top("Old/a/b.md", "Old", "New"), "New/a/b.md");
         assert_eq!(rename_top("Old", "Old", "New"), "New");
         assert_eq!(rename_top("Oldish/x", "Old", "New"), "Oldish/x");
+    }
+}
+
+/// How many times each id went to another file by what the files read (`paired.json`).
+fn load_paired(path: &Path) -> BTreeMap<String, u32> {
+    crate::vfs::read(path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
+/// What `note_ids` promises Delu Sync (sync-protocol section 4), each time on a library opened
+/// afresh, as a round does.
+#[cfg(test)]
+mod note_ids_tests {
+    use super::*;
+
+    fn opened(root: &Path) -> Store {
+        Store::open_library(root.to_path_buf()).expect("opens")
+    }
+
+    fn ids(root: &Path) -> BTreeMap<String, String> {
+        opened(root).note_ids().expect("a library")
+    }
+
+    fn lib(files: &[&str]) -> PathBuf {
+        let root = crate::test_dir::test_dir("delu-note-ids");
+        for path in files {
+            std::fs::write(root.join(path), format!("the note {path}\n")).expect("written");
+        }
+        opened(&root).list();
+        root
+    }
+
+    fn rename(root: &Path, from: &str, to: &str) {
+        std::fs::rename(root.join(from), root.join(to)).expect("renamed");
+    }
+
+    fn write(root: &Path, path: &str, text: &str) {
+        std::fs::write(root.join(path), text).expect("written");
+    }
+
+    fn relocate(root: &Path, id: &str, to: &str) {
+        let mut store = opened(root);
+        store.list();
+        store
+            .relocate(&[(id.to_owned(), to.to_owned())])
+            .expect("moved");
+    }
+
+    #[test]
+    fn a_note_keeps_its_id_when_renamed_here_or_by_another_app() {
+        let root = lib(&["a.md", "b.md"]);
+        let was = ids(&root);
+        relocate(&root, &was["a.md"], "in the app.md");
+        rename(&root, "b.md", "outside.md");
+        let is = ids(&root);
+        assert_eq!(is["in the app.md"], was["a.md"]);
+        assert_eq!(is["outside.md"], was["b.md"]);
+    }
+
+    #[test]
+    fn a_file_moved_aside_unseen_leaves_the_id_at_its_path() {
+        let root = lib(&["a.md"]);
+        let was = ids(&root);
+        rename(&root, "a.md", "aside.md");
+        write(&root, "a.md", "new\n");
+        let is = ids(&root);
+        assert_eq!(is["a.md"], was["a.md"]);
+        assert_ne!(is["aside.md"], was["a.md"]);
+    }
+
+    #[test]
+    fn a_move_the_store_saw_keeps_the_id_with_the_note() {
+        let root = lib(&["a.md"]);
+        let was = ids(&root);
+        rename(&root, "a.md", "aside.md");
+        ids(&root);
+        write(&root, "a.md", "new\n");
+        let is = ids(&root);
+        assert_eq!(is["aside.md"], was["a.md"]);
+        assert_ne!(is["a.md"], was["a.md"]);
+    }
+
+    #[test]
+    fn a_file_found_again_at_its_path_has_its_old_id_and_a_copy_a_new_one() {
+        let root = lib(&["a.md"]);
+        let was = ids(&root);
+        std::fs::remove_file(root.join("a.md")).expect("deleted");
+        ids(&root);
+        write(&root, "a.md", "back\n");
+        std::fs::copy(root.join("a.md"), root.join("copy.md")).expect("copied");
+        let is = ids(&root);
+        assert_eq!(is["a.md"], was["a.md"]);
+        assert_ne!(is["copy.md"], was["a.md"]);
+    }
+
+    #[test]
+    fn a_deleted_notes_id_on_another_file_is_marked() {
+        let root = lib(&["t.md"]);
+        let id = ids(&root)["t.md"].clone();
+        relocate(&root, &id, "tt.md");
+        let mut store = opened(&root);
+        store.list();
+        store.trash_one(&id, None).expect("trashed");
+        write(&root, "t.md", "another\n");
+        assert_eq!(ids(&root)["t.md"], format!("{id}'"));
+    }
+
+    #[test]
+    fn the_older_record_of_a_path_brings_its_id() {
+        let ours = crate::test_dir::test_dir("delu-note-ids-ours");
+        let theirs = crate::test_dir::test_dir("delu-note-ids-theirs");
+        let made = |root: &Path, device: &str| {
+            let me = Device {
+                id: device.to_owned(),
+                name: device.to_owned(),
+                ..super::device()
+            };
+            let mut store =
+                Store::open_as(root.to_path_buf(), &library_key(root), me).expect("opens");
+            let (id, _) = store.create().expect("made");
+            let path = store.note_ids().expect("a library");
+            (
+                id.clone(),
+                path.into_iter()
+                    .find(|(_, at)| *at == id)
+                    .expect("listed")
+                    .0,
+            )
+        };
+        let (older, path) = made(&theirs, "bbbb");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        let (newer, same) = made(&ours, "aaaa");
+        assert_eq!(path, same);
+        let record = |root: &Path| meta::dir(root).join("bbbb");
+        crate::vfs::create_dir_all(record(&ours)).expect("made");
+        for entry in std::fs::read_dir(record(&theirs)).expect("its records") {
+            let from = entry.expect("an entry").path();
+            let to = record(&ours).join(from.file_name().expect("a name"));
+            std::fs::copy(&from, to).expect("arrived");
+        }
+        let is = ids(&ours)[&path].clone();
+        assert_eq!(is, older);
+        assert_ne!(is, newer);
     }
 }

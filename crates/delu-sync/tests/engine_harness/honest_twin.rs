@@ -58,6 +58,8 @@ struct Case {
     /// Notes and pictures a person deleted or moved away, and the words in
     /// the notes deleted.
     deleted: BTreeSet<String>,
+    /// The notes moved, by number.
+    renamed: BTreeSet<usize>,
 }
 
 impl Case {
@@ -89,6 +91,7 @@ impl Case {
             summarised: BTreeSet::new(),
             removed_summary: false,
             deleted: BTreeSet::new(),
+            renamed: BTreeSet::new(),
         };
         case.settle();
         case
@@ -143,6 +146,10 @@ impl Case {
     }
 
     /// One thing a person does on a device, or a device does with the server.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one arm a thing a person or a device does"
+    )]
     fn step(&mut self, reached: &mut Reached) {
         let choice = self.pick(24);
         let at = self.pick(self.here.len());
@@ -184,6 +191,7 @@ impl Case {
             // person writing over it.
             7 if self.there(d, &format!("moved/{n}.md")) => false,
             7 => text.is_some_and(|text| {
+                self.renamed.insert(n);
                 self.deleted.insert(path.clone());
                 remove(&self.w.devices[d].vault, &path);
                 self.w.write(d, &format!("moved/{n}.md"), &text);
@@ -317,6 +325,7 @@ struct Run {
     said: bool,
     removed_summary: bool,
     deleted: BTreeSet<String>,
+    renamed: BTreeSet<usize>,
 }
 
 fn run(seed: u64, twin: bool, reached: &mut Reached) -> Run {
@@ -330,6 +339,7 @@ fn run(seed: u64, twin: bool, reached: &mut Reached) -> Run {
         said: case.said,
         removed_summary: case.removed_summary,
         deleted: case.deleted,
+        renamed: case.renamed,
     }
 }
 
@@ -345,6 +355,42 @@ fn typed(bytes: &[u8]) -> BTreeSet<String> {
                 .then(|| format!("w{}q", &rest[..digits]))
         })
         .collect()
+}
+
+/// Whether the two differ only by old names of notes renamed in this run. With no removal a
+/// rename is told by the note's id, and an edit made elsewhere follows it to the new name.
+/// After a removal the history was not seen, files are matched by path, and that edit stays
+/// under the old name. So the old name is accepted beside the new one, with every word typed
+/// still there and no word that the twin's note does not have, and no other file differing.
+fn only_old_names(
+    ours: &BTreeMap<String, Vec<u8>>,
+    theirs: &BTreeMap<String, Vec<u8>>,
+    renamed: &BTreeSet<usize>,
+) -> bool {
+    let (mut ours, mut theirs) = (ours.clone(), theirs.clone());
+    for n in renamed {
+        let (old, new) = (note(*n), format!("moved/{n}.md"));
+        if theirs.contains_key(&old) {
+            continue;
+        }
+        let (Some(kept), Some(moved), Some(there)) =
+            (ours.get(&old), ours.get(&new), theirs.get(&new))
+        else {
+            continue;
+        };
+        let (kept, mut here, there) = (typed(kept), typed(moved), typed(there));
+        if !kept.is_subset(&there) {
+            continue;
+        }
+        here.extend(kept);
+        if !there.is_subset(&here) {
+            continue;
+        }
+        ours.remove(&old);
+        ours.remove(&new);
+        theirs.remove(&new);
+    }
+    ours == theirs
 }
 
 /// What a device that kept both texts may hold besides what its twin holds:
@@ -393,7 +439,7 @@ fn a_new_history_ends_as_stopping_the_device_would() {
         assert_eq!(removed.ends.len(), stopped.ends.len(), "{log}");
         for ((d, files), (e, expected)) in removed.ends.iter().zip(&stopped.ends) {
             assert_eq!(d, e);
-            if files != expected {
+            if files != expected && !only_old_names(files, expected, &removed.renamed) {
                 // A removed device's summary that does not hold what a device
                 // had counts for nothing: that device keeps both, and says so.
                 assert!(removed.removed_summary, "device {d}\n{log}");

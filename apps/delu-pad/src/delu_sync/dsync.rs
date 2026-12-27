@@ -621,6 +621,7 @@ impl Vault for VfsVault {
 #[derive(Clone)]
 pub(crate) struct AppHistory {
     store: HistoryStore,
+    root: PathBuf,
     internal: PathBuf,
     /// This device's name (the engine's `our_device`), for clash pairs.
     device: String,
@@ -633,6 +634,14 @@ pub(crate) struct AppHistory {
     /// round lands (advisory only; see `sync_removed`).
     hints: std::sync::Arc<std::sync::Mutex<Vec<delu_doc::sync_removed::VanishedHint>>>,
 }
+
+/// [`Store::finish_sync_removed`](delu_doc::store::Store::finish_sync_removed) or the pass of
+/// a round that was told what was renamed.
+type RemovedPass = fn(
+    &mut delu_doc::store::Store,
+    &[delu_doc::sync_removed::VanishedHint],
+    u64,
+) -> anyhow::Result<delu_doc::sync_removed::RemovedReport>;
 
 /// What [`AppHistory::open`] found at the library root.
 #[derive(Clone)]
@@ -665,6 +674,7 @@ impl AppHistory {
         };
         Self {
             store,
+            root: root.to_path_buf(),
             internal,
             device,
             clash_local_done: None,
@@ -806,17 +816,34 @@ impl AppHistory {
         &self,
         now_ms: u64,
     ) -> Result<delu_doc::sync_removed::RemovedReport, String> {
+        self.finish_removed(now_ms, delu_doc::store::Store::finish_sync_removed)
+    }
+
+    /// The same after a Delu Sync round, which was told what was renamed.
+    pub(crate) fn finish_told_removed(
+        &self,
+        now_ms: u64,
+    ) -> Result<delu_doc::sync_removed::RemovedReport, String> {
+        self.finish_removed(now_ms, delu_doc::store::Store::finish_told_removed)
+    }
+
+    fn finish_removed(
+        &self,
+        now_ms: u64,
+        pass: RemovedPass,
+    ) -> Result<delu_doc::sync_removed::RemovedReport, String> {
         let hints = self
             .hints
             .lock()
             .map(|mut h| std::mem::take(&mut *h))
             .unwrap_or_default();
         match &self.store {
-            HistoryStore::Ready(store) => store
-                .lock()
-                .map_err(|_| "the library store is locked".to_string())?
-                .finish_sync_removed(&hints, now_ms)
-                .map_err(|e| e.to_string()),
+            HistoryStore::Ready(store) => {
+                let mut store = store
+                    .lock()
+                    .map_err(|_| "the library store is locked".to_string())?;
+                pass(&mut store, &hints, now_ms).map_err(|e| e.to_string())
+            }
             HistoryStore::NoLibrary => Ok(delu_doc::sync_removed::RemovedReport::default()),
             HistoryStore::Broken(detail) => Err(format!(
                 "couldn't open the library store ({detail}); \
@@ -860,6 +887,18 @@ impl AppHistory {
 }
 
 impl HistoryHook for AppHistory {
+    fn note_ids(&mut self) -> Result<Option<std::collections::BTreeMap<String, String>>, String> {
+        match &self.store {
+            HistoryStore::NoLibrary => Ok(None),
+            HistoryStore::Broken(detail) => Err(detail.clone()),
+            // A store of its own: listing after the round wrote would take the removed notes
+            // from this round's store before `finish_sync_removed` has moved them to the Trash.
+            HistoryStore::Ready(_) => delu_doc::store::Store::open_library(self.root.clone())
+                .map(|mut store| store.note_ids())
+                .map_err(|e| e.to_string()),
+        }
+    }
+
     fn before_overwrite(&mut self, path: &str, old_bytes: &[u8]) -> Result<(), String> {
         if let Some((done_path, done_bytes)) = &self.clash_local_done
             && done_path == path
@@ -877,7 +916,7 @@ impl HistoryHook for AppHistory {
         self.snapshot_presync_path(path, old_bytes).map(|_| ())
     }
 
-    fn after_rename(&mut self, from: &str, to: &str) {
+    fn after_rename(&mut self, from: &str, to: &str, numbered: bool) {
         // At once, not when the round ends: a save in between would write the old name.
         let HistoryStore::Ready(store) = &self.store else {
             return;
@@ -887,7 +926,7 @@ impl HistoryHook for AppHistory {
             .map_err(|_| "the library store is locked".to_string())
             .and_then(|mut store| {
                 store
-                    .follow_sync_renames(&[(from.to_owned(), to.to_owned())])
+                    .follow_sync_renames(&[(from.to_owned(), to.to_owned())], numbered)
                     .map_err(|e| e.to_string())
             });
         if let Err(e) = followed {
@@ -1906,7 +1945,7 @@ pub(crate) async fn run_round(
     let mut trashed: Vec<String> = Vec::new();
     if result.is_ok() {
         let now_ms = u64::try_from(ports.clock.now_ms()).unwrap_or(0);
-        match history.finish_sync_removed(now_ms) {
+        match history.finish_told_removed(now_ms) {
             Ok(report) => {
                 // The outcome sentence counts true deletes the pass
                 // trashed, not every removed path (a rename's old path

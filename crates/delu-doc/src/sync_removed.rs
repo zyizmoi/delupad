@@ -485,12 +485,103 @@ mod tests {
         let (mut store, root, id, _) = lib_with_note(b"# Plan\n\nMine.\n");
         std::fs::rename(root.join("Plan.md"), root.join("plan.md")).unwrap();
         store
-            .follow_sync_renames(&[("Plan.md".into(), "plan.md".into())])
+            .follow_sync_renames(&[("Plan.md".into(), "plan.md".into())], false)
             .unwrap();
         let _ = store.list();
         assert_eq!(store.ids_at("plan.md"), vec![id.clone()]);
         let internal = root.join(crate::store::INTERNAL);
         assert!(!crate::versions::list(&internal, &id, false).is_empty());
+    }
+
+    #[test]
+    fn a_numbered_note_keeps_its_versions_and_its_links() {
+        let (mut store, root, id, _) = lib_with_note(b"# Plan\n\nMine.\n");
+        std::fs::write(
+            root.join("Links.md"),
+            "See [[Plan]], [it](Plan.md) and ![](pic.png) ![[pic.png]].\n",
+        )
+        .unwrap();
+        std::fs::write(root.join("pic.png"), [0xff, 1]).unwrap();
+        let _ = store.list();
+        // As the sync engine leaves them: the files moved, the library not yet told.
+        std::fs::rename(root.join("Plan.md"), root.join("Plan (2).md")).unwrap();
+        std::fs::rename(root.join("pic.png"), root.join("pic (2).png")).unwrap();
+        store
+            .follow_sync_renames(&[("Plan.md".into(), "Plan (2).md".into())], true)
+            .unwrap();
+        store
+            .follow_sync_renames(&[("pic.png".into(), "pic (2).png".into())], true)
+            .unwrap();
+        let _ = store.list();
+        assert_eq!(store.ids_at("Plan (2).md"), vec![id.clone()]);
+        let internal = root.join(crate::store::INTERNAL);
+        assert!(!crate::versions::list(&internal, &id, false).is_empty());
+        assert_eq!(
+            std::fs::read_to_string(root.join("Links.md")).unwrap(),
+            "See [[Plan (2)]], [it](Plan%20%282%29.md) and ![](<pic (2).png>) ![[pic (2).png]].\n"
+        );
+    }
+
+    /// The app holds the library open while the sync, through its own copy, numbers the open
+    /// note and writes the other note of that name where it was.
+    #[test]
+    fn an_open_note_that_is_numbered_is_read_and_saved_at_its_new_name() {
+        let (mut app, root, id, _) = lib_with_note(b"# Plan\n\nMine.\n");
+        let mut doc = app.load(&id).unwrap();
+        let mut sync = crate::store::Store::open_library(root.clone()).unwrap();
+        std::fs::rename(root.join("Plan.md"), root.join("plan (2).md")).unwrap();
+        sync.follow_sync_renames(&[("Plan.md".into(), "plan (2).md".into())], true)
+            .unwrap();
+        std::fs::write(root.join("Plan.md"), "# Plan\n\nTheirs.\n").unwrap();
+        app.take_in_moves().unwrap();
+        assert!(app.refresh_external(&id).unwrap().is_none());
+        doc.blocks.last_mut().unwrap().text = crate::model::RichText::plain("Mine, more.");
+        app.save(&id, &doc).unwrap();
+        assert!(
+            std::fs::read_to_string(root.join("plan (2).md"))
+                .unwrap()
+                .contains("Mine, more.")
+        );
+        assert_eq!(
+            std::fs::read_to_string(root.join("Plan.md")).unwrap(),
+            "# Plan\n\nTheirs.\n"
+        );
+    }
+
+    const LIKE: &str = "# Plan\n\nMine.\nMore.\n";
+
+    /// A Delu Sync round says what it renamed: a note it removed was deleted, whatever arrived.
+    #[test]
+    fn a_note_deleted_elsewhere_keeps_its_versions_from_one_like_it() {
+        let (mut store, root, id, hint) = lib_with_note(b"# Plan\n\nMine.\n");
+        std::fs::remove_file(root.join("Plan.md")).unwrap();
+        std::fs::write(root.join("Next.md"), LIKE).unwrap();
+        let report = store
+            .finish_told_removed(&[hint], crate::time::now_ms())
+            .unwrap();
+        assert_eq!(report.trashed, vec![(id.clone(), "Plan.md".to_string())]);
+        assert!(report.renamed.is_empty());
+        let next = store.ids_at("Next.md").into_iter().next().unwrap();
+        assert_ne!(next, id);
+        let internal = root.join(crate::store::INTERNAL);
+        assert!(crate::versions::list(&internal, &next, false).is_empty());
+        assert_eq!(crate::versions::list(&internal, &id, true).len(), 1);
+    }
+
+    /// Git says nothing, so its pass still pairs by text, and tells sync the id is on another
+    /// file now.
+    #[test]
+    fn an_id_paired_by_text_is_not_a_rename_to_sync() {
+        let (mut store, root, id, hint) = lib_with_note(b"# Plan\n\nMine.\n");
+        assert_eq!(store.note_ids().unwrap()["Plan.md"], id);
+        std::fs::remove_file(root.join("Plan.md")).unwrap();
+        std::fs::write(root.join("Next.md"), LIKE).unwrap();
+        let report = store
+            .finish_sync_removed(&[hint], crate::time::now_ms())
+            .unwrap();
+        assert_eq!(report.renamed, vec![(id.clone(), "Next.md".to_string())]);
+        let mut again = crate::store::Store::open_library(root).unwrap();
+        assert_eq!(again.note_ids().unwrap()["Next.md"], format!("{id}+1"));
     }
 
     #[test]

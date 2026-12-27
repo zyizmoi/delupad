@@ -56,11 +56,16 @@ struct Kept {
 
 impl Kept {
     fn new() -> Self {
+        let vault = MemoryVault::new();
+        let history = RecordingHistory {
+            numbers: Some(vault.clone()),
+            ..RecordingHistory::default()
+        };
         Self {
             secrets: MemorySecretStore::new(),
             state: MemorySyncStateStore::new(),
-            vault: MemoryVault::new(),
-            history: RecordingHistory::default(),
+            vault,
+            history,
         }
     }
 }

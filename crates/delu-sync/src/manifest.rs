@@ -9,13 +9,15 @@
 //! caller (slice 4) owns the stop-pushing banner.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::{self, Write as _};
+use std::str::FromStr;
 
 use delu_crypt::{BlobId, ContentHash};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
 
 /// Manifest format version written by this build.
-pub const MANIFEST_VERSION: u32 = 1;
+pub const MANIFEST_VERSION: u32 = 2;
 
 /// Why a manifest would not decode.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -45,6 +47,75 @@ fn check_version(bytes: &[u8]) -> Result<(), ManifestError> {
     Ok(())
 }
 
+/// Which note a file of the shared list is: 64 random bits, written as 13 Crockford characters.
+/// It says nothing about the name or the text.
+///
+/// ```
+/// use delu_sync::manifest::NoteId;
+/// let id = NoteId::from_bytes([0xff; 8]);
+/// assert_eq!(id.to_string(), "FZZZZZZZZZZZZ");
+/// assert_eq!("FZZZZZZZZZZZZ".parse(), Ok(id));
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct NoteId(u64);
+
+const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+
+impl NoteId {
+    /// The id from 8 random bytes.
+    #[must_use]
+    pub const fn from_bytes(bytes: [u8; 8]) -> Self {
+        Self(u64::from_be_bytes(bytes))
+    }
+}
+
+impl fmt::Display for NoteId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for place in (0..13).rev() {
+            let digit = usize::try_from((self.0 >> (5 * place)) & 31).unwrap_or(0);
+            f.write_char(char::from(ALPHABET.get(digit).copied().unwrap_or(b'0')))?;
+        }
+        Ok(())
+    }
+}
+
+impl FromStr for NoteId {
+    type Err = ManifestError;
+
+    fn from_str(text: &str) -> Result<Self, ManifestError> {
+        let mut value = 0u64;
+        if text.len() != 13 {
+            return Err(ManifestError::Json);
+        }
+        for byte in text.bytes() {
+            let digit = ALPHABET
+                .iter()
+                .position(|held| *held == byte)
+                .and_then(|digit| u64::try_from(digit).ok())
+                .ok_or(ManifestError::Json)?;
+            value = value
+                .checked_mul(32)
+                .and_then(|value| value.checked_add(digit))
+                .ok_or(ManifestError::Json)?;
+        }
+        Ok(Self(value))
+    }
+}
+
+impl Serialize for NoteId {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
+}
+
+impl<'de> Deserialize<'de> for NoteId {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        String::deserialize(deserializer)?
+            .parse()
+            .map_err(serde::de::Error::custom)
+    }
+}
+
 /// The versions left out of a shared list (§7.2): path to the content hashes
 /// no device holding one has merged yet.
 pub type LeftOut = BTreeMap<String, BTreeSet<String>>;
@@ -59,6 +130,10 @@ pub struct ManifestEntry {
     pub sz: u64,
     /// Lowercase hex SHA-256 of the full plaintext.
     pub h: String,
+    /// The note this file is. More than one id only where two notes were joined; none in
+    /// Delupad's own files.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub n: BTreeSet<NoteId>,
     /// Fields this build does not know, preserved verbatim.
     #[serde(flatten)]
     pub extra: serde_json::Map<String, Value>,
@@ -72,8 +147,22 @@ impl ManifestEntry {
             b: chunks.iter().map(ToString::to_string).collect(),
             sz: u64::try_from(plaintext.len()).unwrap_or(u64::MAX),
             h: delu_crypt::content_hash(plaintext).to_string(),
+            n: BTreeSet::new(),
             extra: serde_json::Map::new(),
         }
+    }
+
+    /// Whether two entries of one path are one note: an id in common, or the same bytes.
+    pub(crate) fn same_note(&self, other: &Self) -> bool {
+        self.h == other.h || self.n.iter().any(|id| other.n.contains(id))
+    }
+
+    /// Keeps which note this is and forgets its text: an entry of the synced list that is no
+    /// base any more, so that nothing is deleted or merged because of it.
+    pub(crate) fn lose_text(&mut self) {
+        self.b.clear();
+        self.h.clear();
+        self.sz = 0;
     }
 
     /// The entry's content hash, parsed.
@@ -348,8 +437,8 @@ mod tests {
     #[test]
     fn newer_version_is_reported_before_shape() {
         assert_eq!(
-            SnapshotManifest::decode(br#"{"v":2}"#),
-            Err(ManifestError::UnknownVersion(2))
+            SnapshotManifest::decode(br#"{"v":3}"#),
+            Err(ManifestError::UnknownVersion(3))
         );
         assert_eq!(
             DeltaManifest::decode(br#"{"v":99}"#),

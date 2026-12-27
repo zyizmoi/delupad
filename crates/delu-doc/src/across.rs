@@ -2892,7 +2892,7 @@ impl Store {
         derive_tree(&mut self.index);
         moves.retain(|(id, to)| self.index.get(id).is_some_and(|m| m.rel != *to));
         if !moves.is_empty() {
-            match self.plan_relocate(&moves) {
+            match self.plan_relocate(&moves, &[]) {
                 Ok(mut plan) => {
                     // A moved page is followed only while it reads as it did before the move.
                     self.keep_unfollowed(&mut plan, &j.pages);

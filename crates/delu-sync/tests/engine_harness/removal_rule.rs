@@ -826,6 +826,7 @@ impl Case {
                             b: vec![BlobId::from_bytes(content).to_string()],
                             sz: 4,
                             h: delu_crypt::content_hash(b"gone").to_string(),
+                            n: std::collections::BTreeSet::new(),
                             extra: serde_json::Map::new(),
                         },
                     )]),
@@ -1243,9 +1244,17 @@ impl Case {
         for d in self.here() {
             if self.pick(3) == 0 {
                 let fingerprint = self.w.fingerprint(d);
+                // Which blobs is drawn from a stream of its own: how many there are depends
+                // on what the engine wrote, and must not shift the rest of the walk.
+                let mut side = self.pick(usize::MAX) as u64 | 1;
                 let some: Vec<BlobId> = rows
                     .iter()
-                    .filter(|_| self.pick(2) == 0)
+                    .filter(|_| {
+                        side ^= side << 13;
+                        side ^= side >> 7;
+                        side ^= side << 17;
+                        side & 2 == 0
+                    })
                     .map(|row| row.0)
                     .collect();
                 self.views(|v| v.hold(&fingerprint, some));
@@ -1596,19 +1605,56 @@ fn scene(seed: u64) {
 fn a_summary_over_a_lost_file_takes_nothing_from_its_holder() {
     Case::new(125).run(22, &mut Reached::default());
 }
+/// Device 2 writes a note and device 0 reads it. The server loses its content before device
+/// 1 reads it, and device 1 then sends a summary that claims a newer change and is removed
+/// by device 0. The steps are taken one by one: a whole walk reaches this too seldom to pin
+/// by its seed.
+fn claims_more_than_it_holds(sly: bool) -> Case {
+    let mut reached = Reached::default();
+    for seed in 0..64 {
+        let mut case = Case::new(seed);
+        case.sly = sly;
+        case.w.write(2, "new.md", "w999q\n");
+        case.w.round(2).expect("sends");
+        // Every device that stays has read it, and that device 2 has seen them.
+        for d in case.here() {
+            if d != 1 {
+                case.w.round(d).expect("reads");
+            }
+        }
+        case.w.server_loses(0, "new.md");
+        case.lie(1, 0, &mut reached);
+        // Only one of the lies is a summary.
+        if reached.named_only == 0 {
+            continue;
+        }
+        // The others take it as any member's.
+        for d in [0, 2, 3] {
+            if case.here().contains(&d) {
+                case.w.round(d).expect("reads");
+            }
+        }
+        case.w.try_remove(0, 1).expect("removed");
+        case.out[1] = true;
+        case.settle(&mut reached);
+        return case;
+    }
+    panic!("no seed sends such a summary");
+}
 
-/// The same run with a device that leaves it unnamed: the remover takes that
-/// as a deletion, as it would any edit, and its version history has the word.
+/// The same with a device that leaves what it lacks unnamed: the remover takes that as a
+/// deletion, as it would any edit, and a version history has the word.
 #[test]
 fn a_member_that_leaves_a_name_out_deletes_and_history_keeps_the_text() {
-    let mut case = Case::new(125);
-    case.sly = true;
-    case.run(22, &mut Reached::default());
-    let in_history = &case.in_history;
-    assert!(
-        in_history.contains(&(0, "w1q".into())),
-        "device 0 held w1q: {in_history:?}"
+    let mut case = claims_more_than_it_holds(true);
+    assert_eq!(
+        notes_with(&mut case, "w999q"),
+        Vec::<(usize, String)>::new()
     );
+    assert!(case.history_has(0, "w999q"), "device 0 held it");
+    // Named, as an honest device names it, the note stays.
+    let mut case = claims_more_than_it_holds(false);
+    assert!(notes_with(&mut case, "w999q").contains(&(0, "new.md".into())));
 }
 
 /// A device added and later removed had written a summary, which is not taken
@@ -1652,8 +1698,10 @@ fn notes_with(case: &mut Case, word: &str) -> Vec<(usize, String)> {
 /// merging device had the old list, and keeps what it has.
 #[test]
 fn a_cut_by_a_let_in_device_leaves_the_old_list_beside_the_note() {
-    let mut case = run_as_found(3546);
-    let notes = notes_with(&mut case, "item0x");
+    let mut case = run_as_found(1641);
+    assert!(case.let_in.is_some(), "a restore let a device in");
+    assert!(case.given_up.contains("item1x"), "which cut a line");
+    let notes = notes_with(&mut case, "item1x");
     for d in case.here() {
         assert!(!notes.contains(&(d, "list.md".into())), "{notes:?}");
         assert!(
@@ -1698,10 +1746,10 @@ fn a_lost_note_goes_with_the_last_device_that_had_it() {
 /// before that device is removed.
 #[test]
 fn a_word_waiting_on_a_lost_file_stays_with_a_device_that_is_removed() {
-    let mut case = run_as_found(5169);
+    let mut case = run_as_found(407);
     assert!(case.lost_paths.contains("clash.md"));
-    assert!(case.out[2] && case.files(2)["clash.md"].contains("w4q"));
-    let notes = notes_with(&mut case, "w4q");
+    assert!(case.out[2] && case.files(2)["clash.md"].contains("w9q"));
+    let notes = notes_with(&mut case, "w9q");
     assert!(notes.is_empty(), "{notes:?}");
 }
 

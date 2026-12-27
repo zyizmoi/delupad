@@ -1313,6 +1313,17 @@ fn put_manifest(
 /// P1 (C1): a manifest PUT failure, then more editing before the retry.
 /// Invariant: the resent manifest commits as pushed at round start; later
 /// edits publish in their own manifest; nothing reverts or vanishes.
+/// `entry`, as a writer sends it for the note `store`'s device has at `path`.
+fn of_note(entry: &str, store: &dyn SyncStateStore, vault: VaultId, path: &str) -> String {
+    let saved = futures::executor::block_on(store.get(&format!("state/{vault}")))
+        .expect("state reads")
+        .expect("state saved");
+    let saved: serde_json::Value = serde_json::from_slice(&saved).expect("state parses");
+    let id = &saved["snapshot"][path]["n"];
+    assert!(id.is_array(), "no id for {path}");
+    entry.replacen('{', &format!(r#"{{"n":{id},"#), 1)
+}
+
 #[test]
 fn p1_resent_manifest_then_more_edits_no_loss() {
     let _g = serial();
@@ -1699,7 +1710,7 @@ fn p4_fork(tag: &str, del_id: [u8; 16], expect_survives: bool) {
     );
     let del = BlobId::from_bytes(del_id).to_string();
     let body = format!(
-        r#"{{"v":1,"parents":["{parent}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"Phone","upserts":{{}},"deletes":["f.md"]}}"#,
+        r#"{{"v":2,"parents":["{parent}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"Phone","upserts":{{}},"deletes":["f.md"]}}"#,
         NOW + 1
     );
     put_manifest(
@@ -1808,7 +1819,7 @@ fn p5_never_synced_paths_never_written() {
         3,
     );
     let body = format!(
-        r#"{{"v":1,"parents":["{parent}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"Phone","upserts":{{".git/config":{entry},"sub/.git/config":{entry},".delu/library/settings.json":{entry},".delu/library/.lock":{entry},"ok.md":{entry}}},"deletes":[]}}"#,
+        r#"{{"v":2,"parents":["{parent}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"Phone","upserts":{{".git/config":{entry},"sub/.git/config":{entry},".delu/library/settings.json":{entry},".delu/library/.lock":{entry},"ok.md":{entry}}},"deletes":[]}}"#,
         NOW + 1
     );
     put_manifest(
@@ -2096,7 +2107,7 @@ fn p9_bad_sz_skips_one_path_not_the_round() {
     );
     let big = entry.replace(r#""sz":2"#, r#""sz":18446744073709551615"#);
     let body = format!(
-        r#"{{"v":1,"parents":["{parent}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"Phone","upserts":{{"big.md":{big},"fine.md":{entry}}},"deletes":[]}}"#,
+        r#"{{"v":2,"parents":["{parent}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"Phone","upserts":{{"big.md":{big},"fine.md":{entry}}},"deletes":[]}}"#,
         NOW + 1
     );
     put_manifest(
@@ -2515,7 +2526,7 @@ fn n5_head_conflict(tag: &str, foreign_id: [u8; 16]) {
         5,
     );
     let body = format!(
-        r#"{{"v":1,"parents":["{parent}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"Tablet","upserts":{{"f.md":{e_f},"img.bin":{e_i}}},"deletes":[]}}"#,
+        r#"{{"v":2,"parents":["{parent}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"Tablet","upserts":{{"f.md":{e_f},"img.bin":{e_i}}},"deletes":[]}}"#,
         NOW + 1
     );
     put_manifest(
@@ -2632,7 +2643,7 @@ fn n6_unknown_data_version_stops_push_same_round() {
         ea.session().epoch,
     );
     let body = format!(
-        r#"{{"v":1,"parents":["{head}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"Laptop","upserts":{{"v.md":{{"b":["{bad}"],"sz":{},"h":{}}}}},"deletes":[]}}"#,
+        r#"{{"v":2,"parents":["{head}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"Laptop","upserts":{{"v.md":{{"b":["{bad}"],"sz":{},"h":{}}}}},"deletes":[]}}"#,
         NOW, st["snapshot"]["v.md"]["sz"], st["snapshot"]["v.md"]["h"]
     );
     put_manifest(
@@ -2905,6 +2916,7 @@ fn n9_fold_memory_budget_at_reference_size() {
         b: vec![format!("{i:026}")],
         sz: 8_000,
         h: format!("{i:064x}"),
+        n: std::collections::BTreeSet::new(),
         extra: serde_json::Map::new(),
     };
     let mut files = BTreeMap::new();
@@ -2914,7 +2926,7 @@ fn n9_fold_memory_budget_at_reference_size() {
     }
     let mut graph: BTreeMap<String, GraphManifest> = BTreeMap::new();
     let snap = SnapshotManifest {
-        v: 1,
+        v: 2,
         key_epoch: 1,
         at: 0,
         device: "d".into(),
@@ -2931,7 +2943,7 @@ fn n9_fold_memory_budget_at_reference_size() {
         let parent_n = n - 1;
         let at = i64::try_from(n).unwrap_or(0);
         let delta = DeltaManifest {
-            v: 1,
+            v: 2,
             parents: vec![format!("{parent_n:026}")],
             parent_hashes: BTreeMap::new(),
             key_epoch: 1,
@@ -3179,8 +3191,10 @@ fn rm3_two_devices_merge_same_fork_no_empty_merge_trade() {
         b"phone version of the line\n",
         3,
     );
+    // The same note there: its entry carries the id it was shared with.
+    let e_f = of_note(&e_f, &state_a, vault_id, "f.md");
     let body = format!(
-        r#"{{"v":1,"parents":["{parent}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"Phone","upserts":{{"f.md":{e_f}}},"deletes":[]}}"#,
+        r#"{{"v":2,"parents":["{parent}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"Phone","upserts":{{"f.md":{e_f}}},"deletes":[]}}"#,
         NOW + 1
     );
     put_manifest(
@@ -3377,7 +3391,7 @@ fn rm5_chunk_list_checked_against_sz_as_it_streams() {
         9,
     );
     let body = format!(
-        r#"{{"v":1,"parents":["{parent}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"Phone","upserts":{{"many.md":{many_entry},"ok.md":{ok_entry}}},"deletes":[]}}"#,
+        r#"{{"v":2,"parents":["{parent}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"Phone","upserts":{{"many.md":{many_entry},"ok.md":{ok_entry}}},"deletes":[]}}"#,
         NOW + 1
     );
     put_manifest(
@@ -3430,7 +3444,7 @@ fn rm5_chunk_list_checked_against_sz_as_it_streams() {
     );
     let m1 = BlobId::from_bytes([44; 16]).to_string();
     let body2 = format!(
-        r#"{{"v":1,"parents":["{m1}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"Phone","upserts":{{"capped.md":{capped_entry}}},"deletes":[]}}"#,
+        r#"{{"v":2,"parents":["{m1}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"Phone","upserts":{{"capped.md":{capped_entry}}},"deletes":[]}}"#,
         NOW + 2
     );
     put_manifest(
@@ -4648,6 +4662,7 @@ fn rm8_merge_parents_taken_in_id_order() {
         b: vec![format!("{i:026}")],
         sz: 3,
         h: format!("{i:064x}"),
+        n: std::collections::BTreeSet::new(),
         extra: serde_json::Map::new(),
     };
     let id = |n: usize| format!("{n:026}");
@@ -4658,7 +4673,7 @@ fn rm8_merge_parents_taken_in_id_order() {
         ])
     };
     let snap = |parents: Vec<String>, f: BTreeMap<String, ManifestEntry>| SnapshotManifest {
-        v: 1,
+        v: 2,
         key_epoch: 1,
         at: 0,
         device: "d".into(),
@@ -4682,7 +4697,7 @@ fn rm8_merge_parents_taken_in_id_order() {
     );
     // Merge manifest lists parents in reverse id order, empty delta.
     let merge = DeltaManifest {
-        v: 1,
+        v: 2,
         parents: vec![id(2), id(1)],
         parent_hashes: BTreeMap::new(),
         key_epoch: 1,
@@ -4758,8 +4773,10 @@ fn rm9_failed_fetch_during_head_resolution_does_not_degrade_merge() {
         b"one\n\ntwo\n\nTHREE-TABLET\n",
         3,
     );
+    // The same note there: its entry carries the id it was shared with.
+    let e_f = of_note(&e_f, &state_a, vault_id, "f.md");
     let body = format!(
-        r#"{{"v":1,"parents":["{parent}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"Tablet","upserts":{{"f.md":{e_f}}},"deletes":[]}}"#,
+        r#"{{"v":2,"parents":["{parent}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"Tablet","upserts":{{"f.md":{e_f}}},"deletes":[]}}"#,
         NOW + 1
     );
     put_manifest(
@@ -4921,7 +4938,7 @@ fn x8_invalid_remote_path_skipped_rounds_continue() {
         3,
     );
     let body = format!(
-        r#"{{"v":1,"parents":["{parent}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"Phone","upserts":{{"sub/../up.md":{entry},"zz-ok.md":{entry}}},"deletes":[]}}"#,
+        r#"{{"v":2,"parents":["{parent}"],"key_epoch":{epoch},"at":{},"device":"x","device_name":"Phone","upserts":{{"sub/../up.md":{entry},"zz-ok.md":{entry}}},"deletes":[]}}"#,
         NOW + 1
     );
     put_manifest(

@@ -71,6 +71,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
     ) -> Result<Option<BTreeSet<String>>, EngineError> {
         let held = held
             .iter()
+            .filter(|(_, entry)| !entry.h.is_empty())
             .map(|(path, entry)| (path.clone(), entry.h.clone()))
             .collect();
         let removed = &self.session.trust.removed;
@@ -237,23 +238,28 @@ fn take_in(have: &mut BTreeMap<String, usize>, text: &str) -> bool {
     more
 }
 
-/// Rule 3, for a copy the new history had not seen: takes out of `base` every
-/// entry `files` does not hold as it is, so those paths are treated as when
-/// joining. Returns each path that left with its hash.
+/// Rule 3, for a copy the new history had not seen: every entry of `base` that
+/// `files` does not hold as it is loses its text, not its note, so those paths
+/// are treated as when joining. Returns each of them with the hash it had.
 pub(super) fn drop_unseen_base(
     base: &mut BTreeMap<String, ManifestEntry>,
     files: Option<&BTreeMap<String, ManifestEntry>>,
 ) -> Vec<(String, String)> {
     let mut dropped = Vec::new();
-    base.retain(|path, entry| {
+    for (path, entry) in base {
         let same = files
             .and_then(|files| files.get(path))
             .is_some_and(|there| there.h == entry.h);
-        if !same {
+        if !same && !entry.h.is_empty() {
             dropped.push((path.clone(), entry.h.clone()));
+            entry.lose_text();
+            // Nothing at its path in a history this copy had not seen: its id would read
+            // as a move made there.
+            if files.is_none_or(|files| !files.contains_key(path)) {
+                entry.n.clear();
+            }
         }
-        same
-    });
+    }
     dropped
 }
 
@@ -374,6 +380,7 @@ mod tests {
             b: Vec::new(),
             sz: 0,
             h: version.into(),
+            n: std::collections::BTreeSet::new(),
             extra: serde_json::Map::new(),
         }
     }
@@ -412,12 +419,16 @@ mod tests {
                         let states = |files: &BTreeMap<String, ManifestEntry>| -> FileStates {
                             files
                                 .iter()
+                                .filter(|(_, e)| !e.h.is_empty())
                                 .map(|(path, e)| (path.clone(), FileState::new(e.h.clone())))
                                 .collect()
                         };
                         let mut base = map(last);
                         drop_unseen_base(&mut base, Some(&map(new)));
-                        assert_eq!(!base.is_empty(), last.is_some() && last == new, "{case}");
+                        let kept = base.values().any(|e| !e.h.is_empty());
+                        assert_eq!(kept, last.is_some() && last == new, "{case}");
+                        // Which note it was stays known.
+                        assert_eq!(base.len(), usize::from(last.is_some()), "{case}");
                         let plans = plan_paths(
                             &states(&base),
                             &states(&map(here)),

@@ -14,6 +14,7 @@ use delu_ports::{
 use delu_sync::client::{Client, ClientConfig, DeviceIdentity, VaultSession};
 use delu_sync::engine::{HistoryHook, LibraryDevices, SyncEngine};
 use delu_sync_server::{CreationGate, Limits, MemoryStore, ServerConfig, Store, handle};
+use futures::FutureExt as _;
 
 const ORIGIN: &str = "https://sync.example";
 const NOW: i64 = 1_700_000_000_000;
@@ -717,9 +718,80 @@ struct RecordingHistory {
     replaced: Arc<Mutex<Vec<String>>>,
     clashes: Arc<Mutex<Vec<ClashCall>>>,
     written: Arc<Mutex<Vec<ClashWrite>>>,
+    /// Set where links follow a note given another name, as the library has them.
+    links: Option<MemoryVault>,
+    /// The disk whose file numbers answer which note each file is. Unset: a host that does
+    /// not know.
+    numbers: Option<MemoryVault>,
+    /// Keeps [`Self::numbers`] unset: this device's host does not know.
+    unknowing: bool,
+    /// How often the engine asked which note each file is.
+    asked: Arc<Mutex<usize>>,
+    /// Done once, after the scan and before the next answer.
+    meanwhile: Arc<Mutex<Option<Meanwhile>>>,
+    /// The host's ids that are another now, as when the library changes a note's id.
+    renamed_ids: Arc<Mutex<std::collections::BTreeMap<String, String>>>,
+    /// Set: the host's whole answer, whatever the disk holds now.
+    answers: Arc<Mutex<Option<std::collections::BTreeMap<String, String>>>>,
+}
+
+type Meanwhile = Box<dyn FnOnce() + Send>;
+
+/// The memory disk under a test's vault, whose file numbers the test host answers with.
+trait Disk {
+    fn disk(&self) -> &MemoryVault;
+}
+
+impl Disk for MemoryVault {
+    fn disk(&self) -> &MemoryVault {
+        self
+    }
 }
 
 impl HistoryHook for RecordingHistory {
+    fn note_ids(&mut self) -> Result<Option<std::collections::BTreeMap<String, String>>, String> {
+        *self.asked.lock().unwrap() += 1;
+        if let Some(meanwhile) = self.meanwhile.lock().unwrap().take() {
+            meanwhile();
+        }
+        if let Some(said) = self.answers.lock().unwrap().clone() {
+            return Ok(Some(said));
+        }
+        let renamed = self.renamed_ids.lock().unwrap();
+        Ok(self.numbers.as_ref().map(|vault| {
+            let mut ids = vault.numbers();
+            for id in ids.values_mut() {
+                if let Some(now) = renamed.get(id) {
+                    id.clone_from(now);
+                }
+            }
+            ids
+        }))
+    }
+
+    fn after_rename(&mut self, from: &str, to: &str, renamed: bool) {
+        let Some(vault) = self.links.as_ref().filter(|_| renamed) else {
+            return;
+        };
+        let link = |path: &str| {
+            let name = path.rsplit('/').next().unwrap_or(path);
+            format!("[[{}]]", name.trim_end_matches(".md"))
+        };
+        // A round is already running: nothing here may start another executor.
+        let files = vault
+            .list("")
+            .now_or_never()
+            .expect("in memory")
+            .expect("lists");
+        for path in files {
+            let text = vault.get_string(path.as_str()).unwrap_or_default();
+            if text.contains(&link(from)) {
+                let linked = text.replace(&link(from), &link(to));
+                vault.put(path.as_str(), &linked).expect("linked");
+            }
+        }
+    }
+
     fn before_overwrite(&mut self, path: &str, old_bytes: &[u8]) -> Result<(), String> {
         self.calls.lock().unwrap().push(format!("overwrite {path}"));
         let old = String::from_utf8_lossy(old_bytes).into_owned();
@@ -791,7 +863,7 @@ fn round<V: Vault + Sync, R: RandomSource + Send>(
     futures::executor::block_on(engine.sync_round()).expect("round")
 }
 #[allow(clippy::too_many_arguments)]
-fn engine<'a, V: Vault + Sync, R: RandomSource + Send>(
+fn engine<'a, V: Vault + Sync + Disk, R: RandomSource + Send>(
     h: &'a Harness,
     secrets: &'a MemorySecretStore,
     vault: &'a V,
@@ -801,6 +873,10 @@ fn engine<'a, V: Vault + Sync, R: RandomSource + Send>(
     name: &str,
     session: VaultSession,
 ) -> SyncEngine<'a, V, R, RecordingHistory> {
+    let mut history = history;
+    if !history.unknowing && history.numbers.is_none() {
+        history.numbers = Some(vault.disk().clone());
+    }
     SyncEngine::new(
         &h.http,
         secrets,
@@ -1994,7 +2070,7 @@ fn unknown_manifest_field_survives_next_publish() {
         .extra
         .insert("future_entry".into(), serde_json::json!(7));
     let mut delta = delu_sync::manifest::DeltaManifest {
-        v: 1,
+        v: delu_sync::manifest::MANIFEST_VERSION,
         parents: vec![head.to_string()],
         parent_hashes: std::collections::BTreeMap::new(),
         key_epoch: 1,
@@ -2166,10 +2242,10 @@ fn rename_duplicate_id_and_epoch_max() {
     round(&mut ea);
     round(&mut eb);
     round(&mut ea);
-    // Both paths exist afterwards with the same id (the known rename case).
-    assert!(read(&vault_a, "renamed.md").is_some());
+    // A person gets one note, renamed.md, with the phone's edit in it, and no note.md.
+    assert!(read(&vault_a, "note.md").is_none());
     assert_eq!(
-        read_text(&vault_a, "note.md"),
+        read_text(&vault_a, "renamed.md"),
         "---\nid: abc\n---\nbody edited by phone\n"
     );
     assert_eq!(read_text(&vault_a, ".delu/format.json"), "{\"epoch\":9}\n");
@@ -2267,7 +2343,7 @@ fn bad_sz_skips_one_path_not_the_round() {
     .unwrap();
     let head: BlobId = a_state.head.expect("a head").parse().unwrap();
     let mut delta = delu_sync::manifest::DeltaManifest {
-        v: 1,
+        v: delu_sync::manifest::MANIFEST_VERSION,
         parents: vec![head.to_string()],
         parent_hashes: std::collections::BTreeMap::new(),
         key_epoch: 1,
@@ -2407,7 +2483,7 @@ fn unknown_data_version_skips_path_stops_push() {
     let mut bad_entry = entry.clone();
     bad_entry.b = vec![bad_blob.to_string()];
     let delta = delu_sync::manifest::DeltaManifest {
-        v: 1,
+        v: delu_sync::manifest::MANIFEST_VERSION,
         parents: vec![head.to_string()],
         parent_hashes: std::collections::BTreeMap::new(),
         key_epoch: 1,
@@ -2785,7 +2861,7 @@ fn snapshot_publish_prunes_sealed_ancestors() {
     };
     for i in 0..100u8 {
         let delta = delu_sync::manifest::DeltaManifest {
-            v: 1,
+            v: delu_sync::manifest::MANIFEST_VERSION,
             parents: vec![parent.to_string()],
             parent_hashes: std::collections::BTreeMap::new(),
             key_epoch: 1,

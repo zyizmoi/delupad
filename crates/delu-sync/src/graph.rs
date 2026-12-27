@@ -944,7 +944,14 @@ pub fn merge_head_entries(
             po
         };
         if let Some(entry) = winner {
-            files.insert((*path).to_string(), entry.clone());
+            let mut entry = entry.clone();
+            // One note, or two joined to one: the ids of both.
+            if let (Some(ours), Some(theirs)) = (po, pt)
+                && ours.same_note(theirs)
+            {
+                entry.n = ours.n.union(&theirs.n).copied().collect();
+            }
+            files.insert((*path).to_string(), entry);
         }
     }
     HeadMerge { files, conflicts }
@@ -1047,6 +1054,7 @@ mod tests {
             b: vec![format!("blob-{hash}")],
             sz: 3,
             h: hash.to_string(),
+            n: std::collections::BTreeSet::new(),
             extra: serde_json::Map::new(),
         }
     }

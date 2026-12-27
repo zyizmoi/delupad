@@ -5368,6 +5368,8 @@ impl Workspace {
         let mut wait = None;
         let app: &App = cx;
         let read = self.store.with(Some(&key), |s| {
+            // A sync may have numbered this note's file, and another note has its old name.
+            s.take_in_moves()?;
             s.refresh_external_if(&id, |new| {
                 wait = longest_wait(&writers, new, waited, app);
                 wait.is_none()

@@ -124,7 +124,8 @@ fn a_rename_goes_whole_while_own_files_wait() {
 
     assert!(round(&mut pair.a).more);
     let report = round(&mut pair.b);
-    assert_eq!(report.remote_deletes, ["a.md"]);
+    // A person gets the note under its new name in one step, and no notice of a deletion.
+    assert!(report.remote_deletes.is_empty(), "a rename is no delete");
     assert_eq!(read(pair.vault_b, "a.md"), None);
     assert_eq!(read(pair.vault_b, "renamed.md"), Some(text));
 }
