@@ -127,6 +127,15 @@ If the sign-in fails in slice 5, slices 1 to 4 stand and the fallback is Cloudfl
 
 **Each needs the owner's OK:** the deploy; the sign-in client; making it public, which is permanent and needs a DNS record on Delupad's domain; any template repository.
 
+### Slice 7 as built
+
+The screens are in `apps/delu-pad/src/delu_sync/`: `cloudflare_ui.rs` (the sheets of the set-up), `setup_ui.rs` (the page while sync is off, the address and key sheets) and `pictures.rs`. `cargo xtask shot sync-setup` draws each screen offscreen, against a fake Cloudflare, under the drawing's name for it.
+
+- A build with no sign-in client offers no Cloudflare step: step 1 connects a server by its address, and no words name Cloudflare.
+- A server typed by hand gets no "ready" sheet: Next goes straight to the recovery key, step 1 reads "Server connected", and the privacy words say "the server you connect to", because someone else may run it.
+- "Not now" on a new copy's key throws that key away and says once that it will not work.
+- The rows and links of slices 8 and 9 ("Use it with a new setup password", "Remove the server...", the update and reset rows) are left out until they work.
+
 ## Owner questions
 
 1. **Which button?** Recommended: ours, in Delupad. The cost: the permission is expected to cover every Worker in the account, and the sign-in client belongs to the owner's Cloudflare account.

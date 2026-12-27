@@ -694,7 +694,7 @@ impl Workspace {
 
     /// Shows the recovery key: the one kept from before, or a new one for a copy made ready
     /// on this device. It stays the same until sync is on.
-    pub(super) fn dsync_key_open(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn dsync_key_open(&mut self, cx: &mut Context<Self>) {
         let Some(half) = prefs::get().delu_half else {
             return;
         };
@@ -768,7 +768,7 @@ impl Workspace {
     }
 
     /// The person has the key somewhere now, said as `how`.
-    pub(super) fn dsync_key_kept(&mut self, how: String, cx: &mut Context<Self>) {
+    pub(crate) fn dsync_key_kept(&mut self, how: String, cx: &mut Context<Self>) {
         let ui = cx.global_mut::<SyncUi>();
         if ui.sheet != DeluSheet::Recovery {
             return;

@@ -6389,6 +6389,8 @@ mod offscreen_capture;
 mod render_tests;
 #[cfg(all(test, target_os = "macos"))]
 mod state_word_shots;
+#[cfg(all(test, target_os = "macos"))]
+mod sync_setup_shots;
 
 #[path = "app/non_utf8.rs"]
 mod non_utf8;

@@ -68,6 +68,11 @@ const SHOTS: &[Shot] = &[
         needs: "DELU_TWO_FOLDER_SHOTS",
     },
     Shot {
+        name: "sync-setup",
+        test: "sync_setup_offscreen",
+        needs: "DELU_SYNC_SETUP_SHOTS",
+    },
+    Shot {
         name: "mermaid-dump",
         test: "mermaid::tests::dump",
         needs: "FDL_MERMAID_DUMP",

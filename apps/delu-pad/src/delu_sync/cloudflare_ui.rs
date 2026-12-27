@@ -296,6 +296,51 @@ impl Workspace {
         cx.notify();
     }
 
+    /// A sheet of the set-up as a picture draws it, under the drawing's name for it.
+    #[cfg(test)]
+    pub(crate) fn dsync_cf_show_for_test(&mut self, name: &str, cx: &mut Context<Self>) {
+        let ended = |problem, left_behind| Stage::Ended {
+            problem,
+            left_behind,
+        };
+        let account = |id: &str, name: &str| Account {
+            id: id.to_owned(),
+            name: name.to_owned(),
+        };
+        let stage = match name {
+            "before" => Stage::Before,
+            "cancelled" => Stage::Cancelled,
+            "wait" => Stage::Waiting("https://dash.cloudflare.com/".to_owned()),
+            "making" | "cancelling" => Stage::Creating,
+            "making-wait" => Stage::Connecting,
+            "making-slow" => Stage::Slow,
+            "ready" => Stage::Ready,
+            "confirm" => ended(Problem::Email, None),
+            "offline" => ended(Problem::Offline, None),
+            "gave-up" => ended(Problem::NeverAnswered, None),
+            "left-behind" => ended(Problem::Offline, Some("delupad-sync")),
+            "first-page" => ended(Problem::NoWorkersName, None),
+            "accounts" => Stage::Choose(
+                vec![
+                    account("1", "Mika\u{2019}s account"),
+                    account("2", "Studio Kerb"),
+                ],
+                None,
+            ),
+            "exists" => Stage::Exists {
+                account: "Mika\u{2019}s account".to_owned(),
+                next: "delupad-sync-2",
+                picked: false,
+            },
+            other => panic!("no Cloudflare sheet {other}"),
+        };
+        let flow = cx.default_global::<Flow>();
+        flow.stage = stage;
+        flow.cancelling = name == "cancelling";
+        cx.global_mut::<SyncUi>().sheet = DeluSheet::Cloudflare;
+        cx.notify();
+    }
+
     pub(super) fn dsync_cf_way_out(&self, cx: &App) -> Option<WayOut> {
         let flow = cx.try_global::<Flow>()?;
         let out = match flow.stage {
@@ -374,13 +419,11 @@ impl Workspace {
                 sheet.title = "Continue in your browser".into();
                 sheet.body.push(status(
                     "Delupad continues automatically after you authorize it. If you closed the page or lost your place, open it again.",
-                    false,
                 ));
                 sheet.body.push(pictures::trio());
                 sheet.action = Some(
-                    Button::primary("delu-cf-reopen")
+                    crate::settings::button("delu-cf-reopen", "Open the page again")
                         .debug_name("delu-cf-reopen")
-                        .label("Open the page again")
                         .disabled(cancelling)
                         .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url))),
                 );
@@ -396,7 +439,7 @@ impl Workspace {
                     ),
                 };
                 sheet.body.push(pictures::scene(scene, false));
-                sheet.body.push(status(words, true));
+                sheet.body.push(status(words));
             }
             Stage::Choose(accounts, picked) => {
                 sheet.stays = true;
@@ -428,7 +471,8 @@ impl Workspace {
                         .w_full()
                         .flex()
                         .flex_col()
-                        .gap(px(8.))
+                        .border_b_1()
+                        .border_color(delu::color(Token::Rule2))
                         .children(rows)
                         .into_any_element(),
                 );
@@ -537,21 +581,20 @@ impl Workspace {
             }
         }
         if cancelling {
-            sheet.body.push(status("Cancelling\u{2026}", true));
+            sheet.body.push(status("Cancelling\u{2026}"));
         }
         Some(sheet)
     }
 }
 
 /// The one line of the sheet that changes, which a screen reader is told.
-fn status(words: &'static str, centred: bool) -> AnyElement {
+fn status(words: &'static str) -> AnyElement {
     div()
         .id(SharedString::from(words))
         .debug_selector(|| "delu-cf-status".into())
         .role(Role::Status)
         .aria_label(words)
         .w_full()
-        .when(centred, |d| d.text_center())
         .text_color(delu::color(Token::Ink2))
         .child(words)
         .into_any_element()
@@ -578,6 +621,10 @@ fn choice(
         .flex()
         .items_start()
         .gap(px(10.))
+        // A hairline over each, as the drawing rules its rows.
+        .py(px(10.))
+        .border_t_1()
+        .border_color(delu::color(Token::Rule2))
         .cursor_pointer()
         .when(compact(), |d| d.min_h(px(44.)))
         .child(Radio::new(on).mt(px(1.)))

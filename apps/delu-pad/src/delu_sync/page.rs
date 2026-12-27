@@ -139,8 +139,7 @@ fn device_in(name: SharedString) -> AnyElement {
         .debug_selector(|| "delu-device-in".into())
         .flex()
         .flex_col()
-        .items_center()
-        .gap(px(4.))
+        .gap(px(2.))
         .child(pictures::scene(
             Scene::In(name),
             super::setup_ui::on_a_phone_system(),
@@ -150,12 +149,14 @@ fn device_in(name: SharedString) -> AnyElement {
                 .id("delu-device-in-said")
                 .role(Role::Status)
                 .aria_label(title.clone())
+                .text_size(px(13.))
                 .font_weight(FontWeight::BOLD)
                 .text_color(delu::color(Token::Ink))
                 .child(title),
         )
         .child(
             div()
+                .text_size(px(12.5))
                 .text_color(delu::color(Token::Ink2))
                 .child("Your notes now sync between both devices."),
         )

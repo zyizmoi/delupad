@@ -262,10 +262,11 @@ pub(super) fn trio() -> AnyElement {
         ]),
         cf_page(vec![
             cf_who("Delupad wants to access your account"),
+            // The tick stands before the name, at the start.
             cf_item("Your account")
                 .child(cf_tick())
                 .flex_row_reverse()
-                .justify_end(),
+                .justify_start(),
             cf_go("Review permissions"),
         ]),
         cf_page(vec![cf_bar(1.), cf_bar(0.7), cf_go("Authorize")]),
