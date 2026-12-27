@@ -22,7 +22,10 @@ use tokio::time::Instant;
 use crate::api::{self, AccountId, Api, Call, Lost, NoName, SCOPE, Worker, WorkersName};
 use crate::callback::Callback;
 use crate::upload;
-use crate::{Account, AlreadyThere, Answer, Config, Ended, Http, Server, ServerFiles, State, Why};
+use crate::{
+    Account, AlreadyThere, Answer, Change, Config, Ended, Http, Job, Server, ServerFiles, State,
+    Target, Why,
+};
 
 /// How often a wait looks for the browser, the choice and cancel.
 const TICK: Duration = Duration::from_millis(100);
@@ -32,14 +35,25 @@ const GOOD_ANSWERS: u32 = 3;
 const TRIES: u32 = 3;
 /// How many `workers.dev` names are tried for an account that has none.
 const NAME_TRIES: u32 = 5;
+/// The most pages of Workers that are read, 100 to a page.
+const MAX_PAGES: u64 = 20;
 
 pub(crate) struct Flow {
     pub(crate) config: Config,
+    pub(crate) job: Job,
+    /// No write that could have changed a server that was there is on record.
+    pub(crate) unchanged: bool,
     pub(crate) files: ServerFiles,
     pub(crate) http: Http,
     pub(crate) states: mpsc::UnboundedSender<State>,
     pub(crate) answers: mpsc::UnboundedReceiver<Answer>,
     pub(crate) cancelled: Arc<AtomicBool>,
+}
+
+/// What a run that succeeded has to say.
+enum Outcome {
+    Server(Box<Server>),
+    Changed,
 }
 
 /// What this set-up has, or may have, put in the account.
@@ -78,9 +92,15 @@ impl Flow {
         };
         // Free before the last state is seen, so that "Try again" can start at once.
         running.store(false, Ordering::SeqCst);
+        let unchanged = self.unchanged;
         self.tell(match outcome {
-            Ok(server) => State::Done(server),
-            Err((why, left_behind)) => State::Ended(Ended { why, left_behind }),
+            Ok(Outcome::Server(server)) => State::Done(*server),
+            Ok(Outcome::Changed) => State::Changed,
+            Err((why, left_behind)) => State::Ended(Ended {
+                why,
+                left_behind,
+                unchanged,
+            }),
         });
     }
 
@@ -109,8 +129,8 @@ impl Flow {
         }
     }
 
-    /// The server, or why there is none and what is left behind.
-    async fn all(&mut self) -> Result<Server, (Why, Option<&'static str>)> {
+    /// What was done, or why it was not and what is left behind.
+    async fn all(&mut self) -> Result<Outcome, (Why, Option<&'static str>)> {
         let none = |why| (why, None);
         let callback = Callback::bind(&self.config.ports).map_err(|e| {
             none(if e.kind() == std::io::ErrorKind::AddrInUse {
@@ -130,11 +150,28 @@ impl Flow {
         // From here the permission is given back, and what was made removed, on every way.
         let mut made = None;
         // A panic in a step is a failure like any other: what follows still runs.
-        let mut outcome = AssertUnwindSafe(self.set_up(&api, &mut made))
-            .catch_unwind()
-            .await
-            .unwrap_or(Err(Why::Failed));
-        if let Err(why) = self.go_on() {
+        let job = self.job.clone();
+        let mut outcome = AssertUnwindSafe(async {
+            match job {
+                Job::SetUp => self
+                    .set_up(&api, &mut made)
+                    .await
+                    .map(Box::new)
+                    .map(Outcome::Server),
+                Job::Change(change, target) => self
+                    .change(&api, change, &target)
+                    .await
+                    .map(|()| Outcome::Changed),
+            }
+        })
+        .catch_unwind()
+        .await
+        .unwrap_or(Err(Why::Failed));
+        // A Worker made here is taken away again. A change to one that was there cannot
+        // be taken back: cancel was too late.
+        if made.is_some()
+            && let Err(why) = self.go_on()
+        {
             outcome = Err(why);
         }
         let mut left_behind = None;
@@ -211,12 +248,20 @@ impl Flow {
         if !servers.is_empty() {
             self.tell(State::AlreadyThere(AlreadyThere {
                 account: shown.clone(),
-                servers,
+                servers: servers.clone(),
                 next,
             }));
-            self.answer(|a| (a == Answer::MakeAnother).then_some(()))
+            let take_over = self
+                .answer(|answer| match answer {
+                    Answer::UseExisting => Some(true),
+                    Answer::MakeAnother => Some(false),
+                    _ => None,
+                })
                 .await?;
             self.tell(State::SettingUp);
+            if take_over {
+                return self.take_over(api, &account, shown, &servers).await;
+            }
         }
 
         self.go_on()?;
@@ -231,7 +276,7 @@ impl Flow {
         };
         let password = SecretValue::new(hex(&random::<16>()?));
         let boundary = format!("delupad-{}", hex(&random::<16>()?));
-        let body = upload::body(self.files, &password, &boundary).ok_or(Why::Failed)?;
+        let body = upload::body(self.files, Some(&password), &boundary).ok_or(Why::Failed)?;
 
         let worker = self.claim(api, &account, &taken, made).await?;
 
@@ -254,13 +299,206 @@ impl Flow {
             .clone()
             .unwrap_or_else(|| format!("https://{}.{name}.workers.dev", worker.name()));
         self.tell(State::Connecting);
-        self.ready(api, &address, &password).await?;
+        self.ready(api, &address, &password, false).await?;
         Ok(Server {
             address,
             password,
             account: shown.name,
+            account_id: shown.id,
             worker: worker.name(),
+            worker_id: worker.id().to_owned(),
         })
+    }
+
+    /// Gives the server that is there a new setup password, once it has answered as ours.
+    /// Nothing else about it changes, and it is never removed.
+    async fn take_over(
+        &mut self,
+        api: &Api,
+        account: &AccountId,
+        shown: Account,
+        servers: &[String],
+    ) -> Result<Server, Why> {
+        self.go_on()?;
+        let name = self.workers_dev_name(api, account).await?;
+        let workers = self.workers(api, account).await?;
+        let mut found = None;
+        for server in servers {
+            self.go_on()?;
+            // Cloudflare compares names without case.
+            let Some((id, server)) = workers
+                .iter()
+                .find(|(_, other)| other.eq_ignore_ascii_case(server))
+                .and_then(|(id, _)| Some((id, api::known_name(server)?)))
+            else {
+                continue;
+            };
+            let address = self.address(server, &name);
+            if version(api, &address).await.is_some() {
+                found = Some((Worker::of(account, server, id), address));
+                break;
+            }
+        }
+        let (worker, address) = found.ok_or(Why::NotOurs)?;
+        if !api::is_worker_id(worker.id()) {
+            return Err(Why::Failed);
+        }
+        let password = SecretValue::new(hex(&random::<16>()?));
+        self.keep(Some(&address), &password).await?;
+        self.set_password(api, &worker, &password).await?;
+        // The server has the new password now, whatever the wait says: there is no way back,
+        // and a cancel is too late.
+        self.tell(State::Connecting);
+        let _ = self.ready(api, &address, &password, true).await;
+        Ok(Server {
+            address,
+            password,
+            account: shown.name,
+            account_id: shown.id,
+            worker: worker.name(),
+            worker_id: worker.id().to_owned(),
+        })
+    }
+
+    /// Changes the Worker an earlier set-up made, found by the ids it kept.
+    async fn change(&mut self, api: &Api, change: Change, target: &Target) -> Result<(), Why> {
+        self.go_on()?;
+        let accounts = self.accounts(api).await?;
+        if !accounts.iter().any(|a| a.id == target.account().id) {
+            return Err(Why::OtherAccount);
+        }
+        let account = AccountId::new(&target.account().id).ok_or(Why::Failed)?;
+        self.go_on()?;
+        // Gone only when the whole list was read and has no Worker with its id.
+        let workers = self.workers(api, &account).await?;
+        let (_, name) = workers
+            .iter()
+            .find(|(id, _)| id == target.worker_id())
+            .ok_or(Why::Gone)?;
+        if !name.eq_ignore_ascii_case(target.worker()) {
+            return Err(Why::Failed);
+        }
+        let worker = Worker::of(&account, target.worker(), target.worker_id());
+        match change {
+            Change::Update => self.update(api, &account, &worker).await,
+            Change::ResetPassword => {
+                let password = SecretValue::new(hex(&random::<16>()?));
+                self.keep(None, &password).await?;
+                self.set_password(api, &worker, &password).await
+            }
+            Change::Remove => {
+                self.go_on()?;
+                self.unchanged = false;
+                if self.remove(api, &Made::Ours(worker)).await {
+                    Ok(())
+                } else {
+                    Err(Why::Failed)
+                }
+            }
+        }
+    }
+
+    /// Puts this build's server over the one there; its secrets and its storage stay.
+    async fn update(&mut self, api: &Api, account: &AccountId, worker: &Worker) -> Result<(), Why> {
+        let name = self.workers_dev_name(api, account).await?;
+        let address = self.address(worker.name(), &name);
+        // Another device may have updated it, to this version or a newer one.
+        if version(api, &address)
+            .await
+            .is_some_and(|v| v >= crate::SERVER_VERSION)
+        {
+            return Ok(());
+        }
+        let boundary = format!("delupad-{}", hex(&random::<16>()?));
+        let body = upload::body(self.files, None, &boundary).ok_or(Why::Failed)?;
+        self.go_on()?;
+        let upload = Call::Upload {
+            worker,
+            boundary: &boundary,
+            body,
+        };
+        self.write(api, upload).await
+    }
+
+    /// Hands the caller the password to keep, and waits until it says it has.
+    async fn keep(&mut self, address: Option<&str>, password: &SecretValue) -> Result<(), Why> {
+        self.tell(State::KeepPassword {
+            address: address.map(str::to_owned),
+            password: password.clone(),
+        });
+        self.answer(|answer| (answer == Answer::Kept).then_some(()))
+            .await
+    }
+
+    async fn set_password(
+        &mut self,
+        api: &Api,
+        worker: &Worker,
+        password: &SecretValue,
+    ) -> Result<(), Why> {
+        self.go_on()?;
+        self.tell(State::SettingUp);
+        self.write(api, Call::SetPassword { worker, password })
+            .await
+    }
+
+    /// A request that changes a server that was there. Only a refusal is known to have left
+    /// it as it was; once it is sent, a cancel is too late.
+    async fn write(&mut self, api: &Api, call: Call<'_>) -> Result<(), Why> {
+        self.unchanged = false;
+        let response = api.send(call).await.map_err(|Lost| Why::Offline)?;
+        if (400..500).contains(&response.status) {
+            self.unchanged = true;
+        }
+        if response.is_success() && api::result(&response).is_some() {
+            Ok(())
+        } else {
+            Err(refused(&response))
+        }
+    }
+
+    /// Where a Worker of the account answers.
+    fn address(&self, worker: &str, workers_dev: &str) -> String {
+        self.config
+            .server
+            .clone()
+            .unwrap_or_else(|| format!("https://{worker}.{workers_dev}.workers.dev"))
+    }
+
+    /// The account's `workers.dev` name, which one with a server has.
+    async fn workers_dev_name(&self, api: &Api, account: &AccountId) -> Result<String, Why> {
+        let response = api
+            .send(Call::WorkersName(account))
+            .await
+            .map_err(|Lost| Why::Offline)?;
+        match api::workers_name(account, &response) {
+            WorkersName::Has(name) => Ok(name),
+            _ => Err(refused(&response)),
+        }
+    }
+
+    /// Every Worker of the account, as (id, name): all pages, or an error.
+    async fn workers(&self, api: &Api, account: &AccountId) -> Result<Vec<(String, String)>, Why> {
+        let mut all = Vec::new();
+        for page in 1..=MAX_PAGES {
+            self.go_on()?;
+            let response = api
+                .send(Call::WorkerPage { account, page })
+                .await
+                .map_err(|Lost| Why::Offline)?;
+            let (workers, pages) = api::page(&response).ok_or_else(|| refused(&response))?;
+            for worker in workers {
+                let (Some(id), Some(name)) = (worker["id"].as_str(), worker["name"].as_str())
+                else {
+                    return Err(Why::Failed);
+                };
+                all.push((id.to_owned(), name.to_owned()));
+            }
+            if page >= pages {
+                return Ok(all);
+            }
+        }
+        Err(Why::Failed)
     }
 
     /// Takes the first free name by making an empty Worker under it, which Cloudflare
@@ -322,10 +560,10 @@ impl Flow {
         }
     }
 
-    /// The account to use, and how to show it.
-    async fn account(&mut self, api: &Api) -> Result<(AccountId, Account), Why> {
+    /// The accounts the sign-in opens.
+    async fn accounts(&self, api: &Api) -> Result<Vec<Account>, Why> {
         let listed = good(api.send(Call::Accounts).await)?;
-        let accounts: Vec<Account> = listed
+        Ok(listed
             .as_array()
             .ok_or(Why::Failed)?
             .iter()
@@ -335,7 +573,12 @@ impl Flow {
                     name: a["name"].as_str()?.to_owned(),
                 })
             })
-            .collect();
+            .collect())
+    }
+
+    /// The account to use, and how to show it.
+    async fn account(&mut self, api: &Api) -> Result<(AccountId, Account), Why> {
+        let accounts = self.accounts(api).await?;
         let account = match accounts.as_slice() {
             [] => return Err(Why::NoAccount),
             [only] => only.clone(),
@@ -344,7 +587,7 @@ impl Flow {
                 let chosen = self
                     .answer(|answer| match answer {
                         Answer::Account(id) => accounts.iter().find(|a| a.id == id).cloned(),
-                        Answer::MakeAnother => None,
+                        _ => None,
                     })
                     .await?;
                 self.tell(State::SettingUp);
@@ -382,19 +625,27 @@ impl Flow {
         Err(Why::NoWorkersName)
     }
 
-    /// Waits for the new address. An answer that is not our server's (no error code of
-    /// ours) means that Cloudflare does not know the address everywhere yet.
-    async fn ready(&self, api: &Api, origin: &str, password: &SecretValue) -> Result<(), Why> {
+    /// Waits for the address to take the password. An answer that is not our server's (no
+    /// error code of ours) means that Cloudflare does not know the address everywhere yet.
+    /// With `changing`, a server that refuses may still have the password before.
+    async fn ready(
+        &self,
+        api: &Api,
+        origin: &str,
+        password: &SecretValue,
+        changing: bool,
+    ) -> Result<(), Why> {
         let start = Instant::now();
         let mut good = 0;
         let mut told = false;
         loop {
             self.go_on()?;
+            let password = Some(password);
             match api.send(Call::Creation { origin, password }).await {
                 Ok(response) if response.status == 204 => good += 1,
                 answer => {
                     good = 0;
-                    if answer.is_ok_and(|response| is_refusal(&response)) {
+                    if !changing && answer.is_ok_and(|response| is_refusal(&response)) {
                         return Err(Why::Failed);
                     }
                 }
@@ -455,6 +706,16 @@ impl Flow {
             tokio::time::sleep(self.config.pause).await;
         }
     }
+}
+
+/// The version the server at `address` says it is.
+pub(crate) async fn version(api: &Api, address: &str) -> Option<u32> {
+    let call = Call::Creation {
+        origin: address,
+        password: None,
+    };
+    let response = api.send(call).await.ok()?;
+    response.header("x-delu-sync-version")?.parse().ok()
 }
 
 fn has_tag(worker: &Value, mark: &str) -> bool {

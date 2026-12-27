@@ -18,6 +18,8 @@ pub(super) enum Scene {
     Creating,
     /// It is made, and its address is asked.
     Connecting,
+    /// It is there and joined to this device, and is being changed.
+    Made,
     /// Made and answering: the phone is still to come.
     Ready,
     /// A second device is in, under this name.
@@ -71,6 +73,7 @@ pub(super) fn scene(mode: Scene, phone: bool) -> AnyElement {
         }
         Scene::Creating => "Your sync server is being created",
         Scene::Connecting => "Your sync server is created and connecting",
+        Scene::Made => "Your computer is connected to your server",
         Scene::Ready => {
             "Your server is ready, with Delu asleep on top. Your phone is still to come"
         }
@@ -324,6 +327,67 @@ pub(super) fn trio() -> AnyElement {
         .gap(px(16.))
         .when(phone, |d| d.flex_col())
         .children(steps)
+        .into_any_element()
+}
+
+/// One of the things to press at Cloudflare, with its number.
+fn numbered(number: &'static str, row: Div) -> Div {
+    div()
+        .w_full()
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .child(
+            div()
+                .flex_none()
+                .size(px(16.))
+                .rounded(px(8.))
+                .bg(delu::color(Token::Ink))
+                .text_color(delu::color(Token::Raised))
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(px(10.))
+                .font_weight(FontWeight(700.))
+                .child(number),
+        )
+        .child(div().flex_1().min_w_0().child(row))
+}
+
+/// The two pages at Cloudflare for somebody who has an account, for a change to the server.
+pub(super) fn cfpic() -> AnyElement {
+    let dim = |words: &'static str| cf_item(words).text_color(rgb(cf::DIM));
+    let first = cf_page(vec![
+        cf_who("Delupad wants to access your account"),
+        numbered(
+            "1",
+            cf_item("Your account")
+                .child(cf_tick())
+                .flex_row_reverse()
+                .justify_start(),
+        ),
+        numbered("2", cf_go("Review permissions")),
+        dim("Cancel"),
+    ]);
+    let second = cf_page(vec![
+        cf_bar(1.),
+        cf_bar(0.7),
+        numbered("3", cf_go("Authorize")),
+    ]);
+    div()
+        .id("delu-cfpic")
+        .debug_selector(|| "delu-cfpic".into())
+        .role(Role::Image)
+        .aria_label(
+            "At Cloudflare: 1, choose your account. 2, press Review permissions. 3, on the next page, press Authorize.",
+        )
+        .w_full()
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .child(div().flex_1().min_w_0().flex().child(first))
+        .child(icon("chevron-right", 16., delu::color(Token::Ink3)))
+        .child(div().flex_1().min_w_0().flex().child(second))
         .into_any_element()
 }
 

@@ -29,6 +29,12 @@ struct App<'a> {
     secrets: Arc<MemorySecretStore>,
 }
 
+fn toasted(cx: &mut VisualTestContext, words: &str) -> bool {
+    cx.update(|_, cx| crate::design::toast::titles(cx))
+        .iter()
+        .any(|title| title == words)
+}
+
 /// The Sync page of a device with no synced copy. `cloudflare`: this build offers it.
 fn open(cx: &mut TestAppContext, cloudflare: bool, change: impl FnOnce(&mut World)) -> App<'_> {
     cx.executor().allow_parking();
@@ -56,6 +62,27 @@ fn open(cx: &mut TestAppContext, cloudflare: bool, change: impl FnOnce(&mut Worl
 }
 
 impl App<'_> {
+    /// Allows in the browser, once the app has opened it.
+    fn back_allowed(&mut self) {
+        let (port, state) = link_parts(&self.cx.opened_url().expect("the browser was opened"));
+        let _ = back(port, &format!("code=the-code&state={state}"));
+    }
+
+    fn type_word(&mut self, word: &str) {
+        self.cx.update(|_, cx| {
+            let field = cx.global::<SyncUi>().delu_remove.clone();
+            field.update(cx, |f, cx| f.set_text(word, cx));
+        });
+        self.cx.run_until_parked();
+    }
+
+    fn password(&self) -> Option<String> {
+        let server = prefs::server_name(&self.fake.base).expect("a name");
+        block_on(self.secrets.get(&format!("delu-creation-secret:{server}")))
+            .expect("store")
+            .map(|password| password.expose().to_owned())
+    }
+
     fn heard(&mut self) -> Vec<String> {
         listen(self.cx, &self.ws, (1100., 2400.));
         said(self.cx).into_iter().map(|node| node.name).collect()
@@ -168,8 +195,11 @@ fn a_server_is_made_saved_and_its_key_shown(cx: &mut TestAppContext) {
     // Saved before anything more is asked.
     let p = prefs::get();
     assert_eq!(p.delu_server_own, app.fake.base);
-    assert_eq!(p.delu_cf_worker, "delupad-sync");
-    assert_eq!(p.delu_cf_account, "Mine");
+    let made = p.delu_made.as_ref().expect("the server made");
+    assert_eq!(
+        (made.worker.as_str(), made.account.as_str(), made.adopted),
+        ("delupad-sync", "Mine", false)
+    );
     let server = prefs::server_name(&app.fake.base).expect("a name");
     let password = block_on(app.secrets.get(&format!("delu-creation-secret:{server}")))
         .expect("store")
@@ -198,12 +228,23 @@ fn a_server_is_made_saved_and_its_key_shown(cx: &mut TestAppContext) {
         .update(|_, cx| cx.global::<SyncUi>().recovery_text.clone());
     assert_eq!(again, key);
     app.press("delu-rec-not-now");
-    app.press("delu-start-again");
-    let toasts = app.cx.update(|_, cx| crate::design::toast::titles(cx));
-    let said = "Setup was reset. The server is still in your Cloudflare account.";
-    assert!(toasts.iter().any(|t| t == said), "{toasts:?}");
+    // A server made here is removed, not only forgotten.
+    assert!(app.cx.debug_bounds("delu-start-again").is_none());
+    app.press("delu-cf-remove-half");
+    says(&app.heard(), &["Remove your sync server?", "Remove server"]);
+    app.type_word("REMOVE");
+    app.press("delu-cf-remove-go");
+    app.until("Continue in your browser");
+    app.back_allowed();
+    app.closed();
+    assert!(toasted(
+        app.cx,
+        "Server removed. Your notes are still on this device."
+    ));
     says(&app.heard(), &["Connect"]);
-    assert!(prefs::get().delu_cf_worker.is_empty());
+    let p = prefs::get();
+    assert!(p.delu_made.is_none() && p.delu_half.is_none() && p.delu_server_own.is_empty());
+    assert_eq!(app.fake.workers(), ["personal-site"]);
 }
 
 /// A keychain that refuses the server's setup password until it is allowed.
@@ -309,7 +350,10 @@ fn one_of_two_accounts_is_chosen(cx: &mut TestAppContext) {
     app.press("delu-cf-choice Work");
     app.press("delu-cf-next");
     app.until("Your sync server is ready");
-    assert_eq!(prefs::get().delu_cf_account, "Work");
+    assert_eq!(
+        prefs::get().delu_made.map(|made| made.account).as_deref(),
+        Some("Work")
+    );
 }
 
 #[gpui::test]
@@ -340,7 +384,10 @@ fn a_server_there_already_is_said_and_another_made(cx: &mut TestAppContext) {
         std::thread::sleep(Duration::from_millis(5));
     }
     assert!(block_on(secrets.get(&key)).expect("store").is_some());
-    assert_eq!(prefs::get().delu_cf_worker, "delupad-sync-2");
+    assert_eq!(
+        prefs::get().delu_made.map(|made| made.worker).as_deref(),
+        Some("delupad-sync-2")
+    );
     assert_eq!(
         prefs::get().delu_half.map(|half| half.server),
         Some(fake.base.clone())
@@ -481,6 +528,9 @@ fn every_ending_says_why_and_offers_its_button(cx: &mut TestAppContext) {
         Why::NeverAnswered,
         Why::Offline,
         Why::Failed,
+        Why::OtherAccount,
+        Why::Gone,
+        Why::NotOurs,
     ];
     let _serial = serial_guard();
     let mut app = open(cx, true, |_| {});
@@ -518,6 +568,16 @@ fn every_ending_says_why_and_offers_its_button(cx: &mut TestAppContext) {
                 Why::Offline => {
                     "Delupad couldn\u{2019}t reach Cloudflare. Check your internet connection, then continue."
                 }
+                // With no record of a server, no account to name.
+                Why::OtherAccount => {
+                    "Your server isn\u{2019}t in that account. Choose \u{201c}\u{201d}."
+                }
+                Why::Gone => {
+                    "Your server is no longer in your Cloudflare account. Your notes on this device aren\u{2019}t affected."
+                }
+                Why::NotOurs => {
+                    "The server there didn\u{2019}t answer as a Delupad server, so Delupad didn\u{2019}t change it. Continue, then create another server."
+                }
             };
             app.ws.update(app.cx, |w: &mut Workspace, cx| {
                 w.dsync_cf_end_for_test(why, left, cx);
@@ -529,6 +589,7 @@ fn every_ending_says_why_and_offers_its_button(cx: &mut TestAppContext) {
             let heard = app.heard();
             let button = match why {
                 Why::PortBusy => "Try again",
+                Why::Gone => "Set up again",
                 _ => GO,
             };
             let mut words = vec![button, "Cancel"];
@@ -627,4 +688,266 @@ fn tab_goes_through_a_sheet_and_leaving_returns_to_its_button(cx: &mut TestAppCo
         DeluSheet::Cloudflare,
         "the keys were not given back"
     );
+}
+
+const OLD: &str = "0123456789abcdef0123456789abcdef";
+
+/// The Sync page of a device that syncs through a server Delupad made, its password kept.
+fn on_a_made_server(
+    cx: &mut TestAppContext,
+    cloudflare: bool,
+    change: impl FnOnce(&mut World),
+) -> App<'_> {
+    let app = open(cx, cloudflare, change);
+    let target = app.fake.has_server("delupad-sync", OLD);
+    let server = prefs::server_name(&app.fake.base).expect("a name");
+    block_on(app.secrets.set(
+        &format!("delu-creation-secret:{server}"),
+        SecretValue::new(OLD),
+    ))
+    .expect("store");
+    let root = app
+        .ws
+        .read_with(app.cx, |w, _| w.sync_library_root())
+        .expect("library root");
+    delu_prefs(true, &root);
+    let base = app.fake.base.clone();
+    let _ = prefs::update(|p| {
+        p.delu_vault_origin.clone_from(&base);
+        p.delu_server_own.clone_from(&base);
+        p.delu_made = Some(prefs::Made {
+            address: base.clone(),
+            account: "Mine".into(),
+            account_id: target.account().id.clone(),
+            worker: target.worker().into(),
+            worker_id: target.worker_id().into(),
+            adopted: false,
+        });
+    });
+    open_page(&app.ws, app.cx, "sync", false);
+    app
+}
+
+impl App<'_> {
+    /// Opens a change's sheet from its row and allows it in the browser.
+    fn change(&mut self, row: &'static str) {
+        self.until("Your sync server");
+        self.press(row);
+        self.press("delu-cf-continue");
+        self.until("Continue in your browser");
+        self.back_allowed();
+    }
+}
+
+#[gpui::test]
+fn the_update_row_shows_for_an_older_server_and_updates_it(cx: &mut TestAppContext) {
+    let _serial = serial_guard();
+    let mut app = on_a_made_server(cx, true, |w| w.version = Some(0));
+    app.until("Server update available");
+    app.press("delu-cf-update");
+    says(
+        &app.heard(),
+        &[
+            "Update your sync server",
+            "Continue to Cloudflare",
+            "Cancel",
+        ],
+    );
+    app.press("delu-cf-continue");
+    app.until("Continue in your browser");
+    app.back_allowed();
+    app.closed();
+    assert!(toasted(app.cx, "Server updated"));
+    assert!(app.cx.debug_bounds("delu-cf-update").is_none());
+    let world = app.fake.world.lock().unwrap();
+    assert_eq!((world.updates, world.secret.as_str()), (1, OLD));
+}
+
+#[gpui::test]
+fn a_current_server_has_no_update_row(cx: &mut TestAppContext) {
+    let _serial = serial_guard();
+    let mut app = on_a_made_server(cx, true, |_| {});
+    let page = app.until("Remove from Cloudflare, Remove\u{2026}");
+    assert!(
+        !page.iter().any(|name| name.contains("Server update")),
+        "{page:#?}"
+    );
+    assert!(app.cx.debug_bounds("delu-cf-reset").is_some());
+}
+
+#[gpui::test]
+fn a_build_that_cannot_sign_in_shows_no_cloudflare_rows(cx: &mut TestAppContext) {
+    let _serial = serial_guard();
+    let mut app = on_a_made_server(cx, false, |w| w.version = Some(0));
+    app.until("Your sync server");
+    for row in ["delu-cf-update", "delu-cf-reset", "delu-cf-remove"] {
+        assert!(app.cx.debug_bounds(row).is_none(), "{row}");
+    }
+}
+
+#[gpui::test]
+fn a_new_password_is_saved_before_the_server_takes_it(cx: &mut TestAppContext) {
+    let _serial = serial_guard();
+    let mut app = on_a_made_server(cx, true, |_| {});
+    app.change("delu-cf-reset");
+    app.closed();
+    assert!(toasted(app.cx, "New setup password saved"));
+    let new = app.password().expect("saved");
+    assert_ne!(new, OLD);
+    assert_eq!(new, app.fake.world.lock().unwrap().secret);
+}
+
+#[gpui::test]
+fn a_new_password_the_server_refuses_leaves_the_old_one_kept(cx: &mut TestAppContext) {
+    let _serial = serial_guard();
+    let mut app = on_a_made_server(cx, true, |w| w.write_status = Some(403));
+    app.change("delu-cf-reset");
+    app.until("Delupad couldn\u{2019}t confirm the change. Your notes on this device aren\u{2019}t affected. Continue to try again.");
+    for _ in 0..2000 {
+        app.cx.run_until_parked();
+        if app.password().as_deref() == Some(OLD) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(app.password().as_deref(), Some(OLD));
+}
+
+#[gpui::test]
+fn a_new_password_the_keychain_refuses_is_not_sent(cx: &mut TestAppContext) {
+    let _serial = serial_guard();
+    let mut app = on_a_made_server(cx, true, |_| {});
+    let refuse = Arc::new(AtomicBool::new(true));
+    let store = Arc::new(Refusing {
+        inner: app.secrets.clone(),
+        refuse: refuse.clone(),
+    });
+    app.ws.update(app.cx, |w: &mut Workspace, _| {
+        w.sync.native.delu_secrets = Some(store);
+    });
+    app.change("delu-cf-reset");
+    app.until("Delupad couldn\u{2019}t save your server\u{2019}s setup password. Allow access to your keychain, then try again.");
+    assert_eq!(app.fake.world.lock().unwrap().secret, OLD);
+    refuse.store(false, Ordering::SeqCst);
+    app.press("delu-cf-save");
+    app.closed();
+    assert_eq!(
+        app.password(),
+        Some(app.fake.world.lock().unwrap().secret.clone())
+    );
+}
+
+#[gpui::test]
+fn a_server_is_removed_after_the_typed_word_and_sync_is_off(cx: &mut TestAppContext) {
+    let _serial = serial_guard();
+    let mut app = on_a_made_server(cx, true, |w| w.workers.push("delupad-sync-2".into()));
+    app.until("Your sync server");
+    app.press("delu-cf-remove");
+    app.press("delu-cf-remove-go");
+    says(&app.heard(), &["Remove your sync server?"]);
+    app.type_word("REMOVE");
+    // The window is closed while it runs: the removal still lands.
+    app.press("delu-cf-remove-go");
+    app.until("Continue in your browser");
+    app.back_allowed();
+    app.closed();
+    assert!(toasted(
+        app.cx,
+        "Server removed. Your notes are still on this device."
+    ));
+    says(&app.heard(), &["Connect"]);
+    let p = prefs::get();
+    assert!(!p.delu_enabled && p.delu_vault_id.is_empty() && p.delu_made.is_none());
+    assert!(p.delu_server_own.is_empty() && p.delu_vault_origin.is_empty());
+    assert_eq!(app.password(), None);
+    assert_eq!(app.fake.workers(), ["personal-site", "delupad-sync-2"]);
+}
+
+#[gpui::test]
+fn another_account_is_named_and_nothing_is_forgotten(cx: &mut TestAppContext) {
+    let _serial = serial_guard();
+    let mut app = on_a_made_server(cx, true, |w| w.accounts = vec![(OTHER, "Mine")]);
+    let before = prefs::get();
+    app.change("delu-cf-reset");
+    app.until("Your server isn\u{2019}t in that account. Choose \u{201c}Mine\u{201d}.");
+    assert_eq!(prefs::get(), before);
+    assert_eq!(app.password().as_deref(), Some(OLD));
+}
+
+#[gpui::test]
+fn a_server_gone_from_the_account_is_forgotten_on_the_press_only(cx: &mut TestAppContext) {
+    let _serial = serial_guard();
+    let mut app = on_a_made_server(cx, true, |_| {});
+    app.fake
+        .world
+        .lock()
+        .unwrap()
+        .workers
+        .retain(|name| name != "delupad-sync");
+    let before = prefs::get();
+    app.change("delu-cf-reset");
+    app.until("Set up again");
+    app.press("delu-cf-cancel");
+    assert_eq!(prefs::get(), before, "Cancel forgets nothing");
+    app.change("delu-cf-reset");
+    app.until("Set up again");
+    app.press("delu-cf-off");
+    let p = prefs::get();
+    assert!(p.delu_made.is_none() && p.delu_vault_id.is_empty() && !p.delu_enabled);
+    assert_eq!(app.sheet(), DeluSheet::None);
+    says(&app.heard(), &["Connect"]);
+}
+
+#[gpui::test]
+fn set_up_again_forgets_the_gone_server_and_starts(cx: &mut TestAppContext) {
+    let _serial = serial_guard();
+    let mut app = on_a_made_server(cx, true, |_| {});
+    app.fake
+        .world
+        .lock()
+        .unwrap()
+        .workers
+        .retain(|name| name != "delupad-sync");
+    app.change("delu-cf-reset");
+    app.until("Set up again");
+    app.press("delu-cf-again");
+    says(&app.heard(), &["Connect your Cloudflare account"]);
+    assert!(prefs::get().delu_made.is_none());
+}
+
+#[gpui::test]
+fn the_server_there_is_used_and_is_not_offered_for_removal_half_way(cx: &mut TestAppContext) {
+    let _serial = serial_guard();
+    let mut app = open(cx, true, |_| {});
+    app.fake.has_server("delupad-sync", OLD);
+    app.allow();
+    app.until("You already have a Delupad server");
+    app.press("delu-cf-choice Use it with a new setup password");
+    app.press("delu-cf-next");
+    app.until("Your sync server is ready");
+    let made = prefs::get().delu_made.expect("the server taken over");
+    assert!(made.adopted);
+    assert_ne!(app.password().as_deref(), Some(OLD));
+    assert_eq!(app.fake.workers(), ["personal-site", "delupad-sync"]);
+    app.press("delu-cf-not-now");
+    app.heard();
+    assert!(app.cx.debug_bounds("delu-start-again").is_some());
+    assert!(app.cx.debug_bounds("delu-cf-remove-half").is_none());
+}
+
+/// One change runs at a time: a second window shows the same one.
+#[gpui::test]
+fn a_change_under_way_is_what_another_press_shows(cx: &mut TestAppContext) {
+    let _serial = serial_guard();
+    let mut app = on_a_made_server(cx, true, |_| {});
+    app.until("Your sync server");
+    app.press("delu-cf-reset");
+    app.press("delu-cf-continue");
+    app.until("Continue in your browser");
+    app.ws
+        .update(app.cx, |w: &mut Workspace, cx| w.dsync_cf_remove_open(cx));
+    says(&app.heard(), &["Continue in your browser"]);
+    app.press("delu-cf-cancel");
+    app.closed();
+    assert_eq!(app.password().as_deref(), Some(OLD));
 }

@@ -361,7 +361,7 @@ impl Workspace {
         SheetContent {
             // The third step of setting up, until a second device is in.
             track: matches!(cx.global::<SyncUi>().devices.as_slice(), [only] if only.is_own)
-                .then(|| (3, p.delu_cf_worker.is_empty())),
+                .then(|| (3, p.made().is_none())),
             wide: false,
             stays: false,
             pinned: None,

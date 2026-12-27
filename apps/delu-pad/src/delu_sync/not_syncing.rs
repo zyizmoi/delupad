@@ -115,7 +115,7 @@ fn words(why: &DeluFailure, host: &str, synced: Option<&str>, back: &[&str]) -> 
         }
         F::ServerFull => {
             // Only Cloudflare's own account is known not to charge for it.
-            let free = if prefs::get().delu_cf_worker.is_empty() {
+            let free = if prefs::get().made().is_none() {
                 ""
             } else {
                 "You won\u{2019}t be charged. "

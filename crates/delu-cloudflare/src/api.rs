@@ -4,8 +4,8 @@
 //! which refuses a name that is taken), or a [`NoName`], which only exists once the read
 //! said the account has no `workers.dev` name.
 //!
-//! Update and remove (docs/spec/sync-server-button.md, slice 8) are calls that are here
-//! already (`Upload`, `Delete`); they need a way to name the Worker of an earlier set-up.
+//! An earlier set-up's Worker is named by the ids it kept ([`Worker::of`]), and only after
+//! the account's list was read and has that id under that name.
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -30,8 +30,21 @@ const NAMES: [&str; 9] = [
     "delupad-sync-9",
 ];
 
+/// The name of ours that `name` is.
+pub(crate) fn known_name(name: &str) -> Option<&'static str> {
+    NAMES.into_iter().find(|known| *known == name)
+}
+
+/// Whether an id may stand in an address.
+pub(crate) fn is_worker_id(id: &str) -> bool {
+    !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+}
+
 /// "Workers Admin": Cloudflare has nothing narrower that may make a Worker.
 pub(crate) const SCOPE: &str = "workers-scripts.admin";
+
+/// The secret of the server that holds the setup password.
+pub(crate) const PASSWORD_SECRET: &str = "DELU_SYNC_CREATION_SECRET";
 
 /// Cloudflare's "there is no workers.dev name", as its own tool reads it.
 const NO_NAME: u64 = 10007;
@@ -72,13 +85,20 @@ impl Worker {
     /// address.
     pub(crate) fn read(account: &AccountId, name: &'static str, result: &Value) -> Option<Self> {
         let id = result["id"].as_str()?;
-        (!id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')).then(|| {
-            Self {
-                account: account.clone(),
-                name,
-                id: id.to_owned(),
-            }
-        })
+        is_worker_id(id).then(|| Self::of(account, name, id))
+    }
+
+    /// The Worker an earlier set-up kept the ids of.
+    pub(crate) fn of(account: &AccountId, name: &'static str, id: &str) -> Self {
+        Self {
+            account: account.clone(),
+            name,
+            id: id.to_owned(),
+        }
+    }
+
+    pub(crate) fn id(&self) -> &str {
+        &self.id
     }
 
     pub(crate) fn name(&self) -> &'static str {
@@ -175,15 +195,26 @@ pub(crate) enum Call<'a> {
         boundary: &'a str,
         body: Vec<u8>,
     },
+    /// One page of the account's Workers, with their ids, from page 1.
+    WorkerPage {
+        account: &'a AccountId,
+        page: u64,
+    },
+    /// Sets the setup password of a Worker that is there.
+    SetPassword {
+        worker: &'a Worker,
+        password: &'a SecretValue,
+    },
     TurnOnAddress(&'a Worker),
     Delete {
         worker: &'a Worker,
         force: bool,
     },
-    /// The new server's own `GET /v1/creation`.
+    /// The server's own `GET /v1/creation`. Without the password it is refused, which
+    /// still says what answers there.
     Creation {
         origin: &'a str,
-        password: &'a SecretValue,
+        password: Option<&'a SecretValue>,
     },
 }
 
@@ -219,6 +250,7 @@ impl Api {
         self.http.send(request).await.map_err(|_| Lost)
     }
 
+    #[expect(clippy::too_many_lines, reason = "one arm for each call there is")]
     fn request(&self, call: Call<'_>) -> HttpRequest {
         let v4 = format!("{}/client/v4", self.cloudflare);
         let workers = |a: &AccountId| format!("{v4}/accounts/{}/workers", a.0);
@@ -311,11 +343,32 @@ impl Api {
                     format!("{}/workers/{}{force}", workers(&worker.account), worker.id),
                 )
             }
+            Call::WorkerPage { account, page } => signed(
+                HttpMethod::Get,
+                format!("{}/workers?page={page}&per_page=100", workers(account)),
+            ),
+            Call::SetPassword { worker, password } => {
+                signed(HttpMethod::Put, format!("{}/secrets", script(worker)))
+                    .header("Content-Type", JSON)
+                    .body(
+                        json!({
+                            "name": PASSWORD_SECRET,
+                            "text": password.expose(),
+                            "type": "secret_text",
+                        })
+                        .to_string()
+                        .into_bytes(),
+                    )
+            }
             Call::Creation { origin, password } => {
-                HttpRequest::new(HttpMethod::Get, format!("{origin}/v1/creation")).header(
-                    "X-Delu-Creation-Secret",
-                    URL_SAFE_NO_PAD.encode(password.expose()),
-                )
+                let request = HttpRequest::new(HttpMethod::Get, format!("{origin}/v1/creation"));
+                match password {
+                    Some(password) => request.header(
+                        "X-Delu-Creation-Secret",
+                        URL_SAFE_NO_PAD.encode(password.expose()),
+                    ),
+                    None => request,
+                }
             }
         }
     }
@@ -328,6 +381,23 @@ pub(crate) fn result(response: &HttpResponse) -> Option<Value> {
     }
     let mut body: Value = serde_json::from_slice(&response.body).ok()?;
     (body["success"] == true).then(|| body["result"].take())
+}
+
+/// One page of a list, and how many pages there are. `None` when the answer does not say
+/// both, so that a list cannot pass for whole without saying so.
+pub(crate) fn page(response: &HttpResponse) -> Option<(Vec<Value>, u64)> {
+    if !response.is_success() {
+        return None;
+    }
+    let mut body: Value = serde_json::from_slice(&response.body).ok()?;
+    if body["success"] != true {
+        return None;
+    }
+    let pages = body["result_info"]["total_pages"].as_u64()?;
+    match body["result"].take() {
+        Value::Array(items) => Some((items, pages)),
+        _ => None,
+    }
 }
 
 /// Whether the answer says that the account's e-mail is not confirmed.

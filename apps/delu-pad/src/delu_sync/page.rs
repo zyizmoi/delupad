@@ -308,7 +308,7 @@ impl Workspace {
                 .sized(super::setup_ui::page_button())
                 .label("Add\u{2026}")
                 .on_click(cx.listener(|w, _, _, cx| w.dsync_add_begin(cx)));
-            let own = p.delu_cf_worker.is_empty();
+            let own = p.made().is_none();
             groups.push(pictures::path(3, own, add.into_any_element(), None));
         }
         if self.dsync_names_device() {
@@ -778,16 +778,40 @@ impl Workspace {
 
     /// The server's address and, where this device can ask for it, deleting the copy there.
     fn dsync_server_group(&self, can_delete: bool, cx: &mut Context<Self>) -> AnyElement {
-        let mut rows = vec![super::ui::row_pub(
+        // What Delupad made at Cloudflare it can also change, in a build that signs in there.
+        let made = super::setup_ui::cloudflare_offered() && prefs::get().made().is_some();
+        let ui = cx.global::<SyncUi>();
+        let (stored, newer) = (ui.password_stored, made && ui.server_update);
+        let mut rows = Vec::new();
+        if newer {
+            rows.push(super::ui::row_pub(
+                "Server update available",
+                "Your notes and devices aren\u{2019}t affected.",
+                crate::settings::button("delu-cf-update", "Update\u{2026}")
+                    .debug_name("delu-cf-update")
+                    .on_click(cx.listener(|w, _, _, cx| w.dsync_cf_update_open(cx))),
+            ));
+        }
+        rows.push(super::ui::row_pub(
             "Address",
             prefs::get().delu_server_origin(),
             div(),
-        )];
-        if cx.global::<SyncUi>().password_stored {
+        ));
+        if stored || made {
+            let words = if stored {
+                "Stored on this device. You only need it to sync another library."
+            } else {
+                "You only need it to sync another library."
+            };
+            let reset = made.then(|| {
+                crate::settings::button("delu-cf-reset", "Reset\u{2026}")
+                    .debug_name("delu-cf-reset")
+                    .on_click(cx.listener(|w, _, _, cx| w.dsync_cf_reset_open(cx)))
+            });
             rows.push(super::ui::row_pub(
                 "Setup password",
-                "Stored on this device. You only need it to sync another library.",
-                div(),
+                words,
+                div().children(reset),
             ));
         }
         if can_delete {
@@ -799,15 +823,29 @@ impl Workspace {
                     .on_click(cx.listener(|w, _, _, cx| w.dsync_delete_open(cx))),
             ));
         }
+        if made {
+            rows.push(super::ui::row_pub(
+                "Remove from Cloudflare",
+                "Delete the server and everything synced to it. Your notes stay on your devices.",
+                crate::settings::button("delu-cf-remove", "Remove\u{2026}")
+                    .debug_name("delu-cf-remove")
+                    .on_click(cx.listener(|w, _, _, cx| w.dsync_cf_remove_open(cx))),
+            ));
+        }
         crate::settings::group("group-delu-server", Some("Your sync server"), rows)
             .into_any_element()
     }
 
     /// The server's own settings behind one row, while they are nothing to touch.
     fn dsync_server_row(cx: &mut Context<Self>) -> AnyElement {
+        let made = super::setup_ui::cloudflare_offered() && prefs::get().made().is_some();
         let row = super::ui::row_pub(
             "Your sync server",
-            "Address and setup password.",
+            if made {
+                "Address, setup password and removal."
+            } else {
+                "Address and setup password."
+            },
             crate::settings::button("delu-server-show", "Show")
                 .debug_name("delu-server-show")
                 .on_click(cx.listener(|_, _, _, cx| {

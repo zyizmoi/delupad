@@ -165,6 +165,20 @@ fn bind_copy(
     half
 }
 
+/// Takes away this device's tie to its synced copy.
+pub(super) fn unbind(q: &mut prefs::SyncPrefs) {
+    q.delu_deleting = false;
+    q.delu_delete_at = 0;
+    q.delu_delete_by_key = false;
+    q.delu_newer_missing = false;
+    q.delu_enabled = false;
+    q.delu_consent_pending = 0;
+    q.delu_starting_over = String::new();
+    q.delu_vault_id = String::new();
+    q.delu_root = String::new();
+    q.delu_vault_origin = String::new();
+}
+
 /// A server the sheet is for and the person cannot change.
 pub(super) fn sheet_fixed_box(server: &str) -> AnyElement {
     text_control(server)
@@ -1414,18 +1428,7 @@ impl Workspace {
     /// Clears a dead vault binding (purged server-side, or unreachable from
     /// this device): the next Turn on starts fresh.
     fn dsync_clear_dead_vault(&mut self) {
-        let _ = prefs::update(|q| {
-            q.delu_deleting = false;
-            q.delu_delete_at = 0;
-            q.delu_delete_by_key = false;
-            q.delu_newer_missing = false;
-            q.delu_enabled = false;
-            q.delu_consent_pending = 0;
-            q.delu_starting_over = String::new();
-            q.delu_vault_id = String::new();
-            q.delu_root = String::new();
-            q.delu_vault_origin = String::new();
-        });
+        let _ = prefs::update(unbind);
     }
 
     /// The deleted vault is gone for good: clear its binding and fall through
@@ -2789,6 +2792,7 @@ impl Workspace {
             };
             self.dsync_releaser(cx).release(owed, cx);
         }
+        self.dsync_cf_check_version(cx);
         self.dsync_look(cx);
     }
 

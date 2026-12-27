@@ -5,7 +5,8 @@
 
 use std::sync::{Arc, LazyLock};
 
-use delu_cloudflare::{Cloudflare, Config, NotStarted, ServerFiles, Setup};
+use delu_cloudflare::{Change, Cloudflare, Config, NotStarted, ServerFiles, Setup, Target};
+use futures::channel::oneshot;
 
 // `SERVER`: the finished server this build carries, or `None` (build.rs).
 include!(concat!(env!("OUT_DIR"), "/sync_server.rs"));
@@ -36,6 +37,16 @@ fn engine() -> Arc<Cloudflare> {
 /// Whether this build can set a server up: it has a sign-in client and the server files.
 pub(crate) fn available() -> bool {
     engine().available()
+}
+
+/// Starts a change to the server Delupad made.
+pub(crate) fn change(change: Change, target: Target) -> Result<Setup, NotStarted> {
+    engine().change(crate::delu_egress::cloudflare_http(), change, target)
+}
+
+/// The version the server at `address` says it is.
+pub(crate) fn server_version(address: &str) -> oneshot::Receiver<Option<u32>> {
+    engine().server_version(crate::delu_egress::cloudflare_http(), address)
 }
 
 /// Starts a set-up. One runs at a time, for all windows.

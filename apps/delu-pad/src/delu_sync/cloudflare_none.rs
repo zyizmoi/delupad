@@ -12,6 +12,14 @@ pub(super) fn offered() -> bool {
 impl Workspace {
     pub(super) fn dsync_cf_open(&mut self, _: &mut Context<Self>) {}
 
+    pub(super) fn dsync_cf_update_open(&mut self, _: &mut Context<Self>) {}
+
+    pub(super) fn dsync_cf_reset_open(&mut self, _: &mut Context<Self>) {}
+
+    pub(crate) fn dsync_cf_remove_open(&mut self, _: &mut Context<Self>) {}
+
+    pub(super) fn dsync_cf_check_version(&mut self, _: &mut Context<Self>) {}
+
     pub(super) fn dsync_cf_way_out(&self, _: &App) -> Option<WayOut> {
         None
     }
