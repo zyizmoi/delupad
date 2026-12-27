@@ -46,6 +46,9 @@ pub struct World {
     pub never_ready: bool,
     pub good_answers: u32,
     pub secret: String,
+    /// After a new password, this many answers still go by the one before.
+    pub late_password: u32,
+    pub secret_before: Option<String>,
     pub revoked: Vec<String>,
     pub log: Vec<String>,
     /// Somebody else makes a Worker of this name right after the list was read.
@@ -268,10 +271,14 @@ fn answer(
             world.early_404 = world.early_404.saturating_sub(1);
             return Some((404, NOT_SERVED_YET.into()));
         }
-        let wanted = format!(
-            "x-delu-creation-secret: {}",
-            URL_SAFE_NO_PAD.encode(&world.secret)
-        );
+        let secret = match &world.secret_before {
+            Some(before) if world.late_password > 0 => {
+                world.late_password -= 1;
+                before
+            }
+            _ => &world.secret,
+        };
+        let wanted = format!("x-delu-creation-secret: {}", URL_SAFE_NO_PAD.encode(secret));
         if head.lines().any(|l| l.eq_ignore_ascii_case(&wanted)) {
             world.good_answers += 1;
             return Some((204, String::new()));
@@ -348,10 +355,8 @@ fn answer(
                 return no(status, 10000);
             }
             if world.cut_write != Some(false) {
-                asked["text"]
-                    .as_str()
-                    .unwrap()
-                    .clone_into(&mut world.secret);
+                let new = asked["text"].as_str().unwrap().to_owned();
+                world.secret_before = Some(std::mem::replace(&mut world.secret, new));
             }
             if world.cut_write.is_some() {
                 return None;
