@@ -201,7 +201,7 @@ Your notes are on your devices, so there is nothing else to do on the server.
 
 A device that did not sync after the backup was made carries on as before.
 
-A device that did stops before it sends anything. In Settings it says "Syncing stopped: the server is older than what this device last saw. Nothing here has changed." Press **Merge and sync** there:
+A device that did stops before it sends anything. In Settings it says **Not syncing**: "The server is older than what this device last saw, as after a restored backup." Press **Merge and sync** there:
 
 - Nothing is deleted, on the device or on the server.
 - Notes changed in two places keep both versions.
@@ -210,11 +210,11 @@ A device that did stops before it sends anything. In Settings it says "Syncing s
 
 Each such device asks once, in any order.
 
-Check two things as well:
+Check three things as well:
 
 - **A device you removed after the backup was made is back.** A device that knows of the removal names it, and **Merge and sync** removes it again with a new key before anything is sent. A device that knows of no removal points you at the device list.
-- **A device you added after the backup was made is unknown to the server.** It says so. Press **Add this device again**.
-- **A device added after the restore has changed the key**, for instance by removing another. An older device cannot tell it from a removed device under a new name, so **Merge and sync** takes nothing and says "Syncing stopped: the sync key was changed by a device this one doesn't know." If you added that device, press **Add this device again** and get the code from it. What you wrote on the older device is kept and sent. If you added no device, do not add this one again: someone else may be using your server.
+- **A device you added after the backup was made is unknown to the server.** That device says "The server does not know this device any more." Press **Join…** there and add it again from another device.
+- **A device added after the restore has changed the key**, for instance by removing another. An older device cannot tell it from a removed device under a new name, so **Merge and sync** takes nothing and says "A device this one doesn't know changed the key." If you added that device, press **Join…** and get the invite and the code from it. What you wrote on the older device is kept and sent. If you added no device, do not add this one again: someone else may be using your server.
 
 If you did not restore the server, find out why it went back before you press anything.
 
@@ -237,22 +237,22 @@ Update the server and the app together: an app that changes keys needs a server 
 
 The server does not start if the folder cannot be written, another server is using it, a secret file is missing, or a newer version made it. The message says which.
 
-If the disk fills up, the server refuses new changes and keeps nothing half written. The app says "Your sync server is full. Your changes are saved on this device and will sync when there is room." Free some space. The app tries again on its own, or press **Sync now**.
+If the disk fills up, the server refuses new changes and keeps nothing half written. The app says "Your server is full. Your changes are kept here and go out when there is room." Free some space. The app tries again on its own, or press **Try now**.
 
 The server sets no room aside: when its disk is full, sync stops saving, deletes and device removals included, until you free space.
 
-If a device says syncing stopped because the server sent a change that can't be traced to one of your devices, or a key that Delupad could not check, and **Sync now** does not clear it, the copy on the server holds something none of your devices made. Removing a device still works while syncing is stopped, but does not clear the stop. You can restore the server from a backup, or press **Start over…** beside **Sync now**.
+If a device says "Your server sent something none of your devices made, or that can't be read", and **Try now** does not clear it, the copy on the server holds something none of your devices made. Removing a device still works while syncing is stopped, but does not clear the stop. You can restore the server from a backup, or press **Make a new copy…** beside **Try now**.
 
-## Start over
+## Make a new copy
 
-**Start over…** deletes the synced copy on the server and makes a new one from the notes on the device you press it on. It does not need the server's owner, unless the server asks for its setup password to make the new copy and this device has none saved: type it in the same sheet.
+**Make a new copy…** deletes the synced copy on the server and makes a new one from the notes on the device you press it on. It does not need the server's owner, unless the server asks for its setup password to make the new copy and this device has none saved: type it in the same sheet.
 
 - Nothing is deleted until you have kept the new recovery key and pressed **Finish**. The old recovery key stops working.
 - Your notes stay on every device. Read-only share links are kept apart and go on working.
-- On each other device, press **Add this device again** and type a code from the first one. No device comes back by itself, so one you do not trust stays out.
+- On each other device, press **Join…** and use an invite and a code from the first one. No device comes back by itself, so one you do not trust stays out.
 - What a device had not yet synced is merged in when it joins: a note that differs keeps both versions inside it, and comments from both are kept. A note deleted on one device may come back.
-- If the server or the app stops half way, press **Finish starting over**. It carries on from where it got to.
-- Press it on one device only. A second one is told that another already started over, and is asked for a code.
+- If the server or the app stops half way, press **Finish…**. It carries on from where it got to.
+- Press it on one device only. A second one is told that another already made a new copy, and is asked to join it.
 
 A note that only one device had ever sent, from a device you no longer have, is only in the synced copy if no other device received it. Restore a backup if you need it.
 
