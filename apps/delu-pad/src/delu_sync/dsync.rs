@@ -3727,6 +3727,128 @@ mod flow_tests {
         }
     }
 
+    /// A new Cloudflare address answers its own "error code: 1042" page on and off: this one
+    /// does so twice before each request that it lets through.
+    struct StillStarting {
+        server: FakeHttp,
+        asked: Mutex<u32>,
+    }
+
+    impl HttpClient for StillStarting {
+        fn send(
+            &self,
+            request: HttpRequest,
+        ) -> PortFuture<'_, Result<delu_ports::HttpResponse, delu_ports::PortError>> {
+            let mut asked = self.asked.lock().unwrap();
+            *asked += 1;
+            if (*asked).is_multiple_of(3) {
+                return self.server.send(request);
+            }
+            Box::pin(std::future::ready(Ok(delu_ports::HttpResponse {
+                status: 404,
+                headers: Vec::new(),
+                body: b"error code: 1042\n".to_vec(),
+            })))
+        }
+    }
+
+    /// What follows "Done" on a new server: the library is made, the first files go up and a
+    /// second device joins.
+    #[test]
+    fn a_server_that_is_still_starting_shows_no_error() {
+        let h = Harness::new(CreationGate::Open);
+        let starting = || StillStarting {
+            server: h.http.clone(),
+            asked: Mutex::new(0),
+        };
+        let a = Device::new();
+        let b = Device::new();
+        let mut rng_a = XorShift(41);
+        let mut rng_b = XorShift(42);
+        a.write("Plan.md", "# Plan\n");
+        let mut prepared = {
+            let mut client = a.client(&h, &mut rng_a, None, "alpha");
+            futures::executor::block_on(client.prepare_vault()).expect("prepare")
+        };
+        let vault_id = prepared.session.vault_id;
+
+        // Sent once, the page is an error on screen.
+        let error = {
+            let bare = starting();
+            let mut client = a.client_via(&bare, &h.clock, &mut rng_a, None, "alpha");
+            futures::executor::block_on(client.commit_create(&mut prepared)).expect_err("refused")
+        };
+        assert_eq!(
+            failure_of_client(&error, false),
+            DeluFailure::Other(super::UNREADABLE.to_owned())
+        );
+
+        // Through the app's wait, nothing fails.
+        let http = crate::delu_egress::waits_for_the_address(Arc::new(starting()));
+        let http = http.as_ref();
+        {
+            let mut client = a.client_via(http, &h.clock, &mut rng_a, None, "alpha");
+            futures::executor::block_on(client.commit_create(&mut prepared)).expect("commit");
+        }
+        let head = prepared.session.head_manifest_id.expect("head");
+        a.round_via(http, &h.clock, &mut rng_a, prepared.session)
+            .expect("first upload");
+        let mut session_a = futures::executor::block_on(
+            a.client_via(http, &h.clock, &mut rng_a, None, "alpha")
+                .load_session(vault_id),
+        )
+        .expect("load")
+        .expect("session");
+        let invite = futures::executor::block_on(
+            a.client_via(http, &h.clock, &mut rng_a, None, "alpha")
+                .open_pairing(&session_a),
+        )
+        .expect("open pairing");
+        let code = delu_crypt::generate_manual_code(&mut rng_a).expect("code");
+        let ctx = PairContext {
+            vault_id,
+            pairing_id: invite.pairing_id,
+        };
+        let (_hello, approver) = futures::executor::block_on(
+            a.client_via(http, &h.clock, &mut rng_a, None, "alpha")
+                .start_manual_approver(&session_a, invite.pairing_id, head, &code),
+        )
+        .expect("hello");
+        let identity_b = futures::executor::block_on(DeviceIdentity::load_or_create(
+            &b.secrets, &mut rng_b, vault_id,
+        ))
+        .expect("identity b");
+        let progress_b = futures::executor::block_on(
+            b.client_via(http, &h.clock, &mut rng_b, None, "bravo")
+                .join_manual(vault_id, invite.pairing_id, &code, &identity_b, "bravo"),
+        )
+        .expect("join");
+        let msg_a = futures::executor::block_on(
+            a.client_via(http, &h.clock, &mut rng_a, None, "alpha")
+                .poll_manual_msg_a(&session_a, ctx),
+        )
+        .expect("msg a");
+        let pake_key = approver.finish(&msg_a).expect("finish pake");
+        let payload = futures::executor::block_on(
+            a.client_via(http, &h.clock, &mut rng_a, None, "alpha")
+                .poll_manual_join(&session_a, ctx, &pake_key),
+        )
+        .expect("poll join");
+        futures::executor::block_on(
+            a.client_via(http, &h.clock, &mut rng_a, None, "alpha")
+                .approve_manual(&mut session_a, ctx, &pake_key, &payload, head),
+        )
+        .expect("approve");
+        let session_b = futures::executor::block_on(
+            b.client_via(http, &h.clock, &mut rng_b, None, "bravo")
+                .collect_manual(&progress_b, &identity_b),
+        )
+        .expect("collect");
+        b.round_via(http, &h.clock, &mut rng_b, session_b)
+            .expect("b first round");
+        assert_eq!(b.read("Plan.md").as_deref(), Some("# Plan\n"));
+    }
+
     /// One signed DELETE through the fake (device removal / vault deletion).
     fn signed_delete(
         h: &Harness,

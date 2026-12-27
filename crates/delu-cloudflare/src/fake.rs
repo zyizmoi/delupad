@@ -70,8 +70,10 @@ pub struct World {
     pub other_ids: Vec<(String, String)>,
     /// How many Workers a page of the list holds (0: all).
     pub page_size: usize,
-    /// The list of Workers says no number of pages.
-    pub no_pages: bool,
+    /// The list of Workers does not say how many there are.
+    pub no_total: bool,
+    /// The sign-in also gives a refresh token; Cloudflare gives none for our permission.
+    pub refresh_token: bool,
     /// This page of the list is answered with a 500.
     pub broken_page: Option<u64>,
     /// A change to a Worker that is there (update, password, delete) gets this status.
@@ -158,7 +160,12 @@ impl Fake {
     }
 
     pub fn given_back(&self) -> bool {
-        self.world.lock().unwrap().revoked == ["refresh", "access"]
+        let world = self.world.lock().unwrap();
+        if world.refresh_token {
+            world.revoked == ["refresh", "access"]
+        } else {
+            world.revoked == ["access"]
+        }
     }
 }
 
@@ -205,6 +212,14 @@ pub fn link_parts(url: &str) -> (u16, String) {
     (port, value("state="))
 }
 
+/// What the address of a Worker answers while Cloudflare does not serve it yet, on and off.
+pub const NOT_SERVED_YET: &str = "error code: 1042\n";
+
+/// What Cloudflare says about a list next to one page of it.
+fn result_info(count: usize, page: u64, per_page: usize, total: usize) -> Value {
+    json!({ "count": count, "page": page, "per_page": per_page, "total_count": total })
+}
+
 #[allow(clippy::too_many_lines, reason = "one arm for each call of the set-up")]
 fn answer(
     world: &mut World,
@@ -226,10 +241,16 @@ fn answer(
         ))
     };
     if path == "/oauth2/token" {
-        return Some((
-            200,
-            json!({ "access_token": "access", "refresh_token": "refresh" }).to_string(),
-        ));
+        let mut token = json!({
+            "access_token": "access",
+            "expires_in": 3600,
+            "scope": "workers-scripts.admin",
+            "token_type": "bearer",
+        });
+        if world.refresh_token {
+            token["refresh_token"] = json!("refresh");
+        }
+        return Some((200, token.to_string()));
     }
     if path == "/oauth2/revoke" {
         let body = String::from_utf8_lossy(body);
@@ -237,14 +258,15 @@ fn answer(
         world.revoked.push(token.unwrap_or_default().to_owned());
         return Some((200, String::new()));
     }
+    // After good answers the page comes back on every route of the server.
+    if path.starts_with("/v1/") && world.good_answers > 0 && world.late_404 > 0 {
+        world.late_404 -= 1;
+        return Some((404, NOT_SERVED_YET.into()));
+    }
     if path == "/v1/creation" {
         if world.never_ready || world.early_404 > 0 {
             world.early_404 = world.early_404.saturating_sub(1);
-            return Some((404, "<h1>Not found</h1>".into()));
-        }
-        if world.good_answers > 0 && world.late_404 > 0 {
-            world.late_404 -= 1;
-            return Some((404, "<h1>Not found</h1>".into()));
+            return Some((404, NOT_SERVED_YET.into()));
         }
         let wanted = format!(
             "x-delu-creation-secret: {}",
@@ -271,11 +293,16 @@ fn answer(
             .contains("authorization: bearer access")
     );
     if path == "/client/v4/accounts?per_page=50" {
-        return ok(world
+        let listed: Vec<Value> = world
             .accounts
             .iter()
             .map(|(id, name)| json!({ "id": id, "name": name }))
-            .collect());
+            .collect();
+        let info = result_info(listed.len(), 1, 50, listed.len());
+        return Some((
+            200,
+            json!({ "success": true, "result": listed, "result_info": info }).to_string(),
+        ));
     }
     let (_, rest) = path.split_once("/workers/").expect("a Workers call");
     if world.unconfirmed == Some(format!("{method} {rest}").as_str()) {
@@ -299,7 +326,6 @@ fn answer(
                 0 => world.workers.len().max(1),
                 n => n,
             };
-            let pages = world.workers.len().div_ceil(size);
             let listed: Vec<Value> = world
                 .workers
                 .iter()
@@ -307,10 +333,11 @@ fn answer(
                 .take(size)
                 .map(|w| json!({ "id": id_of(world, w), "name": w }))
                 .collect();
-            let mut answer = json!({ "success": true, "result": listed });
-            if !world.no_pages {
-                answer["result_info"] = json!({ "page": page, "total_pages": pages });
+            let mut info = result_info(listed.len(), page, size, world.workers.len());
+            if world.no_total {
+                info.as_object_mut().unwrap().remove("total_count");
             }
+            let answer = json!({ "success": true, "result": listed, "result_info": info });
             Some((200, answer.to_string()))
         }
         ("PUT", one, Some(_)) if one.ends_with("/secrets") => {
@@ -354,7 +381,8 @@ fn answer(
             if world.cut_claim {
                 return None;
             }
-            ok(json!({ "id": id_of(world, &name), "name": name }))
+            let tags = [&asked["tags"][0]];
+            ok(json!({ "id": id_of(world, &name), "name": name, "tags": tags }))
         }
         ("GET", one, _) if one.starts_with("workers/") => {
             let name = one.trim_start_matches("workers/").to_owned();
@@ -476,7 +504,9 @@ fn answer(
             }
             ok(json!({ "id": name }))
         }
-        ("POST", _, Some(_)) if rest.ends_with("/subdomain") => ok(json!({ "enabled": true })),
+        ("POST", _, Some(_)) if rest.ends_with("/subdomain") => {
+            ok(json!({ "enabled": true, "previews_enabled": false }))
+        }
         _ => panic!("not a call of the set-up: {method} {path}"),
     }
 }

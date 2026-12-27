@@ -83,6 +83,19 @@ impl FetchHttp {
     }
 }
 
+/// Waits `time` on the shared network runtime, so that any executor can poll the wait, as it
+/// polls a send. Native only: the browser has no timer in this layer.
+///
+/// ```
+/// let wait = delu_llm::pause(std::time::Duration::from_millis(1));
+/// futures::executor::block_on(wait);
+/// ```
+#[cfg(not(target_family = "wasm"))]
+pub async fn pause(time: std::time::Duration) {
+    // The only error is a runtime that could not be built, and then there is no wait.
+    let _ = crate::offload(async move { tokio::time::sleep(time).await }).await;
+}
+
 /// A transport error with every `http://` or `https://` address in its message replaced, so a
 /// URL (its path or query) never reaches a log or the user.
 fn io_without_url(e: impl std::fmt::Display) -> PortError {

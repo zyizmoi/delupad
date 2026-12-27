@@ -68,7 +68,8 @@ On 27 December a Mac and an Android phone synced for an hour and a half against 
 
 - **The scope is `workers-scripts.admin`**, "Workers: Admin" in the dashboard. It is enough for every step. It covers every Worker in the ticked account; Cloudflare has nothing narrower that may make one.
 - Code flow with PKCE, no secret. The permission lasts an hour, no refresh token comes, and giving it back works at once.
-- **For some seconds a new address can answer 404 again after it has answered well.** A 404 without our own error code means "not ready yet": ask again for about a minute.
+- **For about half a minute a new address can answer 404 again after it has answered well**, on and off, with the body `error code: 1042`. A 404 without our own error code means "not ready yet": ask again for about a minute. A removed address answers the same, so sync asks few times, after growing pauses (2, 3, 5, 10, 20 and 20 s), and one good answer is enough: a deleted or mistyped `workers.dev` address shows its error after about a minute. The set-up does so before "Done", and sync does so after it, for every request, because a later 404 reached no server (`delu_egress::waits_for_the_address`, in the app's one sync transport). Waiting longer before "Done" would not be enough. The web build cannot read that page, which has no CORS header.
+- **The list of Workers** (`GET workers/workers?page=&per_page=`) says `result_info: {count, page, per_page, total_count}` and no `total_pages`. A second claim of a name is a 409 with code 10040.
 - The upload overwrites a Worker of the same name. List first, and never touch one we did not make.
 - A person can tick several accounts. One goes on, several ask which one.
 - An update sends the server without the password and keeps it (`keep_bindings`).
