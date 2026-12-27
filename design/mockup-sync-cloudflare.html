@@ -427,6 +427,7 @@ const ALLOW='<p class="dim">This gives Delupad temporary access to all Workers (
 const PERM='<p class="dim">This gives Delupad temporary access to all Workers (Cloudflare’s servers) in the account you choose. Access ends as soon as the change is made.</p>';
 
 const promise='<dl class="facts"><dt>End-to-end encrypted</dt><dd>Your library is encrypted on your device before it syncs. Only your devices and your recovery key can decrypt it.</dd>'+
+ '<dt>Where it’s stored</dt><dd>On your devices and, encrypted, in your own Cloudflare account. Delupad doesn’t store a copy and can’t access it.</dd>'+
  '<dt>What syncs</dt><dd>Your notes and files, Delu’s questions, your replies, links and voice transcripts. Version history stays on each device.</dd>'+
  '<dt>What Cloudflare can see</dt><dd>When each device syncs, how much data it sends, its IP address, and which Cloudflare account owns the server. It can’t see your notes, their names or the names of your devices.</dd></dl>';
 const git=grp('With git instead',[row('Send to a git host','For notes you already keep in git. Not encrypted: the host can read them.',sw(0))]);
@@ -445,7 +446,7 @@ const others=[row('Your own server','Connect with its address and setup password
  row('Already syncing on another device','Join with an invite from that device.',btn('Join…','','','join')),
  row('Lost your devices','Restore your notes with your recovery key.',btn('Restore…','','','recover'))];
 const ways=grp('Other ways to connect',[others[1],others[0],others[2]])+git;
-const pOff='<div class="lead">'+scene()+path(1,btn('Connect','pri','','before'))+'<p class="after">You can stop at any time. Your notes stay on this Mac.</p>'+more(SEES,promise,'pagewise')+'</div>'+ways;
+const pOff='<div class="lead">'+scene()+path(1,btn('Connect','pri','','before'))+'<p class="after">Synced notes are stored in your own Cloudflare account, never on Delupad’s servers. You can stop at any time, and your notes stay on this Mac.</p>'+more(SEES,promise,'pagewise')+'</div>'+ways;
 const pPaused='<div class="lead">'+path(2,btn('Continue','pri','','key'))+'<p class="after">Changed your mind? '+link('Remove the server…','remove')+'</p></div>'+ways;
 const pPhone='<div class="lead">'+scene('page',1)+'</div><section class="grp"><ol class="steps"><li><span class="n">1</span><div class="s">Set up sync on your computer, in Settings › Sync.</div></li><li><span class="n">2</span><div class="s">Press Add… there and send yourself the invite.</div></li><li><span class="n">3</span><div class="s"><span>Join with the invite.</span>'+btn('Join…','pri','','phone-join')+'</div></li></ol></section>'+grp('',[row('Lost your devices','Restore your notes with your recovery key.',btn('Restore…'))]);
 const devices=first=>grp('Devices',[row('This device','Added '+(first?'just now':'21 Dec'),fld('Mac','Name of this device','name'))].concat(first?[]:[row('Pixel 9','Added yesterday',btn('Remove…'))],[row('Add another device','An Android phone or another computer.',btn('Add…',first?'pri':'','','add'))],first?[]:[row('Safety codes','Compare them to verify a device.',btn('Show'))]));
