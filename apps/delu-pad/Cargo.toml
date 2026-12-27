@@ -103,6 +103,10 @@ beta = []
 # `cargo xtask guard no-updater` proves beta, release and release-web graphs keep it off.
 updater = []
 
+[build-dependencies]
+# Compresses the finished sync server the app carries (build.rs).
+miniz_oxide.workspace = true
+
 [dependencies]
 delu-doc.workspace = true
 anyhow.workspace = true
@@ -181,6 +185,9 @@ tokio = { version = "1", default-features = false, features = ["rt"] }
 # No Android backend in starship-battery: the "not on battery" gate reads unknown there.
 [target.'cfg(not(any(target_family = "wasm", target_os = "android")))'.dependencies]
 starship-battery = { version = "0.12", default-features = false }
+# Set up with Cloudflare (src/delu_sync/cloudflare.rs). Not on the web (no sync there) or on
+# Android (phones join a server by invite).
+delu-cloudflare.workspace = true
 
 # The Perf HUD's process sampler (feature `perf-hud`): mach rusage on macOS, /proc on Linux and Android.
 [target.'cfg(any(target_os = "macos", target_os = "linux", target_os = "android"))'.dependencies]

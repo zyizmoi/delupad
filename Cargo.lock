@@ -1553,6 +1553,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "delu-cloudflare"
+version = "0.3.0-beta.1"
+dependencies = [
+ "base64 0.22.1",
+ "delu-native",
+ "delu-ports",
+ "futures",
+ "miniz_oxide 0.9.1",
+ "serde_json",
+ "sha2 0.10.9",
+ "tokio",
+]
+
+[[package]]
 name = "delu-core"
 version = "0.3.0-beta.1"
 dependencies = [
@@ -1774,6 +1788,7 @@ dependencies = [
  "core-graphics",
  "delu-ai",
  "delu-annot",
+ "delu-cloudflare",
  "delu-core",
  "delu-crypt",
  "delu-doc",

@@ -529,6 +529,17 @@ pub(crate) fn oauth_http() -> HttpArc {
     transport(Arc::new(Egress::http_only(Arc::new(client))))
 }
 
+/// The one HTTP client of Set up with Cloudflare (delu_sync/cloudflare.rs): a sign-in the
+/// person asks for and the upload of the server, no user content. It follows no redirect.
+#[cfg(not(any(target_family = "wasm", target_os = "android")))]
+pub(crate) fn cloudflare_http() -> HttpArc {
+    #[cfg(not(test))]
+    let client = delu_llm::NativeHttp::new();
+    #[cfg(test)]
+    let client = delu_llm::NativeHttp::no_proxy();
+    transport(Arc::new(Egress::http_only(Arc::new(client))))
+}
+
 /// The hosts the embedding-model download may be redirected to: huggingface.co and its CDN, as
 /// docs/architecture/network.md states (X05-02). A redirect anywhere else is refused.
 #[cfg(not(target_family = "wasm"))]

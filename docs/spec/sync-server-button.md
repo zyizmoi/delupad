@@ -14,8 +14,7 @@ Status: design, 24 December 2026, with what tries on a real account showed on 26
 
 ## What a person sees
 
-**In Delupad:** press Set up with Cloudflare. In the browser, sign in, or sign up with an email and a password. Tick the account (no box is ticked for you, and we found no way to do it from the link), press Review permissions, then Authorize. Back in Delupad, address and setup password are filled in. Delupad says "tick your account" before the browser opens.
-
+**In Delupad:** press Set up with Cloudflare. Delupad first says "tick your account". In the browser, sign in, or sign up with an email and a password. Tick the account (no box is ticked for you, and we found no way to do it from the link), press Review permissions, then Authorize. Back in Delupad, address and setup password are filled in.
 **With Cloudflare's button:** the same sign-in; sign in to GitHub or GitLab and let Cloudflare in; choose names; paste a password; deploy; wait; copy the address; type both in Delupad.
 
 | Way | Git account | Tools | Updates |
@@ -92,10 +91,21 @@ A further try makes a Worker with its storage, its secrets and three rate limits
 3. **The finished file**, by one script. Two builds in different folders are identical; the build-paths guard passes (today's file holds 47 paths of the build machine).
 4. **Version number.** Tests for an older, equal and newer server.
 5. **First real try** (question 3). Run on 26 December; the open points above are left.
-6. **Sign in and set up**, no screen, against a fake Cloudflare. Tests: refused, no `workers.dev` name yet, name taken, cut off half-way, pressed twice. The sign-in is always given back. [network.md](../architecture/network.md) lists the new host.
+6. **Sign in and set up**, no screen, against a fake Cloudflare. Built, see [below](#slice-6-as-built); never run against Cloudflare.
 7. **The screen**, drawn first. Closing the browser leaves it usable. Desktop first; phones join by invite.
 8. **Update server, New setup password, Remove server.** An update keeps every file; Remove needs the typed word.
 9. **The guide.** [sync-server.md](../sync-server.md) starts with this way: limits, cost, removal.
+
+### Slice 6 as built
+
+`crates/delu-cloudflare` (desktop only) holds it; `apps/delu-pad/src/delu_sync/cloudflare.rs` is what the screen calls. One function starts a set-up and hands back what to show (waiting for the browser, choose an account, setting up, not ready yet, done, ended and why), the choice and cancel. The sign-in client's id is one constant and **empty**, so no build offers the button yet.
+
+- **The browser comes back** to `http://localhost:47613/callback`, or 47614 or 47615 if that is taken: **register all three** with the client, exactly so. They are unassigned by IANA and are not wrangler's 8976. That Cloudflare takes each registered address is not tried.
+- **The Worker** is `delupad-sync`, or `-2` to `-9` if a Worker of that name is there. One that is there is never touched; the names found come back to the screen, which can say "you have one already". All nine taken ends the set-up.
+- **An account without a `workers.dev` name** is the normal case for a new account, so Delupad makes one: `notes-` and 8 random letters and digits, never from a name, an e-mail or a library. A refused name is followed by another, five in all; if the permission does not allow it, the set-up ends with a link to the Workers page and Try again. A name that exists is never changed. The person can change it later: Cloudflare's [workers.dev page](https://developers.cloudflare.com/workers/configuration/routing/workers-dev/) says "To change your `workers.dev` subdomain: In the Cloudflare dashboard, go to the Workers & Pages page. Select Change next to Your subdomain." The server's address changes with it, so every device would need the new one. **This step is built from the documentation and not tried**, also whether our permission is enough for it.
+- **The new address** must answer three times in a row. It has a minute, three when the name was just made; then the Worker is removed.
+- **Every other way without a server** removes what was made (or names what it could not remove) and gives the permission back. Quitting the app in the middle does neither: the permission ends within the hour, and a Worker may stay.
+- **The server's files** go into the app when the build is given their folder (`DELU_SYNC_SERVER_DIR`, read at build time only), compressed: 1.09 MB becomes 0.37 MB. No packaging script sets it while the client id is empty.
 
 If the sign-in fails in slice 5, slices 1 to 4 stand and the fallback is Cloudflare's button on a small repository.
 
