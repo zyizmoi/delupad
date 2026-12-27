@@ -173,6 +173,13 @@ fn a_server_is_made_and_the_permission_given_back() {
 }
 
 #[test]
+fn a_refresh_token_that_comes_is_given_back_too() {
+    let fake = Fake::new(|w| w.refresh_token = true);
+    assert!(matches!(run(&fake).last(), Some(State::Done(_))));
+    assert!(fake.given_back());
+}
+
+#[test]
 fn refused_asks_cloudflare_nothing() {
     let fake = Fake::new(|_| {});
     let app = fake.app();
@@ -745,7 +752,7 @@ fn a_list_that_was_not_read_whole_is_an_ordinary_failure() {
             w.page_size = 1;
             w.broken_page = Some(2);
         },
-        |w| w.no_pages = true,
+        |w| w.no_total = true,
     ];
     for fault in faults {
         let (fake, target) = made(fault);

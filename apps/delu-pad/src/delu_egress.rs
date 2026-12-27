@@ -173,7 +173,75 @@ impl LlmClient for NoProvider {
 /// turns it on — the AI draft gate does not apply to it.
 #[cfg(not(target_family = "wasm"))]
 pub(crate) fn sync_http() -> HttpArc {
-    lazy_http()
+    waits_for_the_address(lazy_http())
+}
+
+/// `inner`, for a sync server whose address may still be starting. Cloudflare answers a new
+/// `workers.dev` address with its own "error code: 1042" page, on and off, for about half a
+/// minute after it first answered well. Nothing reached the server then, so the same request
+/// goes again after a growing pause, about a minute in all. A server that is gone answers the
+/// same page, so the requests are few. Any other answer, our server's own 404 too, is passed on.
+/// Not on the web: the browser keeps a page without CORS headers from the app.
+#[cfg(not(target_family = "wasm"))]
+pub(crate) fn waits_for_the_address(inner: HttpArc) -> HttpArc {
+    Arc::new(WaitsForTheAddress(inner))
+}
+
+#[cfg(not(target_family = "wasm"))]
+struct WaitsForTheAddress(HttpArc);
+
+/// The pauses before a request goes again, in seconds (milliseconds in tests).
+#[cfg(not(target_family = "wasm"))]
+const ADDRESS_PAUSES: [u64; 6] = [2, 3, 5, 10, 20, 20];
+
+#[cfg(not(target_family = "wasm"))]
+async fn address_pause(length: u64) {
+    delu_llm::pause(if cfg!(test) {
+        std::time::Duration::from_millis(length)
+    } else {
+        std::time::Duration::from_secs(length)
+    })
+    .await;
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn not_served_yet(response: &HttpResponse) -> bool {
+    response.status == 404 && response.body.trim_ascii() == b"error code: 1042"
+}
+
+#[cfg(not(target_family = "wasm"))]
+impl HttpClient for WaitsForTheAddress {
+    fn send(&self, request: HttpRequest) -> PortFuture<'_, Result<HttpResponse, PortError>> {
+        Box::pin(async move {
+            for pause in ADDRESS_PAUSES {
+                let response = self.0.send(request.clone()).await?;
+                if !not_served_yet(&response) {
+                    return Ok(response);
+                }
+                address_pause(pause).await;
+            }
+            self.0.send(request).await
+        })
+    }
+    fn send_with_progress(
+        &self,
+        request: HttpRequest,
+        progress: delu_ports::ProgressReporter,
+    ) -> PortFuture<'_, Result<HttpResponse, PortError>> {
+        Box::pin(async move {
+            for pause in ADDRESS_PAUSES {
+                let response = self
+                    .0
+                    .send_with_progress(request.clone(), progress.clone())
+                    .await?;
+                if !not_served_yet(&response) {
+                    return Ok(response);
+                }
+                address_pause(pause).await;
+            }
+            self.0.send_with_progress(request, progress).await
+        })
+    }
 }
 
 /// The web build's Delu Sync transport, behind the `Send + Sync` bound the
@@ -709,6 +777,57 @@ mod tests {
         let err = futures::executor::block_on(built.client.complete(req)).unwrap_err();
         assert!(err.to_string().contains("needs an AI"), "{err}");
     }
+
+    /// Answers the requests on loopback: Cloudflare's "not served yet" page `pages` times,
+    /// then our server's own 404. The count is of the requests that arrived.
+    #[cfg(not(target_family = "wasm"))]
+    fn starting_server(pages: u32) -> (String, Arc<std::sync::atomic::AtomicU32>) {
+        use std::io::{Read as _, Write as _};
+        use std::sync::atomic::{AtomicU32, Ordering};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let url = format!(
+            "http://{}/v1/vaults",
+            listener.local_addr().expect("address")
+        );
+        let asked = Arc::new(AtomicU32::new(0));
+        let count = asked.clone();
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                // A GET with no body: one read holds it.
+                let _ = stream.read(&mut [0; 4096]);
+                let body = if count.fetch_add(1, Ordering::SeqCst) < pages {
+                    "error code: 1042\n"
+                } else {
+                    r#"{"error":{"code":"not_found"}}"#
+                };
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 404 X\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+            }
+        });
+        (url, asked)
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn sync_asks_again_only_while_the_address_is_not_served() {
+        use std::sync::atomic::Ordering;
+        let ask = |pages| {
+            let (url, asked) = starting_server(pages);
+            let request = HttpRequest::new(delu_ports::HttpMethod::Get, url);
+            let answer = futures::executor::block_on(sync_http().send(request)).expect("answer");
+            let body = String::from_utf8_lossy(&answer.body).into_owned();
+            (body, asked.load(Ordering::SeqCst))
+        };
+        let own = r#"{"error":{"code":"not_found"}}"#.to_owned();
+        assert_eq!(ask(0), (own.clone(), 1), "our own 404 is passed on");
+        assert_eq!(ask(2), (own, 3));
+        // It does not ask for ever.
+        assert_eq!(ask(u32::MAX), ("error code: 1042\n".to_owned(), 7));
+    }
+
     #[test]
     fn the_client_gate_blocks_every_completion_while_held() {
         let mock = Arc::new(MockLlm::new());

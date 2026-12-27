@@ -383,8 +383,9 @@ pub(crate) fn result(response: &HttpResponse) -> Option<Value> {
     (body["success"] == true).then(|| body["result"].take())
 }
 
-/// One page of a list, and how many pages there are. `None` when the answer does not say
-/// both, so that a list cannot pass for whole without saying so.
+/// One page of a list, and how many pages there are. Cloudflare says how many items there
+/// are in all and how many go on a page. `None` when the answer does not say both, so that a
+/// list cannot pass for whole without saying so.
 pub(crate) fn page(response: &HttpResponse) -> Option<(Vec<Value>, u64)> {
     if !response.is_success() {
         return None;
@@ -393,9 +394,11 @@ pub(crate) fn page(response: &HttpResponse) -> Option<(Vec<Value>, u64)> {
     if body["success"] != true {
         return None;
     }
-    let pages = body["result_info"]["total_pages"].as_u64()?;
+    let info = &body["result_info"];
+    let total = info["total_count"].as_u64()?;
+    let per_page = info["per_page"].as_u64().filter(|n| *n > 0)?;
     match body["result"].take() {
-        Value::Array(items) => Some((items, pages)),
+        Value::Array(items) => Some((items, total.div_ceil(per_page))),
         _ => None,
     }
 }
@@ -428,4 +431,31 @@ pub(crate) fn query(pairs: &[(&str, &str)]) -> String {
         .map(|(k, v)| format!("{k}={}", encode(v)))
         .collect::<Vec<_>>()
         .join("&")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pages(info: &Value) -> Option<u64> {
+        let body = json!({ "success": true, "result": [], "result_info": info });
+        let response = HttpResponse {
+            status: 200,
+            headers: Vec::new(),
+            body: body.to_string().into_bytes(),
+        };
+        page(&response).map(|(_, pages)| pages)
+    }
+
+    #[test]
+    fn the_pages_of_a_list_come_from_its_size() {
+        let listed = |total, per| pages(&json!({ "total_count": total, "per_page": per }));
+        assert_eq!(listed(7, 100), Some(1));
+        assert_eq!(listed(100, 100), Some(1));
+        assert_eq!(listed(101, 100), Some(2));
+        assert_eq!(listed(7, 0), None);
+        assert_eq!(pages(&json!({ "per_page": 100 })), None);
+        assert_eq!(pages(&json!({ "total_count": 7 })), None);
+        assert_eq!(pages(&Value::Null), None);
+    }
 }

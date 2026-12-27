@@ -56,6 +56,8 @@ pub use factory::{
 };
 pub use fetch_http::FetchHttp;
 #[cfg(not(target_family = "wasm"))]
+pub use fetch_http::pause;
+#[cfg(not(target_family = "wasm"))]
 pub use http_port::NativeHttp;
 pub use models::{
     DiscoveredLocalServer, KeyCheckError, LLAMACPP_8080_ROOT, LLAMACPP_ROOT, LMSTUDIO_ROOT,
