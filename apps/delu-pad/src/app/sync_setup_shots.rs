@@ -22,7 +22,7 @@ use crate::shared_store::SharedStore;
 const SERVER: &str = "https://delupad-sync.mika.example.com";
 const VAULT: &str = "7K2Q4M9X8T3A6BPDK5R92W7C9H";
 
-const SCREENS: [&str; 33] = [
+const SCREENS: [&str; 40] = [
     "off",
     "before",
     "wait",
@@ -56,6 +56,17 @@ const SCREENS: [&str; 33] = [
     "phone",
     "phone-join",
     "off-no-cloudflare",
+    "update",
+    "updating",
+    "updated",
+    "password",
+    "remove",
+    "removed",
+    "gone",
+];
+/// Screens of a synced copy on a server Delupad made, with its rows.
+const CHANGES: [&str; 7] = [
+    "on", "update", "updating", "updated", "password", "remove", "gone",
 ];
 
 fn settle(cx: &mut HeadlessAppContext, any: AnyWindowHandle) {
@@ -155,7 +166,8 @@ fn picture(screen: &str, (w, h): (f32, f32), look: &str, to: &std::path::Path) {
         w.sync.native.delu_secrets = Some(Arc::new(delu_ports::MemorySecretStore::new()));
     });
 
-    let on = matches!(screen, "on-first" | "add" | "in" | "on" | "limit" | "full");
+    let changes = CHANGES.contains(&screen);
+    let on = changes || matches!(screen, "on-first" | "add" | "in" | "limit" | "full");
     let half = matches!(
         screen,
         "ready" | "paused" | "key" | "key-saved" | "paused-key"
@@ -171,8 +183,14 @@ fn picture(screen: &str, (w, h): (f32, f32), look: &str, to: &std::path::Path) {
         } else {
             String::new()
         };
-        p.delu_cf_account = "Mika\u{2019}s account".into();
-        p.delu_cf_worker = "delupad-sync".into();
+        p.delu_made = (screen != "removed").then(|| prefs::Made {
+            address: SERVER.into(),
+            account: "Mika\u{2019}s account".into(),
+            account_id: delu_cloudflare::fake::ACCOUNT.into(),
+            worker: "delupad-sync".into(),
+            worker_id: "abc123".into(),
+            adopted: false,
+        });
         p.delu_last_sync_secs = now / 1000 - 180;
         p.delu_paused = false;
         p.delu_deleting = false;
@@ -221,7 +239,7 @@ fn picture(screen: &str, (w, h): (f32, f32), look: &str, to: &std::path::Path) {
             };
             let ui = cx.global_mut::<SyncUi>();
             ui.devices = vec![device("This computer", true)];
-            if matches!(screen, "on" | "in" | "limit" | "full") {
+            if changes || matches!(screen, "in" | "limit" | "full") {
                 ui.devices.push(device("Pixel 9", false));
             }
             if screen == "in" {
@@ -231,6 +249,8 @@ fn picture(screen: &str, (w, h): (f32, f32), look: &str, to: &std::path::Path) {
         match screen {
             "off" | "off-no-cloudflare" | "paused" | "paused-key" | "phone" | "on-first" | "in"
             | "on" | "limit" | "full" => {}
+            "updated" => w.show_toast("Server updated", cx),
+            "removed" => w.show_toast("Server removed. Your notes are still on this device.", cx),
             "key" | "key-saved" => w.dsync_key_open(cx),
             "add" => w.dsync_show_for_test(cx, 3),
             "address" => w.dsync_show_for_test(cx, 0),
@@ -244,6 +264,14 @@ fn picture(screen: &str, (w, h): (f32, f32), look: &str, to: &std::path::Path) {
     if screen == "key-saved" {
         ws.update(&mut cx, |w, cx| {
             w.dsync_key_kept("Saved in Documents".to_owned(), cx);
+        });
+    }
+    if changes {
+        cx.update(|cx| {
+            let ui = cx.global_mut::<SyncUi>();
+            ui.password_stored = true;
+            // The row is gone once it is updated; the fake server is this build's own.
+            ui.server_update = screen != "updated";
         });
     }
     // Secrets and keys are made on the background executor, and the arrivals run out.

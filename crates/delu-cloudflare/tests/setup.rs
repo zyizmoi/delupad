@@ -7,7 +7,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use delu_cloudflare::fake::{Fake, OTHER, back, files, link_parts};
-use delu_cloudflare::{AlreadyThere, Cloudflare, Config, Ended, NotStarted, Setup, State, Why};
+use delu_cloudflare::{
+    AlreadyThere, Change, Cloudflare, Config, Ended, NotStarted, Setup, State, Target, Why,
+};
 use delu_ports::{HttpClient, HttpRequest, HttpResponse, PortError, PortFuture};
 use futures::executor::block_on;
 
@@ -51,9 +53,15 @@ fn exchange(request: &HttpRequest) -> Option<HttpResponse> {
     stream.read_to_end(&mut answer).ok()?;
     let text = String::from_utf8_lossy(&answer);
     let (head, body) = text.split_once("\r\n\r\n")?;
+    let headers = head
+        .lines()
+        .skip(1)
+        .filter_map(|line| line.split_once(": "))
+        .map(|(name, value)| (name.to_owned(), value.to_owned()))
+        .collect();
     Some(HttpResponse {
         status: head.split_whitespace().nth(1)?.parse().ok()?,
-        headers: Vec::new(),
+        headers,
         body: body.as_bytes().to_vec(),
     })
 }
@@ -560,4 +568,359 @@ fn an_account_id_is_not_printed() {
     assert_eq!(next(&mut setup), State::SettingUp);
     let shown = format!("{:?}", next(&mut setup));
     assert!(shown.contains("Work") && !shown.contains(OTHER), "{shown}");
+}
+
+const OLD: &str = "0123456789abcdef0123456789abcdef";
+
+/// A change the person allows; a password it asks to keep is kept.
+fn change(fake: &Fake, change: Change, target: Target) -> Vec<State> {
+    change_over(fake, Arc::new(Plain), change, target)
+}
+
+fn change_over(
+    fake: &Fake,
+    http: Arc<dyn HttpClient + Send + Sync>,
+    change: Change,
+    target: Target,
+) -> Vec<State> {
+    let app = fake.app();
+    let mut setup = app.change(http, change, target).unwrap();
+    allow(&mut setup);
+    let mut states = Vec::new();
+    while let Some(state) = block_on(setup.next()) {
+        if matches!(state, State::KeepPassword { .. }) {
+            setup.password_kept();
+        }
+        states.push(state);
+    }
+    states
+}
+
+/// A fake with a server of an earlier set-up in it.
+fn made(change_world: impl FnOnce(&mut delu_cloudflare::fake::World)) -> (Fake, Target) {
+    let fake = Fake::new(|_| {});
+    let target = fake.has_server("delupad-sync", OLD);
+    change_world(&mut fake.world.lock().unwrap());
+    (fake, target)
+}
+
+/// Every request that could change something in the account.
+fn writes(fake: &Fake) -> Vec<String> {
+    fake.log()
+        .into_iter()
+        .filter(|line| !line.starts_with("GET ") && !line.contains("/oauth2/"))
+        .collect()
+}
+
+#[test]
+fn an_update_sends_no_password_and_drops_none() {
+    let (fake, target) = made(|w| w.version = Some(0));
+    let states = change(&fake, Change::Update, target);
+    assert_eq!(states.last(), Some(&State::Changed), "{states:?}");
+    let world = fake.world.lock().unwrap();
+    assert_eq!((world.updates, world.secret.as_str()), (1, OLD));
+    drop(world);
+    assert_eq!(writes(&fake).len(), 1);
+    assert!(fake.given_back());
+}
+
+#[test]
+fn a_server_another_device_updated_is_not_uploaded_again() {
+    let (fake, target) = made(|_| {});
+    let states = change(&fake, Change::Update, target);
+    assert_eq!(states.last(), Some(&State::Changed), "{states:?}");
+    assert_eq!(writes(&fake), [""; 0]);
+}
+
+/// It may be newer than this build's: nothing is put over a server that did not say.
+#[test]
+fn a_server_that_does_not_say_its_version_is_not_uploaded_over() {
+    let (fake, target) = made(|w| w.version = None);
+    let states = change(&fake, Change::Update, target);
+    let end = ended(&states);
+    assert_eq!((end.why, end.unchanged), (Why::Offline, true));
+    assert_eq!(writes(&fake), [""; 0]);
+    assert!(fake.given_back());
+}
+
+#[test]
+fn a_new_password_is_asked_to_be_kept_before_the_server_takes_it() {
+    let (fake, target) = made(|_| {});
+    let app = fake.app();
+    let mut setup = app
+        .change(Arc::new(Plain), Change::ResetPassword, target)
+        .unwrap();
+    allow(&mut setup);
+    assert_eq!(next(&mut setup), State::SettingUp);
+    let State::KeepPassword { password, .. } = next(&mut setup) else {
+        panic!("expected the password")
+    };
+    assert_ne!(password.expose(), OLD);
+    assert_eq!(password.expose().len(), 32);
+    assert_eq!(writes(&fake), [""; 0], "not sent before it is kept");
+    setup.password_kept();
+    assert_eq!(rest(&mut setup).last(), Some(&State::Changed));
+    assert_eq!(fake.world.lock().unwrap().secret, password.expose());
+    assert!(fake.given_back());
+}
+
+#[test]
+fn cancel_while_the_password_is_being_kept_changes_nothing() {
+    let (fake, target) = made(|_| {});
+    let app = fake.app();
+    let mut setup = app
+        .change(Arc::new(Plain), Change::ResetPassword, target)
+        .unwrap();
+    allow(&mut setup);
+    assert_eq!(next(&mut setup), State::SettingUp);
+    assert!(matches!(next(&mut setup), State::KeepPassword { .. }));
+    setup.cancel();
+    let states = rest(&mut setup);
+    let end = ended(&states);
+    assert_eq!((end.why, end.unchanged), (Why::Cancelled, true));
+    assert_eq!(fake.world.lock().unwrap().secret, OLD);
+    assert_eq!(writes(&fake), [""; 0]);
+    assert!(fake.given_back());
+}
+
+#[test]
+fn remove_deletes_only_the_worker_with_the_kept_id() {
+    let fake = Fake::new(|w| {
+        w.workers.push("delupad-sync-2".into());
+        w.page_size = 1;
+    });
+    let target = fake.has_server("delupad-sync", OLD);
+    let states = change(&fake, Change::Remove, target);
+    assert_eq!(states.last(), Some(&State::Changed), "{states:?}");
+    assert_eq!(fake.workers(), ["personal-site", "delupad-sync-2"]);
+    assert_eq!(fake.asked("DELETE "), 1);
+    assert!(fake.given_back());
+}
+
+#[test]
+fn another_account_is_said_and_nothing_is_touched() {
+    for job in [Change::Update, Change::ResetPassword, Change::Remove] {
+        let (fake, target) = made(|w| w.accounts = vec![(OTHER, "Mine")]);
+        let states = change(&fake, job, target);
+        let end = ended(&states);
+        assert_eq!(
+            (end.why, end.unchanged),
+            (Why::OtherAccount, true),
+            "{job:?}"
+        );
+        assert_eq!(writes(&fake), [""; 0]);
+        assert!(fake.given_back());
+    }
+}
+
+/// Gone ends an update and a reset; for a removal it is what was asked for.
+fn assert_gone(job: Change, states: &[State]) {
+    if job == Change::Remove {
+        assert_eq!(states.last(), Some(&State::Changed), "{states:?}");
+    } else {
+        assert_eq!(ended(states).why, Why::Gone, "{job:?}");
+    }
+}
+
+#[test]
+fn a_server_is_gone_only_when_the_whole_list_says_so() {
+    for job in [Change::Update, Change::ResetPassword, Change::Remove] {
+        // Not there at all, and another Worker under its name.
+        let (absent, target) = made(|w| w.workers.retain(|n| n != "delupad-sync"));
+        assert_gone(job, &change(&absent, job, target));
+        let (anew, target) = made(|w| {
+            w.other_ids.push(("delupad-sync".into(), "f".repeat(32)));
+        });
+        assert_gone(job, &change(&anew, job, target));
+        assert_eq!(writes(&anew), [""; 0]);
+        assert_eq!(anew.workers(), ["personal-site", "delupad-sync"]);
+    }
+}
+
+#[test]
+fn a_list_that_was_not_read_whole_is_an_ordinary_failure() {
+    type Fault = fn(&mut delu_cloudflare::fake::World);
+    let faults: [Fault; 2] = [
+        |w| {
+            w.page_size = 1;
+            w.broken_page = Some(2);
+        },
+        |w| w.no_pages = true,
+    ];
+    for fault in faults {
+        let (fake, target) = made(fault);
+        let end_states = change(&fake, Change::Remove, target);
+        let end = ended(&end_states);
+        assert_eq!((end.why, end.unchanged), (Why::Failed, true));
+        assert_eq!(writes(&fake), [""; 0]);
+    }
+}
+
+#[test]
+fn a_refused_change_leaves_the_server_as_it_was() {
+    for job in [Change::Update, Change::ResetPassword] {
+        let (fake, target) = made(|w| {
+            w.version = Some(0);
+            w.write_status = Some(403);
+        });
+        let states = change(&fake, job, target);
+        let end = ended(&states);
+        assert_eq!((end.why, end.unchanged), (Why::Failed, true), "{job:?}");
+        let world = fake.world.lock().unwrap();
+        assert_eq!((world.updates, world.secret.as_str()), (0, OLD));
+    }
+    let (fake, target) = made(|w| w.write_status = Some(403));
+    assert_eq!(
+        ended(&change(&fake, Change::Remove, target)).why,
+        Why::Failed
+    );
+    assert_eq!(fake.workers(), ["personal-site", "delupad-sync"]);
+}
+
+#[test]
+fn an_answer_lost_on_the_way_is_not_called_unchanged() {
+    for applied in [false, true] {
+        for job in [Change::Update, Change::ResetPassword] {
+            let (fake, target) = made(|w| {
+                w.version = Some(0);
+                w.cut_write = Some(applied);
+            });
+            let states = change(&fake, job, target);
+            let end = ended(&states);
+            assert_eq!((end.why, end.unchanged), (Why::Offline, false), "{job:?}");
+            assert!(fake.given_back());
+        }
+    }
+    // A delete whose answer is lost is asked again, and finds it done.
+    let (fake, target) = made(|w| w.cut_write = Some(true));
+    let states = change(&fake, Change::Remove, target);
+    assert_eq!(states.last(), Some(&State::Changed), "{states:?}");
+    // One that never arrives leaves the server.
+    let (fake, target) = made(|w| w.cut_write = Some(false));
+    let states = change(&fake, Change::Remove, target);
+    let end = ended(&states);
+    assert_eq!((end.why, end.unchanged), (Why::Failed, false));
+    assert_eq!(fake.workers(), ["personal-site", "delupad-sync"]);
+}
+
+/// A connection that is lost at this request.
+struct LostAt(&'static str);
+
+impl HttpClient for LostAt {
+    fn send(&self, request: HttpRequest) -> PortFuture<'_, Result<HttpResponse, PortError>> {
+        if request.url.contains(self.0) {
+            return Box::pin(async { Err(PortError::Io("lost".into())) });
+        }
+        Plain.send(request)
+    }
+}
+
+#[test]
+fn a_connection_lost_before_the_change_leaves_the_server() {
+    for job in [Change::Update, Change::ResetPassword, Change::Remove] {
+        let (fake, target) = made(|w| w.version = Some(0));
+        let states = change_over(&fake, Arc::new(LostAt("/workers?page=")), job, target);
+        let end = ended(&states);
+        assert_eq!((end.why, end.unchanged), (Why::Offline, true), "{job:?}");
+        assert_eq!(writes(&fake), [""; 0]);
+    }
+}
+
+#[test]
+fn cancel_and_refusal_at_cloudflare_change_nothing() {
+    let (fake, target) = made(|_| {});
+    let app = fake.app();
+    for refuse in [false, true] {
+        let mut setup = app
+            .change(Arc::new(Plain), Change::Remove, target.clone())
+            .unwrap();
+        let (port, state) = link(&mut setup);
+        if refuse {
+            let _ = back(port, &format!("error=access_denied&state={state}"));
+        } else {
+            setup.cancel();
+        }
+        let states = rest(&mut setup);
+        let end = ended(&states);
+        let why = if refuse { Why::Refused } else { Why::Cancelled };
+        assert_eq!((end.why, end.unchanged), (why, true));
+    }
+    assert_eq!(fake.log(), [""; 0]);
+}
+
+/// A set-up that takes over the server that is there.
+fn take_over(fake: &Fake) -> Vec<State> {
+    let app = fake.app();
+    let mut setup = start(&app);
+    allow(&mut setup);
+    let mut states = Vec::new();
+    while let Some(state) = block_on(setup.next()) {
+        match state {
+            State::AlreadyThere(_) => setup.use_existing(),
+            State::KeepPassword { .. } => {
+                assert_eq!(writes(fake), [""; 0], "kept before it is sent");
+                setup.password_kept();
+            }
+            _ => {}
+        }
+        states.push(state);
+    }
+    states
+}
+
+#[test]
+fn the_server_there_is_taken_over_with_a_new_password_and_nothing_else() {
+    let fake = Fake::new(|_| {});
+    fake.has_server("delupad-sync", OLD);
+    let states = take_over(&fake);
+    let Some(State::Done(server)) = states.last() else {
+        panic!("{states:?}")
+    };
+    assert_eq!(server.worker, "delupad-sync");
+    assert_eq!(server.account_id, delu_cloudflare::fake::ACCOUNT);
+    assert_ne!(server.password.expose(), OLD);
+    assert_eq!(fake.world.lock().unwrap().secret, server.password.expose());
+    assert_eq!(writes(&fake).len(), 1, "only the password");
+    assert_eq!(fake.workers(), ["personal-site", "delupad-sync"]);
+    assert!(fake.given_back());
+    let shown = format!("{server:?}");
+    assert!(!shown.contains(&server.account_id) && !shown.contains(&server.worker_id));
+}
+
+#[test]
+fn a_worker_that_is_not_a_delupad_server_is_left_alone() {
+    let fake = Fake::new(|w| {
+        w.workers.push("delupad-sync".into());
+        w.version = None;
+    });
+    let states = take_over(&fake);
+    let end = ended(&states);
+    assert_eq!((end.why, end.unchanged), (Why::NotOurs, true));
+    assert_eq!(writes(&fake), [""; 0]);
+    assert_eq!(fake.workers(), ["personal-site", "delupad-sync"]);
+}
+
+#[test]
+fn a_taken_over_server_is_not_removed_when_the_password_is_refused() {
+    let fake = Fake::new(|w| w.write_status = Some(403));
+    fake.has_server("delupad-sync", OLD);
+    let states = take_over(&fake);
+    assert_eq!(ended(&states).why, Why::Failed);
+    assert_eq!(fake.workers(), ["personal-site", "delupad-sync"]);
+    assert_eq!(fake.asked("DELETE "), 0);
+}
+
+#[test]
+fn only_the_names_a_setup_takes_can_be_changed() {
+    let account = || delu_cloudflare::Account {
+        id: delu_cloudflare::fake::ACCOUNT.to_owned(),
+        name: "Mine".to_owned(),
+    };
+    for name in ["personal-site", "delupad-sync-10", "Delupad-Sync", ""] {
+        assert!(Target::new(account(), name, "abc").is_none(), "{name}");
+    }
+    assert!(Target::new(account(), "delupad-sync-9", "a/b").is_none());
+    let target = Target::new(account(), "delupad-sync", "abc123").unwrap();
+    let shown = format!("{target:?}");
+    assert!(!shown.contains(delu_cloudflare::fake::ACCOUNT) && !shown.contains("abc123"));
 }

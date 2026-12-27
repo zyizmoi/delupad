@@ -20,7 +20,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::{Value, json};
 
-use crate::{Cloudflare, Config, ServerFiles};
+use crate::{Account, Cloudflare, Config, ServerFiles, Target};
 
 pub const ACCOUNT: &str = "abababababababababababababababab";
 pub const OTHER: &str = "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd";
@@ -64,6 +64,22 @@ pub struct World {
     pub unconfirmed: Option<&'static str>,
     /// The Workers this set-up claimed, with their tag.
     pub claimed: Vec<(String, String)>,
+    /// The version the new address says on its own answers; `None`: not a Delupad server.
+    pub version: Option<u32>,
+    /// Ids of Workers that are not the ones their name makes: made anew under the name.
+    pub other_ids: Vec<(String, String)>,
+    /// How many Workers a page of the list holds (0: all).
+    pub page_size: usize,
+    /// The list of Workers says no number of pages.
+    pub no_pages: bool,
+    /// This page of the list is answered with a 500.
+    pub broken_page: Option<u64>,
+    /// A change to a Worker that is there (update, password, delete) gets this status.
+    pub write_status: Option<u16>,
+    /// Such a change is lost on the way back, after it was made (`true`) or before.
+    pub cut_write: Option<bool>,
+    /// The updates made.
+    pub updates: u32,
 }
 
 #[derive(Clone)]
@@ -78,6 +94,7 @@ impl Fake {
             accounts: vec![(ACCOUNT, "Mine")],
             workers: vec!["personal-site".into()],
             name: Some("someone".into()),
+            version: Some(crate::SERVER_VERSION),
             ..World::default()
         };
         change(&mut world);
@@ -124,6 +141,20 @@ impl Fake {
 
     pub fn workers(&self) -> Vec<String> {
         self.world.lock().unwrap().workers.clone()
+    }
+
+    /// A server of an earlier set-up, as the app knows it: the Worker `worker` with its
+    /// password, in [`ACCOUNT`].
+    pub fn has_server(&self, worker: &str, password: &str) -> Target {
+        let mut world = self.world.lock().unwrap();
+        world.workers.push(worker.to_owned());
+        password.clone_into(&mut world.secret);
+        let id = id_of(&world, worker);
+        let account = Account {
+            id: ACCOUNT.to_owned(),
+            name: "Mine".to_owned(),
+        };
+        Target::new(account, worker, &id).unwrap()
     }
 
     pub fn given_back(&self) -> bool {
@@ -223,10 +254,17 @@ fn answer(
             world.good_answers += 1;
             return Some((204, String::new()));
         }
+        if world.version.is_none() {
+            return Some((404, "<h1>Not found</h1>".into()));
+        }
         return Some((
             403,
             json!({ "error": { "code": "creation_closed" } }).to_string(),
         ));
+    }
+    // The server's other routes: this one holds no library.
+    if path.starts_with("/v1/") {
+        return Some((404, json!({ "error": { "code": "not_found" } }).to_string()));
     }
     assert!(
         head.to_ascii_lowercase()
@@ -247,6 +285,52 @@ fn answer(
         .strip_prefix("scripts/")
         .map(|w| w.split(['/', '?']).next().unwrap_or(w));
     match (method, rest, worker) {
+        ("GET", one, _) if one.starts_with("workers?page=") => {
+            let page: u64 = one["workers?page=".len()..]
+                .split('&')
+                .next()
+                .unwrap()
+                .parse()
+                .unwrap();
+            if world.broken_page == Some(page) {
+                return no(500, 10002);
+            }
+            let size = match world.page_size {
+                0 => world.workers.len().max(1),
+                n => n,
+            };
+            let pages = world.workers.len().div_ceil(size);
+            let listed: Vec<Value> = world
+                .workers
+                .iter()
+                .skip((usize::try_from(page).unwrap() - 1) * size)
+                .take(size)
+                .map(|w| json!({ "id": id_of(world, w), "name": w }))
+                .collect();
+            let mut answer = json!({ "success": true, "result": listed });
+            if !world.no_pages {
+                answer["result_info"] = json!({ "page": page, "total_pages": pages });
+            }
+            Some((200, answer.to_string()))
+        }
+        ("PUT", one, Some(_)) if one.ends_with("/secrets") => {
+            let asked: Value = serde_json::from_slice(body).unwrap();
+            assert_eq!(asked["name"], "DELU_SYNC_CREATION_SECRET");
+            assert_eq!(asked["type"], "secret_text");
+            if let Some(status) = world.write_status {
+                return no(status, 10000);
+            }
+            if world.cut_write != Some(false) {
+                asked["text"]
+                    .as_str()
+                    .unwrap()
+                    .clone_into(&mut world.secret);
+            }
+            if world.cut_write.is_some() {
+                return None;
+            }
+            ok(json!({ "name": asked["name"], "type": "secret_text" }))
+        }
         ("GET", "scripts", _) => {
             let listed = world.workers.iter().map(|w| json!({ "id": w })).collect();
             if let Some(name) = world.made_meanwhile.take() {
@@ -270,7 +354,7 @@ fn answer(
             if world.cut_claim {
                 return None;
             }
-            ok(json!({ "id": id_of(&name), "name": name }))
+            ok(json!({ "id": id_of(world, &name), "name": name }))
         }
         ("GET", one, _) if one.starts_with("workers/") => {
             let name = one.trim_start_matches("workers/").to_owned();
@@ -283,15 +367,29 @@ fn answer(
                 .filter(|(n, _)| *n == name)
                 .map(|(_, t)| t)
                 .collect();
-            ok(json!({ "id": id_of(&name), "name": name, "tags": tags }))
+            ok(json!({ "id": id_of(world, &name), "name": name, "tags": tags }))
         }
         ("DELETE", one, _) if one.starts_with("workers/") => {
             let id = one.trim_start_matches("workers/");
             let id = id.split('?').next().unwrap();
-            let before = world.workers.len();
-            world.workers.retain(|w| id_of(w) != id);
+            if let Some(status) = world.write_status {
+                return no(status, 10000);
+            }
+            if world.cut_write == Some(false) {
+                return None;
+            }
+            let gone: Vec<String> = world
+                .workers
+                .iter()
+                .filter(|w| id_of(world, w) == id)
+                .cloned()
+                .collect();
+            world.workers.retain(|w| !gone.contains(w));
             assert!(world.workers.iter().any(|w| w == "personal-site"));
-            if world.workers.len() == before {
+            if std::mem::take(&mut world.cut_write) == Some(true) {
+                return None;
+            }
+            if gone.is_empty() {
                 return no(404, 10007);
             }
             ok(Value::Null)
@@ -319,16 +417,50 @@ fn answer(
             ok(json!({ "subdomain": name }))
         }
         ("PUT", _, Some(name)) => {
+            let text = String::from_utf8_lossy(body);
+            let metadata = text.split("application/json\r\n\r\n").nth(1).unwrap();
+            let metadata: Value =
+                serde_json::from_str(metadata.split("\r\n--").next().unwrap()).unwrap();
+            assert_eq!(metadata["observability"]["enabled"], false);
+            assert!(text.contains("\0asm-test-module"));
+            if metadata.get("keep_bindings").is_some() {
+                // An update: no password goes out, none is dropped, the storage stays.
+                assert_eq!(metadata["keep_bindings"], json!(["secret_text"]));
+                assert!(metadata.get("migrations").is_none());
+                let kinds: Vec<&str> = metadata["bindings"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|b| b["type"].as_str().unwrap())
+                    .collect();
+                assert_eq!(
+                    kinds,
+                    [
+                        "durable_object_namespace",
+                        "ratelimit",
+                        "ratelimit",
+                        "ratelimit"
+                    ]
+                );
+                assert!(!text.contains(&world.secret));
+                if let Some(status) = world.write_status {
+                    return no(status, 10000);
+                }
+                if world.cut_write != Some(false) {
+                    world.updates += 1;
+                    world.version = Some(crate::SERVER_VERSION);
+                }
+                if world.cut_write.is_some() {
+                    return None;
+                }
+                return ok(json!({ "id": name }));
+            }
             if !world.claimed.iter().any(|(n, _)| n == name) {
                 world.overwritten.push(name.to_owned());
             }
             if let Some(status) = world.upload_status {
                 return no(status, 10000);
             }
-            let text = String::from_utf8_lossy(body);
-            let metadata = text.split("application/json\r\n\r\n").nth(1).unwrap();
-            let metadata: Value =
-                serde_json::from_str(metadata.split("\r\n--").next().unwrap()).unwrap();
             let secret = metadata["bindings"]
                 .as_array()
                 .unwrap()
@@ -339,8 +471,6 @@ fn answer(
                 .as_str()
                 .unwrap()
                 .clone_into(&mut world.secret);
-            assert_eq!(metadata["observability"]["enabled"], false);
-            assert!(text.contains("\0asm-test-module"));
             if world.cut_upload {
                 return None;
             }
@@ -351,7 +481,10 @@ fn answer(
     }
 }
 
-fn id_of(name: &str) -> String {
+fn id_of(world: &World, name: &str) -> String {
+    if let Some((_, id)) = world.other_ids.iter().find(|(other, _)| other == name) {
+        return id.clone();
+    }
     let hex = name
         .bytes()
         .fold(String::new(), |hex, b| hex + &format!("{b:02x}"));
@@ -393,9 +526,14 @@ fn serve(mut stream: TcpStream, world: &Mutex<World>) {
     let mut world = world.lock().unwrap();
     world.log.push(format!("{method} {path}"));
     if let Some((status, text)) = answer(&mut world, method, path, &head, &body) {
+        // Our server says its version on every answer; Cloudflare's own pages none.
+        let version = world
+            .version
+            .filter(|_| path == "/v1/creation" && status != 404)
+            .map_or(String::new(), |v| format!("x-delu-sync-version: {v}\r\n"));
         let _ = write!(
             stream,
-            "HTTP/1.1 {status} X\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{text}",
+            "HTTP/1.1 {status} X\r\n{version}content-length: {}\r\nconnection: close\r\n\r\n{text}",
             text.len()
         );
     }

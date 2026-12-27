@@ -64,8 +64,7 @@ pub(super) fn delu_prefs(on: bool, root: &std::path::Path) {
         p.delu_vault_origin = String::new();
         p.delu_stop = None;
         p.delu_half = None;
-        p.delu_cf_account = String::new();
-        p.delu_cf_worker = String::new();
+        p.delu_made = None;
     });
 }
 

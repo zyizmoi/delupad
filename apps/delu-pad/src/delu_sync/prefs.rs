@@ -143,9 +143,36 @@ pub(crate) struct SyncPrefs {
     /// A copy whose kept key is to be deleted and has not been yet (empty: none). The
     /// keychain can refuse, and nothing else would find the key again.
     pub(crate) delu_key_owed: String,
-    /// The Cloudflare account and Worker of the server Delupad made, for later changes to it.
-    pub(crate) delu_cf_account: String,
-    pub(crate) delu_cf_worker: String,
+    /// The server Delupad made at Cloudflare, for later changes to it (`None`: none known).
+    pub(crate) delu_made: Option<Made>,
+}
+
+/// A server Delupad made: what names it in the person's account. No secret is here, and the
+/// ids reach no log.
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct Made {
+    /// The server's address: the record holds for this server only.
+    pub(crate) address: String,
+    /// The account's name, as the person knows it.
+    pub(crate) account: String,
+    /// Cloudflare's ids of the account and of the Worker.
+    pub(crate) account_id: String,
+    pub(crate) worker_id: String,
+    /// The Worker's name.
+    pub(crate) worker: String,
+    /// The server was there already, and this device took it over: others may sync with it.
+    pub(crate) adopted: bool,
+}
+
+impl std::fmt::Debug for Made {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Made")
+            .field("account", &self.account)
+            .field("worker", &self.worker)
+            .field("adopted", &self.adopted)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Where a set-up stopped, and the one place that says which server, which library and which
@@ -206,8 +233,7 @@ impl SyncPrefs {
             delu_line: None,
             delu_half: None,
             delu_key_owed: String::new(),
-            delu_cf_account: String::new(),
-            delu_cf_worker: String::new(),
+            delu_made: None,
         }
     }
 }
@@ -257,6 +283,19 @@ impl SyncPrefs {
             return bound.to_owned();
         }
         self.delu_server_own.trim().trim_end_matches('/').to_owned()
+    }
+
+    /// The record of the server in use, when it is one Delupad made.
+    pub(crate) fn made(&self) -> Option<&Made> {
+        self.made_at(&self.delu_server_origin())
+    }
+
+    /// The record of the server at `address`, when Delupad made it.
+    pub(crate) fn made_at(&self, address: &str) -> Option<&Made> {
+        let address = address.trim().trim_end_matches('/');
+        self.delu_made
+            .as_ref()
+            .filter(|made| made.address.trim_end_matches('/') == address)
     }
 
     /// Whether a server is set up: a bound vault's, or one the person typed.

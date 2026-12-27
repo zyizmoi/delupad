@@ -225,7 +225,7 @@ impl Workspace {
             .into_iter()
             .chain(notes)
             .collect();
-        body.push(facts(!prefs::get().delu_cf_worker.is_empty()).into_any_element());
+        body.push(facts(prefs::get().made().is_some()).into_any_element());
         let counted = ui.join_preview.is_some();
         let after = ui.consent_return;
         body.extend(

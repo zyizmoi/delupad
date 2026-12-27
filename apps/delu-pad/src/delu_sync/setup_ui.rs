@@ -386,11 +386,11 @@ pub(super) fn end_half(p: &mut prefs::SyncPrefs, joined: bool) -> Option<HalfWay
 
 /// The server in use is not the one Delupad made: nothing is said of it as Cloudflare's.
 fn forget_cloudflare(p: &mut prefs::SyncPrefs) {
-    p.delu_cf_account.clear();
-    p.delu_cf_worker.clear();
+    p.delu_made = None;
 }
 
-/// Lets go of a half-way set-up that was taken out of the settings.
+/// Lets go of a half-way set-up that was taken out of the settings, and of a server that is
+/// gone.
 pub(super) struct Releaser {
     ports: super::dsync::Ports,
     secrets: std::sync::Arc<dyn delu_ports::SecretStore + Send + Sync>,
@@ -398,6 +398,74 @@ pub(super) struct Releaser {
 }
 
 impl Releaser {
+    /// The server Delupad made is gone, or the person had it removed: this device lets go
+    /// of everything that was for it. The notes stay.
+    ///
+    /// Not to be called from inside a window's update: that window would be left out.
+    pub(super) fn forget_server(self, address: &str, cx: &mut App) {
+        let same = |other: &str| other.trim().trim_end_matches('/') == address;
+        let bound = same(&prefs::get().delu_vault_origin);
+        if bound {
+            for window in cx.windows() {
+                if let Some(window) = window.downcast::<Workspace>() {
+                    let _ = window.update(cx, |w, _, cx| w.dsync_turn_off(cx));
+                }
+            }
+        }
+        let mut half = None;
+        let mut vault = String::new();
+        let _ = prefs::update(|p| {
+            if p.delu_half.as_ref().is_some_and(|h| same(&h.server)) {
+                half = take_half(p);
+            }
+            if bound {
+                vault.clone_from(&p.delu_vault_id);
+                super::dsync_ui::unbind(p);
+                p.delu_paused = false;
+                p.delu_old_copy.clear();
+                p.delu_last_sync_secs = 0;
+            }
+            if same(&p.delu_server_own) {
+                p.delu_server_own.clear();
+            }
+            // Another server's record stays.
+            if p.made_at(address).is_some() {
+                forget_cloudflare(p);
+            }
+        });
+        if cx.has_global::<SyncUi>() {
+            let ui = cx.global_mut::<SyncUi>();
+            ui.devices.clear();
+            ui.password_stored = false;
+            ui.server_update = false;
+            ui.delu_error = None;
+            let field = ui.delu_server_own.clone();
+            if same(&field.read(cx).text) {
+                field.update(cx, |f, cx| f.set_text("", cx));
+            }
+        }
+        let secrets = self.secrets.clone();
+        let password = prefs::server_name(address).map(|server| creation_secret_key(&server));
+        let vault = vault.parse::<delu_crypt::VaultId>().ok();
+        cx.spawn(async move |cx| {
+            off_ui!(cx, async move {
+                if let Some(key) = password {
+                    let _ = secrets.delete(&key).await;
+                }
+                if let Some(vault) = vault {
+                    let store = super::dsync::platform_state_store();
+                    let _ = super::dsync::clear_vault_state(&store, vault).await;
+                }
+            })
+            .await;
+        })
+        .detach();
+        if let Some(half) = half {
+            self.release(half, cx);
+        }
+        cx.refresh_windows();
+    }
+
     /// Deletes the kept key. A copy this device does not use goes too, and the server is
     /// asked to delete what "Turn on" may have sent it. The copy in use is never asked for.
     pub(super) fn release(self, half: HalfWay, cx: &mut App) {
@@ -552,6 +620,20 @@ pub(super) fn off_page(
                 .on_click(cx.listener(|w, _, _, cx| w.dsync_setup_start(cx)));
             let now = (!half.kept.is_empty())
                 .then_some("You\u{2019}ve saved your key. It works once sync is on.");
+            // A server this device made at Cloudflare can be taken away again. One it
+            // only took over may be in use elsewhere, and a typed one is not Delupad's.
+            let made = half.cloudflare
+                && cloudflare_offered()
+                && prefs::get()
+                    .made_at(&half.server)
+                    .is_some_and(|made| !made.adopted);
+            let way_back = if made {
+                link("delu-cf-remove-half", "Remove the server\u{2026}")
+                    .on_click(cx.listener(|w, _, _, cx| w.dsync_cf_remove_open(cx)))
+            } else {
+                link("delu-start-again", "Start again")
+                    .on_click(cx.listener(|w, _, _, cx| w.dsync_start_again(cx)))
+            };
             let again = div()
                 .flex()
                 .flex_wrap()
@@ -562,10 +644,7 @@ pub(super) fn off_page(
                 .text_size(px(if compact() { 13.5 } else { 12.5 }))
                 .text_color(delu::color(Token::Ink3))
                 .child("Changed your mind?")
-                .child(
-                    link("delu-start-again", "Start again")
-                        .on_click(cx.listener(|w, _, _, cx| w.dsync_start_again(cx))),
-                );
+                .child(way_back);
             div()
                 .w_full()
                 .flex()

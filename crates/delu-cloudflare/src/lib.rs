@@ -25,7 +25,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use delu_ports::{HttpClient, SecretValue};
-use futures::channel::mpsc;
+use futures::channel::{mpsc, oneshot};
 
 /// The id of Delupad's public sign-in client. Empty: the client does not exist yet, and
 /// until it does the set-up reports itself as not available.
@@ -35,6 +35,10 @@ pub const CLIENT_ID: &str = "";
 /// sign-in client as `http://localhost:<port>/callback`. Unassigned by IANA (47558-47623),
 /// below the range systems hand out themselves, and not wrangler's 8976.
 pub const PORTS: [u16; 3] = [47613, 47614, 47615];
+
+/// The version of the finished server this crate's build puts up
+/// (`delu_sync_server::SERVER_VERSION`; a test holds the two together).
+pub const SERVER_VERSION: u32 = 1;
 
 /// The dashboard page that gives an account its `workers.dev` name.
 pub const WORKERS_PAGE: &str = "https://dash.cloudflare.com/?to=/:account/workers-and-pages";
@@ -114,6 +118,75 @@ impl std::fmt::Debug for Account {
     }
 }
 
+/// The Worker a set-up made or took over, as the app keeps it to change it later. The ids
+/// reach no log: [`std::fmt::Debug`] leaves them out.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Target {
+    account: Account,
+    worker: &'static str,
+    worker_id: String,
+}
+
+impl Target {
+    /// `None` when the words name nothing a set-up could have made: only the names a
+    /// set-up takes can be changed or removed.
+    #[must_use]
+    pub fn new(account: Account, worker: &str, worker_id: &str) -> Option<Self> {
+        let worker = api::known_name(worker)?;
+        api::AccountId::new(&account.id)?;
+        api::is_worker_id(worker_id).then(|| Self {
+            account,
+            worker,
+            worker_id: worker_id.to_owned(),
+        })
+    }
+
+    /// The account the Worker is in.
+    #[must_use]
+    pub fn account(&self) -> &Account {
+        &self.account
+    }
+
+    /// The Worker's name.
+    #[must_use]
+    pub fn worker(&self) -> &'static str {
+        self.worker
+    }
+
+    /// Cloudflare's id of the Worker.
+    #[must_use]
+    pub fn worker_id(&self) -> &str {
+        &self.worker_id
+    }
+}
+
+impl std::fmt::Debug for Target {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Target")
+            .field("account", &self.account)
+            .field("worker", &self.worker)
+            .finish_non_exhaustive()
+    }
+}
+
+/// A change to a server a set-up made.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Change {
+    /// Puts this build's server in its place. What it holds, and its secrets, stay.
+    Update,
+    /// Gives it a new setup password, which is asked to be kept first.
+    ResetPassword,
+    /// Deletes the Worker and all it holds.
+    Remove,
+}
+
+/// What a run of the engine is for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Job {
+    SetUp,
+    Change(Change, Target),
+}
+
 /// A Delupad server is in the account already. The likely reason is that the person syncs
 /// with it on another device and wants to join.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -131,10 +204,12 @@ pub struct AlreadyThere {
 pub(crate) enum Answer {
     Account(String),
     MakeAnother,
+    UseExisting,
+    Kept,
 }
 
-/// The server that was made.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// The server that was made, or taken over.
+#[derive(Clone, PartialEq, Eq)]
 pub struct Server {
     /// `https://…workers.dev`.
     pub address: String,
@@ -144,6 +219,20 @@ pub struct Server {
     pub account: String,
     /// The Worker's name in that account.
     pub worker: &'static str,
+    /// Cloudflare's ids of the account and the Worker, to change it later.
+    pub account_id: String,
+    /// See `account_id`.
+    pub worker_id: String,
+}
+
+// Without the ids, which must reach no log.
+impl std::fmt::Debug for Server {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Server")
+            .field("account", &self.account)
+            .field("worker", &self.worker)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Why a set-up ended without a server.
@@ -157,6 +246,12 @@ pub enum Why {
     EmailNotConfirmed,
     /// The person cancelled here.
     Cancelled,
+    /// The account the server is in was not ticked.
+    OtherAccount,
+    /// The account was read whole, and the Worker is not in it.
+    Gone,
+    /// The Worker to take over does not answer as a Delupad server: it was not touched.
+    NotOurs,
     /// The person pressed Cancel on Cloudflare's page.
     Refused,
     /// The browser or the choice of an account took too long.
@@ -186,6 +281,8 @@ pub struct Ended {
     /// A Worker that may still be in the account because removing it failed: tell the
     /// person its name.
     pub left_behind: Option<&'static str>,
+    /// Nothing was sent that could have changed a server that was there before.
+    pub unchanged: bool,
 }
 
 /// What the screen shows. [`State::Done`] or [`State::Ended`] is the last one.
@@ -195,6 +292,14 @@ pub enum State {
     WaitingForBrowser {
         /// Cloudflare's sign-in page.
         url: String,
+    },
+    /// Keep this setup password, then answer with [`Setup::password_kept`]: the server takes
+    /// it next. `address` is the server's, when it is one a set-up takes over.
+    KeepPassword {
+        /// The server's address, when the engine is the one that knows it.
+        address: Option<String>,
+        /// The password to keep.
+        password: SecretValue,
     },
     /// Several accounts were ticked: answer with [`Setup::choose`].
     ChooseAccount(Vec<Account>),
@@ -208,6 +313,8 @@ pub enum State {
     TakingLonger,
     /// The server answers.
     Done(Server),
+    /// The [`Change`] is made.
+    Changed,
     /// There is no server.
     Ended(Ended),
 }
@@ -258,6 +365,17 @@ impl Setup {
         let _ = self.answers.unbounded_send(Answer::MakeAnother);
     }
 
+    /// Takes over the server that is there with a new setup password, after
+    /// [`State::AlreadyThere`].
+    pub fn use_existing(&self) {
+        let _ = self.answers.unbounded_send(Answer::UseExisting);
+    }
+
+    /// The password of [`State::KeepPassword`] is kept.
+    pub fn password_kept(&self) {
+        let _ = self.answers.unbounded_send(Answer::Kept);
+    }
+
     /// Stops the set-up. What was made is removed and the permission given back before
     /// the last state, which is [`Why::Cancelled`], or [`State::Done`] when it was too late.
     pub fn cancel(&self) {
@@ -306,6 +424,41 @@ impl Cloudflare {
     /// # Errors
     /// [`NotStarted`].
     pub fn start(&self, http: Http) -> Result<Setup, NotStarted> {
+        self.run(http, Job::SetUp)
+    }
+
+    /// Starts a change to the server a set-up made. Its states end with [`State::Changed`]
+    /// or [`State::Ended`].
+    ///
+    /// # Errors
+    /// [`NotStarted`].
+    pub fn change(&self, http: Http, change: Change, target: Target) -> Result<Setup, NotStarted> {
+        self.run(http, Job::Change(change, target))
+    }
+
+    /// The version the server at `address` says it is, asked once and without a password.
+    /// `None` when it says none.
+    pub fn server_version(&self, http: Http, address: &str) -> oneshot::Receiver<Option<u32>> {
+        let (send, answer) = oneshot::channel();
+        let config = self.config.clone();
+        // A test's fake answers for every address, so that none is asked for real.
+        let address = config.server.clone().unwrap_or_else(|| address.to_owned());
+        // A thread that did not start drops the sender, which the caller reads as "none".
+        let _ = std::thread::Builder::new()
+            .name("delu-cloudflare".into())
+            .spawn(move || {
+                let runtime = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build();
+                if let Ok(runtime) = runtime {
+                    let api = api::Api::new(&config, http);
+                    let _ = send.send(runtime.block_on(flow::version(&api, &address)));
+                }
+            });
+        answer
+    }
+
+    fn run(&self, http: Http, job: Job) -> Result<Setup, NotStarted> {
         let files = self
             .server
             .filter(|_| self.available())
@@ -318,6 +471,8 @@ impl Cloudflare {
         let cancelled = Arc::new(AtomicBool::new(false));
         let flow = flow::Flow {
             config: self.config.clone(),
+            job,
+            unchanged: true,
             files,
             http,
             states,

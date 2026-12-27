@@ -136,6 +136,10 @@ pub(crate) struct SyncUi {
     /// The box that takes the cursor when the sheet is next drawn.
     pub(crate) focus_box: Option<Entity<TextField>>,
     pub(crate) delu_delete: Entity<TextField>,
+    /// The typed word of "Remove your sync server?".
+    pub(crate) delu_remove: Entity<TextField>,
+    /// The server Delupad made is older than the one in this build.
+    pub(crate) server_update: bool,
     pub(crate) sheet: DeluSheet,
     /// The title of the sheet last drawn, to see it change under the keyboard.
     pub(crate) framed: Option<SharedString>,
@@ -293,6 +297,8 @@ pub(crate) fn ensure_ui(cx: &mut Context<Workspace>) {
     let delu_page = make("", "", true, true, cx);
     delu_page.update(cx, |f, _| f.name = Some("Recovery key".into()));
     let delu_delete = make("Type DELETE to begin", "", true, false, cx);
+    let delu_remove = make("", "", true, false, cx);
+    delu_remove.update(cx, |f, _| f.name = Some("Type REMOVE to confirm".into()));
     let mut subs = Vec::new();
     subs.push(cx.subscribe(&remote, |w, f, ev: &TextFieldEvent, cx| {
         if matches!(ev, TextFieldEvent::Changed) {
@@ -394,6 +400,12 @@ pub(crate) fn ensure_ui(cx: &mut Context<Workspace>) {
             }
         }));
     }
+    subs.push(cx.subscribe(&delu_remove, |_, _, ev: &TextFieldEvent, cx| {
+        // The button waits for the word; Return does not press it.
+        if matches!(ev, TextFieldEvent::Changed) {
+            cx.notify();
+        }
+    }));
     subs.push(
         cx.subscribe(&delu_delete, |w, _f, ev: &TextFieldEvent, cx| {
             if matches!(ev, TextFieldEvent::Changed) {
@@ -428,6 +440,8 @@ pub(crate) fn ensure_ui(cx: &mut Context<Workspace>) {
         recover_host: None,
         focus_box: None,
         delu_delete,
+        delu_remove,
+        server_update: false,
         sheet: DeluSheet::None,
         framed: None,
         pressed_on: None,

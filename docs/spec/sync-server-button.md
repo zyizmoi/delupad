@@ -1,6 +1,6 @@
 # Your own sync server on Cloudflare
 
-Status: design, 24 December 2026, with what tries on a real account showed on 26 and 27 December: the server works there, and so does the sign-in the button stands on. The app's button is not built. Cloudflare's side is from its documentation and those tries, ours from the code and local runs.
+Status: design, 24 December 2026, with what tries on a real account showed on 26 and 27 December: the server works there, and so does the sign-in the button stands on. The app's button is built (slices 6 to 9) and offered by no build yet. Cloudflare's side is from its documentation and those tries, ours from the code and local runs.
 
 **In short.** Cloudflare's own Deploy button is the wrong one for most people: it also needs a GitHub or GitLab account, and it leaves a copy that does not update. Since June 2026 an app can do the same after [one Cloudflare sign-in](https://developers.cloudflare.com/fundamentals/oauth/create-an-oauth-client/). So the button belongs in Delupad: **Set up with Cloudflare**. The server still runs in the person's own account.
 
@@ -119,7 +119,7 @@ A further try makes a Worker with its storage, its secrets and three rate limits
 `crates/delu-cloudflare` (desktop only) holds it; `apps/delu-pad/src/delu_sync/cloudflare.rs` is what the screen calls. One function starts a set-up and hands back what to show (waiting for the browser, choose an account, there is a server already, setting up, taking longer than usual, done, ended and why), the answers and cancel. The sign-in client's id is one constant and **empty**, so no build offers the button yet.
 
 - **The browser comes back** to `http://localhost:47613/callback`, or 47614 or 47615 if that is taken: **register all three** with the client, exactly so. They are unassigned by IANA and are not wrangler's 8976. That Cloudflare takes each registered address is not tried.
-- **A server that is there** is asked about before anything is made: the screen gets the account, the names found and the name another would take, and answers "make another" or cancels. "Use it, with a new setup password" is slice 8. All nine names taken ends the set-up.
+- **A server that is there** is asked about before anything is made: the screen gets the account, the names found and the name another would take, and answers "make another" or cancels. "Use it, with a new setup password" is [slice 8](#slice-8-as-built). All nine names taken ends the set-up.
 - **The Worker** is `delupad-sync`, or `-2` to `-9`. Its name is taken first, as an empty Worker with a random tag, by Cloudflare's [create call](https://developers.cloudflare.com/api/resources/workers/subresources/beta/subresources/workers/methods/create/), which refuses a name that is taken (409): the upload would overwrite one. After a refusal the next name is tried. Cleaning up deletes only that Worker, by Cloudflare's id of it; when the answer to the claim is lost, it is looked up and deleted only if it carries the tag. **Built from the documentation and not tried**, also that the upload's storage migration applies to a Worker made this way.
 - **An account without a `workers.dev` name** is the normal case for a new account, so Delupad makes one: `notes-` and 8 random letters and digits, never from a name, an e-mail or a library. A refused name is followed by another, five in all; if the permission does not allow it, the set-up ends with a link to the Workers page and Try again. A name that exists is never changed. The person can change it later: Cloudflare's [workers.dev page](https://developers.cloudflare.com/workers/configuration/routing/workers-dev/) says "To change your `workers.dev` subdomain: In the Cloudflare dashboard, go to the Workers & Pages page. Select Change next to Your subdomain." The server's address changes with it, so every device would need the new one. **This step is built from the documentation and not tried**, also whether our permission is enough for it.
 - **The new address** must answer three times in a row. It has 5 minutes; after 20 seconds the screen says that it takes longer than usual, and Cancel stays. Then the Worker is removed.
@@ -139,7 +139,17 @@ The screens are in `apps/delu-pad/src/delu_sync/`: `cloudflare_ui.rs` (the sheet
 - A server typed by hand gets no "ready" sheet: Next goes straight to the recovery key, step 1 reads "Server connected", and the privacy words say "the server you connect to", because someone else may run it.
 - "Not now" on a new copy's key throws that key away and says once that it will not work.
 - A new copy's key is saved as "Delupad recovery key (new).txt", so that it does not write over the old key's file.
-- The rows and links of slices 8 and 9 ("Use it with a new setup password", "Remove the server...", the update and reset rows) are left out until they work.
+
+### Slice 8 as built
+
+- **One engine path**: a change (update, new password, remove) signs in, picks no account but the one the server is in, and gives the permission back as a set-up does (`Cloudflare::change`).
+- **One record** of the server Delupad made: its address, the account's name and ID, the Worker's name and ID, and whether it was taken over. The rows show only with that record and a build that can sign in. Neither ID is shown or logged.
+- **Only that Worker** is touched, found by its ID. Another account chosen says so and nothing is forgotten. Only a complete list without it says "Your sync server is gone" and offers "Set up again" and "Turn off sync", and nothing is forgotten before the press. For a removal the same list is success: it is forgotten here with the usual notice.
+- **The server a change was pressed for** is the one forgotten when it ends, whatever the settings name by then.
+- **Update** uploads the files with `keep_bindings` and no migration, so no secret is sent or dropped. A server already at this version is left alone, and one that does not say its version is not uploaded over: it may be newer.
+- **A new password** is saved in the keychain before the server takes it. A refused save sends nothing; a change that surely did not arrive puts the old one back.
+- **Using the server that is there** sets a new password and nothing else, and never removes it. Half way, it offers "Start again", not removal.
+- **Not tried against Cloudflare**: any of this.
 
 ## Owner questions
 
