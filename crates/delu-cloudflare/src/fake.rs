@@ -417,8 +417,8 @@ fn answer(
                 .filter(|w| id_of(world, w) == id)
                 .cloned()
                 .collect();
+            assert!(!gone.iter().any(|w| w == "personal-site"));
             world.workers.retain(|w| !gone.contains(w));
-            assert!(world.workers.iter().any(|w| w == "personal-site"));
             if std::mem::take(&mut world.cut_write) == Some(true) {
                 return None;
             }
