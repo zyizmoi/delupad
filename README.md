@@ -10,10 +10,9 @@
 [![Latest release](https://img.shields.io/github/v/release/zyizmoi/delupad?include_prereleases)](https://github.com/zyizmoi/delupad/releases)
 [![MIT licence](https://img.shields.io/github/license/zyizmoi/delupad)](LICENSE)
 
-Delupad is a thinking and writing app that connects ideas and sharpens arguments.<br>
-Your notes stay plain Markdown files in a folder you own.<br>
-Available on macOS, Linux, and Android.<br>
-It is written in Rust and drawn on the GPU by [GPUI](https://gpui.rs), the UI framework behind the [Zed](https://zed.dev) editor.
+Delupad is a thinking and writing app that connects ideas and sharpens arguments. Your notes stay plain Markdown files in a folder you own. Available on macOS, Linux, and Android.
+
+Written in Rust and drawn on the GPU by [GPUI](https://gpui.rs), the UI framework behind the [Zed](https://zed.dev) editor.
 
 <p><picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/readme/hero-dark.png">
