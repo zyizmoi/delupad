@@ -204,7 +204,7 @@ So an id proves a move, and only a move: at the same path the path decides.
 
 **The port.** The app opens a store and lists the folder without reading notes. A folder that is no library answers `None`. A store that will not open ends the round before anything is sent: read as unknown, every rename would go out as a delete. The pass after a git sync pairs a removed note with a new file by their text and counts it in `.delu/library/local/<device>/paired.json`, which is never synced. After a Delu Sync round the pass pairs nothing by text: the engine has said what was renamed, so what it removed was deleted.
 
-**The tie.** The state holds, beside the last synced list (the base), the host's id of each note in it, saved in the same write. It is asked for after the scan, only when there is something to tell, and again at the end of a round that wrote files, so that a note which has just arrived is followed when renamed. A rename between the scan and the answer makes the round scan and ask once more, and then end as a cut round does.
+**The tie.** The state holds, beside the last synced list (the base), the host's id of each note in it, saved in the same write. It is asked for after the scan, only when there is something to tell, and again at the end of a round that wrote files, so that a note which has just arrived is followed when renamed. A rename between the scan and the answer makes the round scan and ask once more, and then end as a cut round does. A name the first answer had, for the same note, that the second scan still does not see is no file and is passed over: a store can go on naming a note in a folder the app ignores.
 
 **The rules** ([`known_notes`](../../crates/delu-sync/src/names.rs)), in this order, each note given once:
 

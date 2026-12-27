@@ -788,6 +788,42 @@ fn a_rename_between_the_scan_and_the_answer_waits() {
     }
 }
 
+/// A library lists the notes of a folder it ignores without looking whether they are there.
+/// Such a name is no move: the delete goes out, and the rounds go on.
+#[test]
+fn a_name_the_host_has_and_the_disk_does_not_is_not_a_move() {
+    let mut w = shared(&[("drafts/a.md", NOTE), ("c.md", "see\n")]);
+    let said = w.devices[0].vault.numbers();
+    *w.devices[0].history.answers.lock().unwrap() = Some(said);
+    delete(&w, 0, "drafts/a.md");
+    w.round(0).expect("the round succeeds");
+    w.write(0, "d.md", "something to tell\n");
+    sync_from(&mut w, 0);
+    let expected = [("c.md", "see\n"), ("d.md", "something to tell\n")];
+    assert_eq!(notes(&w), held(&expected));
+}
+
+/// The host names a note by a spelling it no longer has, or by a name the walk skips: each
+/// round succeeds.
+#[test]
+fn a_stale_name_from_the_host_never_stops_the_rounds() {
+    for stale in ["a.md", "a\u{1}.md"] {
+        let mut w = shared(&[("a.md", NOTE), ("c.md", "see\n")]);
+        let mut said = w.devices[0].vault.numbers();
+        let id = said.remove("a.md").expect("numbered");
+        said.insert(stale.to_owned(), id);
+        rename(&w.devices[0].vault, "a.md", "A.md");
+        *w.devices[0].history.answers.lock().unwrap() = Some(said);
+        for round in 0..2 {
+            w.round(0)
+                .unwrap_or_else(|e| panic!("{stale:?}, round {round}: {e}"));
+        }
+        w.round(1).expect("reads");
+        let there = w.all_of(1);
+        assert!(there.contains(NOTE), "{stale:?}: {there:?}");
+    }
+}
+
 #[test]
 fn a_host_that_does_not_know_goes_by_path() {
     let mut w = shared(&[("a.md", NOTE)]);

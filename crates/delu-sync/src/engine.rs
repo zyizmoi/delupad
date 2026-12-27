@@ -3302,12 +3302,14 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
 
     /// Whether the host's answer is newer than the scan: a tied note at a file the scan did not
     /// see, or a file it moved, or new at a synced path, that changed since. Typing into a note
-    /// that stayed is not that.
+    /// that stayed is not that. A name in `before`, an answer given before the scan, that the
+    /// scan still does not see is no file: a host may go on naming one it cannot look at.
     async fn moved_since_scan(
         &self,
         state: &SyncState,
         scanned: &BTreeMap<String, LocalIndex>,
         hosted: &BTreeMap<String, String>,
+        before: &BTreeMap<String, String>,
     ) -> Result<bool, EngineError> {
         let tied: HashMap<&str, &str> = state
             .snapshot
@@ -3320,7 +3322,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         for (path, host) in hosted {
             let at = tied.get(host.as_str()).copied();
             let Some(seen) = scanned.get(path) else {
-                if at.is_some() && is_synced(path) {
+                if at.is_some() && is_synced(path) && before.get(path) != Some(host) {
                     return Ok(true);
                 }
                 continue;
@@ -5398,10 +5400,17 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             });
         if to_tell {
             hosted = self.note_ids()?;
-            if self.moved_since_scan(&state, &new_index, &hosted).await? {
+            let none = BTreeMap::new();
+            if self
+                .moved_since_scan(&state, &new_index, &hosted, &none)
+                .await?
+            {
                 (local, new_index, scan1_ms) = self.scan_local(&new_index, scan1_ms).await?;
-                hosted = self.note_ids()?;
-                if self.moved_since_scan(&state, &new_index, &hosted).await? {
+                let before = std::mem::replace(&mut hosted, self.note_ids()?);
+                if self
+                    .moved_since_scan(&state, &new_index, &hosted, &before)
+                    .await?
+                {
                     return Err(EngineError::Port(PortError::Io(
                         "a note moved while sync was reading the folder".into(),
                     )));

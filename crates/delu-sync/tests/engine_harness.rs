@@ -731,6 +731,8 @@ struct RecordingHistory {
     meanwhile: Arc<Mutex<Option<Meanwhile>>>,
     /// The host's ids that are another now, as when the library changes a note's id.
     renamed_ids: Arc<Mutex<std::collections::BTreeMap<String, String>>>,
+    /// Set: the host's whole answer, whatever the disk holds now.
+    answers: Arc<Mutex<Option<std::collections::BTreeMap<String, String>>>>,
 }
 
 type Meanwhile = Box<dyn FnOnce() + Send>;
@@ -751,6 +753,9 @@ impl HistoryHook for RecordingHistory {
         *self.asked.lock().unwrap() += 1;
         if let Some(meanwhile) = self.meanwhile.lock().unwrap().take() {
             meanwhile();
+        }
+        if let Some(said) = self.answers.lock().unwrap().clone() {
+            return Ok(Some(said));
         }
         let renamed = self.renamed_ids.lock().unwrap();
         Ok(self.numbers.as_ref().map(|vault| {
