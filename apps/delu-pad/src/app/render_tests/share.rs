@@ -1366,7 +1366,11 @@ fn a_share_link_still_opens_after_start_over(cx: &mut TestAppContext) {
 
     press(cx, &rig.ws, "delu-start-over");
     press(cx, &rig.ws, "delu-start-over-go");
-    cx.update(|_, cx| cx.global_mut::<SyncUi>().kept_recovery = true);
+    cx.update(|_, cx| {
+        let ui = cx.global_mut::<SyncUi>();
+        ui.key_saved = Some("Written down".into());
+        ui.kept_recovery = true;
+    });
     press(cx, &rig.ws, "delu-rec-finish");
     assert_ne!(
         crate::delu_sync::prefs::get().delu_vault_id,
