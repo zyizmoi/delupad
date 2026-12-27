@@ -157,23 +157,35 @@ fn cut_round(
     fuse: &Fuse,
     types: Option<&AtomicBool>,
 ) -> Result<RoundReport, EngineError> {
+    faulty_round(w, device, fuse, fuse, types)
+}
+
+/// A round of `device` with its disk behind `disk`, and its state store and network behind
+/// `rest`.
+fn faulty_round(
+    w: &mut World,
+    device: usize,
+    disk: &Fuse,
+    rest: &Fuse,
+    types: Option<&AtomicBool>,
+) -> Result<RoundReport, EngineError> {
     w.h.wait_a_minute();
     let session = w.session(device);
     let mut rng = w.rng();
     let kept = &w.devices[device];
     let http = Cut {
         inner: &w.h.http,
-        fuse,
+        fuse: rest,
         types: None,
     };
     let vault = Cut {
         inner: &kept.vault,
-        fuse,
+        fuse: disk,
         types,
     };
     let state = Cut {
         inner: &kept.state,
-        fuse,
+        fuse: rest,
         types: None,
     };
     let mut engine = SyncEngine::new(

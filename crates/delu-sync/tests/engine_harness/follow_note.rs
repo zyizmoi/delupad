@@ -33,6 +33,8 @@ enum Op {
     Round(usize),
     Together(usize, usize),
     Cut(usize, usize, bool),
+    /// A round in which the disk refuses one write, rename or removal, and goes on.
+    Refused(usize, usize),
 }
 
 fn op() -> impl Strategy<Value = Op> {
@@ -53,6 +55,7 @@ fn op() -> impl Strategy<Value = Op> {
         4 => d().prop_map(Op::Round),
         1 => (d(), d()).prop_map(|(a, b)| Op::Together(a, b)),
         2 => (d(), 0..24usize, any::<bool>()).prop_map(|(d, s, t)| Op::Cut(d, s, t)),
+        4 => (d(), 0..4usize).prop_map(|(d, nth)| Op::Refused(d, nth)),
     ]
 }
 
@@ -346,6 +349,14 @@ impl Run {
             Op::Cut(d, step, stops) => {
                 let fuse = Fuse::after(step, stops);
                 let _ = cut_round(&mut self.w, d % count, &fuse, None);
+                if fuse.blown.load(Ordering::SeqCst) {
+                    self.cut.insert(d % count);
+                }
+            }
+            Op::Refused(d, nth) => {
+                let fuse = Fuse::after(nth, false);
+                let rest = Fuse::after(usize::MAX, false);
+                let _ = faulty_round(&mut self.w, d % count, &fuse, &rest, None);
                 if fuse.blown.load(Ordering::SeqCst) {
                     self.cut.insert(d % count);
                 }
