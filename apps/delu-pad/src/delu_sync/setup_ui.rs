@@ -19,7 +19,7 @@ use super::ui::{DeluSheet, SyncUi, row_pub};
 use crate::app::Workspace;
 use crate::delu_mobile::{Layout, metrics};
 use crate::delu_theme::{self as delu, Token};
-use crate::design::{Button, Checkbox, Separator};
+use crate::design::{Button, ButtonSize, Checkbox, Separator};
 
 /// How to run a server: Delupad has none of its own.
 const GUIDE: &str = "https://github.com/zyizmoi/delupad/blob/main/docs/sync-server.md";
@@ -34,11 +34,19 @@ const ASKS_PASSWORD: [&str; 3] = [
 ];
 /// The password typed was not taken.
 pub(super) const WRONG_PASSWORD: &str = "That is not this server\u{2019}s setup password.";
+const KEY_GONE: &str = "The recovery key you saved before won\u{2019}t work. Save this one.";
 const NO_SERVER: &str =
     "Nothing answers at that address. Check it, and that the server is running.";
 pub(super) const NOT_HTTPS: &str = "The address must start with https://.";
 /// The recovery file's name, as the sheets show it and the save screen suggests it.
-pub(super) const KEY_FILE: &str = "Delupad recovery key.txt";
+const KEY_FILE: &str = "Delupad recovery key.txt";
+const NEW_KEY_FILE: &str = "Delupad recovery key (new).txt";
+
+/// The recovery file's name. A new copy's key gets its own, so that saving it does not
+/// write over the old key's file.
+pub(super) fn key_file_name(replacing: bool) -> &'static str {
+    if replacing { NEW_KEY_FILE } else { KEY_FILE }
+}
 
 /// A box's label.
 pub(super) fn box_label(text: &'static str) -> Div {
@@ -126,16 +134,19 @@ pub(super) fn typed_password(cx: &App) -> Option<String> {
         .then_some(text)
 }
 
-/// Saves a setup password the server has taken, for that server alone.
+/// Saves a setup password the server has taken, for that server alone. False: the keychain
+/// refused. One typed by hand can be typed again; Cloudflare's cannot.
 pub(super) async fn keep_password(
     secrets: &(dyn delu_ports::SecretStore + Send + Sync),
     origin: &str,
     typed: String,
-) {
-    if let Some(server) = prefs::server_name(origin) {
-        let _ = secrets
+) -> bool {
+    match prefs::server_name(origin) {
+        Some(server) => secrets
             .set(&creation_secret_key(&server), SecretValue::new(typed))
-            .await;
+            .await
+            .is_ok(),
+        None => false,
     }
 }
 
@@ -306,6 +317,146 @@ pub(super) fn own_server(half: Option<&HalfWay>) -> bool {
     half.map_or_else(|| !cloudflare_offered(), |half| !half.cloudflare)
 }
 
+/// A library's folder as `HalfWay` holds it.
+pub(super) fn folder_name(root: Option<&std::path::Path>) -> String {
+    root.map(|root| root.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+/// The half-way set-up of the library `library`.
+pub(super) fn half_for(library: &str) -> Option<HalfWay> {
+    prefs::get()
+        .delu_half
+        .filter(|half| half.library == library)
+}
+
+/// The server the key on screen, its file, its print and "Turn on sync" are for: while
+/// setting up, the half-way one, whatever address was tried since.
+pub(super) fn setup_server(cx: &App) -> String {
+    let p = prefs::get();
+    match &p.delu_half {
+        Some(half) if !cx.global::<SyncUi>().starting_over => half.server.clone(),
+        _ => p.delu_server_origin(),
+    }
+}
+
+/// Writes down that a server is there. The half-way set-up before it is handed back to be
+/// let go of.
+pub(super) fn note_half(
+    p: &mut prefs::SyncPrefs,
+    server: String,
+    cloudflare: bool,
+    library: String,
+) -> Option<HalfWay> {
+    let old = take_half(p);
+    p.delu_half = Some(HalfWay {
+        server,
+        cloudflare,
+        library,
+        ..HalfWay::default()
+    });
+    if !cloudflare {
+        forget_cloudflare(p);
+    }
+    old
+}
+
+/// Takes the half-way set-up out of the settings. Its key is owed a delete until that works.
+fn take_half(p: &mut prefs::SyncPrefs) -> Option<HalfWay> {
+    let half = p.delu_half.take()?;
+    if !half.vault.is_empty() {
+        p.delu_key_owed.clone_from(&half.vault);
+    }
+    Some(half)
+}
+
+/// This device is tied to a synced copy, in the same save: setting up is over. `joined`: the
+/// copy was made elsewhere, so its server is not known to be one Delupad made.
+pub(super) fn end_half(p: &mut prefs::SyncPrefs, joined: bool) -> Option<HalfWay> {
+    let half = take_half(p);
+    let origin = p.delu_server_origin();
+    let made = half
+        .as_ref()
+        .is_some_and(|half| half.cloudflare && half.server == origin);
+    if !made && (joined || half.as_ref().is_some_and(|half| !half.cloudflare)) {
+        forget_cloudflare(p);
+    }
+    half
+}
+
+/// The server in use is not the one Delupad made: nothing is said of it as Cloudflare's.
+fn forget_cloudflare(p: &mut prefs::SyncPrefs) {
+    p.delu_cf_account.clear();
+    p.delu_cf_worker.clear();
+}
+
+/// Lets go of a half-way set-up that was taken out of the settings.
+pub(super) struct Releaser {
+    ports: super::dsync::Ports,
+    secrets: std::sync::Arc<dyn delu_ports::SecretStore + Send + Sync>,
+    config: delu_sync::client::ClientConfig,
+}
+
+impl Releaser {
+    /// Deletes the kept key. A copy this device does not use goes too, and the server is
+    /// asked to delete what "Turn on" may have sent it. The copy in use is never asked for.
+    pub(super) fn release(self, half: HalfWay, cx: &mut App) {
+        let Ok(vault_id) = half.vault.parse::<delu_crypt::VaultId>() else {
+            return;
+        };
+        let used = prefs::get().delu_vault_id == half.vault;
+        let Releaser {
+            ports,
+            secrets,
+            mut config,
+        } = self;
+        config.server_origin = half.server;
+        cx.spawn(async move |cx| {
+            let gone = off_ui!(cx, async move {
+                let mut rng = platform_random();
+                let Ok(mut client) = Client::try_new(
+                    ports.http.as_ref(),
+                    secrets.as_ref(),
+                    &ports.clock,
+                    config.clone(),
+                    &mut rng,
+                ) else {
+                    return false;
+                };
+                if used {
+                    return client.forget_kept(vault_id).await.is_ok();
+                }
+                // A server that never got the copy refuses.
+                if let Ok(Some(kept)) = client.kept_prepared(vault_id).await {
+                    let identity = kept.session.identity;
+                    let _ = super::dsync::delete_vault(&ports, &identity, &config, vault_id).await;
+                }
+                client.discard_prepared(vault_id).await.is_ok()
+            })
+            .await;
+            if gone {
+                cx.update(|_| {
+                    let _ = prefs::update(|p| {
+                        if p.delu_key_owed == vault_id.to_string() {
+                            p.delu_key_owed.clear();
+                        }
+                    });
+                });
+            }
+        })
+        .detach();
+    }
+}
+
+/// The size of the page's own button: a finger's where the layout is for one.
+pub(super) fn page_button() -> ButtonSize {
+    if compact() {
+        ButtonSize::SmTouch
+    } else {
+        ButtonSize::Sm
+    }
+}
+
 fn after(words: &'static str) -> Div {
     div()
         .w_full()
@@ -321,7 +472,9 @@ fn part(id: &'static str, title: Option<&'static str>, rows: Vec<AnyElement>) ->
         .w_full()
         .flex()
         .flex_col()
-        .child(Separator::new())
+        // A titled group has its hairline under the label: only an untitled one needs
+        // one over it.
+        .when(title.is_none(), |d| d.child(Separator::new()))
         .child(crate::settings::group(id, title, rows))
         .into_any_element()
 }
@@ -348,7 +501,11 @@ fn restore_row(cx: &Context<Workspace>) -> AnyElement {
 
 /// The page while this device has no synced copy: the three steps, or on a phone how to join
 /// from a computer. `first` is what waits for the person, if anything.
-pub(super) fn off_page(first: Vec<AnyElement>, cx: &mut Context<Workspace>) -> AnyElement {
+pub(super) fn off_page(
+    first: Vec<AnyElement>,
+    library: &str,
+    cx: &mut Context<Workspace>,
+) -> AnyElement {
     let mut page = div().w_full().flex().flex_col().gap(px(32.));
     if !first.is_empty() {
         page = page.child(part("group-delu-said", None, first));
@@ -356,13 +513,13 @@ pub(super) fn off_page(first: Vec<AnyElement>, cx: &mut Context<Workspace>) -> A
     if on_a_phone_system() {
         return phone_page(page, cx);
     }
-    let half = prefs::get().delu_half;
+    let half = half_for(library);
     let own = own_server(half.as_ref());
     let lead = match &half {
         None => {
             let connect = Button::primary("delu-set-up")
                 .debug_name("delu-set-up")
-                .sized(crate::design::ButtonSize::Sm)
+                .sized(page_button())
                 .label(if own { "Connect\u{2026}" } else { "Connect" })
                 .on_click(cx.listener(|w, _, _, cx| w.dsync_setup_start(cx)));
             let ui = cx.global::<SyncUi>();
@@ -390,17 +547,31 @@ pub(super) fn off_page(first: Vec<AnyElement>, cx: &mut Context<Workspace>) -> A
         Some(half) => {
             let go = Button::primary("delu-continue")
                 .debug_name("delu-continue")
-                .sized(crate::design::ButtonSize::Sm)
+                .sized(page_button())
                 .label("Continue")
                 .on_click(cx.listener(|w, _, _, cx| w.dsync_setup_start(cx)));
             let now = (!half.kept.is_empty())
                 .then_some("You\u{2019}ve saved your key. It works once sync is on.");
-            div().w_full().flex().flex_col().child(pictures::path(
-                2,
-                own,
-                go.into_any_element(),
-                now,
-            ))
+            let again = div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(4.))
+                .pl(px(if compact() { 0. } else { 36. }))
+                .pt(px(12.))
+                .text_size(px(if compact() { 13.5 } else { 12.5 }))
+                .text_color(delu::color(Token::Ink3))
+                .child("Changed your mind?")
+                .child(
+                    link("delu-start-again", "Start again")
+                        .on_click(cx.listener(|w, _, _, cx| w.dsync_start_again(cx))),
+                );
+            div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .child(pictures::path(2, own, go.into_any_element(), now))
+                .child(again)
         }
     };
     let mut ways = vec![join_row(cx)];
@@ -451,7 +622,7 @@ fn phone_page(page: Div, cx: &mut Context<Workspace>) -> AnyElement {
     };
     let join = Button::primary("delu-join-open")
         .debug_name("delu-join-open")
-        .sized(crate::design::ButtonSize::Touch)
+        .sized(ButtonSize::Touch)
         .w_full()
         .label("Join\u{2026}")
         .on_click(cx.listener(|w, _, _, cx| w.dsync_join_open(cx)));
@@ -484,7 +655,7 @@ fn phone_page(page: Div, cx: &mut Context<Workspace>) -> AnyElement {
 impl Workspace {
     /// The page's first step, or Continue: on from wherever setting up stopped.
     pub(crate) fn dsync_setup_start(&mut self, cx: &mut Context<Self>) {
-        if prefs::get().delu_half.is_some() {
+        if half_for(&folder_name(self.sync_library_root().as_deref())).is_some() {
             self.dsync_key_open(cx);
         } else if cloudflare_offered() {
             self.dsync_cf_open(cx);
@@ -501,6 +672,7 @@ impl Workspace {
         ui.checking = false;
         ui.delu_error = None;
         ui.consent_return = 0;
+        ui.gated_server = None;
         let address = ui.delu_server_own.clone();
         address.update(cx, |f, cx| {
             f.name = Some("Address".into());
@@ -539,10 +711,11 @@ impl Workspace {
             return;
         }
         let wanted = ui.secret_wanted;
-        if !self.dsync_commit_server(cx) {
+        let gated = ui.gated_server.clone();
+        if gated.is_none() && !self.dsync_commit_server(cx) {
             return;
         }
-        let origin = prefs::get().delu_server_origin();
+        let origin = gated.unwrap_or_else(|| prefs::get().delu_server_origin());
         let typed = typed_password(cx);
         if origin.is_empty() || (wanted && typed.is_none()) {
             return;
@@ -591,9 +764,9 @@ impl Workspace {
                     }
                     other => {
                         ui.secret_wanted = false;
-                        ui.delu_error = other
-                            .failure()
-                            .map(|why| why.sentence(&prefs::get().delu_host()));
+                        ui.delu_error = other.failure().map(|why| {
+                            why.sentence(&prefs::server_name(&server).unwrap_or_default())
+                        });
                     }
                 }
                 cx.notify();
@@ -603,99 +776,74 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Notes that a server is there. The key shown for another server goes with that one.
+    /// Notes that a server is there, for the library that is open. The key shown for another
+    /// server or library goes with that one.
     pub(super) fn dsync_keep_half(
         &mut self,
         server: String,
         cloudflare: bool,
         cx: &mut Context<Self>,
     ) {
-        let same = prefs::get()
-            .delu_half
-            .is_some_and(|half| half.server == server);
-        if !same {
-            self.dsync_drop_half(cx);
-            let _ = prefs::update(|p| {
-                p.delu_half = Some(HalfWay {
-                    server,
-                    cloudflare,
-                    ..HalfWay::default()
-                });
-            });
+        let library = folder_name(self.sync_library_root().as_deref());
+        if half_for(&library).is_none_or(|half| half.server != server) {
+            let releaser = self.dsync_releaser(cx);
+            let mut old = None;
+            let _ = prefs::update(|p| old = note_half(p, server, cloudflare, library));
+            if let Some(old) = old {
+                releaser.release(old, cx);
+            }
         }
         cx.notify();
     }
 
-    /// Forgets where a set-up stopped, and its prepared copy with the recovery key.
-    pub(super) fn dsync_drop_half(&mut self, cx: &mut Context<Self>) {
-        let Some(half) = prefs::get().delu_half else {
-            return;
-        };
-        let _ = prefs::update(|p| p.delu_half = None);
-        let Ok(vault_id) = half.vault.parse::<delu_crypt::VaultId>() else {
-            return;
-        };
-        let ports = self.dsync_ports();
-        let secrets = self.dsync_secrets_arc(cx);
-        let mut config = self.dsync_config(None);
-        config.server_origin = half.server;
-        cx.spawn(async move |_, cx| {
-            off_ui!(cx, async move {
-                let mut rng = platform_random();
-                let Ok(mut client) = Client::try_new(
-                    ports.http.as_ref(),
-                    secrets.as_ref(),
-                    &ports.clock,
-                    config.clone(),
-                    &mut rng,
-                ) else {
-                    return;
-                };
-                // "Turn on" may have got halfway: that server is asked to delete what it has.
-                // One that never got the copy refuses.
-                if let Ok(Some(kept)) = client.kept_prepared(vault_id).await {
-                    let identity = kept.session.identity;
-                    let _ = super::dsync::delete_vault(&ports, &identity, &config, vault_id).await;
-                }
-                let _ = client.discard_prepared(vault_id).await;
-            })
-            .await;
-        })
-        .detach();
+    /// What lets go of a half-way set-up's copy and key, also after the window is closed.
+    pub(super) fn dsync_releaser(&mut self, cx: &mut Context<Self>) -> Releaser {
+        Releaser {
+            ports: self.dsync_ports(),
+            secrets: self.dsync_secrets_arc(cx),
+            config: self.dsync_config(None),
+        }
     }
 
-    /// Sync is on: the kept copy of the recovery key is deleted.
-    pub(super) fn dsync_forget_half(
-        &mut self,
-        vault_id: delu_crypt::VaultId,
-        cx: &mut Context<Self>,
-    ) {
-        let _ = prefs::update(|p| p.delu_half = None);
-        let ports = self.dsync_ports();
-        let secrets = self.dsync_secrets_arc(cx);
-        let config = self.dsync_config(None);
-        cx.spawn(async move |_, cx| {
-            off_ui!(cx, async move {
-                let mut rng = platform_random();
-                if let Ok(mut client) = Client::try_new(
-                    ports.http.as_ref(),
-                    secrets.as_ref(),
-                    &ports.clock,
-                    config,
-                    &mut rng,
-                ) {
-                    let _ = client.forget_kept(vault_id).await;
-                }
-            })
-            .await;
-        })
-        .detach();
+    /// "Start again": this device forgets the half-way set-up and shows step 1. A server
+    /// made at Cloudflare stays in the account.
+    pub(crate) fn dsync_start_again(&mut self, cx: &mut Context<Self>) {
+        if cx.global::<SyncUi>().busy {
+            return;
+        }
+        let releaser = self.dsync_releaser(cx);
+        let mut old = None;
+        let _ = prefs::update(|p| {
+            old = take_half(p);
+            if old.as_ref().is_some_and(|half| half.cloudflare) {
+                forget_cloudflare(p);
+            }
+        });
+        let Some(old) = old else {
+            return;
+        };
+        let mut said = if old.cloudflare {
+            "Setup was reset. The server is still in your Cloudflare account.".to_owned()
+        } else {
+            "Setup was reset.".to_owned()
+        };
+        if !old.kept.is_empty() {
+            said.push_str(" The recovery key you saved won\u{2019}t work.");
+        }
+        releaser.release(old, cx);
+        self.show_toast(&said, cx);
+        cx.notify();
     }
 
     /// Shows the recovery key: the one kept from before, or a new one for a copy made ready
     /// on this device. It stays the same until sync is on.
     pub(crate) fn dsync_key_open(&mut self, cx: &mut Context<Self>) {
-        let Some(half) = prefs::get().delu_half else {
+        let library = folder_name(self.sync_library_root().as_deref());
+        // From the sheet that says the server is ready, the library is the one it was made for.
+        let half = prefs::get()
+            .delu_half
+            .filter(|half| half.library == library || self.dsync_sheet_is_open(cx));
+        let Some(half) = half else {
             return;
         };
         let ui = cx.global_mut::<SyncUi>();
@@ -712,7 +860,9 @@ impl Workspace {
         let mut config = self.dsync_config(None);
         config.server_origin = half.server.clone();
         let had = half.vault.parse::<delu_crypt::VaultId>().ok();
-        cx.spawn(async move |this, cx| {
+        // Ended by the app: the window may be closed, and the sheet shows in another.
+        let app: &mut App = cx;
+        app.spawn(async move |cx| {
             let result = off_ui!(cx, async move {
                 let mut rng = platform_random();
                 let mut client = Client::try_new(
@@ -732,35 +882,42 @@ impl Workspace {
                 Ok::<_, delu_sync::client::ClientError>((prepared, false))
             })
             .await;
-            let _ = this.update(cx, |_, cx| {
-                let ui = cx.global_mut::<SyncUi>();
-                ui.busy = false;
+            cx.update(|cx| {
+                cx.refresh_windows();
+                cx.global_mut::<SyncUi>().busy = false;
                 match result {
                     Ok((prepared, old)) => {
+                        // A key was saved and its copy is gone: that file opens nothing.
+                        let lost = !old && !half.kept.is_empty();
                         let vault = prepared.session.vault_id.to_string();
+                        let mut kept = String::new();
                         let _ = prefs::update(|p| {
-                            if let Some(half) = &mut p.delu_half {
+                            if let Some(now) = &mut p.delu_half
+                                && now.server == half.server
+                                && now.library == half.library
+                            {
                                 if !old {
-                                    half.kept.clear();
+                                    now.kept.clear();
                                 }
-                                half.vault = vault;
+                                now.vault = vault;
+                                kept.clone_from(&now.kept);
                             }
                         });
+                        let ui = cx.global_mut::<SyncUi>();
                         if ui.poll_gen == stamp {
                             show_key(ui, prepared);
-                            ui.key_saved = prefs::get()
-                                .delu_half
-                                .map(|half| half.kept)
-                                .filter(|how| !how.is_empty())
-                                .map(SharedString::from);
+                            ui.key_saved = (!kept.is_empty()).then(|| SharedString::from(kept));
+                            if lost {
+                                ui.delu_error = Some(KEY_GONE.to_owned());
+                            }
                         }
                     }
                     Err(e) => {
                         let why = super::dsync::failure_of_client(&e, false);
-                        ui.delu_error = Some(why.sentence(&prefs::get().delu_host()));
+                        let host = prefs::server_name(&half.server).unwrap_or_default();
+                        cx.global_mut::<SyncUi>().delu_error = Some(why.sentence(&host));
                     }
                 }
-                cx.notify();
             });
         })
         .detach();
@@ -788,7 +945,10 @@ impl Workspace {
     pub(super) fn dsync_server_sheet(&self, cx: &mut Context<Self>) -> SheetContent {
         let ui = cx.global::<SyncUi>();
         let p = prefs::get();
-        let address = if p.delu_vault_origin.trim().is_empty() {
+        let gated = ui.gated_server.clone();
+        let address = if let Some(server) = &gated {
+            server.clone()
+        } else if p.delu_vault_origin.trim().is_empty() {
             ui.delu_server_own.read(cx).text.trim().to_owned()
         } else {
             p.delu_vault_origin.clone()
@@ -801,7 +961,11 @@ impl Workspace {
         };
         let mut body = vec![labelled(
             box_label("Address"),
-            sheet_server_box(ui, "delu-setup-server"),
+            match &gated {
+                // "Turn on sync" was refused: the password is for the half-way server.
+                Some(server) => super::dsync_ui::sheet_fixed_box(server),
+                None => sheet_server_box(ui, "delu-setup-server"),
+            },
             Some(help),
         )];
         if wanted {
@@ -863,7 +1027,7 @@ impl Workspace {
         let key = ui.recovery_text.clone();
         let library = ui.recovery_library.clone();
         let paper_open = ui.more_paper;
-        let server = prefs::get().delu_server_origin();
+        let server = setup_server(cx);
         // The key's first four groups, as a file shows its first line.
         let start: String = key.chars().take(20).collect();
         let save = Button::primary("delu-key-save")
@@ -876,7 +1040,12 @@ impl Workspace {
         if crate::printing::SUPPORTED {
             buttons = buttons.child(print_button(cx));
         }
-        let file = key_file(mono(format!("{start}\u{2026}")), None, buttons);
+        let file = key_file(
+            key_file_name(replacing),
+            mono(format!("{start}\u{2026}")),
+            None,
+            buttons,
+        );
         let mono_line = |text: String| mono(text).text_color(delu::color(Token::Ink));
         let paper = move |cx: &Context<Workspace>| {
             div()
@@ -955,7 +1124,12 @@ impl Workspace {
             .debug_selector(|| "delu-key-how".into())
             .child(mono(how.to_string()));
         let tick = crate::design::icon("check", 16., delu::color(Token::Ink));
-        let file = key_file(under, Some(tick.into_any_element()), buttons);
+        let file = key_file(
+            key_file_name(replacing),
+            under,
+            Some(tick.into_any_element()),
+            buttons,
+        );
         const SAVED: &str = "I\u{2019}ve saved a copy somewhere other than this device";
         let tick = crate::design::focus::focusable(
             div()
@@ -999,7 +1173,13 @@ impl Workspace {
                     .flex_col()
                     .gap(px(8.))
                     .child(tick)
-                    .children(self.dsync_folder_lines(self.sync_library_root()))
+                    .children(self.dsync_folder_lines(
+                        // The folder the half-way set-up is for, in whichever window.
+                        match prefs::get().delu_half {
+                            Some(half) if !replacing => Some(half.library.into()),
+                            _ => self.sync_library_root(),
+                        },
+                    ))
                     .into_any_element(),
             ),
             title: "Keep a copy somewhere else".into(),
@@ -1044,7 +1224,7 @@ fn well() -> Div {
 }
 
 /// The key drawn as the one file it is, with what to do with it under it.
-fn key_file(under: Div, end: Option<AnyElement>, buttons: Div) -> Div {
+fn key_file(name: &'static str, under: Div, end: Option<AnyElement>, buttons: Div) -> Div {
     div()
         .w_full()
         .debug_selector(|| "delu-key-file".into())
@@ -1077,7 +1257,7 @@ fn key_file(under: Div, end: Option<AnyElement>, buttons: Div) -> Div {
                             div()
                                 .font_weight(FontWeight(650.))
                                 .text_color(delu::color(Token::Ink))
-                                .child(KEY_FILE),
+                                .child(name),
                         )
                         .child(under),
                 )

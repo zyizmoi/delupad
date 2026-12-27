@@ -180,6 +180,7 @@ fn picture(screen: &str, (w, h): (f32, f32), look: &str, to: &std::path::Path) {
         p.delu_half = half.then(|| prefs::HalfWay {
             server: SERVER.into(),
             cloudflare: true,
+            library: root_s.clone(),
             vault: String::new(),
             kept: if screen == "paused-key" {
                 "Saved in Documents".into()

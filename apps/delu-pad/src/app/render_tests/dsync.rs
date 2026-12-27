@@ -4341,16 +4341,21 @@ mod restored_server {
 
             // A restart: the settings are read again from the file, and nothing is in memory.
             prefs::forget_for_test();
+            // Another address was tried and came to nothing: the key is still the first's.
+            let _ = prefs::update(|p| p.delu_server_own = "https://other.example.com".into());
             app.ws.update(app.cx, |_, cx| cx.notify());
             let said = heard(&mut app);
             let saved = "You\u{2019}ve saved your key. It works once sync is on.";
             assert!(said.iter().any(|name| name.contains(saved)), "{said:#?}");
             app.press("delu-continue");
             assert_eq!(key_shown(&mut app), key);
+            // Join and Restore save an address too, also with the sheet's key already shown.
+            let _ = prefs::update(|p| p.delu_server_own = "https://other.example.com".into());
             app.press("delu-kept");
             app.press("delu-rec-finish");
             assert_eq!(sheet(&mut app), (DeluSheet::None, None));
             app.assert_synced();
+            assert_eq!(prefs::get().delu_vault_origin, ORIGIN);
             assert!(prefs::get().delu_half.is_none());
             assert!(
                 !kept(&app, &vault),
@@ -4380,6 +4385,127 @@ mod restored_server {
             );
             assert_ne!(half_vault(), vault);
             assert!(!kept(&app, &vault), "the old server's key is still kept");
+        }
+
+        /// Another folder syncs through another server: the one just connected is used, and
+        /// the sheet says first that the other folder stops.
+        #[gpui::test]
+        fn a_second_library_syncs_to_the_server_it_set_up(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = unset(cx);
+            ask(&mut app, ORIGIN);
+            app.press("delu-rec-not-now");
+            let _ = prefs::update(|p| {
+                p.delu_enabled = true;
+                p.delu_vault_id = VaultId::from_bytes([5; 16]).to_string();
+                p.delu_root = "/elsewhere/Journal".into();
+                p.delu_vault_origin = "https://old.example.com".into();
+            });
+            app.ws.update(app.cx, |_, cx| cx.notify());
+            app.press("delu-continue");
+            keep(&mut app);
+            let stops = "Sync works with one folder on this device. \u{201c}Journal\u{201d} stops syncing; its notes stay here.";
+            let said = heard(&mut app);
+            assert!(said.iter().any(|name| name == stops), "{said:#?}");
+            app.press("delu-rec-finish");
+            assert_eq!(prefs::get().delu_vault_origin, ORIGIN);
+            assert_eq!(prefs::get().delu_root, app.root.to_string_lossy());
+        }
+
+        /// A set-up that names the copy in use (a crash between two saves left one) is
+        /// forgotten by "Start again", and that copy is never asked to be deleted.
+        #[gpui::test]
+        fn start_again_never_deletes_the_copy_in_use(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = unset(cx);
+            ask(&mut app, ORIGIN);
+            let vault = half_vault();
+            app.press("delu-key-paper");
+            app.press("delu-key-written");
+            let half = prefs::get().delu_half;
+            app.press("delu-kept");
+            app.press("delu-rec-finish");
+            app.assert_synced();
+            let _ = prefs::update(|p| {
+                p.delu_half = half;
+                p.delu_root = "/elsewhere/Journal".into();
+            });
+            app.ws.update(app.cx, |_, cx| cx.notify());
+            app.press("delu-start-again");
+            assert!(prefs::get().delu_half.is_none());
+            assert!(!kept(&app, &vault), "the key is still kept");
+            let identity = format!("delu-sync/{vault}/identity");
+            assert!(
+                block_on(app.secrets.get(&identity))
+                    .expect("store")
+                    .is_some(),
+                "the copy in use was discarded"
+            );
+            let toasts = app.cx.update(|_, cx| crate::design::toast::titles(cx));
+            let said = "Setup was reset. The recovery key you saved won\u{2019}t work.";
+            assert!(toasts.iter().any(|t| t == said), "{toasts:?}");
+        }
+
+        /// The window is closed while "Turn on sync" runs: the copy is still bound, and
+        /// nothing stays busy.
+        #[gpui::test]
+        fn closing_the_window_during_turn_on_still_binds_the_copy(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = unset(cx);
+            ask(&mut app, ORIGIN);
+            keep(&mut app);
+            app.ws.update(app.cx, |w, cx| w.dsync_recovery_finish(cx));
+            let App { ws, cx, .. } = app;
+            cx.update(|window, _| window.remove_window());
+            drop(ws);
+            cx.run_until_parked();
+            assert!(!prefs::get().delu_vault_id.is_empty(), "no copy is bound");
+            assert!(prefs::get().delu_half.is_none());
+            assert!(!cx.cx.update(|cx| cx.global::<SyncUi>().busy), "still busy");
+        }
+
+        /// The save panel does not hold the window: a file picked for the old key does not
+        /// count for the one now on screen.
+        #[gpui::test]
+        fn a_file_saved_late_does_not_count_for_another_key(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = unset(cx);
+            ask(&mut app, ORIGIN);
+            app.press("delu-key-save");
+            app.press("delu-rec-not-now");
+            app.press("delu-own-server");
+            type_into(
+                &mut app,
+                |ui| &ui.delu_server_own,
+                "https://other.example.com",
+                true,
+            );
+            let file = delu_doc::test_dir::test_dir("delu-late-page").join("page.txt");
+            app.cx.simulate_new_path_selection(|_| Some(file.clone()));
+            app.cx.run_until_parked();
+            assert!(
+                app.cx
+                    .update(|_, cx| cx.global::<SyncUi>().key_saved.is_none()),
+                "the new key counts as saved"
+            );
+        }
+
+        /// A kept key that is gone is not replaced without a word.
+        #[gpui::test]
+        fn a_saved_key_that_is_gone_is_said(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = unset(cx);
+            ask(&mut app, ORIGIN);
+            let vault = half_vault();
+            app.press("delu-key-paper");
+            app.press("delu-key-written");
+            app.press("delu-rec-not-now");
+            block_on(app.secrets.delete(&format!("delu-sync/{vault}/kept"))).expect("store");
+            app.press("delu-continue");
+            assert_eq!(
+                sheet(&mut app).1.as_deref(),
+                Some("The recovery key you saved before won\u{2019}t work. Save this one.")
+            );
         }
 
         /// As on a device that has never synced: no keys, no library, no server,
@@ -4497,6 +4623,10 @@ mod restored_server {
             let _serial = serial_guard();
             let mut app = unset(cx);
             let (library, key) = made_elsewhere(&app);
+            // A set-up left half-way, with its key kept.
+            ask(&mut app, ORIGIN);
+            let half = half_vault();
+            app.press("delu-rec-not-now");
             app.press("delu-recover-open");
             assert_eq!(
                 paste_page(&mut app, &older_file(&key)),
@@ -4515,6 +4645,8 @@ mod restored_server {
             app.press("delu-rec-keep");
             assert_eq!(sheet(&mut app), (DeluSheet::Consent, None));
             assert_eq!(prefs::get().delu_vault_id, library.to_string());
+            assert!(prefs::get().delu_half.is_none());
+            assert!(!kept(&app, &half), "the half-way key is still kept");
         }
 
         /// Slice 4: what is wrong with a paste or a key is said, without the

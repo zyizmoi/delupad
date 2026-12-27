@@ -156,6 +156,8 @@ pub(crate) struct SyncUi {
     pub(crate) server_shown: bool,
     /// This device has the server's setup password.
     pub(crate) password_stored: bool,
+    /// The server "Turn on sync" was refused by, while the address sheet asks its password.
+    pub(crate) gated_server: Option<String>,
     pub(crate) join_phase: JoinPhase,
     pub(crate) recover_phase: RecoverPhase,
     /// What the recovery key found, for the choice of who stays.
@@ -437,6 +439,7 @@ pub(crate) fn ensure_ui(cx: &mut Context<Workspace>) {
         just_in: None,
         server_shown: false,
         password_stored: false,
+        gated_server: None,
         join_phase: JoinPhase::Form,
         recover_phase: RecoverPhase::Form,
         found: None,

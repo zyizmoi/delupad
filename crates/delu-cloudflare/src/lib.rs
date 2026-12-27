@@ -147,8 +147,10 @@ pub struct Server {
 }
 
 /// Why a set-up ended without a server.
+///
+/// Not `#[non_exhaustive]`: the screen matches every reason, so that a new one does not
+/// compile until it has words.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[non_exhaustive]
 pub enum Why {
     /// Cloudflare takes no Worker from an account whose e-mail is not confirmed: the
     /// person presses the link in Cloudflare's mail, then tries again.

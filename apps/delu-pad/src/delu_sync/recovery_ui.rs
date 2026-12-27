@@ -106,7 +106,7 @@ fn keep_row(device: &RecoverableDevice, kept: bool, cx: &Context<Workspace>) -> 
 /// The page of the key on screen, as `write` sets it out.
 fn page_on_screen(cx: &App, write: fn(&Page<'_>) -> String) -> String {
     let ui = cx.global::<SyncUi>();
-    let server = prefs::get().delu_server_origin();
+    let server = super::setup_ui::setup_server(cx);
     write(&Page {
         server: &server,
         library: &ui.recovery_library,
@@ -828,6 +828,8 @@ impl Workspace {
                     };
                     recovery_f.update(cx, |f, cx| f.set_text("", cx));
                     let origin = prefs::get().delu_server_origin();
+                    let releaser = w.dsync_releaser(cx);
+                    let mut half = None;
                     let _ = prefs::update(|q| {
                         if let Some(r) = &root {
                             q.delu_root = r.to_string_lossy().into_owned();
@@ -843,7 +845,11 @@ impl Workspace {
                         q.delu_newer_missing = session.newer_missing;
                         // What stopped the device this was is over.
                         q.delu_stop = None;
+                        half = super::setup_ui::end_half(q, true);
                     });
+                    if let Some(half) = half {
+                        releaser.release(half, cx);
+                    }
                     w.sync.native.delu_stopped = false;
                     w.dsync_ask_first_sync(2, cx);
                 }
@@ -1180,7 +1186,11 @@ impl Workspace {
 
     pub(super) fn dsync_save_recovery(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = page_on_screen(cx, |page| page.file());
-        let place = crate::save::ask(super::setup_ui::KEY_FILE, cx);
+        let ui = cx.global::<SyncUi>();
+        let name = super::setup_ui::key_file_name(ui.starting_over);
+        // The panel does not hold the window: the key on screen may be another by then.
+        let library = ui.recovery_library.clone();
+        let place = crate::save::ask(name, cx);
         cx.spawn_in(window, async move |this, cx| {
             let place = match place.await {
                 Ok(Some(place)) => place,
@@ -1215,12 +1225,13 @@ impl Workspace {
             .await;
             let _ = this.update(cx, |w, cx| match written {
                 // Where it was put, said on the sheet. A phone's picker names no folder.
-                Ok(_) => w.dsync_key_kept(
+                Ok(_) if cx.global::<SyncUi>().recovery_library == library => w.dsync_key_kept(
                     folder
                         .filter(|_| !super::setup_ui::on_a_phone_system())
                         .map_or_else(|| "Saved".to_owned(), |f| format!("Saved in {f}")),
                     cx,
                 ),
+                Ok(_) => {}
                 Err(e) => {
                     log::warn!("recovery page not saved: {e:#}");
                     w.show_toast_kind(

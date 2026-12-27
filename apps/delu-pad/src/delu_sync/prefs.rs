@@ -140,12 +140,16 @@ pub(crate) struct SyncPrefs {
     /// Sync set up half-way: a server is there and sync is not on yet (`None`: not begun).
     /// It holds no secret: the recovery key is in the keychain, under `vault`.
     pub(crate) delu_half: Option<HalfWay>,
+    /// A copy whose kept key is to be deleted and has not been yet (empty: none). The
+    /// keychain can refuse, and nothing else would find the key again.
+    pub(crate) delu_key_owed: String,
     /// The Cloudflare account and Worker of the server Delupad made, for later changes to it.
     pub(crate) delu_cf_account: String,
     pub(crate) delu_cf_worker: String,
 }
 
-/// Where a set-up stopped.
+/// Where a set-up stopped, and the one place that says which server, which library and which
+/// key it is for.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct HalfWay {
@@ -153,6 +157,8 @@ pub(crate) struct HalfWay {
     pub(crate) server: String,
     /// Delupad made the server, at Cloudflare.
     pub(crate) cloudflare: bool,
+    /// The folder that will sync.
+    pub(crate) library: String,
     /// The library ID of the prepared copy whose recovery key was shown (empty: none yet).
     pub(crate) vault: String,
     /// How the person said they kept that key, as the sheet words it (empty: not yet).
@@ -199,6 +205,7 @@ impl SyncPrefs {
             delu_stop: None,
             delu_line: None,
             delu_half: None,
+            delu_key_owed: String::new(),
             delu_cf_account: String::new(),
             delu_cf_worker: String::new(),
         }

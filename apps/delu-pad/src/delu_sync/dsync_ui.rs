@@ -135,11 +135,42 @@ pub(super) fn sheet_server_box(ui: &SyncUi, id: &'static str) -> AnyElement {
     if p.delu_vault_origin.trim().is_empty() {
         sheet_box(id, &ui.delu_server_own)
     } else {
-        text_control(&p.delu_server_origin())
-            .w_full()
-            .debug_selector(|| "sync-sheet-box".into())
-            .into_any_element()
+        sheet_fixed_box(&p.delu_server_origin())
     }
+}
+
+/// Ties this device to the synced copy it has just made on `origin`, and ends a half-way
+/// set-up in the same save. That set-up is handed back to be let go of.
+fn bind_copy(
+    vault_id: VaultId,
+    origin: String,
+    root: Option<&std::path::Path>,
+) -> Option<prefs::HalfWay> {
+    let mut half = None;
+    let _ = prefs::update(|q| {
+        q.delu_enabled = true;
+        q.delu_stop = None;
+        q.delu_starting_over.clear();
+        q.delu_newer_missing = false;
+        q.delu_deleting = false;
+        q.delu_delete_at = 0;
+        q.delu_delete_by_key = false;
+        if let Some(r) = root {
+            q.delu_root = r.to_string_lossy().into_owned();
+        }
+        q.delu_vault_id = vault_id.to_string();
+        q.delu_vault_origin = origin;
+        half = super::setup_ui::end_half(q, false);
+    });
+    half
+}
+
+/// A server the sheet is for and the person cannot change.
+pub(super) fn sheet_fixed_box(server: &str) -> AnyElement {
+    text_control(server)
+        .w_full()
+        .debug_selector(|| "sync-sheet-box".into())
+        .into_any_element()
 }
 
 /// An answer about a synced copy counts only while this device is still tied to it: another may
@@ -383,6 +414,7 @@ impl Workspace {
         ui.delu_error = None;
         ui.checking = false;
         ui.secret_wanted = false;
+        ui.gated_server = None;
         ui.add_end = None;
         ui.approve_unsure = false;
         ui.poll_gen += 1;
@@ -1539,22 +1571,36 @@ impl Workspace {
             self.dsync_start_over_finish(cx);
             return;
         }
+        // The half-way set-up this key was made for says the server and the library.
+        let shown = cx
+            .global::<SyncUi>()
+            .prepared
+            .as_ref()
+            .map(|prepared| prepared.session.vault_id.to_string());
+        let Some(half) = prefs::get()
+            .delu_half
+            .filter(|half| Some(&half.vault) == shown.as_ref())
+        else {
+            return;
+        };
         let Some(mut prepared) = cx.global_mut::<SyncUi>().prepared.take() else {
             return;
         };
         let ui = cx.global_mut::<SyncUi>();
         ui.busy = true;
         ui.commit_tried = true;
+        let releaser = self.dsync_releaser(cx);
         let ports = self.dsync_ports();
         let secrets = self.dsync_secrets_arc(cx);
-        let p = prefs::get();
         let config = ClientConfig {
-            server_origin: p.delu_server_origin(),
-            device_name: p.device_name(),
+            server_origin: half.server.clone(),
+            device_name: prefs::get().device_name(),
             creation_secret: None,
         };
-        let root = self.sync_library_root();
-        cx.spawn(async move |this, cx| {
+        // Ended by the app: the copy is bound also when the window is closed meanwhile.
+        let window = cx.weak_entity();
+        let app: &mut App = cx;
+        app.spawn(async move |cx| {
             let result = off_ui!(cx, async move {
                 let created_secret =
                     super::dsync::creation_secret_for(secrets.as_ref(), &config.server_origin)
@@ -1579,7 +1625,8 @@ impl Workspace {
                 }
             })
             .await;
-            let _ = this.update(cx, |w, cx| {
+            cx.update(|cx| {
+                cx.refresh_windows();
                 let ui = cx.global_mut::<SyncUi>();
                 ui.busy = false;
                 match result {
@@ -1589,24 +1636,30 @@ impl Workspace {
                         ui.recovery_text.clear();
                         ui.kept_recovery = false;
                         ui.sheet = DeluSheet::None;
-                        w.dsync_bind_new(vault_id, root, cx);
-                        w.dsync_forget_half(vault_id, cx);
+                        let library =
+                            (!half.library.is_empty()).then(|| PathBuf::from(&half.library));
+                        let old = bind_copy(vault_id, half.server.clone(), library.as_deref());
+                        // With no window left, the next one reads the settings.
+                        let _ = window.update(cx, |w, cx| w.dsync_bound(cx));
+                        if let Some(old) = old {
+                            releaser.release(old, cx);
+                        }
                     }
                     Err((e, prepared)) => {
                         let f = super::dsync::failure_of_client(&e, false);
+                        ui.prepared = Some(prepared);
                         if matches!(f, DeluFailure::Gated) {
                             // The server asks for its password: the address sheet takes it.
                             // The key stays, for after.
-                            ui.prepared = Some(prepared);
                             ui.sheet = DeluSheet::Server;
+                            ui.gated_server = Some(half.server.clone());
                             super::setup_ui::ask_password(ui, None);
                         } else {
-                            ui.prepared = Some(prepared);
-                            ui.delu_error = Some(f.sentence(&prefs::get().delu_host()));
+                            let host = prefs::server_name(&half.server).unwrap_or_default();
+                            ui.delu_error = Some(f.sentence(&host));
                         }
                     }
                 }
-                cx.notify();
             });
         })
         .detach();
@@ -1756,25 +1809,21 @@ impl Workspace {
     /// Uses a synced copy this device has just made.
     fn dsync_bind_new(&mut self, vault_id: VaultId, root: Option<PathBuf>, cx: &mut Context<Self>) {
         let origin = prefs::get().delu_server_origin();
-        let _ = prefs::update(|q| {
-            q.delu_enabled = true;
-            q.delu_stop = None;
-            q.delu_starting_over.clear();
-            q.delu_newer_missing = false;
-            q.delu_deleting = false;
-            q.delu_delete_at = 0;
-            q.delu_delete_by_key = false;
-            if let Some(r) = &root {
-                q.delu_root = r.to_string_lossy().into_owned();
-            }
-            q.delu_vault_id = vault_id.to_string();
-            q.delu_vault_origin = origin;
-        });
+        let releaser = self.dsync_releaser(cx);
+        if let Some(old) = bind_copy(vault_id, origin, root.as_deref()) {
+            releaser.release(old, cx);
+        }
+        self.dsync_bound(cx);
+    }
+
+    /// What a window does once [`bind_copy`] has tied this device to a copy.
+    fn dsync_bound(&mut self, cx: &mut Context<Self>) {
         self.sync.native.delu_failed = None;
         self.sync.native.delu_stopped = false;
         self.sync.native.delu_failures = 0;
         cx.global_mut::<SyncUi>().devices.clear();
         self.dsync_refresh_devices(cx);
+        self.dsync_read_password_stored(cx);
         self.dsync_run(cx);
     }
 
@@ -1831,7 +1880,12 @@ impl Workspace {
         ui.busy = true;
         ui.delu_error = None;
         let stamp = ui.poll_gen;
-        let stale = ui.prepared.take().map(|p| p.session.vault_id);
+        let half = prefs::get().delu_half.map(|half| half.vault);
+        let stale = ui
+            .prepared
+            .take()
+            .map(|p| p.session.vault_id)
+            .filter(|id| half != Some(id.to_string()));
         let root = self.sync_library_root();
         let ports = self.dsync_ports();
         let secrets = self.dsync_secrets_arc(cx);
@@ -2089,6 +2143,8 @@ impl Workspace {
                         }
                         let host = prefs::get().delu_host();
                         if why == DeluFailure::Gated {
+                            // The new key goes with the new copy: say so if it was saved.
+                            let lost = ui.key_saved.take().is_some();
                             ui.recovery_text.clear();
                             ui.kept_recovery = false;
                             ui.starting_over = false;
@@ -2096,6 +2152,12 @@ impl Workspace {
                             let why = refused_start_over(false, old_deleting);
                             super::setup_ui::ask_password(ui, Some(why));
                             w.dsync_discard_prepared(new_id, None, cx);
+                            if lost {
+                                w.show_toast(
+                                    "The recovery key you just saved won\u{2019}t work.",
+                                    cx,
+                                );
+                            }
                         } else {
                             // Finish tries again with the same key.
                             ui.prepared = Some(prepared);
@@ -2682,12 +2744,50 @@ impl Workspace {
         });
     }
 
+    /// Whether this device has the server's setup password, for the page that says so. Read
+    /// when that page is opened, never at start.
+    fn dsync_read_password_stored(&mut self, cx: &mut Context<Self>) {
+        let Some(server) = super::prefs::server_name(&prefs::get().delu_server_origin()) else {
+            return;
+        };
+        let secrets = self.dsync_secrets_arc(cx);
+        cx.spawn(async move |this, cx| {
+            let stored = off_ui!(cx, async move {
+                secrets
+                    .get(&super::dsync::creation_secret_key(&server))
+                    .await
+                    .is_ok_and(|password| password.is_some())
+            })
+            .await;
+            let _ = this.update(cx, |_, cx| {
+                if cx.has_global::<SyncUi>() {
+                    cx.global_mut::<SyncUi>().password_stored = stored;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
     /// The Sync page was opened: what was only for the last visit is put away.
     pub(crate) fn dsync_page_opened(&mut self, cx: &mut Context<Self>) {
         if cx.has_global::<SyncUi>() {
             let ui = cx.global_mut::<SyncUi>();
             ui.just_in = None;
             ui.server_shown = false;
+        }
+        if !prefs::get().delu_vault_id.is_empty() {
+            self.dsync_read_password_stored(cx);
+        }
+        // A kept key the keychain would not delete is tried again.
+        let p = prefs::get();
+        if !p.delu_key_owed.is_empty() {
+            let owed = prefs::HalfWay {
+                server: p.delu_server_origin(),
+                vault: p.delu_key_owed,
+                ..prefs::HalfWay::default()
+            };
+            self.dsync_releaser(cx).release(owed, cx);
         }
         self.dsync_look(cx);
     }
@@ -2833,7 +2933,7 @@ impl Workspace {
         let secrets = self.dsync_secrets_arc(cx);
         let config = self.dsync_config(None);
         cx.spawn(async move |this, cx| {
-            let (devices, stored) = off_ui!(cx, async move {
+            let devices = off_ui!(cx, async move {
                 let mut rows = Vec::new();
                 let mut rng = platform_random();
                 if let Ok(mut client) = Client::try_new(
@@ -2860,20 +2960,10 @@ impl Workspace {
                     rows =
                         super::dsync::device_rows(server, &known, (&own_fp, &config.device_name));
                 }
-                let stored = match super::prefs::server_name(&config.server_origin) {
-                    Some(server) => secrets
-                        .get(&super::dsync::creation_secret_key(&server))
-                        .await
-                        .is_ok_and(|password| password.is_some()),
-                    None => false,
-                };
-                (rows, stored)
+                rows
             })
             .await;
             let _ = this.update(cx, |_w, cx| {
-                if cx.has_global::<SyncUi>() {
-                    cx.global_mut::<SyncUi>().password_stored = stored;
-                }
                 // Settings may never have been opened this run (the round that
                 // triggered this refresh runs on app start): no SyncUi global
                 // exists yet, and the group creates it on first draw.
@@ -3741,6 +3831,8 @@ impl Workspace {
                             // before anything uploads (the first round waits
                             // for acceptance in dsync_consent_confirm).
                             let origin = prefs::get().delu_server_origin();
+                            let releaser = w.dsync_releaser(cx);
+                            let mut half = None;
                             let _ = prefs::update(|q| {
                                 if let Some(r) = &root {
                                     q.delu_root = r.to_string_lossy().into_owned();
@@ -3751,7 +3843,11 @@ impl Workspace {
                                 q.delu_consent_pending = 1;
                                 q.delu_starting_over.clear();
                                 q.delu_newer_missing = false;
+                                half = super::setup_ui::end_half(q, true);
                             });
+                            if let Some(half) = half {
+                                releaser.release(half, cx);
+                            }
                             w.dsync_ask_first_sync(1, cx);
                         });
                         return;

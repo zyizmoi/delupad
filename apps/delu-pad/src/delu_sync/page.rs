@@ -15,7 +15,7 @@ use super::prefs;
 use super::ui::{DeluSheet, SyncUi};
 use crate::app::Workspace;
 use crate::delu_theme::{self as delu, Token};
-use crate::design::{Button, ButtonSize};
+use crate::design::Button;
 
 /// Whether this device is still a member of its synced copy, as far as what stopped sync says.
 fn member(stop: Option<&DeluFailure>) -> bool {
@@ -282,7 +282,8 @@ impl Workspace {
             rows.extend(said.map(|why| {
                 crate::settings::row_named(why, None, div(), "sync-row-title").into_any_element()
             }));
-            return super::setup_ui::off_page(rows, cx);
+            let library = super::setup_ui::folder_name(root.as_deref());
+            return super::setup_ui::off_page(rows, &library, cx);
         }
         let deleting = p.delu_deleting && bound_here;
         let member = member(stop.as_ref());
@@ -304,7 +305,7 @@ impl Workspace {
         if alone {
             let add = Button::primary("delu-add-device")
                 .debug_name("delu-add-device")
-                .sized(ButtonSize::Sm)
+                .sized(super::setup_ui::page_button())
                 .label("Add\u{2026}")
                 .on_click(cx.listener(|w, _, _, cx| w.dsync_add_begin(cx)));
             let own = p.delu_cf_worker.is_empty();
