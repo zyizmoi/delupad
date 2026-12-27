@@ -403,16 +403,16 @@ const SERVER='<svg viewBox="0 0 96 68" aria-hidden="true"><rect class="face" x="
 const dv=(svg,l,s='',k='',on='')=>'<div class="dv '+k+'">'+on+svg+'<b>'+l+'</b>'+(s?'<small>'+s+'</small>':'')+'</div>';
 const ln=k=>'<span class="ln '+(k||'')+'"></span>';
 /* page: what a person gets · old: the same, first drawing · todo, made: the server · ready: made, the phone still to come · in: both */
-const SCENE={page:'The same note on your computer and your phone. The synced copy between them is locked: only you can read it',old:'The same note on your computer and your phone, with your own server between them, where it is locked',todo:'Your server is being made',wake:'Your server is made and has not answered yet',made:'Your computer is connected to your server',ready:'Your server is ready, with Delu asleep on top. Your phone is still to come',in:'Your computer and your phone hold the same note'};
-const scene=(m='page',phone)=>{const two=['page','old','ready','in'].includes(m),lock='locked, only you can read it';
+const SCENE={page:'The same note on your computer and your phone. Your sync server between them is end-to-end encrypted',todo:'Your sync server is being created',wake:'Your sync server is created and connecting',made:'Your computer is connected to your server',ready:'Your server is ready, with Delu asleep on top. Your phone is still to come',in:'Your computer and your phone hold the same note'};
+const scene=(m='page',phone)=>{const two=['page','ready','in'].includes(m),lock='end-to-end encrypted';
  return '<div class="scene '+(m==='ready'?'up':m==='in'?'up in':'')+'" role="img" aria-label="'+SCENE[m]+'">'+
  dv(MAC,phone?'Your computer':'This Mac')+ln(m==='todo'||m==='wake'?'no':'')+
- dv(SERVER,m==='page'?'Synced copy':'Your server',m==='page'||m==='in'?lock:m==='old'?'locked, only you can read':'at Cloudflare',m==='todo'?'todo':'',m==='ready'||m==='in'?PAD:'')+
+ dv(SERVER,'Your sync server',m==='page'||m==='in'?lock:'at Cloudflare',m==='todo'?'todo':'',m==='ready'||m==='in'?PAD:'')+
  (two?ln(m==='ready'?'no':'')+dv(PHONE,phone?'This phone':m==='in'?'Pixel 9':'Your phone','',m==='ready'?'todo':''):'')+'</div>';};
 
 /* picture 2: what to press at Cloudflare */
 const n=x=>'<span class="num">'+x+'</span>', TICK='<span class="tick">'+i('check')+'</span>';
-const cfpic='<div class="cf" role="img" aria-label="At Cloudflare: 1, tick your account. 2, press Review permissions. 3, on the next page, press Authorize.">'+
+const cfpic='<div class="cf" role="img" aria-label="At Cloudflare: 1, choose your account. 2, press Review permissions. 3, on the next page, press Authorize.">'+
  '<div class="cfp"><div class="who">Delupad wants to access your account</div><div class="it">'+n(1)+TICK+'Your account</div><div class="it go">'+n(2)+'Review permissions</div><div class="it no">Cancel</div></div>'+i('next')+
  '<div class="cfp"><div class="bar1"></div><div class="bar1" style="width:70%"></div><div class="it go">'+n(3)+'Authorize</div></div></div>';
 /* the three pages, in the order a newcomer meets them */
@@ -422,129 +422,113 @@ const PG={
  ok:'<div class="cfp" aria-hidden="true"><div class="bar1"></div><div class="bar1" style="width:70%"></div><div class="it go">Authorize</div></div>'};
 const U=t=>'<span class="tocheck">'+t+'</span>';
 const pg=(k,t,s)=>'<li>'+PG[k]+'<div class="w"><b>'+t+'</b><small>'+s+'</small></div></li>';
-const trio='<ol class="trio">'+pg('up','Make an account','Email and password, '+U('then the link in the mail they send')+'. Or use Google or Apple.')+pg('tick','Let Delupad in','Tick your account and press the blue button.')+pg('ok','Authorize','The last press at Cloudflare.')+'</ol>';
-const ALLOW='<p class="dim">This lets Delupad make and change servers in the account you tick. A new account has none yet. Delupad gives the permission back when yours is ready.</p>';
-const PERM='<p class="dim">The permission covers every server of this kind in that account. Delupad gives it back as soon as it is done.</p>';
+const trio='<ol class="trio">'+pg('up','Sign in or sign up','The free plan is enough. '+U('New accounts need a confirmed email.'))+pg('tick','Choose your account','Then press Review permissions.')+pg('ok','Authorize','Delupad takes it from there.')+'</ol>';
+const ALLOW='<p class="dim">This gives Delupad temporary access to all Workers (Cloudflare’s servers) in the account you choose. Access ends as soon as your sync server is set up.</p>';
+const PERM='<p class="dim">This gives Delupad temporary access to all Workers (Cloudflare’s servers) in the account you choose. Access ends as soon as the change is made.</p>';
 
-const promise='<dl class="facts"><dt>Sent</dt><dd>Everything in this library except version history: notes, files, Delu’s questions, your replies, links and any voice transcripts. It is locked on this device first. Only your devices and your recovery key can open it.</dd>'+
- '<dt>The server can tell</dt><dd>How big the locked pieces are, when and from which internet address they come, how many devices you have and which one sent what. Cloudflare also knows whose account it is in.</dd>'+
- '<dt>It never gets</dt><dd>Anything it can read: no words, no names of notes or devices, no key.</dd></dl>';
-const git=grp('With git instead',[row('Send to a git host','For notes you already keep in git. Not locked: the host can read them.',sw(0))]);
+const promise='<dl class="facts"><dt>End-to-end encrypted</dt><dd>Your library is encrypted on your device before it syncs. Only your devices and your recovery key can decrypt it.</dd>'+
+ '<dt>What syncs</dt><dd>Your notes and files, Delu’s questions, your replies, links and voice transcripts. Version history stays on each device.</dd>'+
+ '<dt>What Cloudflare can see</dt><dd>When each device syncs, how much data it sends, its IP address, and which Cloudflare account owns the server. It can’t see your notes, their names or the names of your devices.</dd></dl>';
+const git=grp('With git instead',[row('Send to a git host','For notes you already keep in git. Not encrypted: the host can read them.',sw(0))]);
 const LIB='7K2Q 4M9X 8T3A 6BPD K5R9 2W7C 9H';
-const FOLDER='The folder “Notes” will sync. <b>Notes already in it go up too.</b>';
+const FOLDER='The folder “Notes” will sync, <b>including the notes already in it.</b>';
 const more=(t,b,k='')=>'<details class="more '+k+'"><summary>'+t+i('next')+'</summary>'+b+'</details>';
-const SEES='What is sent, and what Cloudflare can tell';
+const SEES='Privacy and encryption';
 const tick=i('check');
 /* the three steps: on the page with words, over a sheet with names only */
-const STEPS=[['A free Cloudflare account','Cloudflare is a company that keeps servers. You make an account, then let Delupad put the synced copy there. '+U('No card.'),'Your server is ready','Empty until you turn on sync.'],
- ['Your recovery key','One file to save, for the day you lose every device.','Your recovery key','You keep it. Delupad has no copy.'],
- ['Your phone','An Android phone, or another computer, with Delupad on it. You type 8 digits there.']];
-const path=(cur,b)=>'<ol class="path">'+STEPS.map((s,x)=>{const d=x+1<cur,c=x+1===cur;return '<li class="'+(d?'did':c?'now':'')+'"'+(c?' aria-current="step"':'')+'><span class="disc">'+(d?tick:x+1)+'</span><div><div class="t">'+(d?s[2]:s[0])+'</div><div class="h">'+(d?(x===0&&cur>2?'In your own Cloudflare account.':s[3]):s[1])+'</div></div>'+(c?b:'')+'</li>';}).join('')+'</ol>';
-const track=(cur,own)=>'<ol class="track" aria-label="Steps">'+[own?'Your server':'Cloudflare','Recovery key','Your phone'].map((t,x)=>'<li class="'+(x+1<cur?'did':x+1===cur?'now':'')+'"'+(x+1===cur?' aria-current="step"':'')+'><span class="disc">'+(x+1<cur?tick:x+1)+'</span><b>'+t+'</b></li>').join('')+'</ol>';
-const WHAT='Cloudflare runs servers for people and companies. You need an account there, and can make one on the way. Free for normal use.';
-const others=[row('I have a server','Use its address and setup password.',btn('Connect…','','','address')),
- row('Already syncing on another device','Join with a code from that device.',btn('Join…','','','join')),
- row('Lost your other devices','Open the synced copy with your recovery key.',btn('Use key…','','','recover'))];
-const ways=grp('Already set up somewhere',[others[1],others[0],others[2]])+git;
-const pOff='<div class="lead">'+scene()+path(1,btn('Start','pri','','before'))+'<p class="after">Stop at any step, or remove the server later. Your notes stay in their folder on this Mac.</p>'+more(SEES,promise,'pagewise')+'</div>'+ways;
+const STEPS=[['Connect Cloudflare','Sign in or create a free account, then approve Delupad in a few clicks. The rest is automatic. '+U('No credit card required.'),'Cloudflare connected','Your sync server is ready.'],
+ ['Save your recovery key','It restores your notes if you lose all your devices.','Recovery key saved','Delupad doesn’t have a copy.'],
+ ['Add another device','An Android phone or another computer.']];
+const path=(cur,b)=>'<ol class="path">'+STEPS.map((s,x)=>{const d=x+1<cur,c=x+1===cur;return '<li class="'+(d?'did':c?'now':'')+'"'+(c?' aria-current="step"':'')+'><span class="disc">'+(d?tick:x+1)+'</span><div><div class="t">'+(d?s[2]:s[0])+'</div><div class="h">'+(d?s[3]:s[1])+'</div></div>'+(c?b:'')+'</li>';}).join('')+'</ol>';
+const track=(cur,own)=>'<ol class="track" aria-label="Steps">'+[own?'Your server':'Cloudflare','Recovery key','Add a device'].map((t,x)=>'<li class="'+(x+1<cur?'did':x+1===cur?'now':'')+'"'+(x+1===cur?' aria-current="step"':'')+'><span class="disc">'+(x+1<cur?tick:x+1)+'</span><b>'+t+'</b></li>').join('')+'</ol>';
+const others=[row('Your own server','Connect with its address and setup password.',btn('Connect…','','','address')),
+ row('Already syncing on another device','Join with an invite from that device.',btn('Join…','','','join')),
+ row('Lost your devices','Restore your notes with your recovery key.',btn('Restore…','','','recover'))];
+const ways=grp('Other ways to connect',[others[1],others[0],others[2]])+git;
+const pOff='<div class="lead">'+scene()+path(1,btn('Connect','pri','','before'))+'<p class="after">You can stop at any time. Your notes stay on this Mac.</p>'+more(SEES,promise,'pagewise')+'</div>'+ways;
 const pPaused='<div class="lead">'+path(2,btn('Continue','pri','','key'))+'<p class="after">Changed your mind? '+link('Remove the server…','remove')+'</p></div>'+ways;
-const pOffB=grp('',[row('Sync this library','The same notes on your computer and your phone.',btn('Set up…','pri','','b-what'),'first')])+ways;
-const pOffOld='<div class="lead">'+scene('old')+row('A server of your own',WHAT,btn('Set up with Cloudflare','pri','','before-old'))+'</div>'+grp('',others)+git;
-const pPhone='<div class="lead">'+scene('page',1)+'</div><section class="grp"><ol class="steps"><li><span class="n">1</span><div class="s">On your computer, open Settings › Sync in Delupad and set it up there. A phone can’t start it.</div></li><li><span class="n">2</span><div class="s">There, press Add… and send yourself the invite.</div></li><li><span class="n">3</span><div class="s"><span>Join with it here.</span>'+btn('Join…','pri','','phone-join')+'</div></li></ol></section>'+grp('',[row('Lost your other devices','Open the synced copy with your recovery key.',btn('Use key…'))]);
-const devices=first=>grp('Devices',[row('This device','Added '+(first?'just now':'21 Dec'),fld('Mac','Name of this device','name'))].concat(first?[]:[row('Pixel 9','Added yesterday',btn('Remove…'))],[row('Another phone or computer','Have it beside you.',btn('Add…',first?'pri':'','','add'))],first?[]:[row('Safety codes','To check a device against its own screen.',btn('Show'))]));
-const server=newer=>grp('Your server',(newer?[row('A newer server is ready','Your notes and devices stay as they are.',btn('Update server…','','','update'))]:[]).concat([
+const pPhone='<div class="lead">'+scene('page',1)+'</div><section class="grp"><ol class="steps"><li><span class="n">1</span><div class="s">Set up sync on your computer, in Settings › Sync.</div></li><li><span class="n">2</span><div class="s">Press Add… there and send yourself the invite.</div></li><li><span class="n">3</span><div class="s"><span>Join with the invite.</span>'+btn('Join…','pri','','phone-join')+'</div></li></ol></section>'+grp('',[row('Lost your devices','Restore your notes with your recovery key.',btn('Restore…'))]);
+const devices=first=>grp('Devices',[row('This device','Added '+(first?'just now':'21 Dec'),fld('Mac','Name of this device','name'))].concat(first?[]:[row('Pixel 9','Added yesterday',btn('Remove…'))],[row('Add another device','An Android phone or another computer.',btn('Add…',first?'pri':'','','add'))],first?[]:[row('Safety codes','Compare them to verify a device.',btn('Show'))]));
+const server=newer=>grp('Your sync server',(newer?[row('Server update available','Your notes and devices aren’t affected.',btn('Update…','','','update'))]:[]).concat([
  row('Address','https://'+HOST),
- row('Setup password','Kept on this device. Only a new synced copy asks for it.',btn('New password…','','','password')),
- row('Synced copy','Deleting it leaves your notes on every device.',btn('Delete…')),
- row('Server at Cloudflare','Takes the server and every synced copy on it out of your account.',btn('Remove…','','','remove'))]));
+ row('Setup password','Stored on this device. You only need it to sync another library.',btn('Reset…','','','password')),
+ row('Synced copy','Delete it from the server. Your notes stay on your devices.',btn('Delete…')),
+ row('Remove from Cloudflare','Delete the server and everything synced to it. Your notes stay on your devices.',btn('Remove…','','','remove'))]));
 const okRow=grp('',[row('Sync this library','Synced just now',btn('Sync now')+sw(1))]);
 const stop=(h,b)=>grp('',[row(i('alert')+'Not syncing',h,b+sw(1),'stop')])+devices(0)+server(0)+git;
 const pOn=(first,newer)=>okRow+devices(first)+server(newer)+git;
-const pFirst=okRow+'<div class="lead">'+path(3,btn('Add…','pri','','add'))+'</div>'+grp('Devices',[row('This device','Added just now',fld('Mac','Name of this device','name'))])+grp('',[row('Your server','Its address, setup password and removal.',btn('Show'))])+git;
-const pIn='<div class="lead">'+scene('in')+row('<b>Pixel 9 is in</b>','Write on one, read it on the other.')+'</div>'+pOn(0,0).replace('Added 21 Dec','Added just now').replace('Added yesterday','Added just now');
+const pFirst=okRow+'<div class="lead">'+path(3,btn('Add…','pri','','add'))+'</div>'+grp('Devices',[row('This device','Added just now',fld('Mac','Name of this device','name'))])+grp('',[row('Your sync server','Address, setup password and removal.',btn('Show'))])+git;
+const pIn='<div class="lead">'+scene('in')+row('<b>Pixel 9 is connected</b>','Your notes now sync between both devices.')+'</div>'+pOn(0,0).replace('Added 21 Dec','Added just now').replace('Added yesterday','Added just now');
 
 const cancel=(to='off')=>btn('Cancel','','data-esc',to);
-const open3=(lead,to='web',back='off')=>({b:lead+cfpic,pin:PERM,ft:cancel(back)+btn('Open Cloudflare','pri','',to)});
-const LEAD='<p class="now">Your browser opens. Sign in to Cloudflare, or make a free account there. Then:</p>';
-const three=(top)=>({w:1,t:'What you will see at Cloudflare',b:'<div class="now">'+top+'</div>'+trio,pin:ALLOW,ft:cancel()+btn('Open Cloudflare','pri','','web')});
-const FIRST='<p>Your browser opens. If you have an account, you skip the first page. If you get lost there, come back here and open it again.</p>';
+const open3=(lead,to='web',back='off')=>({b:lead+cfpic,pin:PERM,ft:cancel(back)+btn('Continue to Cloudflare','pri','',to)});
+const three=(top)=>({w:1,t:'Connect your Cloudflare account',b:'<div class="now">'+top+'</div>'+trio,pin:ALLOW,ft:cancel()+btn('Continue to Cloudflare','pri','','web')});
+const FIRST='<p>A few clicks in your browser, then Delupad sets up your sync server for you.</p>';
 const making=(t,m,say,extra={})=>Object.assign({t,b:scene(m)+'<p class="now" role="status">'+say+'</p>',ft:cancel()},extra);
 
 /* id, group, name, why it is so, page, sheet, more */
 const S=[
-['off','The opening','Sync is off','<span class="pick">Recommended.</span> First what a person gets, then the whole way there: three steps, each with what it asks. The word server comes only in step 1, with what it is for. The same three steps stay on this page and over every sheet until the phone is in. People who sync already have their own rows, one press away as before.',pOff],
-['before','The opening','Before the browser opens','<span class="pick">Recommended.</span> Making an account is the longest part, so it is page 1 and not half a sentence. Page 2 is drawn after a real one. Page 1 is drawn from Cloudflare’s documentation, and of page 3 only the button is known. It says beforehand what to do when lost, because afterwards the browser covers this sheet.',pOff,
+['off','The opening','Sync is off','The picture shows what sync does. The three steps show all there is to do, and the first says how little of it is work. The same steps stay on this page and over every sheet until a second device is in.',pOff],
+['before','The opening','Before the browser opens','Three small pictures of the pages at Cloudflare, so nothing there is a surprise. Page 2 is drawn after a real one. Page 1 is drawn from Cloudflare’s documentation, and of page 3 only the button is known.',pOff,
  Object.assign({step:1},three(FIRST))],
 ['address','Join, recover, own server','I have a server','Today’s first step, one press from the page. The setup password box still comes only when the server asks. New is the link to the guide.',pOff,
- {step:1,own:1,t:'Where is your server?',b:f('Address',fld('','https://sync.example.com'),'It starts with https://. If someone else runs the server, ask them.')+'<div>'+link('How to run one yourself')+'</div>',ft:cancel()+btn('Next','pri','disabled')}],
+ {step:1,own:1,t:'Connect to your own server',b:f('Address',fld('','https://sync.example.com'),'Starts with https://. If someone else runs the server, ask them for it.')+'<div>'+link('How to run your own server')+'</div>',ft:cancel()+btn('Next','pri','disabled')}],
 ['wait','Set up','Waiting for the browser','The same pictures stay to look back at. Delupad cannot see where a person is, so the help for somebody lost is there from the start and not after a minute: a sign-up takes as long as it takes. It goes on by itself after Authorize.',pOff,
- {step:1,w:1,t:'Your browser has the next part',b:'<p class="now" role="status">Take your time. Delupad goes on by itself after Authorize. Ended up somewhere else? Open the page again.</p>'+trio,ft:cancel()+btn('Open the page again','','','web')}],
+ {step:1,w:1,t:'Continue in your browser',b:'<p class="now" role="status">Delupad continues automatically after you authorize it. If you closed the page or lost your place, open it again.</p>'+trio,ft:cancel()+btn('Open the page again','','','web')}],
 ['making','Set up','Setting up','About ten seconds. One line names the real step. No spinner and no percentage (DESIGN.md §9). Cancel removes what was made so far and gives the permission back.',pOff,
- Object.assign({step:1},making('Making your server','todo','Allowed. Putting the server in your account…')),{auto:['making-wait',1800]}],
+ Object.assign({step:1},making('Setting up your sync server','todo','Creating the server…')),{auto:['making-wait',1800]}],
 ['making-wait','Set up','Setting up, waiting for its answer','The server is drawn in full once it is made; the line to it follows when it answers. So something changes at each real step, without a spinner.',pOff,
- Object.assign({step:1},making('Making your server','wake','Your server is there. Waiting for its first answer…')),{auto:['making-slow',2200]}],
+ Object.assign({step:1},making('Setting up your sync server','wake','Connecting to the server…')),{auto:['making-slow',2200]}],
 ['making-slow','Set up','Setting up, when the address is slow','After 20 seconds the line says it takes longer. Delupad goes on asking for up to 5 minutes, and Cancel is there all the time.',pOff,
- Object.assign({step:1},making('Making your server','wake','This takes longer than usual. Delupad keeps trying for up to 5 minutes.')),{auto:['ready',2600]}],
-['ready','Set up','Your server is ready','The small happy end of the hard part. Delu sleeps on the locked server, hops once and is still. The phone is still dashed, so the picture also says what is left. The long list of what is sent folds away under one line, and stands on the first page too. Not now leads to the next screen.',pPaused,
- {step:2,t:'Your server is ready',b:scene('ready')+'<p>It is empty. Your recovery key comes next, and only then are your notes sent. They are locked on this Mac first, so Cloudflare can’t read them.</p>'+more(SEES,promise),ft:btn('Not now','','data-esc','paused')+btn('Next','pri','','key')}],
+ Object.assign({step:1},making('Setting up your sync server','wake','This is taking longer than usual. Delupad will keep trying for up to 5 minutes.')),{auto:['ready',2600]}],
+['ready','Set up','Your server is ready','The small happy end of the setup. Delu sleeps on the server, hops once and is still. The phone is still dashed, so the picture also says what is left. Privacy and encryption folds away here and on the first page.',pPaused,
+ {step:2,t:'Your sync server is ready',b:scene('ready')+'<p>Save your recovery key next. Then your notes start syncing, encrypted so that only you can read them.</p>'+more(SEES,promise),ft:btn('Not now','','data-esc','paused')+btn('Next','pri','','key')}],
 ['paused','Set up','They stopped half-way','Not now used to go back to a page that looked untouched, with a server left at Cloudflare. Now step 1 stays ticked, the button goes on from here, and the server can be removed.',pPaused],
 ['key','Set up','The recovery key','It looked like three codes to copy. It is one file, so it is drawn as one, with one black button. Who wants to write it down finds the three lines under it.',pPaused,
- {step:2,t:'Save your recovery key',b:'<p>If you lose every device, this file brings your notes back on a new one. Delupad keeps no copy, so save it now.</p><div class="file">'+i('file')+'<div class="tx"><b>Delupad recovery key.txt</b><div class="code">B4XE-0N7T-QG2V-93KA-…</div></div><div class="btns">'+btn(i('save')+'Save as file…','pri','','key-saved')+btn(i('print')+'Print','','data-kept="Printed"','key-saved')+'</div></div>'+more('Write it down instead','<div class="box" style="margin-top:8px">'+kv({'Server':'https://'+HOST,'Library ID':LIB,'Recovery key':'<b>B4XE-0N7T-QG2V-93KA-ZD5H-R8YM-1CPJ</b>'})+'</div><div class="btns" style="margin-top:12px">'+btn('I have written it down','','data-kept="Written down"','key-saved')+'</div>'),ft:btn('Not now','','data-esc','paused')}],
+ {step:2,t:'Save your recovery key',b:'<p>If you lose all your devices, you need this key to restore your notes. Delupad doesn’t have a copy.</p><div class="file">'+i('file')+'<div class="tx"><b>Delupad recovery key.txt</b><div class="code">B4XE-0N7T-QG2V-93KA-…</div></div><div class="btns">'+btn(i('save')+'Save as file…','pri','','key-saved')+btn(i('print')+'Print','','data-kept="Printed"','key-saved')+'</div></div>'+more('Write it down instead','<div class="box" style="margin-top:8px">'+kv({'Server':'https://'+HOST,'Library ID':LIB,'Recovery key':'<b>B4XE-0N7T-QG2V-93KA-ZD5H-R8YM-1CPJ</b>'})+'</div><div class="btns" style="margin-top:12px">'+btn('I have written it down','','data-kept="Written down"','key-saved')+'</div>'),ft:btn('Not now','','data-esc','paused')}],
 ['key-saved','Set up','The recovery key is saved','Only now the question where it is kept, and what starts. A second copy can be made right here, so nobody ticks for something they have not done. The tick is today’s.',pPaused,
- {step:2,t:'Keep a copy somewhere else',b:'<div class="file">'+i('file')+'<div class="tx"><b>Delupad recovery key.txt</b><div class="code" data-how>Saved in Documents</div></div>'+tick+'<div class="btns">'+btn(i('save')+'Save another…')+btn(i('print')+'Print')+'</div></div><p>If this Mac is lost, a file on it is lost too. A password app, a USB stick or a sheet of paper will do. Anyone who has the key can read your notes.</p>',
-  pin:'<label class="chk"><input type="checkbox" data-arm><span>I have kept it somewhere safe, and not only on this device</span></label><p style="margin-top:12px">'+FOLDER+'</p>',ft:btn('Not now','','data-esc','paused')+btn('Turn on sync','pri','disabled data-armed','on-first')}],
+ {step:2,t:'Keep a copy somewhere else',b:'<div class="file">'+i('file')+'<div class="tx"><b>Delupad recovery key.txt</b><div class="code" data-how>Saved in Documents</div></div>'+tick+'<div class="btns">'+btn(i('save')+'Save another…')+btn(i('print')+'Print')+'</div></div><p>If you lose this Mac, you lose the key saved on it. Keep a copy in a password manager, on a USB drive or on paper. Anyone who has the key can read your notes.</p>',
+  pin:'<label class="chk"><input type="checkbox" data-arm><span>I’ve saved a copy somewhere other than this device</span></label><p style="margin-top:12px">'+FOLDER+'</p>',ft:btn('Not now','','data-esc','paused')+btn('Turn on sync','pri','disabled data-armed','on-first')}],
 ['on-first','Set up','On, with one device','The page they know, two steps ticked. Add… is the black button until a second device is in: sync with one device does nothing for anybody. What a person need not touch, the address and the password, waits behind one row.',pFirst],
 ['add','Set up','Add a device','Today’s sheet, with the steps over it. It now says to get Delupad first, and how to send the invite. In this page the phone answers after 8 seconds.',pFirst,
- {step:3,t:'Add a device',b:'<ol class="steps"><li><span class="n">1</span><div class="s">On the new device, get Delupad, open Settings › Sync and press Join.</div></li><li><span class="n">2</span><div class="s"><span>Mail or message yourself this invite and paste it there. The invite alone lets nobody in.</span>'+btn(i('copy')+'Copy invite')+'</div></li><li><span class="n">3</span><div class="s"><span>Type these 8 digits there. Read them from this screen; don’t send them.</span><div class="box digits">4829 1357</div><span class="wait">Good for 8:59</span></div></li></ol><div class="wait" role="status">Waiting for the new device…</div>',ft:cancel('on-first')},{auto:['in',8000]}],
+ {step:3,t:'Add a device',b:'<ol class="steps"><li><span class="n">1</span><div class="s">On the new device, install Delupad, open Settings › Sync and press Join.</div></li><li><span class="n">2</span><div class="s"><span>Send yourself this invite and paste it there. It doesn’t work without the code below.</span>'+btn(i('copy')+'Copy invite')+'</div></li><li><span class="n">3</span><div class="s"><span>Enter this code there. Don’t send it to anyone.</span><div class="box digits">4829 1357</div><span class="wait">Expires in 8:59</span></div></li></ol><div class="wait" role="status">Waiting for the new device…</div>',ft:cancel('on-first')},{auto:['in',8000]}],
 ['in','Set up','The phone is in','What they came for: the same note on both. The line to the phone is drawn once. The picture stays until they leave the page; next time it is the page under Later.',pIn],
 ['cancelled','What goes wrong','They pressed Cancel at Cloudflare','Back at the same sheet. One line says what happened, where the first line was. The button is the way on.',pOff,
- Object.assign({step:1},three(al('You pressed Cancel at Cloudflare. Nothing was set up.')))],
+ Object.assign({step:1},three(al('Cloudflare setup was cancelled. Nothing was changed.')))],
 ['confirm','What goes wrong','The email is not confirmed yet','People report that Cloudflare refuses a new account until the link in its mail is pressed. Page 1 says so beforehand; this is for who missed it. Nobody has seen it with Delupad yet.',pOff,
- Object.assign({step:1},making('One mail to open first','todo','',{b:scene('todo')+'<div class="now">'+al(U('Cloudflare wants to know that your email is yours. Press the link in the mail it sent you, then open Cloudflare again.'))+'</div>',ft:cancel()+btn('Open Cloudflare','pri','','web')}))],
+ Object.assign({step:1},making('Confirm your email','todo','',{b:scene('todo')+'<div class="now">'+al(U('Cloudflare can’t create a server until you confirm your email. Open the link it sent you, then continue.'))+'</div>',ft:cancel()+btn('Continue to Cloudflare','pri','','web')}))],
 ['offline','What goes wrong','No internet','The permission is given back, so the way on is through Cloudflare once more, and the button says so. With no internet at the very start, one line on the first sheet says it.',pOff,
- Object.assign({step:1},making('Your server is not finished','todo','',{b:scene('todo')+'<div class="now">'+al('No internet. Connect this device, then open Cloudflare again.')+'</div>',ft:cancel()+btn('Open Cloudflare','pri','','web')}))],
+ Object.assign({step:1},making('Setup didn’t finish','todo','',{b:scene('todo')+'<div class="now">'+al('You’re offline. Reconnect, then continue to Cloudflare.')+'</div>',ft:cancel()+btn('Continue to Cloudflare','pri','','web')}))],
 ['gave-up','What goes wrong','The address never answered','After 5 minutes Delupad takes the server away again and says so.',pOff,
- Object.assign({step:1},making('That did not work this time','todo','',{b:scene('todo')+'<div class="now">'+al('The new server never answered, so Delupad removed it. Your account there stays, and your notes are unchanged.')+'</div>',ft:cancel()+btn('Open Cloudflare','pri','','web')}))],
+ Object.assign({step:1},making('Setup didn’t finish','todo','',{b:scene('todo')+'<div class="now">'+al('The server didn’t respond, so Delupad removed it. Your notes and your Cloudflare account aren’t affected.')+'</div>',ft:cancel()+btn('Continue to Cloudflare','pri','','web')}))],
 ['accounts','What goes wrong','Several accounts ticked','Nothing is chosen for them, because a server in the wrong account is hard to notice. With one account ticked this never shows.',pOff,
- {step:1,t:'Which account gets your server?',b:'<p>You ticked two at Cloudflare. Your server goes in one.</p><div class="rads">'+rad('acc','Mika’s account')+rad('acc','Studio Kerb')+'</div>',ft:cancel()+btn('Next','pri','disabled data-armed','making')}],
+ {step:1,t:'Choose an account',b:'<p>You gave Delupad access to two accounts. Choose one for your sync server.</p><div class="rads">'+rad('acc','Mika’s account')+rad('acc','Studio Kerb')+'</div>',ft:cancel()+btn('Next','pri','disabled data-armed','making')}],
 ['exists','What goes wrong','A Delupad server is there already','The likely reason comes first: they sync already and want Join. Otherwise they choose. Cloudflare never shows a setup password again, so using that server means giving it a new one; the row says so. If this device still has the password, the row is just “Use it”. The server that is there is never overwritten: another one gets a number.',pOff,
- {step:1,t:'You already have a Delupad server',b:'<p>It is in “Mika’s account”. If your notes sync with it on another device, '+link('join from there','join')+' instead.</p><div class="rads">'+rad('ex','Use it, with a new setup password','What is on it stays, and devices that sync with it go on.')+rad('ex','Make another server','It is called delupad-sync-2. Both share the account’s free limit.')+'</div>',ft:cancel()+btn('Next','pri','disabled data-armed','making')}],
+ {step:1,t:'You already have a Delupad server',b:'<p>It’s in “Mika’s account”. If another device already syncs with it, '+link('join from that device','join')+' instead.</p><div class="rads">'+rad('ex','Use it with a new setup password','Libraries and devices that already use it keep syncing.')+rad('ex','Create another server','It will be named delupad-sync-2. Both share the account’s free limits.')+'</div>',ft:cancel()+btn('Next','pri','disabled data-armed','making')}],
 ['first-page','What goes wrong','A new account that is not ready','A new Cloudflare account has no name for its servers yet. Delupad makes one by itself (notes-7k3f9q2a) and asks nothing: only the finished address shows it. This screen comes only if Cloudflare refuses that. Opening one page there once makes the name.',pOff,
- Object.assign({step:1},making('One page to open first','todo','',{b:scene('todo')+'<div class="now">'+al('Cloudflare has not got your new account ready for servers yet. Open this page there once, then try again.')+'</div><div class="btns">'+btn('Open the page')+'</div>',ft:cancel()+btn('Try again','pri','','making')}))],
+ Object.assign({step:1},making('One more step at Cloudflare','todo','',{b:scene('todo')+'<div class="now">'+al('Your new account isn’t ready for servers yet. Open the Workers page once, then try again.')+'</div><div class="btns">'+btn('Open Workers page')+'</div>',ft:cancel()+btn('Try again','pri','','making')}))],
 ['limit','What goes wrong','The free limit for today','Today’s “Not syncing” row, with “Nothing is charged” added: it is the first thing a person asks. The time is midnight UTC in their own time. It ends by itself.',
- stop('Your server has used up Cloudflare’s free limit for today. Nothing is charged. Your changes are saved on this device and sync after 08:00.',btn('Try now'))],
+ stop('You’ve reached Cloudflare’s free daily limit. You won’t be charged. Changes are saved on this device and will sync after 08:00.',btn('Try now'))],
 ['full','What goes wrong','The server is full','The same row. The way out is a new copy, which leaves the old versions behind.',
- stop('Your server is full. Nothing is charged. Your changes are kept here. A new copy leaves old versions behind and makes room.',btn('Make a new copy…')+btn('Try now'))],
+ stop('Your server is full. You won’t be charged. Changes are saved on this device. Start a new copy to clear old versions and free up space.',btn('Start a new copy…')+btn('Try now'))],
 ['on','Later','On, with a newer server ready','Three rows join “Your server”, and only for a server that Delupad made. Update server shows only when there is one. Remove… stands last, under Delete…, and each says how far it goes.',pOn(0,1)],
 ['update','Later','Update server','The same picture and the same line each time, because it is the same page at Cloudflare. No sign-up here: they have the account. Delupad keeps the account’s name, so it can say which one to tick.',pOn(0,1),
- Object.assign({t:'Update your server'},open3('<p class="now">Your notes and devices stay as they are. Cloudflare asks you again, in your browser. Tick “Mika’s account” again.</p>','web','on'))],
-['updating','Later','Updating','A few seconds, then the sheet closes and the row is gone. If they ticked another account it says so here, with Open Cloudflare again.',pOn(0,1),
- making('Updating your server','made','Allowed. Putting the new version in place…',{ft:cancel('on')}),{auto:['updated',2200]}],
+ Object.assign({t:'Update your sync server'},open3('<p class="now">Your notes and devices aren’t affected. Approve the update in your browser and choose “Mika’s account”.</p>','web','on'))],
+['updating','Later','Updating','A few seconds, then the sheet closes and the row is gone. If they ticked another account it says so here, with Continue to Cloudflare.',pOn(0,1),
+ making('Updating your sync server','made','Installing the update…',{ft:cancel('on')}),{auto:['updated',2200]}],
 ['updated','Later','Updated','The row is gone and one short notice says why.',pOn(0,0)+'<div class="toast" role="status">Server updated</div>'],
 ['password','Later','New setup password','For a lost one. It says what does not change, because “new password” sounds as if every device must be set up again.',pOn(0,0),
- Object.assign({t:'Make a new setup password?'},open3('<p class="now">The old one stops working. Your devices go on syncing. Cloudflare asks you again, in your browser. Tick “Mika’s account” again.</p>','web','on'))],
+ Object.assign({t:'Reset the setup password?'},open3('<p class="now">The old password stops working. Your devices keep syncing. Approve the change in your browser and choose “Mika’s account”.</p>','web','on'))],
 ['remove','Later','Remove server','The typed word, as for Delete the synced copy. Unlike that one there are no 7 days to change your mind, so it says so. The browser opens after the word. Enter does not press the red button.',pOn(0,0),
- {t:'Remove your server?',b:'<p>The server and every synced copy on it are gone at once. This can’t be undone, and your recovery key opens nothing afterwards.</p><p>Sync stops on all your devices. Your notes stay on each of them.</p>'+f('Type REMOVE to confirm',fld('','','','text','data-word="REMOVE"'),'Then Cloudflare asks you again, in your browser. Tick “Mika’s account” again.'),ft:cancel('on')+btn('Remove server','del','disabled data-armed','web')}],
-['removed','Later','Removed','Back to the start, with one notice that says what a person worries about.',pOff+'<div class="toast" role="status">Server removed. Your notes are still here.</div>'],
+ {t:'Remove your sync server?',b:'<p>This deletes the server and everything synced to it immediately. You can’t undo it, and your recovery key will stop working.</p><p>Syncing stops on all your devices. Your notes stay on each of them.</p>'+f('Type REMOVE to confirm',fld('','','','text','data-word="REMOVE"'),'Next, approve this in your browser and choose “Mika’s account”.'),ft:cancel('on')+btn('Remove server','del','disabled data-armed','web')}],
+['removed','Later','Removed','Back to the start, with one notice that says what a person worries about.',pOff+'<div class="toast" role="status">Server removed. Your notes are still on this device.</div>'],
 ['join','Join, recover, own server','Join: notes already here','Today’s sheet with one line more, above the buttons, where it is read before the press.',pOff,
- {t:'Join from another device',b:f('Invite','<div class="fld"><span class="ok">'+i('check')+'<span>'+HOST+'</span></span>'+btn('Clear')+'</div>','On the other device: Settings › Sync, press Add, then Copy invite.')+f('8 digits',fld('4829 1357','0000 0000','big'))+'<div class="wait">Joins as “Mac” '+link('Change')+'</div>',pin:'<p>'+FOLDER+'</p>',ft:cancel()+btn('Ask to join','pri')}],
+ {t:'Join from another device',b:f('Invite','<div class="fld"><span class="ok">'+i('check')+'<span>'+HOST+'</span></span>'+btn('Clear')+'</div>','On your other device, open Settings › Sync, press Add, then Copy invite.')+f('8-digit code',fld('4829 1357','0000 0000','big'))+'<div class="wait">Joins as “Mac” '+link('Change')+'</div>',pin:'<p>'+FOLDER+'</p>',ft:cancel()+btn('Ask to join','pri')}],
 ['recover','Join, recover, own server','Recovery key: notes already here','The same line, in the same place.',pOff,
- {t:'Open the synced copy with your key',b:f('What you saved','<div class="fld"><input aria-label="What you saved">'+btn('Paste')+'</div>','Paste the whole text of your recovery file.')+'<div>'+link('I have it on paper')+'</div><p class="dim">The key stays on this device and is not kept afterwards.</p><div class="btns">'+btn('Delete the synced copy…')+'</div>',pin:'<p>'+FOLDER+'</p>',ft:cancel()+btn('Open','pri','disabled')}],
-['b-off','The other opening','Sync is off','One row and one button, like every other settings page. The welcome is in the card that opens.',pOffB],
-['b-what','The other opening','1: what you get','The Getting started card, one idea at a time.',pOffB,
- {q:1,t:'The same notes, wherever you write',b:scene()+'<p>A synced copy travels between your devices. It is locked on this Mac before it leaves.</p>',ft:btn('Cancel','','data-esc','b-off')+btn('Begin','pri','','b-account')}],
-['b-account','The other opening','2: do you have an account?','A question a person can answer. Who has an account skips the next screen.',pOffB,
- {q:2,t:'Do you have a Cloudflare account?',b:'<p>Cloudflare is a company that keeps servers. Yours holds the synced copy. '+U('Free for normal use, no card.')+'</p><div class="picks"><button class="pickb" data-go="b-signup"><b>Not yet</b><span>Make one now, with an email and a password</span></button><button class="pickb" data-go="b-allow"><b>Yes</b><span>Go on to the permission</span></button></div>',ft:btn('Back','','data-esc','b-what')}],
-['b-signup','The other opening','3: make one','Its own trip to the browser. So the mail is confirmed before Delupad asks for anything, but they come back and leave again.',pOffB,
- {q:3,t:'Make your account',b:'<ol class="trio uno">'+pg('up','Email and password','Or use Google or Apple.')+'</ol><p>'+U('Cloudflare then sends a mail. Press the link in it, and come back here.')+'</p>',ft:btn('Back','','data-esc','b-account')+btn('I have one now','','','b-allow')+btn('Open Cloudflare','pri','','b-allow')}],
-['b-allow','The other opening','4: let Delupad in','From here both openings are the same.',pOffB,
- {q:4,t:'Now let Delupad in',b:'<ol class="trio duo">'+pg('tick','Tick your account','Then press the blue button.')+pg('ok','Authorize','The last press at Cloudflare.')+'</ol>',pin:ALLOW,ft:btn('Back','','data-esc','b-account')+btn('Open Cloudflare','pri','','web')}],
-['off-old','The old opening','Sync is off','As first drawn, for comparison.',pOffOld],
-['before-old','The old opening','Before the browser opens','As first drawn, for comparison. “Three presses” leaves out the sign-up.',pOffOld,
- Object.assign({old:1,t:'Three presses at Cloudflare'},open3(LEAD,'web','off-old'))],
+ {t:'Restore with your recovery key',b:f('Recovery key','<div class="fld"><input aria-label="Recovery key">'+btn('Paste')+'</div>','Paste all the text from your recovery file.')+'<div>'+link('I have it on paper')+'</div><p class="dim">Your key is used only on this device and isn’t stored.</p><div class="btns">'+btn('Delete the synced copy…')+'</div>',pin:'<p>'+FOLDER+'</p>',ft:cancel()+btn('Restore','pri','disabled')}],
 ['phone','Phone','On a phone','A phone starts nothing. The same picture, then how to join from a computer. The recovery key stays, or a person with only a phone left could not get back in.',pPhone,,{phone:1}],
 ['phone-join','Phone','Join on a phone','Today’s sheet with the same new line.',pPhone,
- {t:'Join from another device',b:f('Invite','<div class="fld"><input aria-label="Invite">'+btn('Paste')+'</div>','On the other device: Settings › Sync, press Add, then Copy invite.')+f('8 digits',fld('','0000 0000','big')),pin:'<p>'+FOLDER+'</p>',ft:cancel('phone')+btn('Ask to join','pri','disabled')},{phone:1}]];
+ {t:'Join from another device',b:f('Invite','<div class="fld"><input aria-label="Invite">'+btn('Paste')+'</div>','On your other device, open Settings › Sync, press Add, then Copy invite.')+f('8-digit code',fld('','0000 0000','big')),pin:'<p>'+FOLDER+'</p>',ft:cancel('phone')+btn('Ask to join','pri','disabled')},{phone:1}]];
 const by=Object.fromEntries(S.map(s=>[s[0],s]));
 const NEXT={update:'updating',password:'on',remove:'removed'};
 
@@ -557,24 +541,23 @@ const web={
  up:'<div class="web">'+TILES+'<h3>Sign up</h3><div class="card"><label>Email</label><label>Password</label><button class="wb go" data-web="tick">Create Account</button><button class="wb" data-web="tick">I have an account</button><p>Drawn from Cloudflare’s documentation, not from a picture. A mail with a link follows.</p></div></div>',
  tick:'<div class="web">'+TILES+'<h3>Delupad wants to access your account</h3><div class="card"><label><input type="checkbox" data-acc>Mika’s account</label><label><input type="checkbox" data-acc>Studio Kerb</label><button class="wb go" data-web="allow" disabled>Review permissions</button><button class="wb" data-web="cancel">Cancel</button><p>Delupad will only be able to access the accounts you choose.</p></div></div>',
  allow:'<div class="web">'+TILES+'<h3>Review permissions</h3><div class="card"><p>Cloudflare lists the permission here. We have no picture of this page yet.</p><button class="wb go" data-web="ok">Authorize</button><button class="wb" data-web="cancel">Cancel</button></div></div>',
- ok:'<div class="web">'+LOGO+'<h3>That’s all here. Go back to Delupad.</h3><p>You can close this page.</p><button class="wb" data-web="done" style="padding:0 16px">Back to Delupad</button></div>',
- cancel:'<div class="web">'+LOGO+'<h3>Nothing was changed. Go back to Delupad.</h3><p>You can close this page.</p><button class="wb" data-web="cancelled" style="padding:0 16px">Back to Delupad</button></div>'};
+ ok:'<div class="web">'+LOGO+'<h3>Delupad is connected</h3><p>You can close this page and go back to Delupad.</p><button class="wb" data-web="done" style="padding:0 16px">Back to Delupad</button></div>',
+ cancel:'<div class="web">'+LOGO+'<h3>Setup cancelled</h3><p>Nothing was changed. You can close this page.</p><button class="wb" data-web="cancelled" style="padding:0 16px">Back to Delupad</button></div>'};
 
 const says=[
-['Before the browser','No internet','This device is offline. Connect it, then open Cloudflare.','Open Cloudflare'],
-['Setting up','Cloudflare does not answer, or refuses','Cloudflare could not make the server just now. Nothing was charged.','Try again'],
-['Setting up','The permission ran out','That took too long for Cloudflare. Open it once more.','Open Cloudflare'],
-['Update, password, remove','Another account ticked','Your server is not in that account. Tick “Mika’s account”.','Open Cloudflare'],
-['Update, password, remove','The server is gone already','Your server is no longer in that account. Your notes here are unchanged.','Set up with Cloudflare · Turn off'],
-['In the browser, at the end','Allowed','That’s all here. Go back to Delupad. You can close this page.','none'],
-['In the browser, at the end','Cancelled','Nothing was changed. Go back to Delupad. You can close this page.','none']];
+['Before the browser','No internet','You’re offline. Reconnect, then continue to Cloudflare.','Continue to Cloudflare'],
+['Setting up','Cloudflare does not answer, or refuses','Cloudflare couldn’t create the server. Nothing was charged. Try again.','Try again'],
+['Setting up','The permission ran out','Cloudflare’s approval expired. Approve Delupad again to continue.','Continue to Cloudflare'],
+['Update, password, remove','Another account ticked','Your server isn’t in that account. Choose “Mika’s account”.','Continue to Cloudflare'],
+['Update, password, remove','The server is gone already','Your server is no longer in your Cloudflare account. Your notes on this device aren’t affected.','Set up again · Turn off sync'],
+['In the browser, at the end','Allowed','Delupad is connected. You can close this page and go back to Delupad.','none'],
+['In the browser, at the end','Cancelled','Setup cancelled. Nothing was changed. You can close this page.','none']];
 
 const D='https://developers.cloudflare.com/';
 const checks=[
-['No card','<a href="'+D+'workers/platform/pricing/">The free plan is what every account starts with.</a> Our count of normal use is far below its limits. Nobody has made a new account to see whether a card is asked for.'],
+['No credit card required','<a href="'+D+'workers/platform/pricing/">The free plan is what every account starts with.</a> Our count of normal use is far below its limits. Nobody has made a new account to see whether a card is asked for.'],
 ['Page 1: email, password, Create Account','<a href="'+D+'fundamentals/account/create-account/">Create account</a> names these three.'],
-['Then the link in the mail they send','<a href="'+D+'fundamentals/user-profiles/verify-email-address/">Cloudflare always sends one.</a> <a href="https://community.cloudflare.com/t/workers-deploy-blocked-by-email-verification-error-10034/956849">People report</a> that a server is refused until its link is pressed.'],
-['Or use Google or Apple','<a href="'+D+'fundamentals/user-profiles/login/">Log in</a>: both make a new account, GitHub too. Not seen on the page that Delupad opens.'],
+['New accounts need a confirmed email','<a href="'+D+'fundamentals/user-profiles/verify-email-address/">Cloudflare always sends one.</a> <a href="https://community.cloudflare.com/t/workers-deploy-blocked-by-email-verification-error-10034/956849">People report</a> that a server is refused until its link is pressed.'],
 ['Page 1, then page 2','Not known: whether Cloudflare goes back to Delupad’s page by itself after a sign-up. If not, “Open the page again” is the way on.']];
 
 const q=new URLSearchParams(location.search),root=document.documentElement;
@@ -582,7 +565,7 @@ if(q.get('theme')) root.dataset.theme=q.get('theme');
 const shot=by[q.get('shot')];
 let at=by[location.hash.slice(1)]?location.hash.slice(1):'off',job='',width=innerWidth<700?'phone':'desk',screen='',timer=0;
 const extra=s=>s[6]||{};
-const groups=['The opening','The other opening','The old opening','Set up','What goes wrong','Later','Join, recover, own server','Phone'];
+const groups=['The opening','Set up','What goes wrong','Later','Join, recover, own server','Phone'];
 const live=()=>{
  clearTimeout(timer);
  const s=by[at],kind=extra(s).phone?'phone':width;
@@ -599,9 +582,8 @@ const go=id=>{
 };
 const draw=()=>{
  if(shot){document.body.className='shotonly';document.body.innerHTML=shell(innerWidth<600?'phone':'desk',shot);return;}
- document.body.innerHTML='<main class="board"><header><h1>Set up with Cloudflare</h1><p class="lede">Turning on sync, for somebody who writes and has never heard of Cloudflare. Click through it as a person would, or pick a screen from the list. Every screen is drawn again below, wide and narrow.</p><div class="tools">'+btn('Wide','','data-width="desk"')+btn('Narrow','','data-width="phone"')+btn('Light or dark','','data-theme-btn')+'</div></header>'+
+ document.body.innerHTML='<main class="board"><header><h1>Set up sync</h1><p class="lede">Turning on sync, for somebody who writes and has never heard of Cloudflare. Click through it as a person would, or pick a screen from the list. Every screen is drawn again below, wide and narrow.</p><div class="tools">'+btn('Wide','','data-width="desk"')+btn('Narrow','','data-width="phone"')+btn('Light or dark','','data-theme-btn')+'</div></header>'+
  '<section class="try"><div><div id="live"></div><p class="about" id="about"></p></div><nav class="side" aria-label="Screens">'+groups.map(g=>'<div><div class="lab">'+g+'</div>'+S.filter(s=>s[1]===g).map(s=>'<button class="go" data-go="'+s[0]+'">'+s[2]+'</button>').join('')+'</div>').join('')+'</nav></section>'+
- '<section class="part"><h2>The three openings, side by side</h2>'+[['off','b-off','off-old'],['before','b-account','before-old']].map(r=>'<div class="three" inert>'+r.map((x,y)=>'<div><div class="lab">'+['Recommended: the way there, on the page','The other: one question at a time','The old one'][y]+'</div>'+shell('phone',by[x])+'</div>').join('')+'</div>').join('')+'</section>'+
  groups.map(g=>'<section class="part"><h2>'+g+'</h2>'+S.filter(s=>s[1]===g).map(s=>'<section class="state" id="'+s[0]+'"><div class="cap"><h2>'+s[2]+'</h2><div class="id">?shot='+s[0]+'</div><p>'+s[3]+'</p></div><div class="pair" inert>'+(extra(s).phone?'':shell('desk',s))+shell('phone',s)+'</div></section>').join('')+'</section>').join('')+
  '<section class="part"><h2>To check with a new Cloudflare account</h2><p class="about">These lines are dotted in the drawing. They come from Cloudflare’s documentation or from other people’s reports.</p><table><thead><tr><th>Line</th><th>What it rests on</th></tr></thead><tbody>'+checks.map(r=>'<tr>'+r.map(c=>'<td>'+c+'</td>').join('')+'</tr>').join('')+'</tbody></table></section><section class="part"><h2>Other sentences</h2><table><thead><tr><th>Where</th><th>When</th><th>What it says</th><th>Buttons</th></tr></thead><tbody>'+says.map(r=>'<tr>'+r.map(c=>'<td>'+c+'</td>').join('')+'</tr>').join('')+'</tbody></table></section></main>';
  live();
