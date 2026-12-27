@@ -978,3 +978,70 @@ fn finish_pending_drops_a_vault_without_its_first_snapshot() {
             .is_none()
     );
 }
+
+/// The key on screen is the key that works, after a restart too: the prepared
+/// copy is kept until it is forgotten.
+#[test]
+fn a_kept_prepared_copy_survives_a_restart_with_the_same_key() {
+    let (h, secrets_a, _secrets_b, mut rng_a, mut _rng_b) = setup();
+    let mut a = h.client(&secrets_a, &mut rng_a, "Laptop");
+    let prepared = futures::executor::block_on(a.prepare_vault()).expect("prepare");
+    let vault_id = prepared.session.vault_id;
+    assert!(
+        futures::executor::block_on(a.kept_prepared(vault_id))
+            .expect("read")
+            .is_none(),
+        "nothing is kept until asked"
+    );
+    futures::executor::block_on(a.keep_prepared(&prepared)).expect("keep");
+    drop(a);
+
+    let mut a = h.client(&secrets_a, &mut rng_a, "Laptop");
+    // A restart resolves what was pending without throwing the key away.
+    assert!(
+        futures::executor::block_on(a.finish_pending(vault_id))
+            .expect("finish")
+            .is_none()
+    );
+    let mut again = futures::executor::block_on(a.kept_prepared(vault_id))
+        .expect("read")
+        .expect("still kept");
+    assert_eq!(
+        again.recovery_key.to_code(),
+        prepared.recovery_key.to_code()
+    );
+    assert_eq!(again.snapshot_blob_id, prepared.snapshot_blob_id);
+    assert_eq!(again.snapshot_sealed, prepared.snapshot_sealed);
+    assert_eq!(again.slot.slot, prepared.slot.slot);
+    assert_eq!(
+        again.session.recovery_public,
+        prepared.session.recovery_public
+    );
+    futures::executor::block_on(a.commit_create(&mut again)).expect("commit");
+    futures::executor::block_on(a.forget_kept(vault_id)).expect("forget");
+    assert!(
+        futures::executor::block_on(a.kept_prepared(vault_id))
+            .expect("read")
+            .is_none()
+    );
+    assert!(
+        futures::executor::block_on(a.load_session(vault_id))
+            .expect("load")
+            .is_some()
+    );
+}
+
+#[test]
+fn a_discarded_prepared_copy_is_not_kept() {
+    let (h, secrets_a, _secrets_b, mut rng_a, mut _rng_b) = setup();
+    let mut a = h.client(&secrets_a, &mut rng_a, "Laptop");
+    let prepared = futures::executor::block_on(a.prepare_vault()).expect("prepare");
+    let vault_id = prepared.session.vault_id;
+    futures::executor::block_on(a.keep_prepared(&prepared)).expect("keep");
+    futures::executor::block_on(a.discard_prepared(vault_id)).expect("discard");
+    assert!(
+        futures::executor::block_on(a.kept_prepared(vault_id))
+            .expect("read")
+            .is_none()
+    );
+}
