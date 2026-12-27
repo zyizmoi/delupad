@@ -9,7 +9,8 @@
  * states: default · hover · focus · active · disabled · loading · error · success
  * pre-emit critique: P4 H4 E4 S5 R4 V3 · contrast: tokens of DESIGN.md §3
  * Slice 7 and 8 of docs/spec/sync-server-button.md. Page, rows, sheets and boxes are those of
- * mockup-sync-settings.html; new here are two pictures (.scene, .cf) and nothing to press.
+ * mockup-sync-settings.html; new here are the pictures (.scene, .cf, .trio), the three steps (.path, .track)
+ * and the key as a file (.file). Delu on the server is the one-colour symbol of design/logo.
  * One screen by itself: ?shot=<id>&theme=light|dark · a window under 600 wide draws it narrow.
  */
 @font-face{font-family:"Bricolage Grotesque";font-weight:400;font-display:block;src:url(data:font/woff2;base64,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) format("woff2")}
@@ -87,6 +88,7 @@ th,td{padding:8px 16px 8px 0;border-bottom:1px solid var(--rule-2);vertical-alig
 .row:last-child{border-bottom:0}
 .row .tx{flex:1;min-width:0}
 .row .t{display:flex;align-items:center;gap:8px;color:var(--ink)}
+.path .h,.after,.sheet p,.trio small,.row .h{text-wrap:pretty}
 .row .h{font-size:12.5px;color:var(--ink-3);margin-top:2px;max-width:56ch;overflow-wrap:anywhere}
 .row .c{flex:none;display:flex;align-items:center;gap:12px}
 .row.stop{align-items:flex-start}
@@ -109,6 +111,7 @@ th,td{padding:8px 16px 8px 0;border-bottom:1px solid var(--rule-2);vertical-alig
 .sw::after{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:var(--raised);transition:transform 160ms cubic-bezier(.16,1,.3,1)}
 .sw.on{background:var(--ink)}.sw.on::after{transform:translateX(12px);background:var(--paper)}
 .fld{display:flex;align-items:center;gap:8px;height:34px;padding:0 10px;border:1px solid var(--rule-3);border-radius:6px;background:var(--raised);font-family:var(--mono);font-size:12.5px;width:100%;min-width:0}
+.fld input::placeholder{color:var(--ink-3);opacity:1}
 .fld input{flex:1;min-width:0;width:100%;border:0;background:none;outline:0;font-family:inherit;font-size:inherit;padding:0}
 .fld.dis{opacity:.5;cursor:not-allowed}
 .fld:focus-within{outline:2px solid var(--focus);outline-offset:1px}
@@ -195,6 +198,7 @@ th,td{padding:8px 16px 8px 0;border-bottom:1px solid var(--rule-2);vertical-alig
 .phone .facts:not(.kv):not(.num) dd{border:0;padding-top:0}
 .phone .facts:not(.kv):not(.num) dt{padding-bottom:2px}
 .phone .chk input{width:22px;height:22px}
+@media(prefers-reduced-motion:reduce){.pickb:active,.more summary:active{transform:none}}
 @media(max-width:1279px){.board{padding-inline:20px}.pair{flex-direction:column}.frame.desk{max-width:100%}}
 @media(max-width:700px){.board .frame.desk{display:none}.board .frame.phone{width:100%}.board table{font-size:12.5px}}
 @media(prefers-reduced-motion:reduce){.sw::after{transition:none}.btn:active{transform:none}}
@@ -210,7 +214,7 @@ th,td{padding:8px 16px 8px 0;border-bottom:1px solid var(--rule-2);vertical-alig
 .scene .todo svg{stroke-dasharray:4 4;color:var(--ink-3)}
 .lead{margin-top:24px;border-top:1px solid var(--rule);padding-top:16px}
 .lead .row{border-bottom:0;align-items:center}
-.lead+.grp{margin-top:16px}
+.lead+.grp{margin-top:32px}
 
 /* new here: Cloudflare's own page, so that it is recognised. Its look, not ours: always light. */
 :root{--hl-mark:oklch(92.5% 0.14 106);--cf-page:#fbfbfb;--cf-card:#ffffff;--cf-line:#d9d9d9;--cf-ink:#1d1d1d;--cf-dim:#5f5f5f;--cf-blue:#056dff}
@@ -226,9 +230,84 @@ th,td{padding:8px 16px 8px 0;border-bottom:1px solid var(--rule-2);vertical-alig
 .cfp .bar1{height:4px;border-radius:2px;background:var(--cf-line)}
 .num{flex:none;width:20px;height:20px;border-radius:50%;background:var(--ink);color:var(--paper);font-family:var(--mono);font-size:12px;font-weight:500;line-height:20px;text-align:center}
 .cfp .num{position:absolute;left:-10px;top:calc(50% - 10px);background:var(--cf-ink);color:var(--cf-card)}
-.press{list-style:none;display:flex;flex-direction:column;gap:8px}
-.press li{display:grid;grid-template-columns:20px minmax(0,1fr) 176px;gap:12px;align-items:center}
-.press .cfp{padding:8px;align-self:auto}.press .it{padding-left:8px}
+.cfp .me{color:var(--cf-dim);text-align:center;overflow-wrap:anywhere}
+.cfp .it.in{color:var(--cf-dim);padding-left:8px}
+/* the same, one page after the other, with words under each */
+.trio{list-style:none;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+.trio li{display:grid;grid-template-rows:168px auto;gap:12px}
+.trio .cfp{padding:12px;align-self:stretch}.trio .it{padding-left:8px}
+.trio .w{display:grid;gap:2px;align-content:start}
+.trio b{font-weight:650}.trio small{font-size:12.5px;color:var(--ink-3)}
+.duo{grid-template-columns:repeat(2,minmax(0,1fr))}.uno{grid-template-columns:minmax(0,300px);justify-content:center}
+.phone .trio{grid-template-columns:minmax(0,1fr);gap:16px}
+.phone .trio li{grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-rows:auto;gap:12px;align-items:center}
+.phone .trio .w{order:-1}.phone .trio small{font-size:13.5px}
+.phone .trio .cfp{padding:8px;gap:4px}.phone .trio .up .who,.phone .trio .me{display:none}
+.sheet.w .now{min-height:0}
+
+/* the three steps, on the page */
+.path{list-style:none;padding-top:16px}
+.path li{position:relative;display:grid;grid-template-columns:24px minmax(0,1fr) auto;gap:0 12px;align-items:start;padding-bottom:20px}
+.path li:last-child{padding-bottom:4px}
+.path li:not(:last-child)::before{content:"";position:absolute;left:11px;top:28px;bottom:4px;border-left:1.66px solid var(--rule-2)}
+.path li.did:not(:last-child)::before{border-color:var(--ink)}
+.disc{flex:none;width:24px;height:24px;border-radius:50%;border:1px solid var(--rule-3);display:grid;place-items:center;font-family:var(--mono);font-size:12.5px;color:var(--ink-3)}
+.now>.disc{background:var(--ink);border-color:var(--ink);color:var(--paper)}
+.did>.disc{border-color:var(--ink);color:var(--ink)}
+.disc svg.i{width:12px;height:12px;stroke-width:2.5}
+.path .t{line-height:24px;color:var(--ink)}.path .now .t{font-weight:650}
+.path .h{font-size:12.5px;color:var(--ink-3);max-width:50ch}
+.path .btn{margin-top:-2px}
+.after{font-size:12.5px;color:var(--ink-3);padding:12px 0 0 36px}
+.phone .path .h,.phone .after{font-size:13.5px}
+.phone .path .btn{grid-column:1/-1;width:100%;margin-top:12px}
+.phone .after{padding-left:0}
+.phone .path li.now:not(:last-child)::before{bottom:72px}
+/* the same three, over a sheet */
+.track{list-style:none;display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--ink-3)}
+.track li{display:flex;align-items:center;gap:6px;white-space:nowrap}
+.track li:not(:last-child){flex:1 0 auto}
+.track li:not(:last-child)::after{content:"";flex:1;min-width:12px;border-top:1px solid var(--rule-2)}
+.track .disc{width:18px;height:18px;font-size:11px}
+.track .now{color:var(--ink);font-weight:650}
+.phone .track li:not(.now) b{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.track b{font-weight:inherit}
+.sheet.w{width:600px}
+/* more, for who wants it */
+.more summary{list-style:none;display:inline-flex;align-items:center;gap:4px;font-size:12.5px;font-weight:600;color:var(--ink-2);cursor:pointer}
+.more summary::-webkit-details-marker{display:none}
+.more summary svg{width:12px;height:12px}.more[open] summary svg{transform:rotate(90deg)}
+@media(hover:hover){.more summary:hover{color:var(--ink)}}
+.more summary:active{transform:translateY(1px)}
+.more .facts{margin-top:8px}.more.pagewise{padding:12px 0 0 36px}
+.phone .more summary{min-height:44px;font-size:13.5px}.phone .more.pagewise{padding:0}
+/* the key is a file */
+.file{border:1px solid var(--rule-2);border-radius:10px;padding:16px;display:flex;gap:12px;align-items:flex-start;flex-wrap:wrap}
+.file>svg{width:24px;height:24px;stroke-width:1.3}.file .tx{flex:1 1 200px;min-width:0}
+.file b{font-weight:650;overflow-wrap:anywhere}.file .code{font-family:var(--mono);font-size:12.5px;color:var(--ink-3);margin-top:4px;overflow-wrap:anywhere}
+.file .btns{width:100%}
+.phone .file .btns .btn{flex:1}
+/* Delu asleep on the server: one hop when it is ready, then still */
+.scene.up{padding-top:28px}.scene .dv{position:relative}
+.scene .pad{position:absolute;left:calc(50% - 13px);top:-17px;width:26px;height:26px;margin:0;fill:var(--ink);stroke:none;color:var(--ink)}
+@media(prefers-reduced-motion:no-preference){.scene.up .pad{animation:hop 560ms 240ms cubic-bezier(.16,1,.3,1) both}.scene.in .ln:last-of-type{transform-origin:left;animation:join 400ms cubic-bezier(.16,1,.3,1) both}}
+@keyframes hop{0%{transform:translateY(1px)}35%{transform:translateY(-3px)}70%{transform:translateY(.7px)}100%{transform:none}}
+@keyframes join{from{transform:scaleX(0)}}
+/* opening B: one question at a time */
+.sheet.q{width:640px}.sheet.q h3{font-size:24px;font-weight:750;letter-spacing:-.02em;line-height:1.2}
+.sheet.q p{font-size:15px}.sheet.q .dim{font-size:12.5px}
+.sheet.q .ft{align-items:center}.dots{display:flex;gap:6px;margin-right:auto}.dots i{width:6px;height:6px;border-radius:50%;background:var(--rule-2)}.dots i.on{background:var(--ink)}
+.picks{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.pickb{appearance:none;text-align:left;border:1px solid var(--rule-3);border-radius:10px;background:var(--raised);padding:16px;cursor:pointer;display:flex;flex-direction:column;gap:4px}
+.pickb b{font-size:15px;font-weight:650}.pickb span{font-size:12.5px;color:var(--ink-3)}
+@media(hover:hover){.pickb:hover{background:var(--paper-3)}}.pickb:active{transform:translateY(1px)}
+.phone .picks{grid-template-columns:minmax(0,1fr)}.phone .pickb span{font-size:13.5px}
+.phone .sheet.q h3{font-size:22px}.phone .sheet.q .dots{display:none}
+/* only on the board: a line to check with a new Cloudflare account */
+.board .tocheck{text-decoration:underline dotted;text-underline-offset:3px}
+.three{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:24px;margin-top:20px}
+.three .frame.phone{width:100%;height:760px}.three .lab{font-weight:650;margin-bottom:8px}
+@media(max-width:1100px){.three{grid-template-columns:minmax(0,390px)}}
 
 .sheet .bd>*{flex:none}
 .fld .ok span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -299,9 +378,11 @@ const P={
  check:'<path d="M20 6 9 17l-5-5"/>',copy:'<rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2"/>',
  save:'<path d="M12 15V3M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5"/>',
  print:'<path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2M6 9V3h12v6"/><rect x="6" y="14" width="12" height="8" rx="1"/>',
+ file:'<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v6h6M8 13h8M8 17h5"/>',
  back:'<path d="m15 18-6-6 6-6"/>',next:'<path d="m9 18 6-6-6-6"/>',cloud:'<path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/>'};
 const i=n=>'<svg class="i" viewBox="0 0 24 24" aria-hidden="true">'+P[n]+'</svg>';
 const LOGO='<svg viewBox="0 0 256 256" width="28" height="28" aria-hidden="true"><path fill="#ede94e" d="M74 28 H156 L228 100 V182 A46 46 0 0 1 182 228 H74 A46 46 0 0 1 28 182 V74 A46 46 0 0 1 74 28 Z"/><path fill="#c9c510" d="M156 28 L228 100 H174 A18 18 0 0 1 156 82 Z"/><path fill="#292807" d="M58 126 A30 30 0 0 0 118 126 A10 10 0 0 0 98 126 A10 10 0 0 1 78 126 A10 10 0 0 0 58 126 Z M138 126 A30 30 0 0 0 198 126 A10 10 0 0 0 178 126 A10 10 0 0 1 158 126 A10 10 0 0 0 138 126 Z M114 190 A14 14 0 1 0 142 190 A14 14 0 1 0 114 190 Z"/></svg>';
+const PAD='<svg class="pad" viewBox="0 0 256 256" aria-hidden="true"><path fill-rule="evenodd" d="M74 28 H148 V90 A18 18 0 0 0 166 108 H228 V182 A46 46 0 0 1 182 228 H74 A46 46 0 0 1 28 182 V74 A46 46 0 0 1 74 28 Z M58 126 A30 30 0 0 0 118 126 A10 10 0 0 0 98 126 A10 10 0 0 1 78 126 A10 10 0 0 0 58 126 Z M138 126 A30 30 0 0 0 198 126 A10 10 0 0 0 178 126 A10 10 0 0 1 158 126 A10 10 0 0 0 138 126 Z M114 190 A14 14 0 1 0 142 190 A14 14 0 1 0 114 190 Z"/><path d="M156 28 L228 100 H174 A18 18 0 0 1 156 82 Z"/></svg>';
 const HOST='delupad-sync.notes-7k3f9q2a.workers.dev';
 /* a button, and the screen it leads to in the page that can be clicked */
 const btn=(l,k='',a='',to='')=>'<button class="btn '+k+'" '+a+(to?' data-go="'+to+'"':'')+'>'+l+'</button>';
@@ -319,17 +400,30 @@ const rad=(n,t,h='')=>'<label class="rad"><input type="radio" name="'+n+'" data-
 const MAC='<svg viewBox="0 0 96 68" aria-hidden="true"><rect class="face" x="14" y="6" width="68" height="46" rx="5"/><path d="M6 60h84"/><path class="mark" d="M28 29h26"/><path d="M28 18h20M28 29h38M28 40h30"/></svg>';
 const PHONE='<svg viewBox="0 0 96 68" aria-hidden="true"><rect class="face" x="31" y="4" width="34" height="60" rx="7"/><path class="mark" d="M39 29h12"/><path d="M39 18h10M39 29h18M39 40h14"/></svg>';
 const SERVER='<svg viewBox="0 0 96 68" aria-hidden="true"><rect class="face" x="20" y="6" width="56" height="56" rx="8"/><rect x="38" y="31" width="20" height="16" rx="3"/><path d="M42 31v-5a6 6 0 0 1 12 0v5"/></svg>';
-const dv=(svg,l,s='',k='')=>'<div class="dv '+k+'">'+svg+'<b>'+l+'</b>'+(s?'<small>'+s+'</small>':'')+'</div>';
+const dv=(svg,l,s='',k='',on='')=>'<div class="dv '+k+'">'+on+svg+'<b>'+l+'</b>'+(s?'<small>'+s+'</small>':'')+'</div>';
 const ln=k=>'<span class="ln '+(k||'')+'"></span>';
-const scene=(m='page',phone)=>'<div class="scene" role="img" aria-label="'+(m==='page'?'The same note on your computer and your phone, with your own server between them, where it is locked':m==='made'?'Your computer is connected to your new server':'Your server is being made')+'">'+
- dv(MAC,phone?'Your computer':'This Mac')+ln(m==='todo'?'no':'')+dv(SERVER,'Your server',m==='page'?'locked, only you can read':'at Cloudflare',m==='todo'?'todo':'')+(m==='page'?ln()+dv(PHONE,phone?'This phone':'Your phone'):'')+'</div>';
+/* page: what a person gets · old: the same, first drawing · todo, made: the server · ready: made, the phone still to come · in: both */
+const SCENE={page:'The same note on your computer and your phone. The synced copy between them is locked: only you can read it',old:'The same note on your computer and your phone, with your own server between them, where it is locked',todo:'Your server is being made',wake:'Your server is made and has not answered yet',made:'Your computer is connected to your server',ready:'Your server is ready, with Delu asleep on top. Your phone is still to come',in:'Your computer and your phone hold the same note'};
+const scene=(m='page',phone)=>{const two=['page','old','ready','in'].includes(m),lock='locked, only you can read it';
+ return '<div class="scene '+(m==='ready'?'up':m==='in'?'up in':'')+'" role="img" aria-label="'+SCENE[m]+'">'+
+ dv(MAC,phone?'Your computer':'This Mac')+ln(m==='todo'||m==='wake'?'no':'')+
+ dv(SERVER,m==='page'?'Synced copy':'Your server',m==='page'||m==='in'?lock:m==='old'?'locked, only you can read':'at Cloudflare',m==='todo'?'todo':'',m==='ready'||m==='in'?PAD:'')+
+ (two?ln(m==='ready'?'no':'')+dv(PHONE,phone?'This phone':m==='in'?'Pixel 9':'Your phone','',m==='ready'?'todo':''):'')+'</div>';};
 
 /* picture 2: what to press at Cloudflare */
 const n=x=>'<span class="num">'+x+'</span>', TICK='<span class="tick">'+i('check')+'</span>';
 const cfpic='<div class="cf" role="img" aria-label="At Cloudflare: 1, tick your account. 2, press Review permissions. 3, on the next page, press Authorize.">'+
  '<div class="cfp"><div class="who">Delupad wants to access your account</div><div class="it">'+n(1)+TICK+'Your account</div><div class="it go">'+n(2)+'Review permissions</div><div class="it no">Cancel</div></div>'+i('next')+
  '<div class="cfp"><div class="bar1"></div><div class="bar1" style="width:70%"></div><div class="it go">'+n(3)+'Authorize</div></div></div>';
-const cfsteps='<ol class="press"><li>'+n(1)+'<span>Tick your account</span><div class="cfp"><div class="it">'+TICK+'Your account</div></div></li><li>'+n(2)+'<span>Press the blue button</span><div class="cfp"><div class="it go">Review permissions</div></div></li><li>'+n(3)+'<span>On the next page, press</span><div class="cfp"><div class="it go">Authorize</div></div></li></ol>';
+/* the three pages, in the order a newcomer meets them */
+const PG={
+ up:'<div class="cfp up" aria-hidden="true"><div class="who">Sign up</div><div class="it in">Email</div><div class="it in">Password</div><div class="it go">Create Account</div></div>',
+ tick:'<div class="cfp" aria-hidden="true"><div class="who">Delupad wants to access your account</div><div class="me">mika@example.com</div><div class="it">'+TICK+'Your account</div><div class="it go">Review permissions</div></div>',
+ ok:'<div class="cfp" aria-hidden="true"><div class="bar1"></div><div class="bar1" style="width:70%"></div><div class="it go">Authorize</div></div>'};
+const U=t=>'<span class="tocheck">'+t+'</span>';
+const pg=(k,t,s)=>'<li>'+PG[k]+'<div class="w"><b>'+t+'</b><small>'+s+'</small></div></li>';
+const trio='<ol class="trio">'+pg('up','Make an account','Email and password, '+U('then the link in the mail they send')+'. Or use Google or Apple.')+pg('tick','Let Delupad in','Tick your account and press the blue button.')+pg('ok','Authorize','The last press at Cloudflare.')+'</ol>';
+const ALLOW='<p class="dim">This lets Delupad make and change servers in the account you tick. A new account has none yet. Delupad gives the permission back when yours is ready.</p>';
 const PERM='<p class="dim">The permission covers every server of this kind in that account. Delupad gives it back as soon as it is done.</p>';
 
 const promise='<dl class="facts"><dt>Sent</dt><dd>Everything in this library except version history: notes, files, Delu’s questions, your replies, links and any voice transcripts. It is locked on this device first. Only your devices and your recovery key can open it.</dd>'+
@@ -338,13 +432,25 @@ const promise='<dl class="facts"><dt>Sent</dt><dd>Everything in this library exc
 const git=grp('With git instead',[row('Send to a git host','For notes you already keep in git. Not locked: the host can read them.',sw(0))]);
 const LIB='7K2Q 4M9X 8T3A 6BPD K5R9 2W7C 9H';
 const FOLDER='The folder “Notes” will sync. <b>Notes already in it go up too.</b>';
+const more=(t,b,k='')=>'<details class="more '+k+'"><summary>'+t+i('next')+'</summary>'+b+'</details>';
+const SEES='What is sent, and what Cloudflare can tell';
+const tick=i('check');
+/* the three steps: on the page with words, over a sheet with names only */
+const STEPS=[['A free Cloudflare account','Cloudflare is a company that keeps servers. You make an account, then let Delupad put the synced copy there. '+U('No card.'),'Your server is ready','Empty until you turn on sync.'],
+ ['Your recovery key','One file to save, for the day you lose every device.','Your recovery key','You keep it. Delupad has no copy.'],
+ ['Your phone','An Android phone, or another computer, with Delupad on it. You type 8 digits there.']];
+const path=(cur,b)=>'<ol class="path">'+STEPS.map((s,x)=>{const d=x+1<cur,c=x+1===cur;return '<li class="'+(d?'did':c?'now':'')+'"'+(c?' aria-current="step"':'')+'><span class="disc">'+(d?tick:x+1)+'</span><div><div class="t">'+(d?s[2]:s[0])+'</div><div class="h">'+(d?(x===0&&cur>2?'In your own Cloudflare account.':s[3]):s[1])+'</div></div>'+(c?b:'')+'</li>';}).join('')+'</ol>';
+const track=(cur,own)=>'<ol class="track" aria-label="Steps">'+[own?'Your server':'Cloudflare','Recovery key','Your phone'].map((t,x)=>'<li class="'+(x+1<cur?'did':x+1===cur?'now':'')+'"'+(x+1===cur?' aria-current="step"':'')+'><span class="disc">'+(x+1<cur?tick:x+1)+'</span><b>'+t+'</b></li>').join('')+'</ol>';
 const WHAT='Cloudflare runs servers for people and companies. You need an account there, and can make one on the way. Free for normal use.';
 const others=[row('I have a server','Use its address and setup password.',btn('Connect…','','','address')),
  row('Already syncing on another device','Join with a code from that device.',btn('Join…','','','join')),
  row('Lost your other devices','Open the synced copy with your recovery key.',btn('Use key…','','','recover'))];
-const pOff='<div class="lead">'+scene()+row('A server of your own',WHAT,btn('Set up with Cloudflare','pri','','before'))+'</div>'+grp('',others)+git;
-const pOffB=grp('',[row('Start with this device',WHAT,btn('Set up with Cloudflare','pri','','before'),'first')].concat(others))+git;
-const pPhone='<div class="lead">'+scene('page',1)+'</div><section class="grp"><ol class="steps"><li><span class="n">1</span><div class="s">On your computer, open Settings › Sync in Delupad and set it up.</div></li><li><span class="n">2</span><div class="s">There, press Add… and send yourself the invite.</div></li><li><span class="n">3</span><div class="s"><span>Join with it here.</span>'+btn('Join…','pri','','phone-join')+'</div></li></ol></section>'+grp('',[row('Lost your other devices','Open the synced copy with your recovery key.',btn('Use key…'))]);
+const ways=grp('Already set up somewhere',[others[1],others[0],others[2]])+git;
+const pOff='<div class="lead">'+scene()+path(1,btn('Start','pri','','before'))+'<p class="after">Stop at any step, or remove the server later. Your notes stay in their folder on this Mac.</p>'+more(SEES,promise,'pagewise')+'</div>'+ways;
+const pPaused='<div class="lead">'+path(2,btn('Continue','pri','','key'))+'<p class="after">Changed your mind? '+link('Remove the server…','remove')+'</p></div>'+ways;
+const pOffB=grp('',[row('Sync this library','The same notes on your computer and your phone.',btn('Set up…','pri','','b-what'),'first')])+ways;
+const pOffOld='<div class="lead">'+scene('old')+row('A server of your own',WHAT,btn('Set up with Cloudflare','pri','','before-old'))+'</div>'+grp('',others)+git;
+const pPhone='<div class="lead">'+scene('page',1)+'</div><section class="grp"><ol class="steps"><li><span class="n">1</span><div class="s">On your computer, open Settings › Sync in Delupad and set it up there. A phone can’t start it.</div></li><li><span class="n">2</span><div class="s">There, press Add… and send yourself the invite.</div></li><li><span class="n">3</span><div class="s"><span>Join with it here.</span>'+btn('Join…','pri','','phone-join')+'</div></li></ol></section>'+grp('',[row('Lost your other devices','Open the synced copy with your recovery key.',btn('Use key…'))]);
 const devices=first=>grp('Devices',[row('This device','Added '+(first?'just now':'21 Dec'),fld('Mac','Name of this device','name'))].concat(first?[]:[row('Pixel 9','Added yesterday',btn('Remove…'))],[row('Another phone or computer','Have it beside you.',btn('Add…',first?'pri':'','','add'))],first?[]:[row('Safety codes','To check a device against its own screen.',btn('Show'))]));
 const server=newer=>grp('Your server',(newer?[row('A newer server is ready','Your notes and devices stay as they are.',btn('Update server…','','','update'))]:[]).concat([
  row('Address','https://'+HOST),
@@ -354,43 +460,51 @@ const server=newer=>grp('Your server',(newer?[row('A newer server is ready','You
 const okRow=grp('',[row('Sync this library','Synced just now',btn('Sync now')+sw(1))]);
 const stop=(h,b)=>grp('',[row(i('alert')+'Not syncing',h,b+sw(1),'stop')])+devices(0)+server(0)+git;
 const pOn=(first,newer)=>okRow+devices(first)+server(newer)+git;
+const pFirst=okRow+'<div class="lead">'+path(3,btn('Add…','pri','','add'))+'</div>'+grp('Devices',[row('This device','Added just now',fld('Mac','Name of this device','name'))])+grp('',[row('Your server','Its address, setup password and removal.',btn('Show'))])+git;
+const pIn='<div class="lead">'+scene('in')+row('<b>Pixel 9 is in</b>','Write on one, read it on the other.')+'</div>'+pOn(0,0).replace('Added 21 Dec','Added just now').replace('Added yesterday','Added just now');
 
 const cancel=(to='off')=>btn('Cancel','','data-esc',to);
 const open3=(lead,to='web',back='off')=>({b:lead+cfpic,pin:PERM,ft:cancel(back)+btn('Open Cloudflare','pri','',to)});
 const LEAD='<p class="now">Your browser opens. Sign in to Cloudflare, or make a free account there. Then:</p>';
-const waiting=t=>({t:'Finish at Cloudflare',b:'<p class="now" role="status">'+t+'</p>'+cfpic+'<div class="btns">'+btn('Open the page again','','','web')+'</div>',ft:cancel()});
+const three=(top)=>({w:1,t:'What you will see at Cloudflare',b:'<div class="now">'+top+'</div>'+trio,pin:ALLOW,ft:cancel()+btn('Open Cloudflare','pri','','web')});
+const FIRST='<p>Your browser opens. If you have an account, you skip the first page. If you get lost there, come back here and open it again.</p>';
 const making=(t,m,say,extra={})=>Object.assign({t,b:scene(m)+'<p class="now" role="status">'+say+'</p>',ft:cancel()},extra);
 
 /* id, group, name, why it is so, page, sheet, more */
 const S=[
-['off','Start','Sync is off','<span class="pick">Recommended.</span> The picture says what a person gets: the same note on both sides, their own server between, locked. One black button is the main way. The three rows under it are today’s, and “No server yet” is gone, because this is the answer to it. The guide for running a server by hand moves into “I have a server”.',pOff],
-['off-rows','Start','Sync is off, only rows','The other idea: no picture, the same rows as every settings page. Shorter, and closest to today. But it explains a server in words, to somebody who has never needed one.',pOffB],
-['address','Start','I have a server','Today’s first step. The setup password box still comes only when the server asks. New is the link to the guide.',pOff,
- {step:1,t:'Where is your server?',b:f('Address',fld('','https://sync.example.com'),'It starts with https://. If someone else runs the server, ask them.')+'<div>'+link('How to run one yourself')+'</div>',ft:cancel()+btn('Next','pri','disabled')}],
-['before','Set up','Before the browser opens','<span class="pick">Recommended.</span> Cloudflare’s own page in small, with the three presses numbered in place. The first page is drawn after a real one. Nobody has a picture of the second yet, so only its button is drawn. It takes the place of “Where is your server?” as step 1 of 3.',pOff,
- Object.assign({step:1,t:'Three presses at Cloudflare'},open3(LEAD))],
-['before-list','Set up','Before the browser opens, as a list','The other idea: each press in words with its button beside it. It reads well aloud and at large text, but it does not look like the page that opens, and it says everything twice.',pOff,
- {step:1,t:'Three presses at Cloudflare',b:LEAD+cfsteps,pin:PERM,ft:cancel()+btn('Open Cloudflare','pri','','web')}],
-['wait','Set up','Waiting for the browser','The same sheet stays, so the picture is there to look back at. Only the title, one line and the buttons change. It goes on by itself after Authorize.',pOff,
- Object.assign({step:1},waiting('Delupad goes on by itself once you have pressed Authorize.'))],
-['making','Set up','Setting up','About ten seconds. The dashed server becomes a drawn one when it answers. One line names the real step. No spinner and no percentage (DESIGN.md §9). Cancel removes what was made so far and gives the permission back.',pOff,
- Object.assign({step:1},making('Making your server','todo','Allowed. Putting the server in your account…')),{auto:['making-slow',2200]}],
-['making-slow','Set up','Setting up, when the address is slow','After ten seconds the line says why it takes longer. A new address can take up to a minute.',pOff,
- Object.assign({step:1},making('Making your server','todo','The server is made. Its address is new and can take up to a minute to work.')),{auto:['sent',2600]}],
-['sent','Set up','Done: on to what exists today','No “Success” screen to press away: one line says the server is ready, above today’s step 2. Two facts change with this way: Cloudflare knows whose account it is, so “no email” goes.',pOff,
- {step:2,t:'What your server gets',b:'<div class="ready">'+i('check')+'Your server is ready</div>'+promise+'<p class="dim">None of your notes are sent until the last step.</p>',ft:btn('Not now','','data-esc','off')+btn('Next','pri','','key')}],
-['key','Set up','The recovery key','Today’s step 3. New are only the address and the line above the tick about notes already in the folder.',pOff,
- {step:3,t:'Keep your recovery key',b:'<p>If you lose every device, this is the only way back to the synced copy. It is shown once, and Delupad keeps no copy.</p><div class="box">'+kv({'Server':'https://'+HOST,'Library ID':LIB,'Recovery key':'<b>B4XE-0N7T-QG2V-93KA-ZD5H-R8YM-1CPJ</b>'})+'</div><div class="btns">'+btn(i('save')+'Save as file…')+btn(i('print')+'Print')+'</div><p class="dim">Anyone who has all three can read your notes.</p>',
-  pin:'<p>'+FOLDER+'</p><label class="chk" style="margin-top:8px"><input type="checkbox" data-arm><span>I have kept it somewhere safe, and not only on this device</span></label>',ft:btn('Not now','','data-esc','off')+btn('Turn on sync','pri','disabled data-armed','on-first')}],
-['on-first','Set up','On, with one device','Until a second device is in, Add… is the black button: sync with one device does nothing for anybody.',pOn(1)],
-['add','Set up','Add a device','Today’s sheet, unchanged.',pOn(1),
- {t:'Add a device',b:'<ol class="steps"><li><span class="n">1</span><div class="s">On the new device, open Settings › Sync and press Join.</div></li><li><span class="n">2</span><div class="s"><span>Send it this invite and paste it there. The invite alone lets nobody in.</span>'+btn(i('copy')+'Copy invite')+'</div></li><li><span class="n">3</span><div class="s"><span>Type these 8 digits there. Read them from this screen; don’t send them.</span><div class="box digits">4829 1357</div><span class="wait">Good for 8:59</span></div></li></ol><div class="wait" role="status">Waiting for the new device…</div>',ft:cancel('on')}],
+['off','The opening','Sync is off','<span class="pick">Recommended.</span> First what a person gets, then the whole way there: three steps, each with what it asks. The word server comes only in step 1, with what it is for. The same three steps stay on this page and over every sheet until the phone is in. People who sync already have their own rows, one press away as before.',pOff],
+['before','The opening','Before the browser opens','<span class="pick">Recommended.</span> Making an account is the longest part, so it is page 1 and not half a sentence. Page 2 is drawn after a real one. Page 1 is drawn from Cloudflare’s documentation, and of page 3 only the button is known. It says beforehand what to do when lost, because afterwards the browser covers this sheet.',pOff,
+ Object.assign({step:1},three(FIRST))],
+['address','Join, recover, own server','I have a server','Today’s first step, one press from the page. The setup password box still comes only when the server asks. New is the link to the guide.',pOff,
+ {step:1,own:1,t:'Where is your server?',b:f('Address',fld('','https://sync.example.com'),'It starts with https://. If someone else runs the server, ask them.')+'<div>'+link('How to run one yourself')+'</div>',ft:cancel()+btn('Next','pri','disabled')}],
+['wait','Set up','Waiting for the browser','The same pictures stay to look back at. Delupad cannot see where a person is, so the help for somebody lost is there from the start and not after a minute: a sign-up takes as long as it takes. It goes on by itself after Authorize.',pOff,
+ {step:1,w:1,t:'Your browser has the next part',b:'<p class="now" role="status">Take your time. Delupad goes on by itself after Authorize. Ended up somewhere else? Open the page again.</p>'+trio,ft:cancel()+btn('Open the page again','','','web')}],
+['making','Set up','Setting up','About ten seconds. One line names the real step. No spinner and no percentage (DESIGN.md §9). Cancel removes what was made so far and gives the permission back.',pOff,
+ Object.assign({step:1},making('Making your server','todo','Allowed. Putting the server in your account…')),{auto:['making-wait',1800]}],
+['making-wait','Set up','Setting up, waiting for its answer','The server is drawn in full once it is made; the line to it follows when it answers. So something changes at each real step, without a spinner.',pOff,
+ Object.assign({step:1},making('Making your server','wake','Your server is there. Waiting for its first answer…')),{auto:['making-slow',2200]}],
+['making-slow','Set up','Setting up, when the address is slow','After 20 seconds the line says it takes longer. Delupad goes on asking for up to 5 minutes, and Cancel is there all the time.',pOff,
+ Object.assign({step:1},making('Making your server','wake','This takes longer than usual. Delupad keeps trying for up to 5 minutes.')),{auto:['ready',2600]}],
+['ready','Set up','Your server is ready','The small happy end of the hard part. Delu sleeps on the locked server, hops once and is still. The phone is still dashed, so the picture also says what is left. The long list of what is sent folds away under one line, and stands on the first page too. Not now leads to the next screen.',pPaused,
+ {step:2,t:'Your server is ready',b:scene('ready')+'<p>It is empty. Your recovery key comes next, and only then are your notes sent. They are locked on this Mac first, so Cloudflare can’t read them.</p>'+more(SEES,promise),ft:btn('Not now','','data-esc','paused')+btn('Next','pri','','key')}],
+['paused','Set up','They stopped half-way','Not now used to go back to a page that looked untouched, with a server left at Cloudflare. Now step 1 stays ticked, the button goes on from here, and the server can be removed.',pPaused],
+['key','Set up','The recovery key','It looked like three codes to copy. It is one file, so it is drawn as one, with one black button. Who wants to write it down finds the three lines under it.',pPaused,
+ {step:2,t:'Save your recovery key',b:'<p>If you lose every device, this file brings your notes back on a new one. Delupad keeps no copy, so save it now.</p><div class="file">'+i('file')+'<div class="tx"><b>Delupad recovery key.txt</b><div class="code">B4XE-0N7T-QG2V-93KA-…</div></div><div class="btns">'+btn(i('save')+'Save as file…','pri','','key-saved')+btn(i('print')+'Print','','data-kept="Printed"','key-saved')+'</div></div>'+more('Write it down instead','<div class="box" style="margin-top:8px">'+kv({'Server':'https://'+HOST,'Library ID':LIB,'Recovery key':'<b>B4XE-0N7T-QG2V-93KA-ZD5H-R8YM-1CPJ</b>'})+'</div><div class="btns" style="margin-top:12px">'+btn('I have written it down','','data-kept="Written down"','key-saved')+'</div>'),ft:btn('Not now','','data-esc','paused')}],
+['key-saved','Set up','The recovery key is saved','Only now the question where it is kept, and what starts. A second copy can be made right here, so nobody ticks for something they have not done. The tick is today’s.',pPaused,
+ {step:2,t:'Keep a copy somewhere else',b:'<div class="file">'+i('file')+'<div class="tx"><b>Delupad recovery key.txt</b><div class="code" data-how>Saved in Documents</div></div>'+tick+'<div class="btns">'+btn(i('save')+'Save another…')+btn(i('print')+'Print')+'</div></div><p>If this Mac is lost, a file on it is lost too. A password app, a USB stick or a sheet of paper will do. Anyone who has the key can read your notes.</p>',
+  pin:'<label class="chk"><input type="checkbox" data-arm><span>I have kept it somewhere safe, and not only on this device</span></label><p style="margin-top:12px">'+FOLDER+'</p>',ft:btn('Not now','','data-esc','paused')+btn('Turn on sync','pri','disabled data-armed','on-first')}],
+['on-first','Set up','On, with one device','The page they know, two steps ticked. Add… is the black button until a second device is in: sync with one device does nothing for anybody. What a person need not touch, the address and the password, waits behind one row.',pFirst],
+['add','Set up','Add a device','Today’s sheet, with the steps over it. It now says to get Delupad first, and how to send the invite. In this page the phone answers after 8 seconds.',pFirst,
+ {step:3,t:'Add a device',b:'<ol class="steps"><li><span class="n">1</span><div class="s">On the new device, get Delupad, open Settings › Sync and press Join.</div></li><li><span class="n">2</span><div class="s"><span>Mail or message yourself this invite and paste it there. The invite alone lets nobody in.</span>'+btn(i('copy')+'Copy invite')+'</div></li><li><span class="n">3</span><div class="s"><span>Type these 8 digits there. Read them from this screen; don’t send them.</span><div class="box digits">4829 1357</div><span class="wait">Good for 8:59</span></div></li></ol><div class="wait" role="status">Waiting for the new device…</div>',ft:cancel('on-first')},{auto:['in',8000]}],
+['in','Set up','The phone is in','What they came for: the same note on both. The line to the phone is drawn once. The picture stays until they leave the page; next time it is the page under Later.',pIn],
 ['cancelled','What goes wrong','They pressed Cancel at Cloudflare','Back at the same sheet. One line says what happened, where the first line was. The button is the way on.',pOff,
- Object.assign({step:1,t:'Three presses at Cloudflare'},open3('<div class="now">'+al('You pressed Cancel at Cloudflare. Nothing was set up.')+'</div>'))],
-['closed','What goes wrong','They closed the browser','Delupad cannot see a closed page. After a minute with no answer the line says what to do, and nothing else moves.',pOff,
- Object.assign({step:1},waiting('Nothing from Cloudflare yet. If you closed the page, open it again.'))],
-['offline','What goes wrong','No internet','Try again goes on from here while the permission lasts, one hour. After that it opens Cloudflare again. With no internet at the very start, the same line stands on the first sheet.',pOff,
- Object.assign({step:1},making('Making your server','todo','',{b:scene('todo')+'<div class="now">'+al('No internet, so your server is not finished. Connect this device, then try again.')+'</div>',ft:cancel()+btn('Try again','pri','','making')}))],
+ Object.assign({step:1},three(al('You pressed Cancel at Cloudflare. Nothing was set up.')))],
+['confirm','What goes wrong','The email is not confirmed yet','People report that Cloudflare refuses a new account until the link in its mail is pressed. Page 1 says so beforehand; this is for who missed it. Nobody has seen it with Delupad yet.',pOff,
+ Object.assign({step:1},making('One mail to open first','todo','',{b:scene('todo')+'<div class="now">'+al(U('Cloudflare wants to know that your email is yours. Press the link in the mail it sent you, then open Cloudflare again.'))+'</div>',ft:cancel()+btn('Open Cloudflare','pri','','web')}))],
+['offline','What goes wrong','No internet','The permission is given back, so the way on is through Cloudflare once more, and the button says so. With no internet at the very start, one line on the first sheet says it.',pOff,
+ Object.assign({step:1},making('Your server is not finished','todo','',{b:scene('todo')+'<div class="now">'+al('No internet. Connect this device, then open Cloudflare again.')+'</div>',ft:cancel()+btn('Open Cloudflare','pri','','web')}))],
+['gave-up','What goes wrong','The address never answered','After 5 minutes Delupad takes the server away again and says so.',pOff,
+ Object.assign({step:1},making('That did not work this time','todo','',{b:scene('todo')+'<div class="now">'+al('The new server never answered, so Delupad removed it. Your account there stays, and your notes are unchanged.')+'</div>',ft:cancel()+btn('Open Cloudflare','pri','','web')}))],
 ['accounts','What goes wrong','Several accounts ticked','Nothing is chosen for them, because a server in the wrong account is hard to notice. With one account ticked this never shows.',pOff,
  {step:1,t:'Which account gets your server?',b:'<p>You ticked two at Cloudflare. Your server goes in one.</p><div class="rads">'+rad('acc','Mika’s account')+rad('acc','Studio Kerb')+'</div>',ft:cancel()+btn('Next','pri','disabled data-armed','making')}],
 ['exists','What goes wrong','A Delupad server is there already','The likely reason comes first: they sync already and want Join. Otherwise they choose. Cloudflare never shows a setup password again, so using that server means giving it a new one; the row says so. If this device still has the password, the row is just “Use it”. The server that is there is never overwritten: another one gets a number.',pOff,
@@ -402,7 +516,7 @@ const S=[
 ['full','What goes wrong','The server is full','The same row. The way out is a new copy, which leaves the old versions behind.',
  stop('Your server is full. Nothing is charged. Your changes are kept here. A new copy leaves old versions behind and makes room.',btn('Make a new copy…')+btn('Try now'))],
 ['on','Later','On, with a newer server ready','Three rows join “Your server”, and only for a server that Delupad made. Update server shows only when there is one. Remove… stands last, under Delete…, and each says how far it goes.',pOn(0,1)],
-['update','Later','Update server','The same picture and the same line as the first time, because it is the same page at Cloudflare. Delupad keeps the account’s name, so it can say which one to tick.',pOn(0,1),
+['update','Later','Update server','The same picture and the same line each time, because it is the same page at Cloudflare. No sign-up here: they have the account. Delupad keeps the account’s name, so it can say which one to tick.',pOn(0,1),
  Object.assign({t:'Update your server'},open3('<p class="now">Your notes and devices stay as they are. Cloudflare asks you again, in your browser. Tick “Mika’s account” again.</p>','web','on'))],
 ['updating','Later','Updating','A few seconds, then the sheet closes and the row is gone. If they ticked another account it says so here, with Open Cloudflare again.',pOn(0,1),
  making('Updating your server','made','Allowed. Putting the new version in place…',{ft:cancel('on')}),{auto:['updated',2200]}],
@@ -412,22 +526,35 @@ const S=[
 ['remove','Later','Remove server','The typed word, as for Delete the synced copy. Unlike that one there are no 7 days to change your mind, so it says so. The browser opens after the word. Enter does not press the red button.',pOn(0,0),
  {t:'Remove your server?',b:'<p>The server and every synced copy on it are gone at once. This can’t be undone, and your recovery key opens nothing afterwards.</p><p>Sync stops on all your devices. Your notes stay on each of them.</p>'+f('Type REMOVE to confirm',fld('','','','text','data-word="REMOVE"'),'Then Cloudflare asks you again, in your browser. Tick “Mika’s account” again.'),ft:cancel('on')+btn('Remove server','del','disabled data-armed','web')}],
 ['removed','Later','Removed','Back to the start, with one notice that says what a person worries about.',pOff+'<div class="toast" role="status">Server removed. Your notes are still here.</div>'],
-['join','Join and recover','Join: notes already here','Today’s sheet with one line more, above the buttons, where it is read before the press.',pOff,
+['join','Join, recover, own server','Join: notes already here','Today’s sheet with one line more, above the buttons, where it is read before the press.',pOff,
  {t:'Join from another device',b:f('Invite','<div class="fld"><span class="ok">'+i('check')+'<span>'+HOST+'</span></span>'+btn('Clear')+'</div>','On the other device: Settings › Sync, press Add, then Copy invite.')+f('8 digits',fld('4829 1357','0000 0000','big'))+'<div class="wait">Joins as “Mac” '+link('Change')+'</div>',pin:'<p>'+FOLDER+'</p>',ft:cancel()+btn('Ask to join','pri')}],
-['recover','Join and recover','Recovery key: notes already here','The same line, in the same place.',pOff,
+['recover','Join, recover, own server','Recovery key: notes already here','The same line, in the same place.',pOff,
  {t:'Open the synced copy with your key',b:f('What you saved','<div class="fld"><input aria-label="What you saved">'+btn('Paste')+'</div>','Paste the whole text of your recovery file.')+'<div>'+link('I have it on paper')+'</div><p class="dim">The key stays on this device and is not kept afterwards.</p><div class="btns">'+btn('Delete the synced copy…')+'</div>',pin:'<p>'+FOLDER+'</p>',ft:cancel()+btn('Open','pri','disabled')}],
+['b-off','The other opening','Sync is off','One row and one button, like every other settings page. The welcome is in the card that opens.',pOffB],
+['b-what','The other opening','1: what you get','The Getting started card, one idea at a time.',pOffB,
+ {q:1,t:'The same notes, wherever you write',b:scene()+'<p>A synced copy travels between your devices. It is locked on this Mac before it leaves.</p>',ft:btn('Cancel','','data-esc','b-off')+btn('Begin','pri','','b-account')}],
+['b-account','The other opening','2: do you have an account?','A question a person can answer. Who has an account skips the next screen.',pOffB,
+ {q:2,t:'Do you have a Cloudflare account?',b:'<p>Cloudflare is a company that keeps servers. Yours holds the synced copy. '+U('Free for normal use, no card.')+'</p><div class="picks"><button class="pickb" data-go="b-signup"><b>Not yet</b><span>Make one now, with an email and a password</span></button><button class="pickb" data-go="b-allow"><b>Yes</b><span>Go on to the permission</span></button></div>',ft:btn('Back','','data-esc','b-what')}],
+['b-signup','The other opening','3: make one','Its own trip to the browser. So the mail is confirmed before Delupad asks for anything, but they come back and leave again.',pOffB,
+ {q:3,t:'Make your account',b:'<ol class="trio uno">'+pg('up','Email and password','Or use Google or Apple.')+'</ol><p>'+U('Cloudflare then sends a mail. Press the link in it, and come back here.')+'</p>',ft:btn('Back','','data-esc','b-account')+btn('I have one now','','','b-allow')+btn('Open Cloudflare','pri','','b-allow')}],
+['b-allow','The other opening','4: let Delupad in','From here both openings are the same.',pOffB,
+ {q:4,t:'Now let Delupad in',b:'<ol class="trio duo">'+pg('tick','Tick your account','Then press the blue button.')+pg('ok','Authorize','The last press at Cloudflare.')+'</ol>',pin:ALLOW,ft:btn('Back','','data-esc','b-account')+btn('Open Cloudflare','pri','','web')}],
+['off-old','The old opening','Sync is off','As first drawn, for comparison.',pOffOld],
+['before-old','The old opening','Before the browser opens','As first drawn, for comparison. “Three presses” leaves out the sign-up.',pOffOld,
+ Object.assign({old:1,t:'Three presses at Cloudflare'},open3(LEAD,'web','off-old'))],
 ['phone','Phone','On a phone','A phone starts nothing. The same picture, then how to join from a computer. The recovery key stays, or a person with only a phone left could not get back in.',pPhone,,{phone:1}],
 ['phone-join','Phone','Join on a phone','Today’s sheet with the same new line.',pPhone,
  {t:'Join from another device',b:f('Invite','<div class="fld"><input aria-label="Invite">'+btn('Paste')+'</div>','On the other device: Settings › Sync, press Add, then Copy invite.')+f('8 digits',fld('','0000 0000','big')),pin:'<p>'+FOLDER+'</p>',ft:cancel('phone')+btn('Ask to join','pri','disabled')},{phone:1}]];
 const by=Object.fromEntries(S.map(s=>[s[0],s]));
 const NEXT={update:'updating',password:'on',remove:'removed'};
 
-const sheet=o=>'<div class="scrim"><div class="sheet" role="dialog" aria-label="'+o.t+'"><span class="grab"></span><div class="bd"><div class="hd">'+(o.step?'<div class="step">'+o.step+' of 3</div>':'')+'<h3>'+o.t+'</h3></div>'+o.b+'</div>'+(o.pin?'<div class="pin">'+o.pin+'</div>':'')+'<div class="ft">'+o.ft+'</div></div></div>';
-const shell=(kind,s,over='')=>'<div class="frame '+kind+'"><div class="app"'+(s[5]||over?' inert':'')+'><nav class="nav" aria-label="Settings"><div class="lab">Settings</div>'+['General','Appearance','Delu AI','Sync','Sharing','Shortcuts'].map(x=>'<div'+(x==='Sync'?' class="on"':'')+'>'+x+'</div>').join('')+'<div class="foot">About</div></nav><div class="main"><div class="bar d">'+i('back')+'<b>Back to note</b><span>Settings ›</span><b>Sync</b></div><div class="bar p">'+i('back')+'<b>Settings</b></div><div class="scroll"><div class="col"><div class="pg">Sync</div><div class="intro">The same notes on all your devices, through your own server.</div>'+s[4]+'</div></div></div></div>'+(s[5]&&!over?sheet(s[5]):'')+over+'</div>';
+const sheet=o=>'<div class="scrim"><div class="sheet'+(o.w?' w':o.q?' q':'')+'" role="dialog" aria-label="'+o.t+'"><span class="grab"></span><div class="bd">'+(o.step?track(o.step,o.own):'')+'<div class="hd">'+(o.old?'<div class="step">1 of 3</div>':o.q?'<div class="step">'+o.q+' of 4</div>':'')+'<h3>'+o.t+'</h3></div>'+o.b+'</div>'+(o.pin?'<div class="pin">'+o.pin+'</div>':'')+'<div class="ft">'+(o.q?'<span class="dots" aria-hidden="true">'+[1,2,3,4].map(x=>'<i'+(x===o.q?' class="on"':'')+'></i>').join('')+'</span>':'')+o.ft+'</div></div></div>';
+const shell=(kind,s,over='')=>'<div class="frame '+kind+'"><div class="app"'+(s[5]||over?' inert':'')+'><nav class="nav" aria-label="Settings"><div class="lab">Settings</div>'+['General','Appearance','Delu AI','Sync','Sharing','Shortcuts'].map(x=>'<div'+(x==='Sync'?' class="on"':'')+'>'+x+'</div>').join('')+'<div class="foot">About</div></nav><div class="main"><div class="bar d">'+i('back')+'<b>Back to note</b><span>Settings ›</span><b>Sync</b></div><div class="bar p">'+i('back')+'<b>Settings</b></div><div class="scroll"><div class="col"><div class="pg">Sync</div><div class="intro">'+(/^(on|in|limit|full|update|updating|updated|password|remove|off-old|before-old)$/.test(s[0])?'The same notes on all your devices, through your own server.':'The same notes on all your devices.')+'</div>'+s[4]+'</div></div></div></div>'+(s[5]&&!over?sheet(s[5]):'')+over+'</div>';
 
 /* the browser, for clicking through only */
 const TILES='<div class="logos"><span class="tile">'+LOGO+'</span>'+i('next')+'<span class="tile">'+i('cloud')+'</span></div>';
 const web={
+ up:'<div class="web">'+TILES+'<h3>Sign up</h3><div class="card"><label>Email</label><label>Password</label><button class="wb go" data-web="tick">Create Account</button><button class="wb" data-web="tick">I have an account</button><p>Drawn from Cloudflare’s documentation, not from a picture. A mail with a link follows.</p></div></div>',
  tick:'<div class="web">'+TILES+'<h3>Delupad wants to access your account</h3><div class="card"><label><input type="checkbox" data-acc>Mika’s account</label><label><input type="checkbox" data-acc>Studio Kerb</label><button class="wb go" data-web="allow" disabled>Review permissions</button><button class="wb" data-web="cancel">Cancel</button><p>Delupad will only be able to access the accounts you choose.</p></div></div>',
  allow:'<div class="web">'+TILES+'<h3>Review permissions</h3><div class="card"><p>Cloudflare lists the permission here. We have no picture of this page yet.</p><button class="wb go" data-web="ok">Authorize</button><button class="wb" data-web="cancel">Cancel</button></div></div>',
  ok:'<div class="web">'+LOGO+'<h3>That’s all here. Go back to Delupad.</h3><p>You can close this page.</p><button class="wb" data-web="done" style="padding:0 16px">Back to Delupad</button></div>',
@@ -435,7 +562,6 @@ const web={
 
 const says=[
 ['Before the browser','No internet','This device is offline. Connect it, then open Cloudflare.','Open Cloudflare'],
-['Setting up','No address after a minute','Your server is made, but its address does not work yet. Try again in a few minutes.','Try again'],
 ['Setting up','Cloudflare does not answer, or refuses','Cloudflare could not make the server just now. Nothing was charged.','Try again'],
 ['Setting up','The permission ran out','That took too long for Cloudflare. Open it once more.','Open Cloudflare'],
 ['Update, password, remove','Another account ticked','Your server is not in that account. Tick “Mika’s account”.','Open Cloudflare'],
@@ -443,44 +569,53 @@ const says=[
 ['In the browser, at the end','Allowed','That’s all here. Go back to Delupad. You can close this page.','none'],
 ['In the browser, at the end','Cancelled','Nothing was changed. Go back to Delupad. You can close this page.','none']];
 
+const D='https://developers.cloudflare.com/';
+const checks=[
+['No card','<a href="'+D+'workers/platform/pricing/">The free plan is what every account starts with.</a> Our count of normal use is far below its limits. Nobody has made a new account to see whether a card is asked for.'],
+['Page 1: email, password, Create Account','<a href="'+D+'fundamentals/account/create-account/">Create account</a> names these three.'],
+['Then the link in the mail they send','<a href="'+D+'fundamentals/user-profiles/verify-email-address/">Cloudflare always sends one.</a> <a href="https://community.cloudflare.com/t/workers-deploy-blocked-by-email-verification-error-10034/956849">People report</a> that a server is refused until its link is pressed.'],
+['Or use Google or Apple','<a href="'+D+'fundamentals/user-profiles/login/">Log in</a>: both make a new account, GitHub too. Not seen on the page that Delupad opens.'],
+['Page 1, then page 2','Not known: whether Cloudflare goes back to Delupad’s page by itself after a sign-up. If not, “Open the page again” is the way on.']];
+
 const q=new URLSearchParams(location.search),root=document.documentElement;
 if(q.get('theme')) root.dataset.theme=q.get('theme');
 const shot=by[q.get('shot')];
-let at='off',job='',width=innerWidth<700?'phone':'desk',screen='',timer=0;
-const more=s=>s[6]||{};
-const groups=[...new Set(S.map(s=>s[1]))];
+let at=by[location.hash.slice(1)]?location.hash.slice(1):'off',job='',width=innerWidth<700?'phone':'desk',screen='',timer=0;
+const extra=s=>s[6]||{};
+const groups=['The opening','The other opening','The old opening','Set up','What goes wrong','Later','Join, recover, own server','Phone'];
 const live=()=>{
  clearTimeout(timer);
- const s=by[at],kind=more(s).phone?'phone':width;
+ const s=by[at],kind=extra(s).phone?'phone':width;
  document.getElementById('live').innerHTML=shell(kind,s,screen?web[screen]:'');
- document.getElementById('about').innerHTML='<b>'+(screen?'In the browser':s[2])+'.</b> '+(screen?'Cloudflare’s page, or the last page that Delupad shows there. Tick one account, or both, or press Cancel.':s[3]);
+ document.getElementById('about').innerHTML='<b>'+(screen?'In the browser':s[2])+'.</b> '+(screen?'Cloudflare’s page, or the last page that Delupad shows there. A new account first, then tick one account, or both, or press Cancel.':s[3]);
  document.querySelectorAll('.side .go').forEach(b=>{if(b.dataset.go===at)b.setAttribute('aria-current','true');else b.removeAttribute('aria-current');});
  document.querySelectorAll('[data-width]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.width===kind));
- const a=more(s).auto; if(a&&!screen) timer=setTimeout(()=>go(a[0]),a[1]);
+ const a=extra(s).auto; if(a&&!screen) timer=setTimeout(()=>go(a[0]),a[1]);
 };
 const go=id=>{
- if(id==='web'){job=['update','password','remove'].includes(at)?at:(at==='wait'||at==='closed')?job:'';if(!job)at='wait';screen='tick';}
+ if(id==='web'){job=['update','password','remove'].includes(at)?at:at==='wait'?job:'';const back=at==='wait';if(!job)at='wait';screen=job||back?'tick':'up';}
  else{at=id;screen='';}
  live();
 };
 const draw=()=>{
  if(shot){document.body.className='shotonly';document.body.innerHTML=shell(innerWidth<600?'phone':'desk',shot);return;}
- document.body.innerHTML='<main class="board"><header><h1>Set up with Cloudflare</h1><p class="lede">A server of your own for syncing, for somebody who writes and has never needed one. Click through it as a person would, or pick a screen from the list. Every screen is drawn again below, wide and narrow.</p><div class="tools">'+btn('Wide','','data-width="desk"')+btn('Narrow','','data-width="phone"')+btn('Light or dark','','data-theme-btn')+'</div></header>'+
+ document.body.innerHTML='<main class="board"><header><h1>Set up with Cloudflare</h1><p class="lede">Turning on sync, for somebody who writes and has never heard of Cloudflare. Click through it as a person would, or pick a screen from the list. Every screen is drawn again below, wide and narrow.</p><div class="tools">'+btn('Wide','','data-width="desk"')+btn('Narrow','','data-width="phone"')+btn('Light or dark','','data-theme-btn')+'</div></header>'+
  '<section class="try"><div><div id="live"></div><p class="about" id="about"></p></div><nav class="side" aria-label="Screens">'+groups.map(g=>'<div><div class="lab">'+g+'</div>'+S.filter(s=>s[1]===g).map(s=>'<button class="go" data-go="'+s[0]+'">'+s[2]+'</button>').join('')+'</div>').join('')+'</nav></section>'+
- groups.map(g=>'<section class="part"><h2>'+g+'</h2>'+S.filter(s=>s[1]===g).map(s=>'<section class="state" id="'+s[0]+'"><div class="cap"><h2>'+s[2]+'</h2><div class="id">?shot='+s[0]+'</div><p>'+s[3]+'</p></div><div class="pair" inert>'+(more(s).phone?'':shell('desk',s))+shell('phone',s)+'</div></section>').join('')+'</section>').join('')+
- '<section class="part"><h2>Other sentences</h2><table><thead><tr><th>Where</th><th>When</th><th>What it says</th><th>Buttons</th></tr></thead><tbody>'+says.map(r=>'<tr>'+r.map(c=>'<td>'+c+'</td>').join('')+'</tr>').join('')+'</tbody></table></section></main>';
+ '<section class="part"><h2>The three openings, side by side</h2>'+[['off','b-off','off-old'],['before','b-account','before-old']].map(r=>'<div class="three" inert>'+r.map((x,y)=>'<div><div class="lab">'+['Recommended: the way there, on the page','The other: one question at a time','The old one'][y]+'</div>'+shell('phone',by[x])+'</div>').join('')+'</div>').join('')+'</section>'+
+ groups.map(g=>'<section class="part"><h2>'+g+'</h2>'+S.filter(s=>s[1]===g).map(s=>'<section class="state" id="'+s[0]+'"><div class="cap"><h2>'+s[2]+'</h2><div class="id">?shot='+s[0]+'</div><p>'+s[3]+'</p></div><div class="pair" inert>'+(extra(s).phone?'':shell('desk',s))+shell('phone',s)+'</div></section>').join('')+'</section>').join('')+
+ '<section class="part"><h2>To check with a new Cloudflare account</h2><p class="about">These lines are dotted in the drawing. They come from Cloudflare’s documentation or from other people’s reports.</p><table><thead><tr><th>Line</th><th>What it rests on</th></tr></thead><tbody>'+checks.map(r=>'<tr>'+r.map(c=>'<td>'+c+'</td>').join('')+'</tr>').join('')+'</tbody></table></section><section class="part"><h2>Other sentences</h2><table><thead><tr><th>Where</th><th>When</th><th>What it says</th><th>Buttons</th></tr></thead><tbody>'+says.map(r=>'<tr>'+r.map(c=>'<td>'+c+'</td>').join('')+'</tr>').join('')+'</tbody></table></section></main>';
  live();
 };
 document.addEventListener('click',e=>{
  const t=e.target,b=t.closest('button'); if(!b||b.disabled) return;
  if(b.matches('[data-theme-btn]')) root.dataset.theme=root.dataset.theme==='dark'?'light':'dark';
- else if(b.dataset.width){width=b.dataset.width;if(more(by[at]).phone)at='off';live();}
+ else if(b.dataset.width){width=b.dataset.width;if(extra(by[at]).phone)at='off';live();}
  else if(b.dataset.web){const w=b.dataset.web;
   if(w==='allow'){live.two=document.querySelectorAll('[data-acc]:checked').length>1;screen='allow';live();}
   else if(w==='done') go(job?NEXT[job]:live.two?'accounts':'making');
   else if(w==='cancelled') go(job||'cancelled');
   else{screen=w;live();}}
- else if(b.dataset.go&&!shot) go(b.dataset.go);
+ else if(b.dataset.go&&!shot){go(b.dataset.go);const how=document.querySelector('#live [data-how]');if(how&&b.dataset.kept)how.textContent=b.dataset.kept;}
 });
 document.addEventListener('input',e=>{
  const t=e.target,w=t.closest('.sheet');

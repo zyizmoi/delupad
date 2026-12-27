@@ -14,7 +14,8 @@ Status: design, 24 December 2026, with what tries on a real account showed on 26
 
 ## What a person sees
 
-**In Delupad:** press Set up with Cloudflare. Delupad first says "tick your account". In the browser, sign in, or sign up with an email and a password. Tick the account (no box is ticked for you, and we found no way to do it from the link), press Review permissions, then Authorize. Back in Delupad, address and setup password are filled in.
+**In Delupad:** press Set up with Cloudflare. In the browser, sign in, or sign up with [an email and a password](https://developers.cloudflare.com/fundamentals/account/create-account/), or with [Google, Apple or GitHub](https://developers.cloudflare.com/fundamentals/user-profiles/login/). Cloudflare then [sends a mail with a link](https://developers.cloudflare.com/fundamentals/user-profiles/verify-email-address/); [people report](https://community.cloudflare.com/t/workers-deploy-blocked-by-email-verification-error-10034/956849) that a new account may not run a server (error 10034) until that link is pressed. Tick the account (no box is ticked for you, and we found no way to do it from the link), press Review permissions, then Authorize. Back in Delupad, address and setup password are filled in. Delupad says "tick your account" before the browser opens.
+
 **With Cloudflare's button:** the same sign-in; sign in to GitHub or GitLab and let Cloudflare in; choose names; paste a password; deploy; wait; copy the address; type both in Delupad.
 
 | Way | Git account | Tools | Updates |
@@ -75,6 +76,7 @@ On 27 December a Mac and an Android phone synced for an hour and a half against 
 
 Still open:
 
+- a new account: whether it is asked for a card, whether the mail must be confirmed first, and whether Cloudflare goes back to our page after a sign-up;
 - Cancel on Cloudflare's page, an account with no `workers.dev` name, an update to a different version;
 - the daily limit and a full database;
 - the timer that deletes a library after 7 days;
@@ -92,18 +94,20 @@ A further try makes a Worker with its storage, its secrets and three rate limits
 4. **Version number.** Tests for an older, equal and newer server.
 5. **First real try** (question 3). Run on 26 December; the open points above are left.
 6. **Sign in and set up**, no screen, against a fake Cloudflare. Built, see [below](#slice-6-as-built); never run against Cloudflare.
-7. **The screen**, drawn first: [mockup-sync-cloudflare.html](../../design/mockup-sync-cloudflare.html), which waits for the owner. Closing the browser leaves it usable. Desktop first; phones join by invite.
+7. **The screen**, drawn first: [mockup-sync-cloudflare.html](../../design/mockup-sync-cloudflare.html), which waits for the owner. The page keeps three steps (Cloudflare, recovery key, phone) until a second device is in, so a server without a library is a state of its own: go on, or remove it. An account whose email is not confirmed gets its own sentence. Closing the browser leaves it usable. Desktop first; phones join by invite.
 8. **Update server, New setup password, Remove server.** An update keeps every file; Remove needs the typed word.
 9. **The guide.** [sync-server.md](../sync-server.md) starts with this way: limits, cost, removal.
 
 ### Slice 6 as built
 
-`crates/delu-cloudflare` (desktop only) holds it; `apps/delu-pad/src/delu_sync/cloudflare.rs` is what the screen calls. One function starts a set-up and hands back what to show (waiting for the browser, choose an account, setting up, not ready yet, done, ended and why), the choice and cancel. The sign-in client's id is one constant and **empty**, so no build offers the button yet.
+`crates/delu-cloudflare` (desktop only) holds it; `apps/delu-pad/src/delu_sync/cloudflare.rs` is what the screen calls. One function starts a set-up and hands back what to show (waiting for the browser, choose an account, there is a server already, setting up, taking longer than usual, done, ended and why), the answers and cancel. The sign-in client's id is one constant and **empty**, so no build offers the button yet.
 
 - **The browser comes back** to `http://localhost:47613/callback`, or 47614 or 47615 if that is taken: **register all three** with the client, exactly so. They are unassigned by IANA and are not wrangler's 8976. That Cloudflare takes each registered address is not tried.
-- **The Worker** is `delupad-sync`, or `-2` to `-9` if a Worker of that name is there. One that is there is never touched; the names found come back to the screen, which can say "you have one already". All nine taken ends the set-up.
+- **A server that is there** is asked about before anything is made: the screen gets the account, the names found and the name another would take, and answers "make another" or cancels. "Use it, with a new setup password" is slice 8. All nine names taken ends the set-up.
+- **The Worker** is `delupad-sync`, or `-2` to `-9`. Its name is taken first, as an empty Worker with a random tag, by Cloudflare's [create call](https://developers.cloudflare.com/api/resources/workers/subresources/beta/subresources/workers/methods/create/), which refuses a name that is taken (409): the upload would overwrite one. After a refusal the next name is tried. Cleaning up deletes only that Worker, by Cloudflare's id of it; when the answer to the claim is lost, it is looked up and deleted only if it carries the tag. **Built from the documentation and not tried**, also that the upload's storage migration applies to a Worker made this way.
 - **An account without a `workers.dev` name** is the normal case for a new account, so Delupad makes one: `notes-` and 8 random letters and digits, never from a name, an e-mail or a library. A refused name is followed by another, five in all; if the permission does not allow it, the set-up ends with a link to the Workers page and Try again. A name that exists is never changed. The person can change it later: Cloudflare's [workers.dev page](https://developers.cloudflare.com/workers/configuration/routing/workers-dev/) says "To change your `workers.dev` subdomain: In the Cloudflare dashboard, go to the Workers & Pages page. Select Change next to Your subdomain." The server's address changes with it, so every device would need the new one. **This step is built from the documentation and not tried**, also whether our permission is enough for it.
-- **The new address** must answer three times in a row. It has a minute, three when the name was just made; then the Worker is removed.
+- **The new address** must answer three times in a row. It has 5 minutes; after 20 seconds the screen says that it takes longer than usual, and Cancel stays. Then the Worker is removed.
+- **An e-mail that is not confirmed** (error 10034 on any call up to the upload) has its own end, with nothing left behind. The code is from [people's reports](https://community.cloudflare.com/t/workers-deploy-blocked-by-email-verification-error-10034/956849), not from Cloudflare's pages, and is not tried.
 - **Every other way without a server** removes what was made (or names what it could not remove) and gives the permission back. Quitting the app in the middle does neither: the permission ends within the hour, and a Worker may stay.
 - **The server's files** go into the app when the build is given their folder (`DELU_SYNC_SERVER_DIR`, read at build time only), compressed: 1.09 MB becomes 0.37 MB. No packaging script sets it while the client id is empty.
 
