@@ -1,7 +1,8 @@
 //! The one way to Cloudflare. Every request of this crate is a [`Call`], so there is no
 //! way to ask for anything the set-up does not need. A write names a [`Worker`], which only
-//! exists for a name that was free when the account's Workers were read, or a [`NoName`],
-//! which only exists once the read said the account has no `workers.dev` name.
+//! exists once Cloudflare has made an empty one for us under a free name ([`Call::Claim`],
+//! which refuses a name that is taken), or a [`NoName`], which only exists once the read
+//! said the account has no `workers.dev` name.
 //!
 //! Update and remove (docs/spec/sync-server-button.md, slice 8) are calls that are here
 //! already (`Upload`, `Delete`); they need a way to name the Worker of an earlier set-up.
@@ -12,6 +13,9 @@ use delu_ports::{HttpMethod, HttpRequest, HttpResponse, SecretValue};
 use serde_json::{Value, json};
 
 use crate::{Config, Http};
+
+/// Cloudflare's "confirm your e-mail first", as people report it; its pages do not list it.
+const UNCONFIRMED: u64 = 10034;
 
 /// The names the server may take, in this order.
 const NAMES: [&str; 9] = [
@@ -39,8 +43,14 @@ const FORM: &str = "application/x-www-form-urlencoded";
 const JSON: &str = "application/json";
 
 /// An account id as it may stand in an address.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub(crate) struct AccountId(String);
+
+impl std::fmt::Debug for AccountId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("AccountId")
+    }
+}
 
 impl AccountId {
     pub(crate) fn new(id: &str) -> Option<Self> {
@@ -48,23 +58,37 @@ impl AccountId {
     }
 }
 
-/// The Worker this set-up makes.
+/// A Worker this set-up made. Its id is Cloudflare's and is never given to another one,
+/// so a delete by it cannot reach anybody else's.
 #[derive(Debug, Clone)]
 pub(crate) struct Worker {
     account: AccountId,
     name: &'static str,
+    id: String,
 }
 
 impl Worker {
-    /// The first of our names that no Worker of the account has.
-    pub(crate) fn free(account: AccountId, taken: &[String]) -> Option<Self> {
-        let name = NAMES.into_iter().find(|name| !has(taken, name))?;
-        Some(Self { account, name })
+    /// The Worker in an answer about `name`, when it carries an id that may stand in an
+    /// address.
+    pub(crate) fn read(account: &AccountId, name: &'static str, result: &Value) -> Option<Self> {
+        let id = result["id"].as_str()?;
+        (!id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')).then(|| {
+            Self {
+                account: account.clone(),
+                name,
+                id: id.to_owned(),
+            }
+        })
     }
 
     pub(crate) fn name(&self) -> &'static str {
         self.name
     }
+}
+
+/// Our names that no Worker of the account has, the one to take first.
+pub(crate) fn free(taken: &[String]) -> impl Iterator<Item = &'static str> {
+    NAMES.into_iter().filter(|name| !has(taken, name))
 }
 
 /// Our names that are Workers of the account already.
@@ -94,22 +118,22 @@ pub(crate) enum WorkersName {
 
 pub(crate) fn workers_name(account: &AccountId, response: &HttpResponse) -> WorkersName {
     let none = || WorkersName::None(NoName(account.clone()));
+    // "None" leads to a write, and a name that is there must never change: only an answer
+    // that says so counts.
     if let Some(result) = result(response) {
-        return match result["subdomain"].as_str() {
-            Some(name) if !name.is_empty() => {
-                if name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
-                    WorkersName::Has(name.to_owned())
-                } else {
-                    WorkersName::Unknown
-                }
+        return match result.as_object().map(|r| r.get("subdomain")) {
+            None if result.is_null() => none(),
+            Some(Some(Value::Null)) => none(),
+            Some(Some(Value::String(name))) if name.is_empty() => none(),
+            Some(Some(Value::String(name)))
+                if name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') =>
+            {
+                WorkersName::Has(name.clone())
             }
-            _ => none(),
+            _ => WorkersName::Unknown,
         };
     }
-    let code = serde_json::from_slice::<Value>(&response.body)
-        .ok()
-        .and_then(|body| body["errors"][0]["code"].as_u64());
-    if code == Some(NO_NAME) || response.status == 404 {
+    if error_code(response) == Some(NO_NAME) {
         none()
     } else {
         WorkersName::Unknown
@@ -133,6 +157,18 @@ pub(crate) enum Call<'a> {
     MakeWorkersName {
         missing: &'a NoName,
         name: &'a str,
+    },
+    /// Makes an empty Worker, only if no Worker has the name (409 otherwise). `mark` is its
+    /// tag, by which it is known again when the answer is lost.
+    Claim {
+        account: &'a AccountId,
+        name: &'static str,
+        mark: &'a str,
+    },
+    /// The Worker of this name, to see whether it carries our mark.
+    Find {
+        account: &'a AccountId,
+        name: &'static str,
     },
     Upload {
         worker: &'a Worker,
@@ -231,6 +267,28 @@ impl Api {
             )
             .header("Content-Type", JSON)
             .body(json!({ "subdomain": name }).to_string().into_bytes()),
+            Call::Claim {
+                account,
+                name,
+                mark,
+            } => signed(HttpMethod::Post, format!("{}/workers", workers(account)))
+                .header("Content-Type", JSON)
+                .body(
+                    json!({
+                        "name": name,
+                        "tags": [mark],
+                        "logpush": false,
+                        "observability": { "enabled": false },
+                        "subdomain": { "enabled": false, "previews_enabled": false },
+                        "tail_consumers": [],
+                    })
+                    .to_string()
+                    .into_bytes(),
+                ),
+            Call::Find { account, name } => signed(
+                HttpMethod::Get,
+                format!("{}/workers/{name}", workers(account)),
+            ),
             Call::Upload {
                 worker,
                 boundary,
@@ -248,7 +306,10 @@ impl Api {
             }
             Call::Delete { worker, force } => {
                 let force = if force { "?force=true" } else { "" };
-                signed(HttpMethod::Delete, format!("{}{force}", script(worker)))
+                signed(
+                    HttpMethod::Delete,
+                    format!("{}/workers/{}{force}", workers(&worker.account), worker.id),
+                )
             }
             Call::Creation { origin, password } => {
                 HttpRequest::new(HttpMethod::Get, format!("{origin}/v1/creation")).header(
@@ -267,6 +328,16 @@ pub(crate) fn result(response: &HttpResponse) -> Option<Value> {
     }
     let mut body: Value = serde_json::from_slice(&response.body).ok()?;
     (body["success"] == true).then(|| body["result"].take())
+}
+
+/// Whether the answer says that the account's e-mail is not confirmed.
+pub(crate) fn unconfirmed(response: &HttpResponse) -> bool {
+    error_code(response) == Some(UNCONFIRMED)
+}
+
+fn error_code(response: &HttpResponse) -> Option<u64> {
+    let body: Value = serde_json::from_slice(&response.body).ok()?;
+    body["errors"][0]["code"].as_u64()
 }
 
 /// `a=b&c=d`, percent-encoded.

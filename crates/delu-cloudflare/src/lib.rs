@@ -2,9 +2,10 @@
 //! Cloudflare in their browser, and the finished sync server is put in their own account.
 //!
 //! [`Cloudflare::start`] is the one function a screen calls. It runs on a thread of its own
-//! and hands back a [`Setup`]: the [`State`]s to show, the account to choose when there are
-//! several, and cancel. However it ends, the permission is given back to Cloudflare, and
-//! without a server no Worker of its making is left (or [`Ended::left_behind`] names it).
+//! and hands back a [`Setup`]: the [`State`]s to show, the answers to what it asks (which of
+//! several accounts; another server when there is one), and cancel. However it ends, the
+//! permission is given back to Cloudflare, and without a server no Worker of its making is
+//! left (or [`Ended::left_behind`] names it).
 //!
 //! Nothing here writes to disk or a log. The setup password goes to the caller in
 //! [`Server`], and keeping it is the caller's job.
@@ -66,12 +67,12 @@ pub struct Config {
     pub server: Option<String>,
     /// How long the browser may take.
     pub browser_wait: Duration,
-    /// How long the choice of an account may take.
+    /// How long an answer to what the set-up asks may take.
     pub choice_wait: Duration,
     /// How long a new address may take to answer.
     pub ready_wait: Duration,
-    /// The same when the account's `workers.dev` name was made just now.
-    pub new_name_wait: Duration,
+    /// When the screen is told that it takes longer than usual.
+    pub slow_after: Duration,
     /// The pause between two questions to a new address, and before a retry.
     pub pause: Duration,
 }
@@ -86,20 +87,48 @@ impl Default for Config {
             server: None,
             browser_wait: Duration::from_mins(10),
             choice_wait: Duration::from_mins(10),
-            ready_wait: Duration::from_mins(1),
-            new_name_wait: Duration::from_mins(3),
+            ready_wait: Duration::from_mins(5),
+            slow_after: Duration::from_secs(20),
             pause: Duration::from_secs(1),
         }
     }
 }
 
 /// A Cloudflare account the sign-in opens.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Account {
     /// Cloudflare's id of the account.
     pub id: String,
     /// The name the person knows it by.
     pub name: String,
+}
+
+// Without the id, which must reach no log.
+impl std::fmt::Debug for Account {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Account")
+            .field("name", &self.name)
+            .finish_non_exhaustive()
+    }
+}
+
+/// A Delupad server is in the account already. The likely reason is that the person syncs
+/// with it on another device and wants to join.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AlreadyThere {
+    /// The account it is in.
+    pub account: Account,
+    /// The Workers that have a name of ours.
+    pub servers: Vec<String>,
+    /// The name another server would take.
+    pub next: &'static str,
+}
+
+/// What the screen answers.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Answer {
+    Account(String),
+    MakeAnother,
 }
 
 /// The server that was made.
@@ -109,15 +138,15 @@ pub struct Server {
     pub address: String,
     /// The setup password, for the keychain.
     pub password: SecretValue,
-    /// Workers with a name of ours that were there before, left as they are: the person
-    /// may have a server already.
-    pub existing: Vec<String>,
 }
 
 /// Why a set-up ended without a server.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Why {
+    /// Cloudflare takes no Worker from an account whose e-mail is not confirmed: the
+    /// person presses the link in Cloudflare's mail, then tries again.
+    EmailNotConfirmed,
     /// The person cancelled here.
     Cancelled,
     /// The person pressed Cancel on Cloudflare's page.
@@ -131,7 +160,7 @@ pub enum Why {
     /// The account has no `workers.dev` name and Cloudflare would not take one from us. It
     /// gives one when its Workers page is first opened ([`WORKERS_PAGE`]).
     NoWorkersName,
-    /// Every name the server could take is a Worker already ([`Ended::existing`]).
+    /// Every name the server could take (`delupad-sync`, `-2` to `-9`) is a Worker already.
     NameTaken,
     /// The server was put up, but its address did not answer in time.
     NeverAnswered,
@@ -149,8 +178,6 @@ pub struct Ended {
     /// A Worker that may still be in the account because removing it failed: tell the
     /// person its name.
     pub left_behind: Option<&'static str>,
-    /// As [`Server::existing`].
-    pub existing: Vec<String>,
 }
 
 /// What the screen shows. [`State::Done`] or [`State::Ended`] is the last one.
@@ -165,8 +192,10 @@ pub enum State {
     ChooseAccount(Vec<Account>),
     /// The server is being put in the account.
     SettingUp,
-    /// The server is there, and its address does not answer yet.
-    NotReadyYet,
+    /// There is one already: answer with [`Setup::make_another`], or cancel.
+    AlreadyThere(AlreadyThere),
+    /// The server is there, and its address takes longer than usual to answer.
+    TakingLonger,
     /// The server answers.
     Done(Server),
     /// There is no server.
@@ -188,7 +217,7 @@ pub enum NotStarted {
 #[derive(Debug)]
 pub struct Setup {
     states: mpsc::UnboundedReceiver<State>,
-    choice: mpsc::UnboundedSender<String>,
+    answers: mpsc::UnboundedSender<Answer>,
     cancelled: Arc<AtomicBool>,
 }
 
@@ -200,7 +229,13 @@ impl Setup {
 
     /// Chooses the account with this id, after [`State::ChooseAccount`].
     pub fn choose(&self, account_id: &str) {
-        let _ = self.choice.unbounded_send(account_id.to_owned());
+        let answer = Answer::Account(account_id.to_owned());
+        let _ = self.answers.unbounded_send(answer);
+    }
+
+    /// Makes one more server beside the one there, after [`State::AlreadyThere`].
+    pub fn make_another(&self) {
+        let _ = self.answers.unbounded_send(Answer::MakeAnother);
     }
 
     /// Stops the set-up. What was made is removed and the permission given back before
@@ -259,16 +294,15 @@ impl Cloudflare {
             return Err(NotStarted::AlreadyRunning);
         }
         let (states, shown) = mpsc::unbounded();
-        let (choice, chosen) = mpsc::unbounded();
+        let (answers, answered) = mpsc::unbounded();
         let cancelled = Arc::new(AtomicBool::new(false));
         let flow = flow::Flow {
             config: self.config.clone(),
             files,
             http,
             states,
-            chosen,
+            answers: answered,
             cancelled: cancelled.clone(),
-            existing: Vec::new(),
         };
         let running = self.running.clone();
         std::thread::Builder::new()
@@ -280,7 +314,7 @@ impl Cloudflare {
             })?;
         Ok(Setup {
             states: shown,
-            choice,
+            answers,
             cancelled,
         })
     }

@@ -7,9 +7,13 @@ use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream};
 use std::time::Duration;
 
 use delu_ports::CallbackParams;
+use tokio::time::Instant;
 
 const PATH: &str = "/callback";
 const MAX_REQUEST: usize = 16 * 1024;
+/// The whole request, however slowly it trickles in: the set-up's thread reads it, and
+/// looks at cancel only afterwards.
+const READ_FOR: Duration = Duration::from_secs(2);
 
 pub(crate) struct Callback {
     listeners: Vec<TcpListener>,
@@ -106,10 +110,15 @@ fn same(a: &str, b: &str) -> bool {
 fn read(stream: &mut TcpStream) -> String {
     // An accepted socket inherits "do not block" on some systems.
     let _ = stream.set_nonblocking(false);
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+    let until = Instant::now() + READ_FOR;
     let mut buf = Vec::new();
     let mut chunk = [0u8; 1024];
     while buf.len() < MAX_REQUEST && !buf.windows(4).any(|w| w == b"\r\n\r\n") {
+        let left = until.saturating_duration_since(Instant::now());
+        // A zero time limit is an error, and ends the read too.
+        if stream.set_read_timeout(Some(left)).is_err() {
+            break;
+        }
         match stream.read(&mut chunk) {
             Ok(0) | Err(_) => break,
             Ok(n) => buf.extend_from_slice(chunk.get(..n).unwrap_or_default()),

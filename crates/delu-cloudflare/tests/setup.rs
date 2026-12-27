@@ -8,7 +8,9 @@ use std::time::Duration;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use delu_cloudflare::{Cloudflare, Config, Ended, NotStarted, ServerFiles, Setup, State, Why};
+use delu_cloudflare::{
+    AlreadyThere, Cloudflare, Config, Ended, NotStarted, ServerFiles, Setup, State, Why,
+};
 use delu_ports::{HttpClient, HttpRequest, HttpResponse, PortError, PortFuture};
 use futures::executor::block_on;
 use serde_json::{Value, json};
@@ -17,6 +19,10 @@ const ACCOUNT: &str = "abababababababababababababababab";
 const OTHER: &str = "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd";
 
 #[derive(Default)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "each is one fault of the fake"
+)]
 struct World {
     accounts: Vec<(&'static str, &'static str)>,
     workers: Vec<String>,
@@ -35,6 +41,22 @@ struct World {
     secret: String,
     revoked: Vec<String>,
     log: Vec<String>,
+    /// Somebody else makes a Worker of this name right after the list was read.
+    made_meanwhile: Option<&'static str>,
+    /// Our first write for a Worker is lost on the way, and somebody else has its name.
+    lose_first_write: bool,
+    /// Theirs: Workers that an upload of ours replaced.
+    overwritten: Vec<String>,
+    /// The read of the workers.dev name is a 404 that does not say there is none.
+    odd_name_read: bool,
+    /// The workers.dev name is made and the answer is a 500.
+    name_answer_500: bool,
+    /// Takes the claim of a name and closes without an answer.
+    cut_claim: bool,
+    /// The e-mail is not confirmed: this call is refused with 10034.
+    unconfirmed: Option<&'static str>,
+    /// The Workers this set-up claimed, with their tag.
+    claimed: Vec<(String, String)>,
 }
 
 #[derive(Clone)]
@@ -76,7 +98,7 @@ impl Fake {
             browser_wait: Duration::from_secs(20),
             choice_wait: Duration::from_secs(20),
             ready_wait: Duration::from_secs(5),
-            new_name_wait: Duration::from_secs(5),
+            slow_after: Duration::from_secs(5),
             pause: Duration::from_millis(5),
         }
     }
@@ -117,6 +139,7 @@ fn files() -> ServerFiles {
     }
 }
 
+#[allow(clippy::too_many_lines, reason = "one arm for each call of the set-up")]
 fn answer(
     world: &mut World,
     method: &str,
@@ -182,11 +205,63 @@ fn answer(
             .collect());
     }
     let (_, rest) = path.split_once("/workers/").expect("a Workers call");
+    if world.unconfirmed == Some(format!("{method} {rest}").as_str()) {
+        return no(403, 10034);
+    }
     let worker = rest
         .strip_prefix("scripts/")
         .map(|w| w.split(['/', '?']).next().unwrap_or(w));
     match (method, rest, worker) {
-        ("GET", "scripts", _) => ok(world.workers.iter().map(|w| json!({ "id": w })).collect()),
+        ("GET", "scripts", _) => {
+            let listed = world.workers.iter().map(|w| json!({ "id": w })).collect();
+            if let Some(name) = world.made_meanwhile.take() {
+                world.workers.push(name.to_owned());
+            }
+            ok(listed)
+        }
+        ("POST", "workers", _) => {
+            let asked: Value = serde_json::from_slice(body).unwrap();
+            let name = asked["name"].as_str().unwrap().to_owned();
+            if std::mem::take(&mut world.lose_first_write) {
+                world.workers.push(name);
+                return None;
+            }
+            if world.workers.contains(&name) {
+                return no(409, 10040);
+            }
+            let tag = asked["tags"][0].as_str().unwrap().to_owned();
+            world.workers.push(name.clone());
+            world.claimed.push((name.clone(), tag));
+            if world.cut_claim {
+                return None;
+            }
+            ok(json!({ "id": id_of(&name), "name": name }))
+        }
+        ("GET", one, _) if one.starts_with("workers/") => {
+            let name = one.trim_start_matches("workers/").to_owned();
+            if !world.workers.contains(&name) {
+                return no(404, 10007);
+            }
+            let tags: Vec<&String> = world
+                .claimed
+                .iter()
+                .filter(|(n, _)| *n == name)
+                .map(|(_, t)| t)
+                .collect();
+            ok(json!({ "id": id_of(&name), "name": name, "tags": tags }))
+        }
+        ("DELETE", one, _) if one.starts_with("workers/") => {
+            let id = one.trim_start_matches("workers/");
+            let id = id.split('?').next().unwrap();
+            let before = world.workers.len();
+            world.workers.retain(|w| id_of(w) != id);
+            assert!(world.workers.iter().any(|w| w == "personal-site"));
+            if world.workers.len() == before {
+                return no(404, 10007);
+            }
+            ok(Value::Null)
+        }
+        ("GET", "subdomain", _) if world.odd_name_read => no(404, 7003),
         ("GET", "subdomain", _) => match &world.name {
             Some(name) => ok(json!({ "subdomain": name })),
             None => no(404, 10007),
@@ -203,13 +278,15 @@ fn answer(
             let asked: Value = serde_json::from_slice(body).unwrap();
             let name = asked["subdomain"].as_str().unwrap().to_owned();
             world.name = Some(name.clone());
+            if world.name_answer_500 {
+                return no(500, 10002);
+            }
             ok(json!({ "subdomain": name }))
         }
         ("PUT", _, Some(name)) => {
-            assert!(
-                !world.workers.iter().any(|w| w == name),
-                "never overwritten"
-            );
+            if !world.claimed.iter().any(|(n, _)| n == name) {
+                world.overwritten.push(name.to_owned());
+            }
             if let Some(status) = world.upload_status {
                 return no(status, 10000);
             }
@@ -229,20 +306,21 @@ fn answer(
                 .clone_into(&mut world.secret);
             assert_eq!(metadata["observability"]["enabled"], false);
             assert!(text.contains("\0asm-test-module"));
-            world.workers.push(name.to_owned());
             if world.cut_upload {
                 return None;
             }
             ok(json!({ "id": name }))
         }
         ("POST", _, Some(_)) if rest.ends_with("/subdomain") => ok(json!({ "enabled": true })),
-        ("DELETE", _, Some(name)) => {
-            assert_ne!(name, "personal-site");
-            world.workers.retain(|w| w != name);
-            ok(Value::Null)
-        }
         _ => panic!("not a call of the set-up: {method} {path}"),
     }
+}
+
+fn id_of(name: &str) -> String {
+    let hex = name
+        .bytes()
+        .fold(String::new(), |hex, b| hex + &format!("{b:02x}"));
+    format!("{hex:0>32}")
 }
 
 /// One request off a socket: the head and the body its length names.
@@ -399,6 +477,16 @@ fn ended(states: &[State]) -> &Ended {
     }
 }
 
+/// A transport with a bug: it panics when this is in the address.
+struct Panics(&'static str);
+
+impl HttpClient for Panics {
+    fn send(&self, request: HttpRequest) -> PortFuture<'_, Result<HttpResponse, PortError>> {
+        assert!(!request.url.contains(self.0), "a bug in the transport");
+        Plain.send(request)
+    }
+}
+
 /// Runs a set-up that the person allows.
 fn run(fake: &Fake) -> Vec<State> {
     let app = fake.app();
@@ -439,7 +527,6 @@ fn a_server_is_made_and_the_permission_given_back() {
     assert_eq!(server.address, fake.base);
     assert_eq!(server.password.expose(), fake.world.lock().unwrap().secret);
     assert_eq!(server.password.expose().len(), 32);
-    assert_eq!(server.existing, [""; 0]);
     assert_eq!(fake.workers(), ["personal-site", "delupad-sync"]);
     assert_eq!(fake.asked("PUT "), 1, "no workers.dev name was made");
     assert!(fake.given_back());
@@ -560,14 +647,30 @@ fn no_ticked_account_makes_nothing() {
     assert!(fake.given_back());
 }
 
+/// Runs until the set-up asks about the server that is there.
+fn asked_about_the_server(setup: &mut Setup) -> AlreadyThere {
+    loop {
+        match next(setup) {
+            State::AlreadyThere(there) => return there,
+            State::SettingUp => {}
+            other => panic!("expected the question: {other:?}"),
+        }
+    }
+}
+
 #[test]
-fn a_name_taken_is_never_touched() {
+fn a_server_there_already_asks_before_anything_is_made() {
     let fake = Fake::new(|w| w.workers.push("delupad-sync".into()));
-    let states = run(&fake);
-    let Some(State::Done(server)) = states.last() else {
-        panic!("{states:?}")
-    };
-    assert_eq!(server.existing, ["delupad-sync"]);
+    let app = fake.app();
+    let mut setup = start(&app);
+    allow(&mut setup);
+    let there = asked_about_the_server(&mut setup);
+    assert_eq!(there.account.name, "Mine");
+    assert_eq!(there.servers, ["delupad-sync"]);
+    assert_eq!(there.next, "delupad-sync-2");
+    assert_eq!(fake.workers(), ["personal-site", "delupad-sync"]);
+    setup.make_another();
+    assert!(matches!(rest(&mut setup).last(), Some(State::Done(_))));
     assert_eq!(
         fake.workers(),
         ["personal-site", "delupad-sync", "delupad-sync-2"]
@@ -581,7 +684,24 @@ fn a_name_taken_is_never_touched() {
 }
 
 #[test]
-fn every_name_taken_says_so_with_the_names() {
+fn cancelled_at_the_question_makes_nothing() {
+    let fake = Fake::new(|w| {
+        w.workers.push("delupad-sync".into());
+        w.name = None;
+    });
+    let app = fake.app();
+    let mut setup = start(&app);
+    allow(&mut setup);
+    asked_about_the_server(&mut setup);
+    setup.cancel();
+    assert_eq!(ended(&rest(&mut setup)).why, Why::Cancelled);
+    assert_eq!(fake.asked("PUT "), 0, "not even a workers.dev name");
+    assert_eq!(fake.asked("POST /client"), 0);
+    assert!(fake.given_back());
+}
+
+#[test]
+fn every_name_taken_says_so() {
     let fake = Fake::new(|w| {
         w.workers.push("delupad-sync".into());
         w.workers
@@ -590,7 +710,6 @@ fn every_name_taken_says_so_with_the_names() {
     });
     let states = run(&fake);
     assert_eq!(ended(&states).why, Why::NameTaken);
-    assert_eq!(ended(&states).existing.len(), 9);
     assert_eq!(fake.asked("PUT "), 0, "not even a workers.dev name");
     assert!(fake.given_back());
 }
@@ -637,11 +756,28 @@ fn an_upload_cut_off_half_way_is_removed() {
 }
 
 #[test]
-fn a_refused_upload_deletes_nothing() {
+fn a_refused_upload_leaves_nothing() {
     let fake = Fake::new(|w| w.upload_status = Some(403));
     assert_eq!(ended(&run(&fake)).why, Why::Failed);
-    assert_eq!(fake.asked("DELETE "), 0);
+    assert_eq!(fake.workers(), ["personal-site"]);
     assert!(fake.given_back());
+}
+
+#[test]
+fn a_claim_whose_answer_is_lost_is_removed_by_its_mark() {
+    let fake = Fake::new(|w| w.cut_claim = true);
+    let states = run(&fake);
+    assert_eq!(ended(&states).why, Why::Offline);
+    assert_eq!(ended(&states).left_behind, None);
+    assert_eq!(fake.workers(), ["personal-site"]);
+    assert!(fake.given_back());
+}
+
+#[test]
+fn a_new_address_gets_five_minutes_and_says_slow_after_twenty_seconds() {
+    let config = Config::default();
+    assert_eq!(config.ready_wait, Duration::from_mins(5));
+    assert_eq!(config.slow_after, Duration::from_secs(20));
 }
 
 #[test]
@@ -651,7 +787,6 @@ fn a_404_after_a_good_answer_is_asked_again() {
         w.late_404 = 1;
     });
     let states = run(&fake);
-    assert!(states.contains(&State::NotReadyYet));
     assert!(matches!(states.last(), Some(State::Done(_))));
     assert_eq!(fake.asked("GET /v1/creation"), 2 + 1 + 1 + 3);
 }
@@ -660,11 +795,15 @@ fn a_404_after_a_good_answer_is_asked_again() {
 fn an_address_that_never_answers_is_removed() {
     let fake = Fake::new(|w| w.never_ready = true);
     let mut config = fake.config();
-    config.ready_wait = Duration::from_millis(50);
+    config.ready_wait = Duration::from_millis(300);
+    config.slow_after = Duration::from_millis(100);
     let app = Cloudflare::new(config, Some(files()));
     let mut setup = start(&app);
     allow(&mut setup);
-    assert_eq!(ended(&rest(&mut setup)).why, Why::NeverAnswered);
+    let states = rest(&mut setup);
+    let slow = states.iter().filter(|s| **s == State::TakingLonger);
+    assert_eq!(slow.count(), 1, "{states:?}");
+    assert_eq!(ended(&states).why, Why::NeverAnswered);
     assert_eq!(fake.workers(), ["personal-site"]);
     assert!(fake.given_back());
 }
@@ -672,12 +811,122 @@ fn an_address_that_never_answers_is_removed() {
 #[test]
 fn cancelled_after_the_upload_leaves_nothing() {
     let fake = Fake::new(|w| w.never_ready = true);
-    let app = fake.app();
+    let mut config = fake.config();
+    config.slow_after = Duration::from_millis(20);
+    let app = Cloudflare::new(config, Some(files()));
     let mut setup = start(&app);
     allow(&mut setup);
-    while next(&mut setup) != State::NotReadyYet {}
+    while next(&mut setup) != State::TakingLonger {}
     setup.cancel();
     assert_eq!(ended(&rest(&mut setup)).why, Why::Cancelled);
     assert_eq!(fake.workers(), ["personal-site"]);
     assert!(fake.given_back());
+}
+
+#[test]
+fn a_name_taken_since_the_list_is_not_overwritten() {
+    let fake = Fake::new(|w| w.made_meanwhile = Some("delupad-sync"));
+    assert!(matches!(run(&fake).last(), Some(State::Done(_))));
+    assert_eq!(fake.world.lock().unwrap().overwritten, [""; 0]);
+    assert_eq!(
+        fake.workers(),
+        ["personal-site", "delupad-sync", "delupad-sync-2"]
+    );
+}
+
+#[test]
+fn a_lost_write_never_deletes_somebody_elses_worker() {
+    let fake = Fake::new(|w| w.lose_first_write = true);
+    let states = run(&fake);
+    assert_eq!(ended(&states).why, Why::Offline);
+    assert_eq!(ended(&states).left_behind, None);
+    assert_eq!(fake.workers(), ["personal-site", "delupad-sync"]);
+    assert!(fake.given_back());
+}
+
+#[test]
+fn an_unconfirmed_e_mail_has_its_own_end_and_leaves_nothing() {
+    for call in [
+        "GET scripts",
+        "GET subdomain",
+        "PUT subdomain",
+        "POST workers",
+        "PUT scripts/delupad-sync",
+    ] {
+        let fake = Fake::new(|w| {
+            w.name = None;
+            w.unconfirmed = Some(call);
+        });
+        let states = run(&fake);
+        assert_eq!(ended(&states).why, Why::EmailNotConfirmed, "{call}");
+        assert_eq!(ended(&states).left_behind, None);
+        assert_eq!(fake.workers(), ["personal-site"]);
+        assert!(fake.given_back());
+    }
+}
+
+#[test]
+fn a_404_that_does_not_say_no_name_makes_none() {
+    let fake = Fake::new(|w| w.odd_name_read = true);
+    assert_eq!(ended(&run(&fake)).why, Why::Failed);
+    assert_eq!(fake.asked("PUT "), 0, "the name there is stays");
+    assert!(fake.given_back());
+}
+
+#[test]
+fn an_unclear_answer_to_a_new_name_is_not_followed_by_another() {
+    let fake = Fake::new(|w| {
+        w.name = None;
+        w.name_answer_500 = true;
+    });
+    assert_eq!(ended(&run(&fake)).why, Why::Failed);
+    assert_eq!(fake.asked("PUT "), 1);
+    assert!(fake.given_back());
+}
+
+#[test]
+fn a_page_that_hangs_does_not_hold_the_set_up() {
+    let fake = Fake::new(|_| {});
+    let app = fake.app();
+    let mut setup = start(&app);
+    let (port, _) = link(&mut setup);
+    let mut slow = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+    std::thread::Builder::new()
+        .spawn(move || {
+            for _ in 0..40 {
+                if slow.write_all(b"x").is_err() {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(200));
+            }
+        })
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    let cancelled = tokio::time::Instant::now();
+    setup.cancel();
+    assert_eq!(ended(&rest(&mut setup)).why, Why::Cancelled);
+    assert!(cancelled.elapsed() < Duration::from_secs(4));
+}
+
+#[test]
+fn a_panic_still_gives_the_permission_back() {
+    let fake = Fake::new(|_| {});
+    let app = fake.app();
+    let mut setup = app.start(Arc::new(Panics("/workers/"))).unwrap();
+    allow(&mut setup);
+    assert_eq!(ended(&rest(&mut setup)).why, Why::Failed);
+    assert!(fake.given_back());
+    let mut again = start(&app);
+    link(&mut again);
+}
+
+#[test]
+fn an_account_id_is_not_printed() {
+    let fake = Fake::new(|w| w.accounts.push((OTHER, "Work")));
+    let app = fake.app();
+    let mut setup = start(&app);
+    allow(&mut setup);
+    assert_eq!(next(&mut setup), State::SettingUp);
+    let shown = format!("{:?}", next(&mut setup));
+    assert!(shown.contains("Work") && !shown.contains(OTHER), "{shown}");
 }
