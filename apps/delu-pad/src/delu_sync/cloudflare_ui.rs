@@ -346,7 +346,7 @@ impl Workspace {
         let out = match flow.stage {
             _ if flow.cancelling => WayOut {
                 id: "delu-cf-cancel",
-                label: "Cancelling\u{2026}",
+                label: "Cancel",
                 disabled: true,
                 press: Workspace::dsync_cf_cancel,
             },
@@ -439,7 +439,12 @@ impl Workspace {
                     ),
                 };
                 sheet.body.push(pictures::scene(scene, false));
-                sheet.body.push(status(words));
+                // Cancelling takes the line's place: one line says what happens now.
+                sheet.body.push(status(if cancelling {
+                    "Cancelling\u{2026}"
+                } else {
+                    words
+                }));
             }
             Stage::Choose(accounts, picked) => {
                 sheet.stays = true;
@@ -580,7 +585,12 @@ impl Workspace {
                 };
             }
         }
-        if cancelling {
+        if cancelling
+            && !matches!(
+                flow.stage,
+                Stage::Creating | Stage::Connecting | Stage::Slow
+            )
+        {
             sheet.body.push(status("Cancelling\u{2026}"));
         }
         Some(sheet)
