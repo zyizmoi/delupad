@@ -276,6 +276,16 @@ impl Workspace {
             "making-wait" => Stage::Connecting,
             "making-slow" => Stage::Slow,
             "ready" => Stage::Ready,
+            "not-saved" => Stage::Saving {
+                server: Box::new(Server {
+                    address: "https://delupad-sync.mika.example.com".to_owned(),
+                    password: delu_ports::SecretValue::new(String::new()),
+                    account: "Mika\u{2019}s account".to_owned(),
+                    worker: "delupad-sync",
+                }),
+                library: String::new(),
+                failed: true,
+            },
             "confirm" => ended(Problem::Email, None),
             "offline" => ended(Problem::Offline, None),
             "gave-up" => ended(Problem::NeverAnswered, None),

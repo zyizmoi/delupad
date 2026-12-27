@@ -19,10 +19,10 @@ use crate::delu_sync::prefs;
 use crate::delu_sync::ui::SyncUi;
 use crate::shared_store::SharedStore;
 
-const SERVER: &str = "https://delupad-sync.mika.workers.dev";
+const SERVER: &str = "https://delupad-sync.mika.example.com";
 const VAULT: &str = "7K2Q4M9X8T3A6BPDK5R92W7C9H";
 
-const SCREENS: [&str; 32] = [
+const SCREENS: [&str; 33] = [
     "off",
     "before",
     "wait",
@@ -31,6 +31,7 @@ const SCREENS: [&str; 32] = [
     "making-slow",
     "cancelling",
     "ready",
+    "not-saved",
     "paused",
     "key",
     "key-saved",
