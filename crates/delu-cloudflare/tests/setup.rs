@@ -3,367 +3,16 @@
 
 use std::io::{Read as _, Write as _};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
-use base64::Engine as _;
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use delu_cloudflare::{
-    AlreadyThere, Cloudflare, Config, Ended, NotStarted, ServerFiles, Setup, State, Why,
-};
+use delu_cloudflare::fake::{Fake, OTHER, back, files, link_parts};
+use delu_cloudflare::{AlreadyThere, Cloudflare, Config, Ended, NotStarted, Setup, State, Why};
 use delu_ports::{HttpClient, HttpRequest, HttpResponse, PortError, PortFuture};
 use futures::executor::block_on;
-use serde_json::{Value, json};
-
-const ACCOUNT: &str = "abababababababababababababababab";
-const OTHER: &str = "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd";
-
-#[derive(Default)]
-#[allow(
-    clippy::struct_excessive_bools,
-    reason = "each is one fault of the fake"
-)]
-struct World {
-    accounts: Vec<(&'static str, &'static str)>,
-    workers: Vec<String>,
-    name: Option<String>,
-    /// Refuses this many workers.dev names as taken; with 403, every one.
-    names_taken: u32,
-    name_forbidden: bool,
-    upload_status: Option<u16>,
-    /// Takes the upload and closes without an answer.
-    cut_upload: bool,
-    /// Answers of the new address before the good ones, then these after the first good.
-    early_404: u32,
-    late_404: u32,
-    never_ready: bool,
-    good_answers: u32,
-    secret: String,
-    revoked: Vec<String>,
-    log: Vec<String>,
-    /// Somebody else makes a Worker of this name right after the list was read.
-    made_meanwhile: Option<&'static str>,
-    /// Our first write for a Worker is lost on the way, and somebody else has its name.
-    lose_first_write: bool,
-    /// Theirs: Workers that an upload of ours replaced.
-    overwritten: Vec<String>,
-    /// The read of the workers.dev name is a 404 that does not say there is none.
-    odd_name_read: bool,
-    /// The workers.dev name is made and the answer is a 500.
-    name_answer_500: bool,
-    /// Takes the claim of a name and closes without an answer.
-    cut_claim: bool,
-    /// The e-mail is not confirmed: this call is refused with 10034.
-    unconfirmed: Option<&'static str>,
-    /// The Workers this set-up claimed, with their tag.
-    claimed: Vec<(String, String)>,
-}
-
-#[derive(Clone)]
-struct Fake {
-    world: Arc<Mutex<World>>,
-    base: String,
-}
-
-impl Fake {
-    fn new(change: impl FnOnce(&mut World)) -> Self {
-        let mut world = World {
-            accounts: vec![(ACCOUNT, "Mine")],
-            workers: vec!["personal-site".into()],
-            name: Some("someone".into()),
-            ..World::default()
-        };
-        change(&mut world);
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-        let base = format!("http://{}", listener.local_addr().unwrap());
-        let world = Arc::new(Mutex::new(world));
-        let shared = world.clone();
-        std::thread::Builder::new()
-            .spawn(move || {
-                for stream in listener.incoming().flatten() {
-                    serve(stream, &shared);
-                }
-            })
-            .unwrap();
-        Self { world, base }
-    }
-
-    fn config(&self) -> Config {
-        Config {
-            client_id: "test-client".into(),
-            dash: self.base.clone(),
-            api: self.base.clone(),
-            server: Some(self.base.clone()),
-            ports: vec![0],
-            browser_wait: Duration::from_secs(20),
-            choice_wait: Duration::from_secs(20),
-            ready_wait: Duration::from_secs(5),
-            slow_after: Duration::from_secs(5),
-            pause: Duration::from_millis(5),
-        }
-    }
-
-    fn app(&self) -> Cloudflare {
-        Cloudflare::new(self.config(), Some(files()))
-    }
-
-    fn log(&self) -> Vec<String> {
-        self.world.lock().unwrap().log.clone()
-    }
-
-    fn asked(&self, start: &str) -> usize {
-        self.log().iter().filter(|l| l.starts_with(start)).count()
-    }
-
-    fn workers(&self) -> Vec<String> {
-        self.world.lock().unwrap().workers.clone()
-    }
-
-    fn given_back(&self) -> bool {
-        self.world.lock().unwrap().revoked == ["refresh", "access"]
-    }
-}
 
 fn start(app: &Cloudflare) -> Setup {
     app.start(Arc::new(Plain)).unwrap()
-}
-
-fn packed(bytes: &[u8]) -> &'static [u8] {
-    miniz_oxide::deflate::compress_to_vec_zlib(bytes, 6).leak()
-}
-
-fn files() -> ServerFiles {
-    ServerFiles {
-        script: packed(b"export default {}"),
-        wasm: packed(b"\0asm-test-module"),
-    }
-}
-
-#[allow(clippy::too_many_lines, reason = "one arm for each call of the set-up")]
-fn answer(
-    world: &mut World,
-    method: &str,
-    path: &str,
-    head: &str,
-    body: &[u8],
-) -> Option<(u16, String)> {
-    let ok = |result: Value| {
-        Some((
-            200,
-            json!({ "success": true, "result": result }).to_string(),
-        ))
-    };
-    let no = |status, code: u32| {
-        Some((
-            status,
-            json!({ "success": false, "errors": [{ "code": code }] }).to_string(),
-        ))
-    };
-    if path == "/oauth2/token" {
-        return Some((
-            200,
-            json!({ "access_token": "access", "refresh_token": "refresh" }).to_string(),
-        ));
-    }
-    if path == "/oauth2/revoke" {
-        let body = String::from_utf8_lossy(body);
-        let token = body.split('&').find_map(|kv| kv.strip_prefix("token="));
-        world.revoked.push(token.unwrap_or_default().to_owned());
-        return Some((200, String::new()));
-    }
-    if path == "/v1/creation" {
-        if world.never_ready || world.early_404 > 0 {
-            world.early_404 = world.early_404.saturating_sub(1);
-            return Some((404, "<h1>Not found</h1>".into()));
-        }
-        if world.good_answers > 0 && world.late_404 > 0 {
-            world.late_404 -= 1;
-            return Some((404, "<h1>Not found</h1>".into()));
-        }
-        let wanted = format!(
-            "x-delu-creation-secret: {}",
-            URL_SAFE_NO_PAD.encode(&world.secret)
-        );
-        if head.lines().any(|l| l.eq_ignore_ascii_case(&wanted)) {
-            world.good_answers += 1;
-            return Some((204, String::new()));
-        }
-        return Some((
-            403,
-            json!({ "error": { "code": "creation_closed" } }).to_string(),
-        ));
-    }
-    assert!(
-        head.to_ascii_lowercase()
-            .contains("authorization: bearer access")
-    );
-    if path == "/client/v4/accounts?per_page=50" {
-        return ok(world
-            .accounts
-            .iter()
-            .map(|(id, name)| json!({ "id": id, "name": name }))
-            .collect());
-    }
-    let (_, rest) = path.split_once("/workers/").expect("a Workers call");
-    if world.unconfirmed == Some(format!("{method} {rest}").as_str()) {
-        return no(403, 10034);
-    }
-    let worker = rest
-        .strip_prefix("scripts/")
-        .map(|w| w.split(['/', '?']).next().unwrap_or(w));
-    match (method, rest, worker) {
-        ("GET", "scripts", _) => {
-            let listed = world.workers.iter().map(|w| json!({ "id": w })).collect();
-            if let Some(name) = world.made_meanwhile.take() {
-                world.workers.push(name.to_owned());
-            }
-            ok(listed)
-        }
-        ("POST", "workers", _) => {
-            let asked: Value = serde_json::from_slice(body).unwrap();
-            let name = asked["name"].as_str().unwrap().to_owned();
-            if std::mem::take(&mut world.lose_first_write) {
-                world.workers.push(name);
-                return None;
-            }
-            if world.workers.contains(&name) {
-                return no(409, 10040);
-            }
-            let tag = asked["tags"][0].as_str().unwrap().to_owned();
-            world.workers.push(name.clone());
-            world.claimed.push((name.clone(), tag));
-            if world.cut_claim {
-                return None;
-            }
-            ok(json!({ "id": id_of(&name), "name": name }))
-        }
-        ("GET", one, _) if one.starts_with("workers/") => {
-            let name = one.trim_start_matches("workers/").to_owned();
-            if !world.workers.contains(&name) {
-                return no(404, 10007);
-            }
-            let tags: Vec<&String> = world
-                .claimed
-                .iter()
-                .filter(|(n, _)| *n == name)
-                .map(|(_, t)| t)
-                .collect();
-            ok(json!({ "id": id_of(&name), "name": name, "tags": tags }))
-        }
-        ("DELETE", one, _) if one.starts_with("workers/") => {
-            let id = one.trim_start_matches("workers/");
-            let id = id.split('?').next().unwrap();
-            let before = world.workers.len();
-            world.workers.retain(|w| id_of(w) != id);
-            assert!(world.workers.iter().any(|w| w == "personal-site"));
-            if world.workers.len() == before {
-                return no(404, 10007);
-            }
-            ok(Value::Null)
-        }
-        ("GET", "subdomain", _) if world.odd_name_read => no(404, 7003),
-        ("GET", "subdomain", _) => match &world.name {
-            Some(name) => ok(json!({ "subdomain": name })),
-            None => no(404, 10007),
-        },
-        ("PUT", "subdomain", _) => {
-            assert!(world.name.is_none(), "a name is never replaced");
-            if world.name_forbidden {
-                return no(403, 10000);
-            }
-            if world.names_taken > 0 {
-                world.names_taken -= 1;
-                return no(409, 10036);
-            }
-            let asked: Value = serde_json::from_slice(body).unwrap();
-            let name = asked["subdomain"].as_str().unwrap().to_owned();
-            world.name = Some(name.clone());
-            if world.name_answer_500 {
-                return no(500, 10002);
-            }
-            ok(json!({ "subdomain": name }))
-        }
-        ("PUT", _, Some(name)) => {
-            if !world.claimed.iter().any(|(n, _)| n == name) {
-                world.overwritten.push(name.to_owned());
-            }
-            if let Some(status) = world.upload_status {
-                return no(status, 10000);
-            }
-            let text = String::from_utf8_lossy(body);
-            let metadata = text.split("application/json\r\n\r\n").nth(1).unwrap();
-            let metadata: Value =
-                serde_json::from_str(metadata.split("\r\n--").next().unwrap()).unwrap();
-            let secret = metadata["bindings"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .find(|b| b["type"] == "secret_text")
-                .unwrap();
-            secret["text"]
-                .as_str()
-                .unwrap()
-                .clone_into(&mut world.secret);
-            assert_eq!(metadata["observability"]["enabled"], false);
-            assert!(text.contains("\0asm-test-module"));
-            if world.cut_upload {
-                return None;
-            }
-            ok(json!({ "id": name }))
-        }
-        ("POST", _, Some(_)) if rest.ends_with("/subdomain") => ok(json!({ "enabled": true })),
-        _ => panic!("not a call of the set-up: {method} {path}"),
-    }
-}
-
-fn id_of(name: &str) -> String {
-    let hex = name
-        .bytes()
-        .fold(String::new(), |hex, b| hex + &format!("{b:02x}"));
-    format!("{hex:0>32}")
-}
-
-/// One request off a socket: the head and the body its length names.
-fn read_request(stream: &mut TcpStream) -> Option<(String, Vec<u8>)> {
-    let mut buf = Vec::new();
-    let mut chunk = [0u8; 4096];
-    loop {
-        if let Some(end) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
-            let head = String::from_utf8_lossy(&buf[..end]).into_owned();
-            let length = head
-                .lines()
-                .find_map(|l| {
-                    let (name, value) = l.split_once(':')?;
-                    name.eq_ignore_ascii_case("content-length")
-                        .then(|| value.trim().parse::<usize>().ok())?
-                })
-                .unwrap_or(0);
-            if buf.len() >= end + 4 + length {
-                return Some((head, buf[end + 4..].to_vec()));
-            }
-        }
-        match stream.read(&mut chunk) {
-            Ok(0) | Err(_) => return None,
-            Ok(n) => buf.extend_from_slice(&chunk[..n]),
-        }
-    }
-}
-
-fn serve(mut stream: TcpStream, world: &Mutex<World>) {
-    let Some((head, body)) = read_request(&mut stream) else {
-        return;
-    };
-    let mut first = head.split_whitespace();
-    let (method, path) = (first.next().unwrap(), first.next().unwrap());
-    let mut world = world.lock().unwrap();
-    world.log.push(format!("{method} {path}"));
-    if let Some((status, text)) = answer(&mut world, method, path, &head, &body) {
-        let _ = write!(
-            stream,
-            "HTTP/1.1 {status} X\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{text}",
-            text.len()
-        );
-    }
 }
 
 /// The smallest HTTP client that can talk to the fake.
@@ -427,37 +76,14 @@ fn link(setup: &mut Setup) -> (u16, String) {
     ] {
         assert!(url.contains(part), "{part} in {url}");
     }
-    let value = |key: &str| {
-        let (_, rest) = url.split_once(key).unwrap();
-        rest.split('&').next().unwrap().to_owned()
-    };
-    let redirect = value("redirect_uri=");
-    let port = redirect
-        .strip_prefix("http%3A%2F%2Flocalhost%3A")
-        .and_then(|r| r.strip_suffix("%2Fcallback"))
-        .unwrap()
-        .parse()
-        .unwrap();
-    (port, value("state="))
-}
-
-/// What the browser does when Cloudflare sends it back.
-fn back(port: u16, query: &str) -> String {
-    let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
-    write!(
-        stream,
-        "GET /callback?{query} HTTP/1.1\r\nHost: localhost:{port}\r\n\r\n"
-    )
-    .unwrap();
-    let mut page = String::new();
-    let _ = stream.read_to_string(&mut page);
-    page
+    link_parts(&url)
 }
 
 fn allow(setup: &mut Setup) -> u16 {
     let (port, state) = link(setup);
     let page = back(port, &format!("code=the-code&state={state}"));
-    assert!(page.starts_with("HTTP/1.1 200") && page.contains("Go back to Delupad"));
+    assert!(page.starts_with("HTTP/1.1 200") && page.contains("Delupad is connected"));
+    assert!(page.contains("You can close this page and go back to Delupad."));
     port
 }
 
@@ -523,8 +149,10 @@ fn a_server_is_made_and_the_permission_given_back() {
     let State::Done(server) = states.last().unwrap() else {
         panic!("{states:?}")
     };
-    assert_eq!(states.first(), Some(&State::SettingUp));
+    assert_eq!(states[..2], [State::SettingUp, State::Connecting]);
     assert_eq!(server.address, fake.base);
+    assert_eq!(server.account, "Mine");
+    assert_eq!(server.worker, "delupad-sync");
     assert_eq!(server.password.expose(), fake.world.lock().unwrap().secret);
     assert_eq!(server.password.expose().len(), 32);
     assert_eq!(fake.workers(), ["personal-site", "delupad-sync"]);
@@ -543,7 +171,8 @@ fn refused_asks_cloudflare_nothing() {
     let mut setup = start(&app);
     let (port, state) = link(&mut setup);
     let page = back(port, &format!("error=access_denied&state={state}"));
-    assert!(page.contains("Nothing was allowed"));
+    assert!(page.contains("Setup cancelled"));
+    assert!(page.contains("Nothing was changed. You can close this page."));
     assert_eq!(ended(&rest(&mut setup)).why, Why::Refused);
     assert_eq!(fake.log(), [""; 0]);
 }
@@ -776,6 +405,8 @@ fn a_claim_whose_answer_is_lost_is_removed_by_its_mark() {
 #[test]
 fn a_new_address_gets_five_minutes_and_says_slow_after_twenty_seconds() {
     let config = Config::default();
+    // signing up and confirming an e-mail takes a while
+    assert_eq!(config.browser_wait, Duration::from_mins(30));
     assert_eq!(config.ready_wait, Duration::from_mins(5));
     assert_eq!(config.slow_after, Duration::from_secs(20));
 }

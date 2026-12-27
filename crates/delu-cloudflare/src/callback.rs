@@ -76,23 +76,30 @@ impl Callback {
             })
         });
         let Some(params) = delu_native::parse_get_request(&request, PATH).filter(|_| ours) else {
-            respond(stream, "404 Not Found", "There is nothing here.");
+            respond(stream, "404 Not Found", "", "There is nothing here.");
             return None;
         };
         if !same(params.get("state").unwrap_or_default(), state) {
             respond(
                 stream,
                 "400 Bad Request",
+                "",
                 "This link is not from the sign-in Delupad is waiting for. Nothing was done.",
             );
             return None;
         }
-        let words = if params.get("code").is_some() {
-            "Cloudflare has let Delupad in. Go back to Delupad, which is now setting up your sync server. You can close this page."
+        let (heading, words) = if params.get("code").is_some() {
+            (
+                "Delupad is connected",
+                "You can close this page and go back to Delupad.",
+            )
         } else {
-            "Nothing was allowed, and nothing was made. You can close this page and go back to Delupad."
+            (
+                "Setup cancelled",
+                "Nothing was changed. You can close this page.",
+            )
         };
-        respond(stream, "200 OK", words);
+        respond(stream, "200 OK", heading, words);
         Some(params)
     }
 }
@@ -127,9 +134,13 @@ fn read(stream: &mut TcpStream) -> String {
     String::from_utf8_lossy(&buf).into_owned()
 }
 
-fn respond(stream: &mut TcpStream, status: &str, words: &str) {
+fn respond(stream: &mut TcpStream, status: &str, heading: &str, words: &str) {
+    let heading = match heading {
+        "" => String::new(),
+        heading => format!("<h1 style=\"font-size:22px\">{heading}</h1>"),
+    };
     let body = format!(
-        "<!doctype html><meta charset=utf-8><title>Delupad</title><p style=\"font:18px/1.5 system-ui;max-width:32em;margin:3em\">{words}</p>"
+        "<!doctype html><meta charset=utf-8><meta name=viewport content=\"width=device-width\"><title>Delupad</title><main style=\"font:16px/1.5 system-ui;max-width:28em;margin:20vh auto;padding:0 24px;text-align:center\">{heading}<p>{words}</p></main>"
     );
     let _ = stream.write_all(
         format!(

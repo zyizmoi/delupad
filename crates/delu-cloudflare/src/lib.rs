@@ -15,6 +15,8 @@
 
 mod api;
 mod callback;
+#[cfg(feature = "fake")]
+pub mod fake;
 mod flow;
 mod upload;
 
@@ -85,7 +87,7 @@ impl Default for Config {
             api: "https://api.cloudflare.com".to_owned(),
             ports: PORTS.to_vec(),
             server: None,
-            browser_wait: Duration::from_mins(10),
+            browser_wait: Duration::from_mins(30),
             choice_wait: Duration::from_mins(10),
             ready_wait: Duration::from_mins(5),
             slow_after: Duration::from_secs(20),
@@ -138,6 +140,10 @@ pub struct Server {
     pub address: String,
     /// The setup password, for the keychain.
     pub password: SecretValue,
+    /// The name the person knows the account by.
+    pub account: String,
+    /// The Worker's name in that account.
+    pub worker: &'static str,
 }
 
 /// Why a set-up ended without a server.
@@ -192,6 +198,8 @@ pub enum State {
     ChooseAccount(Vec<Account>),
     /// The server is being put in the account.
     SettingUp,
+    /// The server is in the account, and its address is asked until it answers.
+    Connecting,
     /// There is one already: answer with [`Setup::make_another`], or cancel.
     AlreadyThere(AlreadyThere),
     /// The server is there, and its address takes longer than usual to answer.
@@ -213,6 +221,9 @@ pub enum NotStarted {
     NoThread,
 }
 
+/// What [`Setup::take_states`] hands out; the last state ends the stream.
+pub type States = mpsc::UnboundedReceiver<State>;
+
 /// One running set-up. Dropping it cancels.
 #[derive(Debug)]
 pub struct Setup {
@@ -225,6 +236,13 @@ impl Setup {
     /// The next state, or `None` after the last one.
     pub async fn next(&mut self) -> Option<State> {
         futures::StreamExt::next(&mut self.states).await
+    }
+
+    /// The states as a stream of their own, so that one task can wait for them while
+    /// another answers or cancels. After this, [`Setup::next`] gives nothing.
+    pub fn take_states(&mut self) -> States {
+        let (_, none) = mpsc::unbounded();
+        std::mem::replace(&mut self.states, none)
     }
 
     /// Chooses the account with this id, after [`State::ChooseAccount`].

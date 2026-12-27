@@ -79,7 +79,7 @@ impl Flow {
         // Free before the last state is seen, so that "Try again" can start at once.
         running.store(false, Ordering::SeqCst);
         self.tell(match outcome {
-            Ok((address, password)) => State::Done(Server { address, password }),
+            Ok(server) => State::Done(server),
             Err((why, left_behind)) => State::Ended(Ended { why, left_behind }),
         });
     }
@@ -109,8 +109,8 @@ impl Flow {
         }
     }
 
-    /// The server's address and password, or why there is none and what is left behind.
-    async fn all(&mut self) -> Result<(String, SecretValue), (Why, Option<&'static str>)> {
+    /// The server, or why there is none and what is left behind.
+    async fn all(&mut self) -> Result<Server, (Why, Option<&'static str>)> {
         let none = |why| (why, None);
         let callback = Callback::bind(&self.config.ports).map_err(|e| {
             none(if e.kind() == std::io::ErrorKind::AddrInUse {
@@ -194,11 +194,7 @@ impl Flow {
         }
     }
 
-    async fn set_up(
-        &mut self,
-        api: &Api,
-        made: &mut Option<Made>,
-    ) -> Result<(String, SecretValue), Why> {
+    async fn set_up(&mut self, api: &Api, made: &mut Option<Made>) -> Result<Server, Why> {
         self.go_on()?;
         let (account, shown) = self.account(api).await?;
 
@@ -214,7 +210,7 @@ impl Flow {
         let servers = api::existing(&taken);
         if !servers.is_empty() {
             self.tell(State::AlreadyThere(AlreadyThere {
-                account: shown,
+                account: shown.clone(),
                 servers,
                 next,
             }));
@@ -257,8 +253,14 @@ impl Flow {
             .server
             .clone()
             .unwrap_or_else(|| format!("https://{}.{name}.workers.dev", worker.name()));
+        self.tell(State::Connecting);
         self.ready(api, &address, &password).await?;
-        Ok((address, password))
+        Ok(Server {
+            address,
+            password,
+            account: shown.name,
+            worker: worker.name(),
+        })
     }
 
     /// Takes the first free name by making an empty Worker under it, which Cloudflare
