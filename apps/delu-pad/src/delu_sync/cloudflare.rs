@@ -1,29 +1,44 @@
 //! Set up with Cloudflare, as the Settings page calls it (docs/spec/sync-server-button.md):
-//! [`available`] says whether the button is shown, [`start`] runs the set-up
-//! (`delu_cloudflare`). Desktop only: the web build has no sync, and phones join by invite.
-//!
-//! The screen calls these, then: opens the address of `State::WaitingForBrowser` with
-//! `cx.open_url`, says before it does that the account has to be ticked, and on `State::Done`
-//! keeps the password as for a typed server (`setup_ui::keep_password`).
+//! [`available`] says whether the step is offered, [`start`] runs the set-up
+//! (`delu_cloudflare`); `cloudflare_ui` shows it. Desktop only: the web build has no sync, and
+//! phones join by invite.
 
-#![allow(dead_code, reason = "the screen is slice 7, drawn in another change")]
-
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 
 use delu_cloudflare::{Cloudflare, Config, NotStarted, ServerFiles, Setup};
 
 // `SERVER`: the finished server this build carries, or `None` (build.rs).
 include!(concat!(env!("OUT_DIR"), "/sync_server.rs"));
 
-static CLOUDFLARE: LazyLock<Cloudflare> =
-    LazyLock::new(|| Cloudflare::new(Config::default(), SERVER));
+static CLOUDFLARE: LazyLock<Arc<Cloudflare>> =
+    LazyLock::new(|| Arc::new(Cloudflare::new(Config::default(), SERVER)));
+
+#[cfg(test)]
+thread_local! {
+    static FOR_TEST: std::cell::RefCell<Option<Arc<Cloudflare>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Tests set the engine up against the fake Cloudflare (`delu_cloudflare::fake`).
+#[cfg(test)]
+pub(crate) fn set_for_test(engine: Option<Arc<Cloudflare>>) {
+    FOR_TEST.with(|e| *e.borrow_mut() = engine);
+}
+
+fn engine() -> Arc<Cloudflare> {
+    #[cfg(test)]
+    if let Some(engine) = FOR_TEST.with(|e| e.borrow().clone()) {
+        return engine;
+    }
+    CLOUDFLARE.clone()
+}
 
 /// Whether this build can set a server up: it has a sign-in client and the server files.
 pub(crate) fn available() -> bool {
-    CLOUDFLARE.available()
+    engine().available()
 }
 
 /// Starts a set-up. One runs at a time, for all windows.
 pub(crate) fn start() -> Result<Setup, NotStarted> {
-    CLOUDFLARE.start(crate::delu_egress::cloudflare_http())
+    engine().start(crate::delu_egress::cloudflare_http())
 }

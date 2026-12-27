@@ -1,0 +1,402 @@
+//! A fake Cloudflare on loopback, for tests: this crate's and the app's. No request it
+//! serves reaches beyond this computer. Built only with the `fake` feature.
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing,
+    clippy::missing_panics_doc,
+    clippy::must_use_candidate,
+    missing_docs,
+    reason = "a test double: a fault in it fails the test that uses it"
+)]
+
+use std::io::{Read as _, Write as _};
+use std::net::{Ipv4Addr, TcpListener, TcpStream};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use serde_json::{Value, json};
+
+use crate::{Cloudflare, Config, ServerFiles};
+
+pub const ACCOUNT: &str = "abababababababababababababababab";
+pub const OTHER: &str = "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd";
+
+#[derive(Default)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "each is one fault of the fake"
+)]
+pub struct World {
+    pub accounts: Vec<(&'static str, &'static str)>,
+    pub workers: Vec<String>,
+    pub name: Option<String>,
+    /// Refuses this many workers.dev names as taken; with 403, every one.
+    pub names_taken: u32,
+    pub name_forbidden: bool,
+    pub upload_status: Option<u16>,
+    /// Takes the upload and closes without an answer.
+    pub cut_upload: bool,
+    /// Answers of the new address before the good ones, then these after the first good.
+    pub early_404: u32,
+    pub late_404: u32,
+    pub never_ready: bool,
+    pub good_answers: u32,
+    pub secret: String,
+    pub revoked: Vec<String>,
+    pub log: Vec<String>,
+    /// Somebody else makes a Worker of this name right after the list was read.
+    pub made_meanwhile: Option<&'static str>,
+    /// Our first write for a Worker is lost on the way, and somebody else has its name.
+    pub lose_first_write: bool,
+    /// Theirs: Workers that an upload of ours replaced.
+    pub overwritten: Vec<String>,
+    /// The read of the workers.dev name is a 404 that does not say there is none.
+    pub odd_name_read: bool,
+    /// The workers.dev name is made and the answer is a 500.
+    pub name_answer_500: bool,
+    /// Takes the claim of a name and closes without an answer.
+    pub cut_claim: bool,
+    /// The e-mail is not confirmed: this call is refused with 10034.
+    pub unconfirmed: Option<&'static str>,
+    /// The Workers this set-up claimed, with their tag.
+    pub claimed: Vec<(String, String)>,
+}
+
+#[derive(Clone)]
+pub struct Fake {
+    pub world: Arc<Mutex<World>>,
+    pub base: String,
+}
+
+impl Fake {
+    pub fn new(change: impl FnOnce(&mut World)) -> Self {
+        let mut world = World {
+            accounts: vec![(ACCOUNT, "Mine")],
+            workers: vec!["personal-site".into()],
+            name: Some("someone".into()),
+            ..World::default()
+        };
+        change(&mut world);
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let world = Arc::new(Mutex::new(world));
+        let shared = world.clone();
+        std::thread::Builder::new()
+            .spawn(move || {
+                for stream in listener.incoming().flatten() {
+                    serve(stream, &shared);
+                }
+            })
+            .unwrap();
+        Self { world, base }
+    }
+
+    pub fn config(&self) -> Config {
+        Config {
+            client_id: "test-client".into(),
+            dash: self.base.clone(),
+            api: self.base.clone(),
+            server: Some(self.base.clone()),
+            ports: vec![0],
+            browser_wait: Duration::from_secs(20),
+            choice_wait: Duration::from_secs(20),
+            ready_wait: Duration::from_secs(5),
+            slow_after: Duration::from_secs(5),
+            pause: Duration::from_millis(5),
+        }
+    }
+
+    pub fn app(&self) -> Cloudflare {
+        Cloudflare::new(self.config(), Some(files()))
+    }
+
+    pub fn log(&self) -> Vec<String> {
+        self.world.lock().unwrap().log.clone()
+    }
+
+    pub fn asked(&self, start: &str) -> usize {
+        self.log().iter().filter(|l| l.starts_with(start)).count()
+    }
+
+    pub fn workers(&self) -> Vec<String> {
+        self.world.lock().unwrap().workers.clone()
+    }
+
+    pub fn given_back(&self) -> bool {
+        self.world.lock().unwrap().revoked == ["refresh", "access"]
+    }
+}
+
+/// The finished server as a build carries it, made of nothing.
+#[must_use]
+pub fn files() -> ServerFiles {
+    ServerFiles {
+        script: packed(b"export default {}"),
+        wasm: packed(b"\0asm-test-module"),
+    }
+}
+
+fn packed(bytes: &[u8]) -> &'static [u8] {
+    miniz_oxide::deflate::compress_to_vec_zlib(bytes, 6).leak()
+}
+
+/// What the browser does when Cloudflare sends it back to `port`: the page it is shown.
+#[must_use]
+pub fn back(port: u16, query: &str) -> String {
+    let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+    write!(
+        stream,
+        "GET /callback?{query} HTTP/1.1\r\nHost: localhost:{port}\r\n\r\n"
+    )
+    .unwrap();
+    let mut page = String::new();
+    let _ = stream.read_to_string(&mut page);
+    page
+}
+
+/// The port and the `state` of a sign-in link.
+#[must_use]
+pub fn link_parts(url: &str) -> (u16, String) {
+    let value = |key: &str| {
+        let (_, rest) = url.split_once(key).unwrap();
+        rest.split('&').next().unwrap().to_owned()
+    };
+    let port = value("redirect_uri=")
+        .strip_prefix("http%3A%2F%2Flocalhost%3A")
+        .and_then(|r| r.strip_suffix("%2Fcallback"))
+        .unwrap()
+        .parse()
+        .unwrap();
+    (port, value("state="))
+}
+
+#[allow(clippy::too_many_lines, reason = "one arm for each call of the set-up")]
+fn answer(
+    world: &mut World,
+    method: &str,
+    path: &str,
+    head: &str,
+    body: &[u8],
+) -> Option<(u16, String)> {
+    let ok = |result: Value| {
+        Some((
+            200,
+            json!({ "success": true, "result": result }).to_string(),
+        ))
+    };
+    let no = |status, code: u32| {
+        Some((
+            status,
+            json!({ "success": false, "errors": [{ "code": code }] }).to_string(),
+        ))
+    };
+    if path == "/oauth2/token" {
+        return Some((
+            200,
+            json!({ "access_token": "access", "refresh_token": "refresh" }).to_string(),
+        ));
+    }
+    if path == "/oauth2/revoke" {
+        let body = String::from_utf8_lossy(body);
+        let token = body.split('&').find_map(|kv| kv.strip_prefix("token="));
+        world.revoked.push(token.unwrap_or_default().to_owned());
+        return Some((200, String::new()));
+    }
+    if path == "/v1/creation" {
+        if world.never_ready || world.early_404 > 0 {
+            world.early_404 = world.early_404.saturating_sub(1);
+            return Some((404, "<h1>Not found</h1>".into()));
+        }
+        if world.good_answers > 0 && world.late_404 > 0 {
+            world.late_404 -= 1;
+            return Some((404, "<h1>Not found</h1>".into()));
+        }
+        let wanted = format!(
+            "x-delu-creation-secret: {}",
+            URL_SAFE_NO_PAD.encode(&world.secret)
+        );
+        if head.lines().any(|l| l.eq_ignore_ascii_case(&wanted)) {
+            world.good_answers += 1;
+            return Some((204, String::new()));
+        }
+        return Some((
+            403,
+            json!({ "error": { "code": "creation_closed" } }).to_string(),
+        ));
+    }
+    assert!(
+        head.to_ascii_lowercase()
+            .contains("authorization: bearer access")
+    );
+    if path == "/client/v4/accounts?per_page=50" {
+        return ok(world
+            .accounts
+            .iter()
+            .map(|(id, name)| json!({ "id": id, "name": name }))
+            .collect());
+    }
+    let (_, rest) = path.split_once("/workers/").expect("a Workers call");
+    if world.unconfirmed == Some(format!("{method} {rest}").as_str()) {
+        return no(403, 10034);
+    }
+    let worker = rest
+        .strip_prefix("scripts/")
+        .map(|w| w.split(['/', '?']).next().unwrap_or(w));
+    match (method, rest, worker) {
+        ("GET", "scripts", _) => {
+            let listed = world.workers.iter().map(|w| json!({ "id": w })).collect();
+            if let Some(name) = world.made_meanwhile.take() {
+                world.workers.push(name.to_owned());
+            }
+            ok(listed)
+        }
+        ("POST", "workers", _) => {
+            let asked: Value = serde_json::from_slice(body).unwrap();
+            let name = asked["name"].as_str().unwrap().to_owned();
+            if std::mem::take(&mut world.lose_first_write) {
+                world.workers.push(name);
+                return None;
+            }
+            if world.workers.contains(&name) {
+                return no(409, 10040);
+            }
+            let tag = asked["tags"][0].as_str().unwrap().to_owned();
+            world.workers.push(name.clone());
+            world.claimed.push((name.clone(), tag));
+            if world.cut_claim {
+                return None;
+            }
+            ok(json!({ "id": id_of(&name), "name": name }))
+        }
+        ("GET", one, _) if one.starts_with("workers/") => {
+            let name = one.trim_start_matches("workers/").to_owned();
+            if !world.workers.contains(&name) {
+                return no(404, 10007);
+            }
+            let tags: Vec<&String> = world
+                .claimed
+                .iter()
+                .filter(|(n, _)| *n == name)
+                .map(|(_, t)| t)
+                .collect();
+            ok(json!({ "id": id_of(&name), "name": name, "tags": tags }))
+        }
+        ("DELETE", one, _) if one.starts_with("workers/") => {
+            let id = one.trim_start_matches("workers/");
+            let id = id.split('?').next().unwrap();
+            let before = world.workers.len();
+            world.workers.retain(|w| id_of(w) != id);
+            assert!(world.workers.iter().any(|w| w == "personal-site"));
+            if world.workers.len() == before {
+                return no(404, 10007);
+            }
+            ok(Value::Null)
+        }
+        ("GET", "subdomain", _) if world.odd_name_read => no(404, 7003),
+        ("GET", "subdomain", _) => match &world.name {
+            Some(name) => ok(json!({ "subdomain": name })),
+            None => no(404, 10007),
+        },
+        ("PUT", "subdomain", _) => {
+            assert!(world.name.is_none(), "a name is never replaced");
+            if world.name_forbidden {
+                return no(403, 10000);
+            }
+            if world.names_taken > 0 {
+                world.names_taken -= 1;
+                return no(409, 10036);
+            }
+            let asked: Value = serde_json::from_slice(body).unwrap();
+            let name = asked["subdomain"].as_str().unwrap().to_owned();
+            world.name = Some(name.clone());
+            if world.name_answer_500 {
+                return no(500, 10002);
+            }
+            ok(json!({ "subdomain": name }))
+        }
+        ("PUT", _, Some(name)) => {
+            if !world.claimed.iter().any(|(n, _)| n == name) {
+                world.overwritten.push(name.to_owned());
+            }
+            if let Some(status) = world.upload_status {
+                return no(status, 10000);
+            }
+            let text = String::from_utf8_lossy(body);
+            let metadata = text.split("application/json\r\n\r\n").nth(1).unwrap();
+            let metadata: Value =
+                serde_json::from_str(metadata.split("\r\n--").next().unwrap()).unwrap();
+            let secret = metadata["bindings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|b| b["type"] == "secret_text")
+                .unwrap();
+            secret["text"]
+                .as_str()
+                .unwrap()
+                .clone_into(&mut world.secret);
+            assert_eq!(metadata["observability"]["enabled"], false);
+            assert!(text.contains("\0asm-test-module"));
+            if world.cut_upload {
+                return None;
+            }
+            ok(json!({ "id": name }))
+        }
+        ("POST", _, Some(_)) if rest.ends_with("/subdomain") => ok(json!({ "enabled": true })),
+        _ => panic!("not a call of the set-up: {method} {path}"),
+    }
+}
+
+fn id_of(name: &str) -> String {
+    let hex = name
+        .bytes()
+        .fold(String::new(), |hex, b| hex + &format!("{b:02x}"));
+    format!("{hex:0>32}")
+}
+
+/// One request off a socket: the head and the body its length names.
+fn read_request(stream: &mut TcpStream) -> Option<(String, Vec<u8>)> {
+    let mut buf = Vec::new();
+    let mut chunk = [0u8; 4096];
+    loop {
+        if let Some(end) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+            let head = String::from_utf8_lossy(&buf[..end]).into_owned();
+            let length = head
+                .lines()
+                .find_map(|l| {
+                    let (name, value) = l.split_once(':')?;
+                    name.eq_ignore_ascii_case("content-length")
+                        .then(|| value.trim().parse::<usize>().ok())?
+                })
+                .unwrap_or(0);
+            if buf.len() >= end + 4 + length {
+                return Some((head, buf[end + 4..].to_vec()));
+            }
+        }
+        match stream.read(&mut chunk) {
+            Ok(0) | Err(_) => return None,
+            Ok(n) => buf.extend_from_slice(&chunk[..n]),
+        }
+    }
+}
+
+fn serve(mut stream: TcpStream, world: &Mutex<World>) {
+    let Some((head, body)) = read_request(&mut stream) else {
+        return;
+    };
+    let mut first = head.split_whitespace();
+    let (method, path) = (first.next().unwrap(), first.next().unwrap());
+    let mut world = world.lock().unwrap();
+    world.log.push(format!("{method} {path}"));
+    if let Some((status, text)) = answer(&mut world, method, path, &head, &body) {
+        let _ = write!(
+            stream,
+            "HTTP/1.1 {status} X\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{text}",
+            text.len()
+        );
+    }
+}

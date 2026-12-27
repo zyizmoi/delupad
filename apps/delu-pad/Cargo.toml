@@ -259,6 +259,8 @@ ring.workspace = true
 delu-sync-server.workspace = true
 
 [target.'cfg(not(any(target_family = "wasm", target_os = "android")))'.dev-dependencies]
+# Tests only: the fake Cloudflare that Set up with Cloudflare is run against.
+delu-cloudflare = { workspace = true, features = ["fake"] }
 # Tests only: the real share server on loopback (src/app/render_tests/share.rs).
 axum = { version = "0.8" }
 delu-sync-server = { workspace = true, features = ["axum"] }

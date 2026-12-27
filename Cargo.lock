@@ -1557,6 +1557,7 @@ name = "delu-cloudflare"
 version = "0.3.0-beta.1"
 dependencies = [
  "base64 0.22.1",
+ "delu-cloudflare",
  "delu-native",
  "delu-ports",
  "futures",

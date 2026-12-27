@@ -39,13 +39,13 @@ fn now_secs() -> u64 {
 pub(crate) enum DeluSheet {
     #[default]
     None,
-    /// Set up, step 1: where the server is.
+    /// Set up: where a server of one's own is.
     Server,
-    /// Set up, step 2: what the server gets.
-    Sends,
+    /// Set up at Cloudflare (`cloudflare_ui`).
+    Cloudflare,
     /// The counts before a joined or recovered device's first round.
     Consent,
-    /// The recovery key: set-up's step 3, and "Start over"'s.
+    /// The recovery key: of set-up, and of "Make a new copy".
     Recovery,
     AddDevice,
     Join,
@@ -106,7 +106,7 @@ pub(crate) struct SyncUi {
     /// The server refused to make a copy without its setup password: the open
     /// sheet draws the box for it.
     pub(crate) secret_wanted: bool,
-    /// Set up's step 1 is asking the server.
+    /// Set up is asking the server it was given.
     pub(crate) checking: bool,
     /// The box a copied invite is pasted into.
     pub(crate) delu_invite: Entity<TextField>,
@@ -137,8 +137,27 @@ pub(crate) struct SyncUi {
     pub(crate) focus_box: Option<Entity<TextField>>,
     pub(crate) delu_delete: Entity<TextField>,
     pub(crate) sheet: DeluSheet,
-    /// The way out of the sheet last drawn, to see it change under the keyboard.
-    pub(crate) framed: Option<&'static str>,
+    /// The title of the sheet last drawn, to see it change under the keyboard.
+    pub(crate) framed: Option<SharedString>,
+    /// The sheet the last single press landed on.
+    pub(crate) pressed_on: Option<SharedString>,
+    /// The open sheet's scroll.
+    pub(crate) scroll: ScrollHandle,
+    /// "Privacy and encryption" is open on the page, and on a sheet.
+    pub(crate) more_page: bool,
+    pub(crate) more_sheet: bool,
+    /// "Write it down instead" is open.
+    pub(crate) more_paper: bool,
+    /// How the person said they kept the recovery key shown (`None`: not yet).
+    pub(crate) key_saved: Option<SharedString>,
+    /// The name of the device that was just added, until the page is left.
+    pub(crate) just_in: Option<SharedString>,
+    /// The page's row for the server's own settings was pressed.
+    pub(crate) server_shown: bool,
+    /// This device has the server's setup password.
+    pub(crate) password_stored: bool,
+    /// The server "Turn on sync" was refused by, while the address sheet asks its password.
+    pub(crate) gated_server: Option<String>,
     pub(crate) join_phase: JoinPhase,
     pub(crate) recover_phase: RecoverPhase,
     /// What the recovery key found, for the choice of who stays.
@@ -196,6 +215,15 @@ pub(crate) struct SyncUi {
 
 impl Global for SyncUi {}
 
+/// The line under the Sync page's heading: once there is a synced copy, through what.
+pub(crate) fn sync_intro() -> &'static str {
+    if prefs::get().delu_vault_id.trim().is_empty() {
+        crate::settings::Page::Sync.intro_en()
+    } else {
+        "The same notes on all your devices, through your own server."
+    }
+}
+
 pub(crate) fn ensure_ui(cx: &mut Context<Workspace>) {
     if cx.has_global::<SyncUi>() {
         return;
@@ -248,7 +276,7 @@ pub(crate) fn ensure_ui(cx: &mut Context<Workspace>) {
     delu_pairing.update(cx, |f, _| f.name = Some("Invite ID".into()));
     let delu_code = make("0000 0000", "", true, false, cx);
     delu_code.update(cx, |f, _| {
-        f.name = Some("8 digits".into());
+        f.name = Some("8-digit code".into());
         // A phone shows its number keyboard for them.
         f.digits = true;
         // As large as the box it is read into.
@@ -263,7 +291,7 @@ pub(crate) fn ensure_ui(cx: &mut Context<Workspace>) {
     delu_recovery.update(cx, |f, _| f.name = Some("Recovery key".into()));
     // A page holds the key: it draws as dots too.
     let delu_page = make("", "", true, true, cx);
-    delu_page.update(cx, |f, _| f.name = Some("What you saved".into()));
+    delu_page.update(cx, |f, _| f.name = Some("Recovery key".into()));
     let delu_delete = make("Type DELETE to begin", "", true, false, cx);
     let mut subs = Vec::new();
     subs.push(cx.subscribe(&remote, |w, f, ev: &TextFieldEvent, cx| {
@@ -402,6 +430,16 @@ pub(crate) fn ensure_ui(cx: &mut Context<Workspace>) {
         delu_delete,
         sheet: DeluSheet::None,
         framed: None,
+        pressed_on: None,
+        scroll: ScrollHandle::new(),
+        more_page: false,
+        more_sheet: false,
+        more_paper: false,
+        key_saved: None,
+        just_in: None,
+        server_shown: false,
+        password_stored: false,
+        gated_server: None,
         join_phase: JoinPhase::Form,
         recover_phase: RecoverPhase::Form,
         found: None,
@@ -543,7 +581,8 @@ pub(crate) const GIT_GROUP: &str = "With git instead";
 /// Its first row.
 pub(crate) const GIT_ROW: &str = "Send to a git host";
 #[cfg(not(target_family = "wasm"))]
-const GIT_ROW_DESC: &str = "For notes you already keep in git. Not locked: the host can read them.";
+const GIT_ROW_DESC: &str =
+    "For notes you already keep in git. Not encrypted: the host can read them.";
 /// When git sync sends, said under its status while it is on.
 #[cfg(not(target_family = "wasm"))]
 const GIT_WHEN: &str = "Sends after two idle minutes and when you quit.";

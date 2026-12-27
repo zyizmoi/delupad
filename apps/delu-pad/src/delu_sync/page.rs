@@ -10,10 +10,12 @@ use super::dsync_ui::delete_day;
 use super::model::CardLine;
 use super::not_syncing::{Step, said, steps};
 use super::notice::NOT_SYNCING;
+use super::pictures::{self, Scene};
 use super::prefs;
 use super::ui::{DeluSheet, SyncUi};
 use crate::app::Workspace;
 use crate::delu_theme::{self as delu, Token};
+use crate::design::Button;
 
 /// Whether this device is still a member of its synced copy, as far as what stopped sync says.
 fn member(stop: Option<&DeluFailure>) -> bool {
@@ -126,6 +128,38 @@ fn untitled(id: &'static str, rows: Vec<AnyElement>) -> AnyElement {
         .flex_col()
         .child(crate::design::Separator::new())
         .child(crate::settings::group(id, None, rows))
+        .into_any_element()
+}
+
+/// The second device is in: both hold the same note. It stays until the page is left.
+fn device_in(name: SharedString) -> AnyElement {
+    let title = SharedString::from(format!("{name} is connected"));
+    div()
+        .w_full()
+        .debug_selector(|| "delu-device-in".into())
+        .flex()
+        .flex_col()
+        .gap(px(2.))
+        .child(pictures::scene(
+            Scene::In(name),
+            super::setup_ui::on_a_phone_system(),
+        ))
+        .child(
+            div()
+                .id("delu-device-in-said")
+                .role(Role::Status)
+                .aria_label(title.clone())
+                .text_size(px(13.))
+                .font_weight(FontWeight::BOLD)
+                .text_color(delu::color(Token::Ink))
+                .child(title),
+        )
+        .child(
+            div()
+                .text_size(px(12.5))
+                .text_color(delu::color(Token::Ink2))
+                .child("Your notes now sync between both devices."),
+        )
         .into_any_element()
 }
 
@@ -248,7 +282,8 @@ impl Workspace {
             rows.extend(said.map(|why| {
                 crate::settings::row_named(why, None, div(), "sync-row-title").into_any_element()
             }));
-            return super::setup_ui::off_page(rows, cx);
+            let library = super::setup_ui::folder_name(root.as_deref());
+            return super::setup_ui::off_page(rows, &library, cx);
         }
         let deleting = p.delu_deleting && bound_here;
         let member = member(stop.as_ref());
@@ -256,11 +291,35 @@ impl Workspace {
         if on_here && stop == Some(DeluFailure::KeyLost) {
             groups.push(self.dsync_get_back_in_group(cx));
         }
+        // Sync with one device does nothing for anybody: until a second one is in, adding it
+        // is the step the page shows.
+        let ui = cx.global::<SyncUi>();
+        let alone = on_here
+            && member
+            && !deleting
+            && ui.just_in.is_none()
+            && matches!(ui.devices.as_slice(), [only] if only.is_own);
+        if let Some(name) = ui.just_in.clone() {
+            groups.insert(0, device_in(name));
+        }
+        if alone {
+            let add = Button::primary("delu-add-device")
+                .debug_name("delu-add-device")
+                .sized(super::setup_ui::page_button())
+                .label("Add\u{2026}")
+                .on_click(cx.listener(|w, _, _, cx| w.dsync_add_begin(cx)));
+            let own = p.delu_cf_worker.is_empty();
+            groups.push(pictures::path(3, own, add.into_any_element(), None));
+        }
         if self.dsync_names_device() {
-            groups.push(self.dsync_devices_group(cx));
+            groups.push(self.dsync_devices_group(alone, cx));
         }
         if bound_here {
-            groups.push(self.dsync_server_group(member && !deleting, cx));
+            groups.push(if alone && !cx.global::<SyncUi>().server_shown {
+                Self::dsync_server_row(cx)
+            } else {
+                self.dsync_server_group(member && !deleting, cx)
+            });
         }
         #[cfg(target_family = "wasm")]
         groups.push(
@@ -371,7 +430,7 @@ impl Workspace {
         let p = prefs::get();
         // A delete made with the recovery key is cancelled with it, on its sheet.
         let back = if p.delu_delete_by_key {
-            crate::settings::button("delu-deleting-use-key", "Use key\u{2026}")
+            crate::settings::button("delu-deleting-use-key", "Restore\u{2026}")
                 .debug_name("delu-deleting-use-key")
                 .on_click(cx.listener(|w, _, _, cx| w.dsync_recover_open(cx)))
         } else {
@@ -454,9 +513,18 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let words = said(&why, &self.sync.native.delu_returned);
+        // On a full server a new copy is what clears it: the words say "Start".
+        let full = why == DeluFailure::ServerFull;
         let buttons: Vec<AnyElement> = steps(&why)
             .iter()
-            .map(|&step| self.dsync_step_button(step, cx))
+            .map(|&step| {
+                let words = if full && step == Step::NewCopy {
+                    "Start a new copy\u{2026}"
+                } else {
+                    step.words()
+                };
+                self.dsync_step_button(step, words, cx)
+            })
             .collect();
         warning_row(words, buttons, switch.map(|on| Self::dsync_switch(on, cx)))
     }
@@ -495,7 +563,12 @@ impl Workspace {
     }
 
     /// The button for one next step.
-    fn dsync_step_button(&self, step: Step, cx: &mut Context<Self>) -> AnyElement {
+    fn dsync_step_button(
+        &self,
+        step: Step,
+        words: &'static str,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let running = self.sync.native.delu_running || self.git_running();
         let waits = match step {
             Step::TryNow
@@ -509,7 +582,7 @@ impl Workspace {
             Step::KeepCopy => cx.global::<SyncUi>().busy,
             Step::Join | Step::UseKey | Step::OpenKey | Step::TurnOff => false,
         };
-        crate::settings::button(step.id(), step.words())
+        crate::settings::button(step.id(), words)
             .debug_name(step.id())
             .disabled(waits)
             .on_click(cx.listener(move |w, _, _, cx| w.dsync_step(step, cx)))
@@ -554,12 +627,12 @@ impl Workspace {
         let ways = [
             (
                 "Another device still syncs",
-                "Join again with a code from it.",
+                "Join again with an invite from it.",
                 Step::Join,
             ),
             (
-                "Lost your other devices",
-                "Open the synced copy with your recovery key.",
+                "Lost your devices",
+                "Restore your notes with your recovery key.",
                 Step::UseKey,
             ),
             (
@@ -571,7 +644,7 @@ impl Workspace {
         let rows = ways
             .into_iter()
             .map(|(title, desc, step)| {
-                super::ui::row_pub(title, desc, self.dsync_step_button(step, cx))
+                super::ui::row_pub(title, desc, self.dsync_step_button(step, step.words(), cx))
             })
             .collect();
         crate::settings::group("group-delu-back", Some("Get back in"), rows).into_any_element()
@@ -630,7 +703,7 @@ impl Workspace {
     }
 
     /// The devices of the synced copy, the way to add another, and their safety codes.
-    fn dsync_devices_group(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn dsync_devices_group(&self, alone: bool, cx: &mut Context<Self>) -> AnyElement {
         let ui = cx.global::<SyncUi>();
         let devices = ui.devices.clone();
         let codes = ui.codes_shown;
@@ -678,16 +751,20 @@ impl Workspace {
             let remove = div().debug_selector(move || name).child(button);
             rows.push(device_row(title, Some(device), codes, remove));
         }
+        if alone {
+            return crate::settings::group("group-delu-devices", Some("Devices"), rows)
+                .into_any_element();
+        }
         rows.push(super::ui::row_pub(
-            "Another phone or computer",
-            "Have it beside you.",
+            "Add another device",
+            "An Android phone or another computer.",
             crate::settings::button("delu-add-device", "Add\u{2026}")
                 .debug_name("delu-add-device")
                 .on_click(cx.listener(|w, _, _, cx| w.dsync_add_begin(cx))),
         ));
         rows.push(super::ui::row_pub(
             "Safety codes",
-            "To check a device against its own screen.",
+            "Compare them to verify a device.",
             crate::settings::button("delu-safety-codes", if codes { "Hide" } else { "Show" })
                 .debug_name("delu-safety-codes")
                 .on_click(cx.listener(|_, _, _, cx| {
@@ -706,15 +783,38 @@ impl Workspace {
             prefs::get().delu_server_origin(),
             div(),
         )];
+        if cx.global::<SyncUi>().password_stored {
+            rows.push(super::ui::row_pub(
+                "Setup password",
+                "Stored on this device. You only need it to sync another library.",
+                div(),
+            ));
+        }
         if can_delete {
             rows.push(super::ui::row_pub(
                 "Synced copy",
-                "Deleting it leaves your notes on every device.",
+                "Delete it from the server. Your notes stay on your devices.",
                 crate::settings::button("delu-delete-vault", "Delete\u{2026}")
                     .debug_name("delu-delete-vault")
                     .on_click(cx.listener(|w, _, _, cx| w.dsync_delete_open(cx))),
             ));
         }
-        crate::settings::group("group-delu-server", Some("Your server"), rows).into_any_element()
+        crate::settings::group("group-delu-server", Some("Your sync server"), rows)
+            .into_any_element()
+    }
+
+    /// The server's own settings behind one row, while they are nothing to touch.
+    fn dsync_server_row(cx: &mut Context<Self>) -> AnyElement {
+        let row = super::ui::row_pub(
+            "Your sync server",
+            "Address and setup password.",
+            crate::settings::button("delu-server-show", "Show")
+                .debug_name("delu-server-show")
+                .on_click(cx.listener(|_, _, _, cx| {
+                    cx.global_mut::<SyncUi>().server_shown = true;
+                    cx.notify();
+                })),
+        );
+        untitled("group-delu-server", vec![row])
     }
 }

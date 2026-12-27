@@ -21,7 +21,7 @@ use crate::app::Workspace;
 use crate::design::{Button, Checkbox};
 use crate::input::TextField;
 
-const TITLE: &str = "Open the synced copy with your key";
+const TITLE: &str = "Restore with your recovery key";
 /// What the sheet says while it asks before a delete.
 const CHECKING_KEY: &str = "Checking your recovery key\u{2026}";
 /// Longer than a key is, however it is written: a paste around one.
@@ -106,7 +106,7 @@ fn keep_row(device: &RecoverableDevice, kept: bool, cx: &Context<Workspace>) -> 
 /// The page of the key on screen, as `write` sets it out.
 fn page_on_screen(cx: &App, write: fn(&Page<'_>) -> String) -> String {
     let ui = cx.global::<SyncUi>();
-    let server = prefs::get().delu_server_origin();
+    let server = super::setup_ui::setup_server(cx);
     write(&Page {
         server: &server,
         library: &ui.recovery_library,
@@ -364,7 +364,9 @@ impl Workspace {
                     ]
                 };
                 SheetContent {
-                    step: None,
+                    track: None,
+                    wide: false,
+                    stays: false,
                     pinned: None,
                     title: TITLE.into(),
                     description: None,
@@ -387,7 +389,9 @@ impl Workspace {
             help,
         )];
         SheetContent {
-            step: None,
+            track: None,
+            wide: false,
+            stays: false,
             pinned: None,
             title: "Delete the old copy".into(),
             description: Some("Type the old recovery key.".into()),
@@ -481,7 +485,7 @@ impl Workspace {
                         "Library ID and key found."
                     })
                 }
-                None => dim("Paste the whole text of your recovery file."),
+                None => dim("Paste all the text from your recovery file."),
             };
             let page = paste_box(
                 "delu-rec-page",
@@ -490,7 +494,7 @@ impl Workspace {
                 paste,
                 clear,
             );
-            body.push(labelled(box_label("What you saved"), page, Some(help)));
+            body.push(labelled(box_label("Recovery key"), page, Some(help)));
         }
         if !known {
             let swap = if by_hand {
@@ -506,13 +510,15 @@ impl Workspace {
             );
         }
         body.push(
-            dim("The key stays on this device and is not kept afterwards.").into_any_element(),
+            dim("Your key is used only on this device and isn\u{2019}t stored.").into_any_element(),
         );
         let ready = self.dsync_recover_ready(cx);
         body.push(self.dsync_delete_offer(ready, cx));
         let busy = cx.global::<SyncUi>().busy;
         SheetContent {
-            step: None,
+            track: None,
+            wide: false,
+            stays: false,
             pinned: self.dsync_folder_lines(self.sync_library_root()),
             title: TITLE.into(),
             description: None,
@@ -521,7 +527,7 @@ impl Workspace {
             action: Some(
                 Button::primary("delu-rec-go")
                     .debug_name("delu-rec-go")
-                    .label("Open")
+                    .label("Restore")
                     .disabled(busy || !ready)
                     .on_click(cx.listener(|w, _, _, cx| w.dsync_recover_submit(cx))),
             ),
@@ -550,7 +556,9 @@ impl Workspace {
             ];
             body.extend(err_el);
             return SheetContent {
-                step: None,
+                track: None,
+                wide: false,
+                stays: false,
                 pinned: None,
                 title: TITLE.into(),
                 description: None,
@@ -587,7 +595,9 @@ impl Workspace {
         body.push(self.dsync_delete_offer(true, cx));
         body.extend(err_el);
         SheetContent {
-            step: None,
+            track: None,
+            wide: false,
+            stays: false,
             pinned: self.dsync_folder_lines(self.sync_library_root()),
             title: "Keep these devices".into(),
             description: Some(
@@ -629,7 +639,9 @@ impl Workspace {
         );
         let busy = ui.busy;
         SheetContent {
-            step: None,
+            track: None,
+            wide: false,
+            stays: false,
             pinned: None,
             title: "Delete the synced copy?".into(),
             description: None,
@@ -816,6 +828,8 @@ impl Workspace {
                     };
                     recovery_f.update(cx, |f, cx| f.set_text("", cx));
                     let origin = prefs::get().delu_server_origin();
+                    let releaser = w.dsync_releaser(cx);
+                    let mut half = None;
                     let _ = prefs::update(|q| {
                         if let Some(r) = &root {
                             q.delu_root = r.to_string_lossy().into_owned();
@@ -831,7 +845,11 @@ impl Workspace {
                         q.delu_newer_missing = session.newer_missing;
                         // What stopped the device this was is over.
                         q.delu_stop = None;
+                        half = super::setup_ui::end_half(q, true);
                     });
+                    if let Some(half) = half {
+                        releaser.release(half, cx);
+                    }
                     w.sync.native.delu_stopped = false;
                     w.dsync_ask_first_sync(2, cx);
                 }
@@ -1157,10 +1175,10 @@ impl Workspace {
                 cx,
             )
             .await;
-            let _ = this.update(cx, |w, cx| {
-                if let Err(e) = res {
-                    w.show_toast_kind(crate::ui::ToastKind::Error, &e, cx);
-                }
+            let _ = this.update(cx, |w, cx| match res {
+                Ok(true) => w.dsync_key_kept("Printed".to_owned(), cx),
+                Ok(false) => {}
+                Err(e) => w.show_toast_kind(crate::ui::ToastKind::Error, &e, cx),
             });
         })
         .detach();
@@ -1168,7 +1186,11 @@ impl Workspace {
 
     pub(super) fn dsync_save_recovery(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = page_on_screen(cx, |page| page.file());
-        let place = crate::save::ask("delu-recovery-key.txt", cx);
+        let ui = cx.global::<SyncUi>();
+        let name = super::setup_ui::key_file_name(ui.starting_over);
+        // The panel does not hold the window: the key on screen may be another by then.
+        let library = ui.recovery_library.clone();
+        let place = crate::save::ask(name, cx);
         cx.spawn_in(window, async move |this, cx| {
             let place = match place.await {
                 Ok(Some(place)) => place,
@@ -1185,6 +1207,11 @@ impl Workspace {
                     return;
                 }
             };
+            let folder = place
+                .local()
+                .parent()
+                .and_then(|p| p.file_name())
+                .map(|name| name.to_string_lossy().into_owned());
             let written = off_ui!(cx, async move {
                 let path = place.local().to_path_buf();
                 delu_doc::vfs::write(&path, text)?;
@@ -1197,7 +1224,14 @@ impl Workspace {
             })
             .await;
             let _ = this.update(cx, |w, cx| match written {
-                Ok(_) => w.show_toast("Recovery page saved. Keep it somewhere safe.", cx),
+                // Where it was put, said on the sheet. A phone's picker names no folder.
+                Ok(_) if cx.global::<SyncUi>().recovery_library == library => w.dsync_key_kept(
+                    folder
+                        .filter(|_| !super::setup_ui::on_a_phone_system())
+                        .map_or_else(|| "Saved".to_owned(), |f| format!("Saved in {f}")),
+                    cx,
+                ),
+                Ok(_) => {}
                 Err(e) => {
                     log::warn!("recovery page not saved: {e:#}");
                     w.show_toast_kind(

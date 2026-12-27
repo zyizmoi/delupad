@@ -13,7 +13,7 @@ use super::dsync::{format_fingerprint, platform_random};
 use super::dsync_ui::{dim, ink};
 use super::invite_ui::waiting;
 use super::prefs;
-use super::setup_ui::{alert, what_is_sent};
+use super::setup_ui::{alert, facts};
 use super::sheet::SheetContent;
 use super::ui::{AddEnd, DeluSheet, SyncUi};
 use crate::app::Workspace;
@@ -137,7 +137,9 @@ impl Workspace {
             (!err.is_empty()).then(|| alert(err.to_owned().into(), None).into_any_element()),
         );
         SheetContent {
-            step: None,
+            track: None,
+            wide: false,
+            stays: false,
             pinned: None,
             title: BOTH_SHOW.into(),
             description: None,
@@ -173,7 +175,9 @@ impl Workspace {
             (!err.is_empty()).then(|| alert(err.to_owned().into(), None).into_any_element()),
         );
         SheetContent {
-            step: None,
+            track: None,
+            wide: false,
+            stays: false,
             pinned: None,
             title: BOTH_SHOW.into(),
             description: None,
@@ -221,7 +225,7 @@ impl Workspace {
             .into_iter()
             .chain(notes)
             .collect();
-        body.push(what_is_sent().into_any_element());
+        body.push(facts(!prefs::get().delu_cf_worker.is_empty()).into_any_element());
         let counted = ui.join_preview.is_some();
         let after = ui.consent_return;
         body.extend(
@@ -241,7 +245,9 @@ impl Workspace {
                 .into_any_element()
         }));
         SheetContent {
-            step: None,
+            track: None,
+            wide: false,
+            stays: false,
             // Tied already: nothing is sent until the press.
             pinned: self.dsync_folder_lines(Some(prefs::get().delu_root.into())),
             title: "Start syncing on this device?".into(),

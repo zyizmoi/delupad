@@ -1,9 +1,8 @@
-//! Setting up sync on the first device (docs/spec/sync-settings.md, slice 3;
-//! the drawing is `design/mockup-sync-settings.html`): the rows of the page
-//! while sync is off, and the three steps of one sheet. Step 1 asks the
-//! server whether it would make a copy, step 2 says what it gets, step 3 is
-//! the recovery key, which "Start over" shows too. Nothing is sent to the
-//! server before "Turn on sync" but the question of step 1.
+//! Setting up sync on the first device (docs/spec/sync-server-button.md, slice 7; the drawing
+//! is `design/mockup-sync-cloudflare.html`): the page while sync is off or half-way, the sheet
+//! for a server of one's own, and the two sheets of the recovery key, which "Make a new copy"
+//! shows too. The sheets of Set up with Cloudflare are in `cloudflare_ui`. Nothing is sent to a
+//! server before "Turn on sync" but the question whether it would make a copy.
 
 use delu_ports::SecretValue;
 use delu_sync::client::{Client, PreparedVault};
@@ -12,19 +11,20 @@ use gpui::*;
 
 use super::dsync::{CreationCheck, creation_check, creation_secret_key, platform_random};
 use super::dsync_ui::{dim, ink, sheet_server_box};
-use super::invite_ui::{button_box, paste_button};
-use super::prefs;
+use super::invite_ui::{button_box, link, paste_button};
+use super::pictures::{self, Scene};
+use super::prefs::{self, HalfWay};
 use super::sheet::{SheetContent, labelled};
-use super::ui::{DeluSheet, SyncUi};
+use super::ui::{DeluSheet, SyncUi, row_pub};
 use crate::app::Workspace;
 use crate::delu_mobile::{Layout, metrics};
 use crate::delu_theme::{self as delu, Token};
-use crate::design::{Button, Checkbox, Separator};
+use crate::design::{Button, ButtonSize, Checkbox, Separator};
 
 /// How to run a server: Delupad has none of its own.
 const GUIDE: &str = "https://github.com/zyizmoi/delupad/blob/main/docs/sync-server.md";
 
-/// What step 1 says when the server wants its setup password. The words between
+/// What the address sheet says when the server wants its setup password. The words between
 /// the two halves are the file that holds it on a server that is a computer of
 /// yours; Cloudflare never shows it again.
 const ASKS_PASSWORD: [&str; 3] = [
@@ -34,9 +34,19 @@ const ASKS_PASSWORD: [&str; 3] = [
 ];
 /// The password typed was not taken.
 pub(super) const WRONG_PASSWORD: &str = "That is not this server\u{2019}s setup password.";
+const KEY_GONE: &str = "The recovery key you saved before won\u{2019}t work. Save this one.";
 const NO_SERVER: &str =
     "Nothing answers at that address. Check it, and that the server is running.";
 pub(super) const NOT_HTTPS: &str = "The address must start with https://.";
+/// The recovery file's name, as the sheets show it and the save screen suggests it.
+const KEY_FILE: &str = "Delupad recovery key.txt";
+const NEW_KEY_FILE: &str = "Delupad recovery key (new).txt";
+
+/// The recovery file's name. A new copy's key gets its own, so that saving it does not
+/// write over the old key's file.
+pub(super) fn key_file_name(replacing: bool) -> &'static str {
+    if replacing { NEW_KEY_FILE } else { KEY_FILE }
+}
 
 /// A box's label.
 pub(super) fn box_label(text: &'static str) -> Div {
@@ -124,16 +134,19 @@ pub(super) fn typed_password(cx: &App) -> Option<String> {
         .then_some(text)
 }
 
-/// Saves a setup password the server has taken, for that server alone.
+/// Saves a setup password the server has taken, for that server alone. False: the keychain
+/// refused. One typed by hand can be typed again; Cloudflare's cannot.
 pub(super) async fn keep_password(
     secrets: &(dyn delu_ports::SecretStore + Send + Sync),
     origin: &str,
     typed: String,
-) {
-    if let Some(server) = prefs::server_name(origin) {
-        let _ = secrets
+) -> bool {
+    match prefs::server_name(origin) {
+        Some(server) => secrets
             .set(&creation_secret_key(&server), SecretValue::new(typed))
-            .await;
+            .await
+            .is_ok(),
+        None => false,
     }
 }
 
@@ -147,8 +160,10 @@ pub(super) fn ask_password(ui: &mut SyncUi, why: Option<String>) {
 /// server yet.
 pub(super) fn show_key(ui: &mut SyncUi, prepared: PreparedVault) {
     ui.recovery_text = prepared.recovery_key.to_string();
+    ui.key_saved = None;
     ui.kept_recovery = false;
     ui.commit_tried = false;
+    ui.more_paper = false;
     // Kept beside the key: "Turn on sync" takes the prepared copy while it runs.
     ui.recovery_library = prepared.session.vault_id.to_string();
     ui.prepared = Some(prepared);
@@ -172,6 +187,25 @@ pub(super) fn compact() -> bool {
     metrics::current() == Layout::Compact
 }
 
+/// Whether this is a phone, which starts nothing: it joins a computer that syncs.
+pub(super) fn on_a_phone_system() -> bool {
+    #[cfg(test)]
+    if let Some(phone) = PHONE_FOR_TEST.with(std::cell::Cell::get) {
+        return phone;
+    }
+    cfg!(target_os = "android")
+}
+
+#[cfg(test)]
+thread_local! {
+    static PHONE_FOR_TEST: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+#[cfg(test)]
+pub(crate) fn set_phone_for_test(value: Option<bool>) {
+    PHONE_FOR_TEST.with(|c| c.set(value));
+}
+
 /// One term and what it says: beside it on a desktop, under it on a phone.
 pub(super) fn pair(term: &'static str, width: f32, value: Div) -> Div {
     let term = div().flex_none().font_weight(FontWeight(600.)).child(term);
@@ -186,15 +220,31 @@ pub(super) fn pair(term: &'static str, width: f32, value: Div) -> Div {
     })
 }
 
-/// What leaves this device, what the server can still tell, and what it never
-/// gets: step 2 of set-up, and the last step of joining and recovering.
-pub(super) fn what_is_sent() -> Div {
-    let fact = |term, text: &'static str| {
+/// What "Privacy and encryption" says. `cloudflare`: the server is one Delupad sets up in the
+/// person's account; else it is one they connect to, which someone else may run.
+pub(super) fn facts(cloudflare: bool) -> Div {
+    let stored = if cloudflare {
+        "On your devices and, encrypted, in your own Cloudflare account. Delupad doesn\u{2019}t store a copy and can\u{2019}t access it."
+    } else {
+        "On your devices and, encrypted, on your sync server. Delupad doesn\u{2019}t store a copy and can\u{2019}t access it."
+    };
+    let (seer, sees) = if cloudflare {
+        (
+            "What Cloudflare can see",
+            "When each device syncs, how much data it sends, its IP address, and which Cloudflare account owns the server. It can\u{2019}t see your notes, their names or the names of your devices.",
+        )
+    } else {
+        (
+            "What the server can see",
+            "When each device syncs, how much data it sends and its IP address. It can\u{2019}t see your notes, their names or the names of your devices.",
+        )
+    };
+    let fact = |term: &'static str, text: &'static str| {
         div()
             .w_full()
             .flex()
             .flex_col()
-            .gap(px(12.))
+            .gap(px(10.))
             .child(Separator::new())
             .child(pair(term, 104., ink(text)))
     };
@@ -202,72 +252,427 @@ pub(super) fn what_is_sent() -> Div {
         .w_full()
         .flex()
         .flex_col()
-        .gap(px(12.))
+        .gap(px(10.))
         .text_size(px(13.))
-        .child(fact("Sent", "Everything in this library except version history: notes, files, Delu\u{2019}s questions, your replies, links and any voice transcripts. It is locked on this device first. Only your devices and your recovery key can open it."))
-        .child(fact("The server can tell", "How big the locked pieces are, when and from which internet address they come, how many devices you have and which one sent what."))
-        .child(fact("It never gets", "Anything it can read: no words, no names of notes or devices, no key, no email."))
+        .child(fact("End-to-end encrypted", "Your library is encrypted on your device before it syncs. Only your devices and your recovery key can decrypt it."))
+        .child(fact("Where it\u{2019}s stored", stored))
+        .child(fact("What syncs", "Your notes and files, Delu\u{2019}s questions, your replies, links and voice transcripts. Version history stays on each device."))
+        .child(fact(seer, sees))
 }
 
-/// The page while this device has no synced copy: the three ways in, and where
-/// to get a server. `first` is what waits for the person, if anything.
-pub(super) fn off_page(first: Vec<AnyElement>, cx: &mut Context<Workspace>) -> AnyElement {
-    let mut ways = first;
-    ways.push(super::ui::row_pub(
-        "Start with this device",
-        "Set up sync here, then add your others. You need a server of your own.",
-        crate::settings::button("delu-set-up", "Set up\u{2026}")
-            .debug_name("delu-set-up")
-            .on_click(cx.listener(|w, _, _, cx| w.dsync_turn_on_begin(cx))),
-    ));
-    ways.push(super::ui::row_pub(
-        "Already syncing on another device",
-        "Join with a code from that device.",
-        crate::settings::button("delu-join-open", "Join\u{2026}")
-            .debug_name("delu-join-open")
-            .on_click(cx.listener(|w, _, _, cx| w.dsync_join_open(cx))),
-    ));
-    ways.push(super::ui::row_pub(
-        "Lost your other devices",
-        "Open the synced copy with your recovery key.",
-        crate::settings::button("delu-recover-open", "Use key\u{2026}")
-            .debug_name("delu-recover-open")
-            .on_click(cx.listener(|w, _, _, cx| w.dsync_recover_open(cx))),
-    ));
-    let guide = super::ui::row_pub(
-        "No server yet",
-        "Delupad has none of its own. The guide shows how to run one.",
-        crate::settings::button("delu-guide", "Read the guide")
-            .debug_name("delu-guide")
-            .on_click(|_, _, cx| cx.open_url(GUIDE)),
-    );
-    let part = |id, rows| {
-        div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .child(Separator::new())
-            .child(crate::settings::group(id, None, rows))
+/// A line that opens what is under it, for who wants it.
+pub(super) fn more(
+    id: &'static str,
+    title: &'static str,
+    open: bool,
+    toggle: fn(&mut SyncUi),
+    under: impl FnOnce() -> AnyElement,
+    cx: &Context<Workspace>,
+) -> AnyElement {
+    let chevron = if open {
+        "chevron-down"
+    } else {
+        "chevron-right"
     };
+    let row = div()
+        .id(id)
+        .debug_selector(move || id.into())
+        .role(Role::Button)
+        .aria_label(title)
+        .aria_expanded(open)
+        .flex()
+        .items_center()
+        .gap(px(4.))
+        .min_h(px(if compact() { 44. } else { 20. }))
+        .cursor_pointer()
+        .text_size(px(if compact() { 13.5 } else { 12.5 }))
+        .font_weight(FontWeight(600.))
+        .text_color(delu::color(Token::Ink2))
+        .child(title)
+        .child(crate::design::icon(chevron, 12., delu::color(Token::Ink2)));
     div()
         .w_full()
         .flex()
         .flex_col()
-        .gap(px(32.))
-        .child(part("group-delu-sync", ways))
-        .child(part("group-delu-guide", vec![guide]))
+        .items_start()
+        .gap(px(8.))
+        .child(
+            crate::design::focus::focusable(row, 4.).on_click(cx.listener(move |_, _, _, cx| {
+                toggle(cx.global_mut::<SyncUi>());
+                cx.notify();
+            })),
+        )
+        .when(open, |d| d.child(under()))
+        .into_any_element()
+}
+
+/// Whether this build can set a server up at Cloudflare.
+pub(super) fn cloudflare_offered() -> bool {
+    super::cloudflare_ui::offered()
+}
+
+/// Whether the server that is connected half-way is one typed by hand. Before there is one:
+/// whether this build would have the person type it.
+pub(super) fn own_server(half: Option<&HalfWay>) -> bool {
+    half.map_or_else(|| !cloudflare_offered(), |half| !half.cloudflare)
+}
+
+/// A library's folder as `HalfWay` holds it.
+pub(super) fn folder_name(root: Option<&std::path::Path>) -> String {
+    root.map(|root| root.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+/// The half-way set-up of the library `library`.
+pub(super) fn half_for(library: &str) -> Option<HalfWay> {
+    prefs::get()
+        .delu_half
+        .filter(|half| half.library == library)
+}
+
+/// The server the key on screen, its file, its print and "Turn on sync" are for: while
+/// setting up, the half-way one, whatever address was tried since.
+pub(super) fn setup_server(cx: &App) -> String {
+    let p = prefs::get();
+    match &p.delu_half {
+        Some(half) if !cx.global::<SyncUi>().starting_over => half.server.clone(),
+        _ => p.delu_server_origin(),
+    }
+}
+
+/// Writes down that a server is there. The half-way set-up before it is handed back to be
+/// let go of.
+pub(super) fn note_half(
+    p: &mut prefs::SyncPrefs,
+    server: String,
+    cloudflare: bool,
+    library: String,
+) -> Option<HalfWay> {
+    let old = take_half(p);
+    p.delu_half = Some(HalfWay {
+        server,
+        cloudflare,
+        library,
+        ..HalfWay::default()
+    });
+    if !cloudflare {
+        forget_cloudflare(p);
+    }
+    old
+}
+
+/// Takes the half-way set-up out of the settings. Its key is owed a delete until that works.
+fn take_half(p: &mut prefs::SyncPrefs) -> Option<HalfWay> {
+    let half = p.delu_half.take()?;
+    if !half.vault.is_empty() {
+        p.delu_key_owed.clone_from(&half.vault);
+    }
+    Some(half)
+}
+
+/// This device is tied to a synced copy, in the same save: setting up is over. `joined`: the
+/// copy was made elsewhere, so its server is not known to be one Delupad made.
+pub(super) fn end_half(p: &mut prefs::SyncPrefs, joined: bool) -> Option<HalfWay> {
+    let half = take_half(p);
+    let origin = p.delu_server_origin();
+    let made = half
+        .as_ref()
+        .is_some_and(|half| half.cloudflare && half.server == origin);
+    if !made && (joined || half.as_ref().is_some_and(|half| !half.cloudflare)) {
+        forget_cloudflare(p);
+    }
+    half
+}
+
+/// The server in use is not the one Delupad made: nothing is said of it as Cloudflare's.
+fn forget_cloudflare(p: &mut prefs::SyncPrefs) {
+    p.delu_cf_account.clear();
+    p.delu_cf_worker.clear();
+}
+
+/// Lets go of a half-way set-up that was taken out of the settings.
+pub(super) struct Releaser {
+    ports: super::dsync::Ports,
+    secrets: std::sync::Arc<dyn delu_ports::SecretStore + Send + Sync>,
+    config: delu_sync::client::ClientConfig,
+}
+
+impl Releaser {
+    /// Deletes the kept key. A copy this device does not use goes too, and the server is
+    /// asked to delete what "Turn on" may have sent it. The copy in use is never asked for.
+    pub(super) fn release(self, half: HalfWay, cx: &mut App) {
+        let Ok(vault_id) = half.vault.parse::<delu_crypt::VaultId>() else {
+            return;
+        };
+        let used = prefs::get().delu_vault_id == half.vault;
+        let Releaser {
+            ports,
+            secrets,
+            mut config,
+        } = self;
+        config.server_origin = half.server;
+        cx.spawn(async move |cx| {
+            let gone = off_ui!(cx, async move {
+                let mut rng = platform_random();
+                let Ok(mut client) = Client::try_new(
+                    ports.http.as_ref(),
+                    secrets.as_ref(),
+                    &ports.clock,
+                    config.clone(),
+                    &mut rng,
+                ) else {
+                    return false;
+                };
+                if used {
+                    return client.forget_kept(vault_id).await.is_ok();
+                }
+                // A server that never got the copy refuses.
+                if let Ok(Some(kept)) = client.kept_prepared(vault_id).await {
+                    let identity = kept.session.identity;
+                    let _ = super::dsync::delete_vault(&ports, &identity, &config, vault_id).await;
+                }
+                client.discard_prepared(vault_id).await.is_ok()
+            })
+            .await;
+            if gone {
+                cx.update(|_| {
+                    let _ = prefs::update(|p| {
+                        if p.delu_key_owed == vault_id.to_string() {
+                            p.delu_key_owed.clear();
+                        }
+                    });
+                });
+            }
+        })
+        .detach();
+    }
+}
+
+/// The size of the page's own button: a finger's where the layout is for one.
+pub(super) fn page_button() -> ButtonSize {
+    if compact() {
+        ButtonSize::SmTouch
+    } else {
+        ButtonSize::Sm
+    }
+}
+
+fn after(words: &'static str) -> Div {
+    div()
+        .w_full()
+        .pl(px(if compact() { 0. } else { 36. }))
+        .pt(px(12.))
+        .text_size(px(if compact() { 13.5 } else { 12.5 }))
+        .text_color(delu::color(Token::Ink3))
+        .child(words)
+}
+
+fn part(id: &'static str, title: Option<&'static str>, rows: Vec<AnyElement>) -> AnyElement {
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        // A titled group has its hairline under the label: only an untitled one needs
+        // one over it.
+        .when(title.is_none(), |d| d.child(Separator::new()))
+        .child(crate::settings::group(id, title, rows))
+        .into_any_element()
+}
+
+fn join_row(cx: &Context<Workspace>) -> AnyElement {
+    row_pub(
+        "Already syncing on another device",
+        "Join with an invite from that device.",
+        crate::settings::button("delu-join-open", "Join\u{2026}")
+            .debug_name("delu-join-open")
+            .on_click(cx.listener(|w, _, _, cx| w.dsync_join_open(cx))),
+    )
+}
+
+fn restore_row(cx: &Context<Workspace>) -> AnyElement {
+    row_pub(
+        "Lost your devices",
+        "Restore your notes with your recovery key.",
+        crate::settings::button("delu-recover-open", "Restore\u{2026}")
+            .debug_name("delu-recover-open")
+            .on_click(cx.listener(|w, _, _, cx| w.dsync_recover_open(cx))),
+    )
+}
+
+/// The page while this device has no synced copy: the three steps, or on a phone how to join
+/// from a computer. `first` is what waits for the person, if anything.
+pub(super) fn off_page(
+    first: Vec<AnyElement>,
+    library: &str,
+    cx: &mut Context<Workspace>,
+) -> AnyElement {
+    let mut page = div().w_full().flex().flex_col().gap(px(32.));
+    if !first.is_empty() {
+        page = page.child(part("group-delu-said", None, first));
+    }
+    if on_a_phone_system() {
+        return phone_page(page, cx);
+    }
+    let half = half_for(library);
+    let own = own_server(half.as_ref());
+    let lead = match &half {
+        None => {
+            let connect = Button::primary("delu-set-up")
+                .debug_name("delu-set-up")
+                .sized(page_button())
+                .label(if own { "Connect\u{2026}" } else { "Connect" })
+                .on_click(cx.listener(|w, _, _, cx| w.dsync_setup_start(cx)));
+            let ui = cx.global::<SyncUi>();
+            let open = ui.more_page;
+            div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .child(pictures::scene(Scene::Page, false))
+                .child(pictures::path(1, own, connect.into_any_element(), None))
+                .child(after(if own {
+                    "Synced notes are stored on the server you connect to, never on Delupad\u{2019}s servers. You can stop at any time, and your notes stay on this device."
+                } else {
+                    "Synced notes are stored in your own Cloudflare account, never on Delupad\u{2019}s servers. You can stop at any time, and your notes stay on this device."
+                }))
+                .child(div().pl(px(if compact() { 0. } else { 36. })).pt(px(12.)).child(more(
+                    "delu-privacy",
+                    "Privacy and encryption",
+                    open,
+                    |ui| ui.more_page = !ui.more_page,
+                    || facts(!own).into_any_element(),
+                    cx,
+                )))
+        }
+        Some(half) => {
+            let go = Button::primary("delu-continue")
+                .debug_name("delu-continue")
+                .sized(page_button())
+                .label("Continue")
+                .on_click(cx.listener(|w, _, _, cx| w.dsync_setup_start(cx)));
+            let now = (!half.kept.is_empty())
+                .then_some("You\u{2019}ve saved your key. It works once sync is on.");
+            let again = div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(4.))
+                .pl(px(if compact() { 0. } else { 36. }))
+                .pt(px(12.))
+                .text_size(px(if compact() { 13.5 } else { 12.5 }))
+                .text_color(delu::color(Token::Ink3))
+                .child("Changed your mind?")
+                .child(
+                    link("delu-start-again", "Start again")
+                        .on_click(cx.listener(|w, _, _, cx| w.dsync_start_again(cx))),
+                );
+            div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .child(pictures::path(2, own, go.into_any_element(), now))
+                .child(again)
+        }
+    };
+    let mut ways = vec![join_row(cx)];
+    // With no Cloudflare to offer, the first step is the way to a server of one's own.
+    if cloudflare_offered() || half.is_some() {
+        ways.push(row_pub(
+            "Your own server",
+            "Connect with its address and setup password.",
+            crate::settings::button("delu-own-server", "Connect\u{2026}")
+                .debug_name("delu-own-server")
+                .on_click(cx.listener(|w, _, _, cx| w.dsync_setup_open(cx))),
+        ));
+    }
+    ways.push(restore_row(cx));
+    page.child(lead)
+        .child(part("group-delu-sync", Some("Other ways to connect"), ways))
+        .into_any_element()
+}
+
+fn phone_page(page: Div, cx: &mut Context<Workspace>) -> AnyElement {
+    let step = |number: usize, words: &'static str, button: Option<AnyElement>| {
+        div()
+            .id(("delu-phone-step", number))
+            .role(Role::ListItem)
+            .aria_label(words)
+            .w_full()
+            .flex()
+            .gap(px(8.))
+            .child(
+                div()
+                    .w(px(20.))
+                    .flex_none()
+                    .font_family(crate::theme::MONO_FONT)
+                    .text_color(delu::color(Token::Ink3))
+                    .child(number.to_string()),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.))
+                    .text_color(delu::color(Token::Ink))
+                    .child(words)
+                    .children(button),
+            )
+    };
+    let join = Button::primary("delu-join-open")
+        .debug_name("delu-join-open")
+        .sized(ButtonSize::Touch)
+        .w_full()
+        .label("Join\u{2026}")
+        .on_click(cx.listener(|w, _, _, cx| w.dsync_join_open(cx)));
+    let steps = div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(16.))
+        .child(step(
+            1,
+            "Set up sync on your computer, in Settings \u{203a} Sync.",
+            None,
+        ))
+        .child(step(
+            2,
+            "Press Add\u{2026} there and send yourself the invite.",
+            None,
+        ))
+        .child(step(
+            3,
+            "Join with the invite.",
+            Some(join.into_any_element()),
+        ));
+    page.child(pictures::scene(Scene::Page, true))
+        .child(steps)
+        .child(part("group-delu-sync", None, vec![restore_row(cx)]))
         .into_any_element()
 }
 
 impl Workspace {
-    /// Opens set-up at its first step.
-    pub(super) fn dsync_setup_open(&mut self, cx: &mut Context<Self>) {
+    /// The page's first step, or Continue: on from wherever setting up stopped.
+    pub(crate) fn dsync_setup_start(&mut self, cx: &mut Context<Self>) {
+        if half_for(&folder_name(self.sync_library_root().as_deref())).is_some() {
+            self.dsync_key_open(cx);
+        } else if cloudflare_offered() {
+            self.dsync_cf_open(cx);
+        } else {
+            self.dsync_setup_open(cx);
+        }
+    }
+
+    /// Opens the sheet for a server of one's own.
+    pub(crate) fn dsync_setup_open(&mut self, cx: &mut Context<Self>) {
         let ui = cx.global_mut::<SyncUi>();
         ui.sheet = DeluSheet::Server;
         ui.secret_wanted = false;
         ui.checking = false;
         ui.delu_error = None;
         ui.consent_return = 0;
+        ui.gated_server = None;
         let address = ui.delu_server_own.clone();
         address.update(cx, |f, cx| {
             f.name = Some("Address".into());
@@ -298,7 +703,7 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Step 1's Next: asks the server whether it would make a copy, before
+    /// The address sheet's Next: asks the server whether it would make a copy, before
     /// there is a key to show.
     pub(super) fn dsync_setup_next(&mut self, cx: &mut Context<Self>) {
         let ui = cx.global::<SyncUi>();
@@ -306,10 +711,11 @@ impl Workspace {
             return;
         }
         let wanted = ui.secret_wanted;
-        if !self.dsync_commit_server(cx) {
+        let gated = ui.gated_server.clone();
+        if gated.is_none() && !self.dsync_commit_server(cx) {
             return;
         }
-        let origin = prefs::get().delu_server_origin();
+        let origin = gated.unwrap_or_else(|| prefs::get().delu_server_origin());
         let typed = typed_password(cx);
         if origin.is_empty() || (wanted && typed.is_none()) {
             return;
@@ -323,6 +729,7 @@ impl Workspace {
         let secrets = self.dsync_secrets_arc(cx);
         let tried = typed.is_some();
         cx.spawn(async move |this, cx| {
+            let server = origin.clone();
             let check = off_ui!(cx, async move {
                 let check =
                     creation_check(&ports, secrets.as_ref(), &origin, typed.as_deref()).await;
@@ -334,7 +741,7 @@ impl Workspace {
                 check
             })
             .await;
-            let _ = this.update(cx, |_, cx| {
+            let _ = this.update(cx, |w, cx| {
                 let ui = cx.global_mut::<SyncUi>();
                 if ui.poll_gen != stamp {
                     return;
@@ -343,9 +750,10 @@ impl Workspace {
                 match check {
                     CreationCheck::Open => {
                         ui.secret_wanted = false;
-                        ui.sheet = DeluSheet::Sends;
                         let field = ui.delu_secret.clone();
                         field.update(cx, |f, cx| f.set_text("", cx));
+                        w.dsync_keep_half(server, false, cx);
+                        w.dsync_key_open(cx);
                     }
                     CreationCheck::Refused => {
                         ask_password(ui, tried.then(|| WRONG_PASSWORD.to_owned()));
@@ -356,9 +764,9 @@ impl Workspace {
                     }
                     other => {
                         ui.secret_wanted = false;
-                        ui.delu_error = other
-                            .failure()
-                            .map(|why| why.sentence(&prefs::get().delu_host()));
+                        ui.delu_error = other.failure().map(|why| {
+                            why.sentence(&prefs::server_name(&server).unwrap_or_default())
+                        });
                     }
                 }
                 cx.notify();
@@ -368,22 +776,93 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Step 2's Next: makes the copy ready on this device and shows its key.
-    pub(super) fn dsync_setup_prepare(&mut self, cx: &mut Context<Self>) {
+    /// Notes that a server is there, for the library that is open. The key shown for another
+    /// server or library goes with that one.
+    pub(super) fn dsync_keep_half(
+        &mut self,
+        server: String,
+        cloudflare: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let library = folder_name(self.sync_library_root().as_deref());
+        if half_for(&library).is_none_or(|half| half.server != server) {
+            let releaser = self.dsync_releaser(cx);
+            let mut old = None;
+            let _ = prefs::update(|p| old = note_half(p, server, cloudflare, library));
+            if let Some(old) = old {
+                releaser.release(old, cx);
+            }
+        }
+        cx.notify();
+    }
+
+    /// What lets go of a half-way set-up's copy and key, also after the window is closed.
+    pub(super) fn dsync_releaser(&mut self, cx: &mut Context<Self>) -> Releaser {
+        Releaser {
+            ports: self.dsync_ports(),
+            secrets: self.dsync_secrets_arc(cx),
+            config: self.dsync_config(None),
+        }
+    }
+
+    /// "Start again": this device forgets the half-way set-up and shows step 1. A server
+    /// made at Cloudflare stays in the account.
+    pub(crate) fn dsync_start_again(&mut self, cx: &mut Context<Self>) {
+        if cx.global::<SyncUi>().busy {
+            return;
+        }
+        let releaser = self.dsync_releaser(cx);
+        let mut old = None;
+        let _ = prefs::update(|p| {
+            old = take_half(p);
+            if old.as_ref().is_some_and(|half| half.cloudflare) {
+                forget_cloudflare(p);
+            }
+        });
+        let Some(old) = old else {
+            return;
+        };
+        let mut said = if old.cloudflare {
+            "Setup was reset. The server is still in your Cloudflare account.".to_owned()
+        } else {
+            "Setup was reset.".to_owned()
+        };
+        if !old.kept.is_empty() {
+            said.push_str(" The recovery key you saved won\u{2019}t work.");
+        }
+        releaser.release(old, cx);
+        self.show_toast(&said, cx);
+        cx.notify();
+    }
+
+    /// Shows the recovery key: the one kept from before, or a new one for a copy made ready
+    /// on this device. It stays the same until sync is on.
+    pub(crate) fn dsync_key_open(&mut self, cx: &mut Context<Self>) {
+        let library = folder_name(self.sync_library_root().as_deref());
+        // From the sheet that says the server is ready, the library is the one it was made for.
+        let half = prefs::get()
+            .delu_half
+            .filter(|half| half.library == library || self.dsync_sheet_is_open(cx));
+        let Some(half) = half else {
+            return;
+        };
         let ui = cx.global_mut::<SyncUi>();
-        if ui.busy || ui.sheet != DeluSheet::Sends {
+        if ui.busy {
             return;
         }
         ui.busy = true;
         ui.delu_error = None;
         ui.starting_over = false;
+        ui.poll_gen += 1;
         let stamp = ui.poll_gen;
-        // A copy made ready and left behind is discarded, never orphaned.
-        let stale = ui.prepared.take().map(|p| p.session.vault_id);
         let ports = self.dsync_ports();
         let secrets = self.dsync_secrets_arc(cx);
-        let config = self.dsync_config(None);
-        cx.spawn(async move |this, cx| {
+        let mut config = self.dsync_config(None);
+        config.server_origin = half.server.clone();
+        let had = half.vault.parse::<delu_crypt::VaultId>().ok();
+        // Ended by the app: the window may be closed, and the sheet shows in another.
+        let app: &mut App = cx;
+        app.spawn(async move |cx| {
             let result = off_ui!(cx, async move {
                 let mut rng = platform_random();
                 let mut client = Client::try_new(
@@ -393,35 +872,83 @@ impl Workspace {
                     config,
                     &mut rng,
                 )?;
-                if let Some(old) = stale {
-                    let _ = client.discard_prepared(old).await;
+                if let Some(vault_id) = had
+                    && let Some(kept) = client.kept_prepared(vault_id).await?
+                {
+                    return Ok((kept, true));
                 }
-                client.prepare_vault().await
+                let prepared = client.prepare_vault().await?;
+                client.keep_prepared(&prepared).await?;
+                Ok::<_, delu_sync::client::ClientError>((prepared, false))
             })
             .await;
-            let _ = this.update(cx, |w, cx| {
-                let ui = cx.global_mut::<SyncUi>();
-                ui.busy = false;
+            cx.update(|cx| {
+                cx.refresh_windows();
+                cx.global_mut::<SyncUi>().busy = false;
                 match result {
-                    Ok(prepared) if ui.poll_gen == stamp => show_key(ui, prepared),
-                    Ok(prepared) => w.dsync_discard_prepared(prepared.session.vault_id, None, cx),
+                    Ok((prepared, old)) => {
+                        // A key was saved and its copy is gone: that file opens nothing.
+                        let lost = !old && !half.kept.is_empty();
+                        let vault = prepared.session.vault_id.to_string();
+                        let mut kept = String::new();
+                        let _ = prefs::update(|p| {
+                            if let Some(now) = &mut p.delu_half
+                                && now.server == half.server
+                                && now.library == half.library
+                            {
+                                if !old {
+                                    now.kept.clear();
+                                }
+                                now.vault = vault;
+                                kept.clone_from(&now.kept);
+                            }
+                        });
+                        let ui = cx.global_mut::<SyncUi>();
+                        if ui.poll_gen == stamp {
+                            show_key(ui, prepared);
+                            ui.key_saved = (!kept.is_empty()).then(|| SharedString::from(kept));
+                            if lost {
+                                ui.delu_error = Some(KEY_GONE.to_owned());
+                            }
+                        }
+                    }
                     Err(e) => {
                         let why = super::dsync::failure_of_client(&e, false);
-                        ui.delu_error = Some(why.sentence(&prefs::get().delu_host()));
+                        let host = prefs::server_name(&half.server).unwrap_or_default();
+                        cx.global_mut::<SyncUi>().delu_error = Some(why.sentence(&host));
                     }
                 }
-                cx.notify();
             });
         })
         .detach();
         cx.notify();
     }
 
-    /// Step 1: where the server is.
+    /// The person has the key somewhere now, said as `how`.
+    pub(crate) fn dsync_key_kept(&mut self, how: String, cx: &mut Context<Self>) {
+        let ui = cx.global_mut::<SyncUi>();
+        if ui.sheet != DeluSheet::Recovery {
+            return;
+        }
+        if !ui.starting_over {
+            let _ = prefs::update(|p| {
+                if let Some(half) = &mut p.delu_half {
+                    half.kept.clone_from(&how);
+                }
+            });
+        }
+        ui.key_saved = Some(how.into());
+        cx.notify();
+    }
+
+    /// The address of a server of one's own.
     pub(super) fn dsync_server_sheet(&self, cx: &mut Context<Self>) -> SheetContent {
         let ui = cx.global::<SyncUi>();
         let p = prefs::get();
-        let address = if p.delu_vault_origin.trim().is_empty() {
+        let gated = ui.gated_server.clone();
+        let address = if let Some(server) = &gated {
+            server.clone()
+        } else if p.delu_vault_origin.trim().is_empty() {
             ui.delu_server_own.read(cx).text.trim().to_owned()
         } else {
             p.delu_vault_origin.clone()
@@ -430,16 +957,29 @@ impl Workspace {
         let checking = ui.checking;
         let help = match &ui.delu_error {
             Some(why) if !wanted => alert(why.clone().into(), None),
-            _ => dim("It starts with https://. If someone else runs the server, ask them."),
+            _ => dim("Starts with https://. If someone else runs the server, ask them for it."),
         };
         let mut body = vec![labelled(
             box_label("Address"),
-            sheet_server_box(ui, "delu-setup-server"),
+            match &gated {
+                // "Turn on sync" was refused: the password is for the half-way server.
+                Some(server) => super::dsync_ui::sheet_fixed_box(server),
+                None => sheet_server_box(ui, "delu-setup-server"),
+            },
             Some(help),
         )];
         if wanted {
             body.push(password_box(ui, cx));
         }
+        body.push(
+            div()
+                .flex()
+                .child(
+                    link("delu-guide", "How to run your own server")
+                        .on_click(cx.listener(|_, _, _, cx| cx.open_url(GUIDE))),
+                )
+                .into_any_element(),
+        );
         #[cfg(target_family = "wasm")]
         body.push(
             dim("This web version reaches a server on this device (localhost). A server at another address needs a web build made with that address allowed.")
@@ -447,11 +987,13 @@ impl Workspace {
         );
         let ready = !address.is_empty() && (!wanted || typed_password(cx).is_some());
         SheetContent {
-            step: Some("1 of 3"),
+            track: Some((1, true)),
             pinned: None,
-            title: "Where is your server?".into(),
+            title: "Connect to your own server".into(),
             description: None,
             careful: false,
+            wide: false,
+            stays: false,
             body,
             action: Some(
                 Button::primary("delu-setup-next")
@@ -463,99 +1005,146 @@ impl Workspace {
         }
     }
 
-    /// Step 2: what the server gets, and what it never does.
-    pub(super) fn dsync_sends_sheet(&self, cx: &mut Context<Self>) -> SheetContent {
+    /// The recovery key: first as a file to save, then, once the person has it, where they
+    /// keep it and "Turn on sync" ("Finish" for a new copy).
+    pub(super) fn dsync_key_sheet(&self, cx: &mut Context<Self>) -> SheetContent {
         let ui = cx.global::<SyncUi>();
-        let busy = ui.busy;
-        let error = ui.delu_error.clone();
-        let mut body = vec![
-            what_is_sent().into_any_element(),
-            dim("None of your notes are sent until the last step.").into_any_element(),
-        ];
-        body.extend(error.map(|why| alert(why.into(), None).into_any_element()));
-        SheetContent {
-            step: Some("2 of 3"),
-            pinned: None,
-            title: format!("What {} gets", prefs::get().delu_host()).into(),
-            description: None,
-            careful: false,
-            body,
-            action: Some(
-                Button::primary("delu-sends-next")
-                    .debug_name("delu-sends-next")
-                    .label("Next")
-                    .disabled(busy)
-                    .on_click(cx.listener(|w, _, _, cx| w.dsync_setup_prepare(cx))),
-            ),
+        match ui.key_saved.clone() {
+            None => self.dsync_save_key_sheet(cx),
+            Some(how) => self.dsync_keep_key_sheet(how, cx),
         }
     }
 
-    /// The recovery key, with the address and the Library ID it opens: step 3
-    /// of set-up, and the middle of "Start over".
-    pub(super) fn dsync_key_sheet(&self, cx: &mut Context<Self>) -> SheetContent {
+    fn key_track(&self, cx: &App) -> Option<(usize, bool)> {
+        let replacing = cx.global::<SyncUi>().starting_over;
+        (!replacing).then(|| (2, own_server(prefs::get().delu_half.as_ref())))
+    }
+
+    fn dsync_save_key_sheet(&self, cx: &mut Context<Self>) -> SheetContent {
+        let ui = cx.global::<SyncUi>();
+        let replacing = ui.starting_over;
+        let error = ui.delu_error.clone();
+        let key = ui.recovery_text.clone();
+        let library = ui.recovery_library.clone();
+        let paper_open = ui.more_paper;
+        let server = setup_server(cx);
+        // The key's first four groups, as a file shows its first line.
+        let start: String = key.chars().take(20).collect();
+        let save = Button::primary("delu-key-save")
+            .debug_name("delu-key-save")
+            .sized(crate::design::ButtonSize::Sm)
+            .icon("download")
+            .label("Save as file\u{2026}")
+            .on_click(cx.listener(|w, _, window, cx| w.dsync_save_recovery(window, cx)));
+        let mut buttons = div().w_full().flex().flex_wrap().gap(px(8.)).child(save);
+        if crate::printing::SUPPORTED {
+            buttons = buttons.child(print_button(cx));
+        }
+        let file = key_file(
+            key_file_name(replacing),
+            mono(format!("{start}\u{2026}")),
+            None,
+            buttons,
+        );
+        let mono_line = |text: String| mono(text).text_color(delu::color(Token::Ink));
+        let paper = move |cx: &Context<Workspace>| {
+            div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap(px(12.))
+                .child(
+                    well()
+                        .debug_selector(|| "delu-key-well".into())
+                        .child(pair("Server", 104., mono_line(server)))
+                        .child(pair("Library ID", 104., mono_line(in_fours(&library))))
+                        .child(pair(
+                            "Recovery key",
+                            104.,
+                            mono_line(key).font_weight(FontWeight::BOLD),
+                        )),
+                )
+                .child(
+                    div().flex().child(
+                        crate::settings::button("delu-key-written", "I have written it down")
+                            .debug_name("delu-key-written")
+                            .on_click(cx.listener(|w, _, _, cx| {
+                                w.dsync_key_kept("Written down".to_owned(), cx);
+                            })),
+                    ),
+                )
+                .into_any_element()
+        };
+        let under = paper_open.then(|| paper(cx));
+        let mut body = vec![
+            ink("If you lose all your devices, you need this key to restore your notes. Delupad can\u{2019}t recover it for you.").into_any_element(),
+            file.into_any_element(),
+            more(
+                "delu-key-paper",
+                "Write it down instead",
+                paper_open,
+                |ui| ui.more_paper = !ui.more_paper,
+                move || under.unwrap_or_else(|| div().into_any_element()),
+                cx,
+            ),
+        ];
+        if replacing {
+            body.push(replacing_line());
+        }
+        body.extend(error.map(|why| alert(why.into(), None).into_any_element()));
+        SheetContent {
+            track: self.key_track(cx),
+            pinned: None,
+            title: "Save your recovery key".into(),
+            description: None,
+            careful: replacing,
+            wide: false,
+            stays: false,
+            body,
+            action: None,
+        }
+    }
+
+    fn dsync_keep_key_sheet(&self, how: SharedString, cx: &mut Context<Self>) -> SheetContent {
         let ui = cx.global::<SyncUi>();
         let kept = ui.kept_recovery;
         let busy = ui.busy;
         let replacing = ui.starting_over;
         let error = ui.delu_error.clone();
-        let key = ui.recovery_text.clone();
-        // Held by the prepared copy, which "Turn on sync" takes while it runs.
-        let library = ui.recovery_library.clone();
-        let server = prefs::get().delu_server_origin();
-        let mono = |text: String| {
-            div()
-                .font_family(crate::theme::MONO_FONT)
-                .text_size(px(12.5))
-                .line_height(px(17.))
-                .child(text)
-        };
-        let well = div()
-            .w_full()
-            .debug_selector(|| "delu-key-well".into())
-            .flex()
-            .flex_col()
-            .gap(px(10.))
-            .rounded(px(10.))
-            .bg(crate::design::color::secondary())
-            .border_1()
-            .border_color(delu::color(Token::Rule2))
-            .px(px(16.))
-            .py(px(14.))
-            .text_color(delu::color(Token::Ink))
-            .child(pair("Server", 124., mono(server)))
-            .child(pair("Library ID", 124., mono(in_fours(&library))))
-            .child(pair(
-                "Recovery key",
-                124.,
-                mono(key).font_weight(FontWeight::BOLD),
-            ));
-        let mut keep = div().flex().gap(px(8.)).flex_wrap().child(
-            crate::settings::button("delu-key-save", "Save as file\u{2026}")
+        let mut buttons = div().w_full().flex().flex_wrap().gap(px(8.)).child(
+            crate::settings::button("delu-key-save", "Save another\u{2026}")
                 .debug_name("delu-key-save")
                 .icon("download")
                 .on_click(cx.listener(|w, _, window, cx| w.dsync_save_recovery(window, cx))),
         );
         if crate::printing::SUPPORTED {
-            keep = keep.child(
-                crate::settings::button("delu-key-print", "Print")
-                    .debug_name("delu-key-print")
-                    .icon("printer")
-                    .on_click(cx.listener(|w, _, window, cx| w.dsync_print_recovery(window, cx))),
-            );
+            buttons = buttons.child(print_button(cx));
         }
-        const KEPT: &str = "I have kept it somewhere safe, and not only on this device";
+        let under = div()
+            .debug_selector(|| "delu-key-how".into())
+            .child(mono(how.to_string()));
+        let tick = crate::design::icon("check", 16., delu::color(Token::Ink));
+        let file = key_file(
+            key_file_name(replacing),
+            under,
+            Some(tick.into_any_element()),
+            buttons,
+        );
+        const SAVED: &str = "I\u{2019}ve saved a copy somewhere other than this device";
         let tick = crate::design::focus::focusable(
             div()
                 .id("delu-kept")
                 .debug_selector(|| "delu-kept".into())
-                .aria_label(KEPT)
+                .role(Role::CheckBox)
+                .aria_toggled(kept.into())
+                .aria_label(SAVED)
                 .flex()
                 .items_start()
                 .gap(px(10.))
                 .cursor_pointer()
                 .when(compact(), |d| d.min_h(px(44.)))
                 .child(Checkbox::new(kept).mt(px(1.)))
-                .child(ink(KEPT).flex_1().min_w_0()),
+                .child(ink(SAVED).flex_1().min_w_0()),
             6.,
         )
         .on_click(cx.listener(|_, _, _, cx| {
@@ -564,41 +1153,146 @@ impl Workspace {
             cx.notify();
         }));
         let mut body = vec![
-            ink("If you lose every device, this is the only way back to the synced copy. It is shown once, and Delupad keeps no copy.").into_any_element(),
-            well.into_any_element(),
-            keep.into_any_element(),
-            dim("Anyone who has all three can read your notes.").into_any_element(),
+            file.into_any_element(),
+            ink("If you lose this device, you lose the key saved on it. Keep a copy in a password manager, on a USB drive or on paper. Anyone who has the key can read your notes.").into_any_element(),
         ];
         if replacing {
-            body.push(
-                dim("Your old key stops working. Finish deletes the old synced copy and makes the new one.")
-                    .into_any_element(),
-            );
+            body.push(replacing_line());
         }
         body.extend(error.map(|why| alert(why.into(), None).into_any_element()));
+        let action = match (replacing, busy) {
+            (false, false) => "Turn on sync",
+            (false, true) => "Turning on\u{2026}",
+            (true, _) => "Finish",
+        };
         SheetContent {
-            step: (!replacing).then_some("3 of 3"),
+            track: self.key_track(cx),
             pinned: Some(
                 div()
                     .flex()
                     .flex_col()
                     .gap(px(8.))
-                    .children(self.dsync_folder_lines(self.sync_library_root()))
                     .child(tick)
+                    .children(self.dsync_folder_lines(
+                        // The folder the half-way set-up is for, in whichever window.
+                        match prefs::get().delu_half {
+                            Some(half) if !replacing => Some(half.library.into()),
+                            _ => self.sync_library_root(),
+                        },
+                    ))
                     .into_any_element(),
             ),
-            title: "Keep your recovery key".into(),
+            title: "Keep a copy somewhere else".into(),
             description: None,
             // Start over's Finish deletes the old copy.
             careful: replacing,
+            wide: false,
+            stays: false,
             body,
             action: Some(
                 Button::primary("delu-rec-finish")
                     .debug_name("delu-rec-finish")
-                    .label(if replacing { "Finish" } else { "Turn on sync" })
+                    .label(action)
                     .disabled(busy || !kept)
                     .on_click(cx.listener(|w, _, _, cx| w.dsync_recovery_finish(cx))),
             ),
         }
+    }
+}
+
+fn mono(text: String) -> Div {
+    div()
+        .font_family(crate::theme::MONO_FONT)
+        .text_size(px(12.5))
+        .line_height(px(17.))
+        .text_color(delu::color(Token::Ink3))
+        .child(text)
+}
+
+fn well() -> Div {
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(10.))
+        .rounded(px(10.))
+        .bg(crate::design::color::secondary())
+        .border_1()
+        .border_color(delu::color(Token::Rule2))
+        .px(px(16.))
+        .py(px(14.))
+}
+
+/// The key drawn as the one file it is, with what to do with it under it.
+fn key_file(name: &'static str, under: Div, end: Option<AnyElement>, buttons: Div) -> Div {
+    div()
+        .w_full()
+        .debug_selector(|| "delu-key-file".into())
+        .flex()
+        .flex_col()
+        .gap(px(12.))
+        .p(px(16.))
+        .rounded(px(10.))
+        .border_1()
+        .border_color(delu::color(Token::Rule2))
+        .child(
+            div()
+                .w_full()
+                .flex()
+                .items_start()
+                .gap(px(12.))
+                .child(crate::design::icon(
+                    "file-text",
+                    24.,
+                    delu::color(Token::Ink),
+                ))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(px(4.))
+                        .child(
+                            div()
+                                .font_weight(FontWeight(650.))
+                                .text_color(delu::color(Token::Ink))
+                                .child(name),
+                        )
+                        .child(under),
+                )
+                .children(end),
+        )
+        .child(buttons)
+}
+
+fn print_button(cx: &Context<Workspace>) -> Button {
+    crate::settings::button("delu-key-print", "Print")
+        .debug_name("delu-key-print")
+        .icon("printer")
+        .on_click(cx.listener(|w, _, window, cx| w.dsync_print_recovery(window, cx)))
+}
+
+fn replacing_line() -> AnyElement {
+    dim("Your old key stops working. Finish deletes the old synced copy and makes the new one.")
+        .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{HalfWay, own_server};
+
+    #[test]
+    fn a_server_typed_by_hand_is_ones_own() {
+        let typed = HalfWay {
+            server: "https://sync.example.com".to_owned(),
+            ..HalfWay::default()
+        };
+        let made = HalfWay {
+            cloudflare: true,
+            ..typed.clone()
+        };
+        assert!(own_server(Some(&typed)));
+        assert!(!own_server(Some(&made)));
     }
 }

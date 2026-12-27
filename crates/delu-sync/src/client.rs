@@ -16,8 +16,9 @@
 //! the current vault key self-wrapped to the device X25519 key (versioned
 //! ECIES, `"delu-sync-vault-wrap-v1"`, zeroized after unwrap), the links
 //! that open the older ones and the recovery public key.
-//! The recovery key is never stored: [`Client::prepare_vault`] returns it
-//! once for the person to keep.
+//! The recovery key is not stored: [`Client::prepare_vault`] returns it once for the person
+//! to keep. Only while the copy waits to be turned on can it be kept here
+//! ([`Client::keep_prepared`]).
 
 use std::collections::BTreeMap;
 
@@ -658,14 +659,25 @@ impl core::fmt::Debug for VaultSession {
     }
 }
 
+/// The parts of a [`PreparedVault`] that nothing else stores (see [`Client::keep_prepared`]).
+#[derive(serde::Deserialize)]
+struct KeptPrepared {
+    key: String,
+    blob: String,
+    snapshot: String,
+    slot: String,
+    enrol: String,
+}
+
 /// A prepared vault creation: the session plus the recovery key shown to
 /// the person exactly once, before any network call has happened. The app
 /// shows the key, gets confirmation it was kept, then calls
-/// [`Client::commit_create`]. The recovery key is never stored by Delu Sync.
+/// [`Client::commit_create`]. The recovery key is stored only while the copy waits to be
+/// turned on, and only when asked ([`Client::keep_prepared`]).
 pub struct PreparedVault {
     /// The creator session (identity and vault key already stored locally).
     pub session: VaultSession,
-    /// The generated recovery key, shown once and never stored by Delu Sync.
+    /// The generated recovery key.
     pub recovery_key: RecoveryKey,
     /// Snapshot blob id chosen at prepare time: commit retries reuse it
     /// (verification N2), so a repeat commit cannot publish a second root.
@@ -1223,6 +1235,75 @@ impl<'a, R: RandomSource + Send> Client<'a, R> {
         {
             return Ok(None);
         }
+        self.stored_session(vault_id).await
+    }
+
+    /// Keeps a prepared copy, its recovery key included, in the secret store, so that
+    /// the key a person was shown still works after "Not now" or a restart. The caller
+    /// remembers the vault id, and calls [`Client::forget_kept`] once sync is on;
+    /// [`Client::discard_prepared`] removes it too.
+    ///
+    /// # Errors
+    /// [`ClientError::Transport`] on storage failure.
+    pub async fn keep_prepared(&mut self, prepared: &PreparedVault) -> Result<(), ClientError> {
+        // Never logged or written to a file: it holds the recovery key.
+        let text = serde_json::json!({
+            "key": prepared.recovery_key.to_code(),
+            "blob": prepared.snapshot_blob_id.to_string(),
+            "snapshot": b64_encode(&prepared.snapshot_sealed),
+            "slot": b64_encode(&prepared.slot.slot),
+            "enrol": b64_encode(&prepared.slot.enrol_public),
+        })
+        .to_string();
+        let key = secret_key(prepared.session.vault_id, "kept");
+        Ok(self.secrets.set(&key, SecretValue::new(text)).await?)
+    }
+
+    /// The copy [`Client::keep_prepared`] kept for `vault_id`, if there is one.
+    ///
+    /// # Errors
+    /// [`ClientError`] on storage failure or a malformed stored record.
+    pub async fn kept_prepared(
+        &mut self,
+        vault_id: VaultId,
+    ) -> Result<Option<PreparedVault>, ClientError> {
+        let Some(stored) = self.secrets.get(&secret_key(vault_id, "kept")).await? else {
+            return Ok(None);
+        };
+        let kept: KeptPrepared =
+            serde_json::from_str(stored.expose()).map_err(|_| ClientError::BadResponse)?;
+        let code = Zeroizing::new(kept.key);
+        let Some(mut session) = self.stored_session(vault_id).await? else {
+            return Ok(None);
+        };
+        // As [`Client::prepare_vault`] hands it out: no head until it is committed.
+        session.head_manifest_id = None;
+        Ok(Some(PreparedVault {
+            recovery_key: RecoveryKey::parse(&code).map_err(|_| ClientError::BadResponse)?,
+            snapshot_blob_id: kept.blob.parse().map_err(|_| ClientError::BadResponse)?,
+            snapshot_sealed: b64_decode(&kept.snapshot)?,
+            slot: SealedSlot {
+                slot: b64_decode(&kept.slot)?,
+                enrol_public: *decode32_zeroizing(&kept.enrol)?,
+                recovery_public: session.recovery_public,
+            },
+            session,
+        }))
+    }
+
+    /// Removes the kept copy of `vault_id`: sync is on, and the key is the person's alone.
+    ///
+    /// # Errors
+    /// [`ClientError::Transport`] on storage failure.
+    pub async fn forget_kept(&mut self, vault_id: VaultId) -> Result<(), ClientError> {
+        Ok(self.secrets.delete(&secret_key(vault_id, "kept")).await?)
+    }
+
+    /// What this device stored of a vault, whether or not it was committed.
+    async fn stored_session(
+        &mut self,
+        vault_id: VaultId,
+    ) -> Result<Option<VaultSession>, ClientError> {
         let stored = self.secrets.get(&secret_key(vault_id, "identity")).await?;
         let wrapped = self.secrets.get(&secret_key(vault_id, "vault-key")).await?;
         let Some(stored) = stored else {
@@ -1297,7 +1378,7 @@ impl<'a, R: RandomSource + Send> Client<'a, R> {
     /// # Errors
     /// [`ClientError::Transport`] on storage failure.
     pub async fn discard_prepared(&mut self, vault_id: VaultId) -> Result<(), ClientError> {
-        for part in ["pending", "identity", "vault-key", "roster", "head"] {
+        for part in ["pending", "identity", "vault-key", "roster", "head", "kept"] {
             self.secrets.delete(&secret_key(vault_id, part)).await?;
         }
         Ok(())
@@ -1335,7 +1416,15 @@ impl<'a, R: RandomSource + Send> Client<'a, R> {
                 self.load_session(vault_id).await
             }
             Ok(_) | Err(ClientError::Rejected { status: 404, .. }) => {
-                self.discard_prepared(vault_id).await?;
+                // A kept copy waits for the person: its key is the one they saved.
+                if self
+                    .secrets
+                    .get(&secret_key(vault_id, "kept"))
+                    .await?
+                    .is_none()
+                {
+                    self.discard_prepared(vault_id).await?;
+                }
                 Ok(None)
             }
             Err(e) => Err(e),

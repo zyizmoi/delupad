@@ -36,7 +36,7 @@ impl Step {
             Self::TryNow => "Try now",
             Self::TryAgain => "Try again",
             Self::Join => "Join\u{2026}",
-            Self::UseKey | Self::OpenKey => "Use key\u{2026}",
+            Self::UseKey | Self::OpenKey => "Restore\u{2026}",
             Self::KeepCopy => "Keep the copy",
             Self::TurnOff => "Turn off",
             Self::Merge => "Merge and sync",
@@ -79,6 +79,8 @@ pub(super) fn steps(why: &DeluFailure) -> &'static [Step] {
         F::VaultDeleting { by_key: false, .. } => &[Step::KeepCopy, Step::Join, Step::TurnOff],
         F::ServerWentBack => &[Step::Merge],
         F::UncheckedKey | F::NothingReadable | F::RootRefused => &[Step::TryNow, Step::NewCopy],
+        // A new copy is how old versions are cleared.
+        F::ServerFull => &[Step::NewCopy, Step::TryNow],
         F::MassDeletePaused(_) => &[Step::Restore, Step::DeleteEverywhere],
         // The other ways back have rows of their own under "Get back in".
         F::KeyLost => &[Step::TryAgain],
@@ -91,7 +93,6 @@ pub(super) fn steps(why: &DeluFailure) -> &'static [Step] {
         | F::Unreachable
         | F::AlreadyActive
         | F::RateLimited { .. }
-        | F::ServerFull
         | F::DamagedState
         | F::DailyLimit
         | F::ServerLimit
@@ -113,9 +114,20 @@ fn words(why: &DeluFailure, host: &str, synced: Option<&str>, back: &[&str]) -> 
             )
         }
         F::ServerFull => {
-            "Your server is full. Your changes are kept here and go out when there is room."
-                .to_owned()
+            // Only Cloudflare's own account is known not to charge for it.
+            let free = if prefs::get().delu_cf_worker.is_empty() {
+                ""
+            } else {
+                "You won\u{2019}t be charged. "
+            };
+            format!(
+                "Your server is full. {free}Changes are saved on this device. Start a new copy to clear old versions and free up space."
+            )
         }
+        F::DailyLimit => format!(
+            "You\u{2019}ve reached Cloudflare\u{2019}s free daily limit. You won\u{2019}t be charged. Changes are saved on this device and will sync after {}.",
+            super::model::utc_midnight_at(crate::time::local_offset())
+        ),
         F::ClockSkew => {
             "This device\u{2019}s clock looks wrong. Set the date and time, then try again."
                 .to_owned()
@@ -174,8 +186,7 @@ fn words(why: &DeluFailure, host: &str, synced: Option<&str>, back: &[&str]) -> 
             "Something went wrong while syncing, and your notes here are unchanged.".to_owned()
         }
         // About the server's host or its version, or a Recover: said the same everywhere.
-        F::DailyLimit
-        | F::ServerLimit
+        F::ServerLimit
         | F::OldServer
         | F::KeyOwed { .. }
         | F::RecoveredElsewhere
@@ -209,7 +220,11 @@ mod tests {
         use DeluFailure as F;
         use Step::*;
         let table: [(F, &str, &[Step]); 32] = [
-            (F::DailyLimit, "Your sync server has used up", &[TryNow]),
+            (
+                F::DailyLimit,
+                "You\u{2019}ve reached Cloudflare\u{2019}s free daily limit.",
+                &[TryNow],
+            ),
             (F::ServerLimit, "Your sync server ran over", &[TryNow]),
             (F::OldServer, "Your sync server is older", &[TryNow]),
             (
@@ -217,7 +232,7 @@ mod tests {
                 "Can\u{2019}t reach sync.example.com. Last synced yesterday.",
                 &[TryNow],
             ),
-            (F::ServerFull, "Your server is full.", &[TryNow]),
+            (F::ServerFull, "Your server is full.", &[NewCopy, TryNow]),
             (
                 F::ClockSkew,
                 "This device\u{2019}s clock looks wrong.",
