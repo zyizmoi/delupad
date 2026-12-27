@@ -671,6 +671,17 @@ fn a_new_password_is_asked_to_be_kept_before_the_server_takes_it() {
     assert!(fake.given_back());
 }
 
+/// Cloudflare answers with the old password for some seconds after it took the new one.
+#[test]
+fn a_reset_is_done_only_when_the_server_takes_the_new_password() {
+    let (fake, target) = made(|w| w.late_password = 4);
+    let states = change(&fake, Change::ResetPassword, target);
+    assert!(states.contains(&State::Connecting), "{states:?}");
+    assert_eq!(states.last(), Some(&State::Changed), "{states:?}");
+    let world = fake.world.lock().unwrap();
+    assert_eq!((world.late_password, world.good_answers), (0, 3));
+}
+
 #[test]
 fn cancel_while_the_password_is_being_kept_changes_nothing() {
     let (fake, target) = made(|_| {});

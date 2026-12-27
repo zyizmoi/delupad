@@ -345,11 +345,7 @@ impl Flow {
         }
         let password = SecretValue::new(hex(&random::<16>()?));
         self.keep(Some(&address), &password).await?;
-        self.set_password(api, &worker, &password).await?;
-        // The server has the new password now, whatever the wait says: there is no way back,
-        // and a cancel is too late.
-        self.tell(State::Connecting);
-        let _ = self.ready(api, &address, &password, true).await;
+        self.set_password(api, &worker, &address, &password).await?;
         Ok(Server {
             address,
             password,
@@ -386,9 +382,11 @@ impl Flow {
         match change {
             Change::Update => self.update(api, &account, &worker).await,
             Change::ResetPassword => {
+                let name = self.workers_dev_name(api, &account).await?;
+                let address = self.address(worker.name(), &name);
                 let password = SecretValue::new(hex(&random::<16>()?));
                 self.keep(None, &password).await?;
-                self.set_password(api, &worker, &password).await
+                self.set_password(api, &worker, &address, &password).await
             }
             Change::Remove => {
                 self.go_on()?;
@@ -432,16 +430,24 @@ impl Flow {
             .await
     }
 
+    /// Gives a server that is there its new password, and waits until it takes it: for some
+    /// seconds Cloudflare still answers with the one before.
     async fn set_password(
         &mut self,
         api: &Api,
         worker: &Worker,
+        address: &str,
         password: &SecretValue,
     ) -> Result<(), Why> {
         self.go_on()?;
         self.tell(State::SettingUp);
         self.write(api, Call::SetPassword { worker, password })
-            .await
+            .await?;
+        // The server has the new password now, whatever the wait says: there is no way back,
+        // and a cancel is too late.
+        self.tell(State::Connecting);
+        let _ = self.ready(api, address, password, true).await;
+        Ok(())
     }
 
     /// A request that changes a server that was there. Only a refusal is known to have left
