@@ -1,6 +1,6 @@
 # Your own sync server on Cloudflare
 
-Status: design, 24 December 2026, with what the first try of the server on a real account showed on 26 December. The app's button is not built. Cloudflare's side is from its documentation, ours from the code, local runs and that try.
+Status: design, 24 December 2026, with what tries on a real account showed on 26 and 27 December: the server works there, and so does the sign-in the button stands on. The app's button is not built. Cloudflare's side is from its documentation and those tries, ours from the code and local runs.
 
 **In short.** Cloudflare's own Deploy button is the wrong one for most people: it also needs a GitHub or GitLab account, and it leaves a copy that does not update. Since June 2026 an app can do the same after [one Cloudflare sign-in](https://developers.cloudflare.com/fundamentals/oauth/create-an-oauth-client/). So the button belongs in Delupad: **Set up with Cloudflare**. The server still runs in the person's own account.
 
@@ -14,7 +14,7 @@ Status: design, 24 December 2026, with what the first try of the server on a rea
 
 ## What a person sees
 
-**In Delupad:** press Set up with Cloudflare. In the browser, sign in, or sign up with an email and a password. Press Allow. Back in Delupad, address and setup password are filled in.
+**In Delupad:** press Set up with Cloudflare. In the browser, sign in, or sign up with an email and a password. Tick the account (no box is ticked for you, and we found no way to do it from the link), press Review permissions, then Authorize. Back in Delupad, address and setup password are filled in. Delupad says "tick your account" before the browser opens.
 
 **With Cloudflare's button:** the same sign-in; sign in to GitHub or GitLab and let Cloudflare in; choose names; paste a password; deploy; wait; copy the address; type both in Delupad.
 
@@ -64,14 +64,24 @@ A first test server was put up on 12 December. On 26 December one was tried on t
 
 On 27 December a Mac and an Android phone synced for an hour and a half against the same Worker in Cloudflare's own runtime on a Mac, with no account. New notes, edits, renames, moves and deletes went both ways, a clash and a stopped server lost nothing, 60 notes left on the phone arrived at the Mac's first look, and Recover filled an empty folder. After every step the two folders were the same, byte for byte. Not tried there: closing and opening the Mac app with sync on, and accents typed in two forms.
 
+**The sign-in was tried on 27 December, with a private client**, by a script and Delupad's sync engine, without the app. From the press to a working server took 11 seconds. Two clients and a third by the recovery key held the same files after every step, an update kept the notes and the password, and removing the server and giving the permission back both worked. What the button must be built for:
+
+- **The scope is `workers-scripts.admin`**, "Workers: Admin" in the dashboard. It is enough for every step. It covers every Worker in the ticked account; Cloudflare has nothing narrower that may make one.
+- Code flow with PKCE, no secret. The permission lasts an hour, no refresh token comes, and giving it back works at once.
+- **For some seconds a new address can answer 404 again after it has answered well.** A 404 without our own error code means "not ready yet": ask again for about a minute.
+- The upload overwrites a Worker of the same name. List first, and never touch one we did not make.
+- A person can tick several accounts. One goes on, several ask which one.
+- An update sends the server without the password and keeps it (`keep_bindings`).
+- Until the client's domain is verified, Cloudflare's page shows a warning.
+
 Still open:
 
-- the same changes between two devices on a real account;
+- Cancel on Cloudflare's page, an account with no `workers.dev` name, an update to a different version;
 - the daily limit and a full database;
 - the timer that deletes a library after 7 days;
 - whether old files really go after a removal or a library delete;
 - what stored logs would hold (logging was never turned on);
-- the Cloudflare sign-in client, and whether one permission is enough to deploy.
+- a public sign-in client, used by someone outside the account.
 
 A further try makes a Worker with its storage, its secrets and three rate limits, uses made-up notes only, and is removed afterwards.
 
