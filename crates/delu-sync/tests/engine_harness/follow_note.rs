@@ -109,6 +109,9 @@ struct Run {
     renamed: BTreeSet<usize>,
     /// How many times a note was given each name.
     wanted: BTreeMap<String, usize>,
+    /// The names a note with no line of its own, such as one from the template, was moved
+    /// between: what joins two notes by name can reach them through it.
+    carried: Vec<(String, String)>,
     /// Devices whose last round was cut.
     cut: BTreeSet<usize>,
     lines: usize,
@@ -193,6 +196,13 @@ impl Run {
         }
     }
 
+    /// Before a file moves from `from` to `to`.
+    fn carries(&mut self, d: usize, from: &str, to: &str) {
+        if marks(&self.w.read(d, from)).is_empty() {
+            self.carried.push((unnumbered(from), unnumbered(to)));
+        }
+    }
+
     fn synced(&mut self, d: usize) {
         self.unsent.retain(|_, maker| *maker != d);
         self.cut.remove(&d);
@@ -233,6 +243,7 @@ impl Run {
                 if from == to || self.taken(d, &to, &from) {
                     return Ok(());
                 }
+                self.carries(d, &from, &to);
                 move_file(&self.w, d, &from, &to);
                 self.renamed(d, &to);
             }
@@ -263,6 +274,8 @@ impl Run {
                 if a == b || self.cut.contains(&d) {
                     return Ok(());
                 }
+                self.carries(d, &a, &b);
+                self.carries(d, &b, &a);
                 move_file(&self.w, d, &a, "aside.md");
                 move_file(&self.w, d, &b, &a);
                 move_file(&self.w, d, "aside.md", &b);
@@ -323,6 +336,7 @@ impl Run {
                 if self.taken(d, &to, "") || self.gone.contains(&(d, delu_sync::fold(&from))) {
                     return Ok(());
                 }
+                self.carries(d, &from, &to);
                 move_file(&self.w, d, &from, &to);
                 self.renamed(d, &to);
                 self.aside.insert((d, self.born.len()));
@@ -381,6 +395,22 @@ impl Run {
         Ok(())
     }
 
+    /// The names, unnumbered, that lead to the note with mark `n`.
+    fn names_of(&self, n: usize) -> BTreeSet<String> {
+        let mut names: BTreeSet<String> =
+            self.born[n].iter().map(|path| unnumbered(path)).collect();
+        let mut had = 0;
+        while had != names.len() {
+            had = names.len();
+            for (from, to) in &self.carried {
+                if names.contains(from) || names.contains(to) {
+                    names.extend([from.clone(), to.clone()]);
+                }
+            }
+        }
+        names
+    }
+
     fn settled(&mut self) -> Result<(), TestCaseError> {
         let count = self.w.devices.len();
         for _ in 0..6 {
@@ -426,10 +456,8 @@ impl Run {
                 unseen.retain(|&b| {
                     let pair = (a.min(b), a.max(b));
                     // Sync numbers a note on its own, and another can then be made at that name.
-                    let named = |n: usize| -> BTreeSet<String> {
-                        self.born[n].iter().map(|path| unnumbered(path)).collect()
-                    };
-                    let near = !named(a).is_disjoint(&named(b)) || self.joined.contains(&pair);
+                    let near = !self.names_of(a).is_disjoint(&self.names_of(b))
+                        || self.joined.contains(&pair);
                     reached.extend(near.then_some(b));
                     !near
                 });
@@ -517,6 +545,7 @@ fn replay(devices: usize, folding: usize, ops: &[Op]) -> Result<(), TestCaseErro
         replaced: BTreeSet::new(),
         renamed: BTreeSet::new(),
         wanted: BTreeMap::new(),
+        carried: Vec::new(),
         cut: BTreeSet::new(),
         lines: 0,
     };
