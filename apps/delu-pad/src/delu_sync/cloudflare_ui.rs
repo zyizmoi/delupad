@@ -444,7 +444,7 @@ impl Workspace {
     }
 
     /// A sheet of the set-up as a picture draws it, under the drawing's name for it.
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "macos"))]
     pub(crate) fn dsync_cf_show_for_test(&mut self, name: &str, cx: &mut Context<Self>) {
         let mut job = None;
         let ended = |problem, left_behind| Stage::Ended {
