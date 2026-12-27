@@ -62,9 +62,11 @@ A first test server was put up on 12 December. On 26 December one was tried on t
 - A request to a rested server took about 0.3 s, a warm one about 30 ms. A timer set by a pairing fired.
 - [Invocation logs keep the request address](https://developers.cloudflare.com/workers/observability/logs/workers-logs/), and ours carries the library ID. **So logging stays off.**
 
+On 27 December a Mac and an Android phone synced for an hour and a half against the same Worker in Cloudflare's own runtime on a Mac, with no account. New notes, edits, renames, moves and deletes went both ways, a clash and a stopped server lost nothing, 60 notes left on the phone arrived at the Mac's first look, and Recover filled an empty folder. After every step the two folders were the same, byte for byte. Not tried there: closing and opening the Mac app with sync on, and accents typed in two forms.
+
 Still open:
 
-- changes between two devices against the Worker: edit, rename, delete, leaving, a clash, the network off and on, Recover;
+- the same changes between two devices on a real account;
 - the daily limit and a full database;
 - the timer that deletes a library after 7 days;
 - whether old files really go after a removal or a library delete;
