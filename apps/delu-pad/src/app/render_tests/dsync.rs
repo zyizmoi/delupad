@@ -63,6 +63,9 @@ pub(super) fn delu_prefs(on: bool, root: &std::path::Path) {
         // The restored-server tests point the app at their server.
         p.delu_vault_origin = String::new();
         p.delu_stop = None;
+        p.delu_half = None;
+        p.delu_cf_account = String::new();
+        p.delu_cf_worker = String::new();
     });
 }
 
@@ -88,16 +91,18 @@ fn every_sheet_says_what_it_is_and_what_it_offers(cx: &mut TestAppContext) {
     delu_prefs(true, &root);
     let _ = crate::delu_sync::prefs::update(|p| p.delu_vault_origin = ORIGIN.into());
     open_page(&ws, cx, "sync", false);
-    let sheets: [(u8, &[&str]); 20] = [
-        (0, &["Where is your server?", "Address", "Cancel", "Next"]),
+    let sheets: [(u8, &[&str]); 19] = [
+        (
+            0,
+            &["Connect to your own server", "Address", "Cancel", "Next"],
+        ),
         (
             1,
             &[
-                "Keep your recovery key",
+                "Save your recovery key",
                 "Save as file\u{2026}",
-                "I have kept it somewhere safe, and not only on this device",
+                "Write it down instead",
                 "Not now",
-                "Turn on sync",
             ],
         ),
         (
@@ -126,7 +131,7 @@ fn every_sheet_says_what_it_is_and_what_it_offers(cx: &mut TestAppContext) {
                 "Join from another device",
                 "Invite",
                 "Paste",
-                "8 digits",
+                "8-digit code",
                 "Cancel",
                 "Ask to join",
             ],
@@ -144,11 +149,11 @@ fn every_sheet_says_what_it_is_and_what_it_offers(cx: &mut TestAppContext) {
         (
             9,
             &[
-                "Open the synced copy with your key",
+                "Restore with your recovery key",
                 "Recovery key",
                 "Delete the synced copy\u{2026}",
                 "Cancel",
-                "Open",
+                "Restore",
             ],
         ),
         (
@@ -190,13 +195,13 @@ fn every_sheet_says_what_it_is_and_what_it_offers(cx: &mut TestAppContext) {
                 "12 notes here are in the synced copy too.",
                 "are the same and stay as they are",
                 "differ: where both changed, both versions stay in the note and you choose",
-                "Sent",
-                "It never gets",
+                "End-to-end encrypted",
+                "What syncs",
                 "Not now",
                 "Start syncing",
             ],
         ),
-        (16, &["Where is your server?", "Setup password"]),
+        (16, &["Connect to your own server", "Setup password"]),
         (
             20,
             &[
@@ -207,15 +212,6 @@ fn every_sheet_says_what_it_is_and_what_it_offers(cx: &mut TestAppContext) {
         (
             21,
             &["The digits typed there didn\u{2019}t match.", "New invite"],
-        ),
-        (
-            19,
-            &[
-                "What sync.example.com gets",
-                "None of your notes are sent until the last step.",
-                "Not now",
-                "Next",
-            ],
         ),
     ];
     for (which, words) in sheets {
@@ -361,7 +357,7 @@ fn the_settings_rows_say_what_sync_is_doing(cx: &mut TestAppContext) {
             "Not syncing",
             "Another device removed this one. Your notes here are unchanged.",
             "Not syncing, Join\u{2026}",
-            "Not syncing, Use key\u{2026}",
+            "Not syncing, Restore\u{2026}",
             "Not syncing, Make a new copy\u{2026}",
             "Not syncing, Turn off",
         ],
@@ -423,7 +419,7 @@ fn delete_then_turn_on_reaches_set_up(cx: &mut TestAppContext) {
         "turning on after delete must clear the deleting state (vault binding kept: {:?})",
         after.delu_vault_id
     );
-    assert_says(cx, &ws, &["Where is your server?", "Cancel"]);
+    assert_says(cx, &ws, &["Connect to your own server", "Cancel"]);
     close(&ws, cx);
 }
 
@@ -2758,8 +2754,11 @@ mod restored_server {
                 .update(app.cx, |w, cx| w.dsync_key_start_over_open(cx));
             typed(app, |ui| &ui.delu_recovery, &key);
             app.press("delu-start-over-go");
-            app.cx
-                .update(|_, cx| cx.global_mut::<SyncUi>().kept_recovery = true);
+            app.cx.update(|_, cx| {
+                let ui = cx.global_mut::<SyncUi>();
+                ui.key_saved = Some("Written down".into());
+                ui.kept_recovery = true;
+            });
             app.ws.update(app.cx, |_, cx| cx.notify());
             tick(app);
             session
@@ -3173,7 +3172,7 @@ mod restored_server {
         use delu_crypt::{PairContext, PairingId, RecoveryKey, VaultId, device_fingerprint};
         use delu_ports::{MemorySecretStore, SecretStore as _};
         use delu_sync::client::{ClientError, DeviceIdentity, InviteEnd, VaultSession};
-        use delu_sync_server::{CreationGate, VaultState};
+        use delu_sync_server::CreationGate;
         use futures::executor::block_on;
         use gpui::{Entity, Focusable as _, Role, TestAppContext};
 
@@ -3480,6 +3479,8 @@ mod restored_server {
             let session = create(&app.http, &app.secrets);
             app.bind(session.vault_id);
             app.sync();
+            // One device: the server's own rows are behind one.
+            app.press("delu-server-show");
             app.press("delu-delete-vault");
             assert_eq!(sheet(&mut app).0, DeluSheet::DeleteVault);
             type_into(&mut app, |ui| &ui.delu_delete, "delete it", false);
@@ -3960,11 +3961,14 @@ mod restored_server {
             };
             ends_in(&mut app, 500);
             let said = heard(&mut app);
-            assert!(said.iter().any(|n| n == "Good for 0:01"), "{said:#?}");
+            assert!(said.iter().any(|n| n == "Expires in 0:01"), "{said:#?}");
             ends_in(&mut app, 0);
             assert_says_end(&mut app, "Time is up.");
             let said = heard(&mut app);
-            assert!(!said.iter().any(|n| n.starts_with("Good for")), "{said:#?}");
+            assert!(
+                !said.iter().any(|n| n.starts_with("Expires in")),
+                "{said:#?}"
+            );
         }
 
         /// The new device's side of an invite the app has on screen.
@@ -4191,9 +4195,13 @@ mod restored_server {
                 .update(|_, cx| cx.global::<SyncUi>().recovery_text.clone())
         }
 
+        /// The key saved and the tick made, as the two sheets have a person do.
         fn keep(app: &mut App<'_>) {
-            app.cx
-                .update(|_, cx| cx.global_mut::<SyncUi>().kept_recovery = true);
+            app.cx.update(|_, cx| {
+                let ui = cx.global_mut::<SyncUi>();
+                ui.key_saved = Some("Written down".into());
+                ui.kept_recovery = true;
+            });
             app.ws.update(app.cx, |_, cx| cx.notify());
         }
 
@@ -4272,7 +4280,7 @@ mod restored_server {
             assert!(!saved(&app, "sync.example.com"));
 
             type_into(&mut app, |ui| &ui.delu_secret, "right", true);
-            assert_eq!(sheet(&mut app), (DeluSheet::Sends, None));
+            assert_eq!(sheet(&mut app), (DeluSheet::Recovery, None));
             assert!(saved(&app, "sync.example.com"));
             assert_only_asked(&app);
         }
@@ -4284,7 +4292,6 @@ mod restored_server {
             let mut app = unset(cx);
             app.http.server.lock().unwrap().net.no_creation_route = true;
             ask(&mut app, ORIGIN);
-            app.press("delu-sends-next");
             assert_eq!(sheet(&mut app), (DeluSheet::Recovery, None));
             keep(&mut app);
             app.press("delu-rec-finish");
@@ -4292,31 +4299,87 @@ mod restored_server {
             app.assert_synced();
         }
 
-        /// Slice 3: leaving at any step leaves nothing on the server.
+        /// The record of the key kept for the copy `vault`, in the keychain.
+        fn kept(app: &App<'_>, vault: &str) -> bool {
+            let key = format!("delu-sync/{vault}/kept");
+            block_on(app.secrets.get(&key)).expect("store").is_some()
+        }
+
+        fn half_vault() -> String {
+            prefs::get()
+                .delu_half
+                .map(|half| half.vault)
+                .unwrap_or_default()
+        }
+
+        /// The key shown is the same after "Not now" and after a restart, until sync is on;
+        /// then its kept copy goes.
         #[gpui::test]
-        fn not_now_at_any_step_leaves_nothing_on_the_server(cx: &mut TestAppContext) {
+        fn the_key_stays_the_same_until_sync_is_on(cx: &mut TestAppContext) {
             let _serial = serial_guard();
             let mut app = unset(cx);
-            for (step, way_out) in [
-                (1, "delu-setup-cancel"),
-                (2, "delu-sends-not-now"),
-                (3, "delu-rec-not-now"),
-            ] {
-                turn_on(&mut app);
-                if step > 1 {
-                    type_into(&mut app, |ui| &ui.delu_server_own, ORIGIN, true);
-                }
-                if step > 2 {
-                    app.press("delu-sends-next");
-                    assert_eq!(sheet(&mut app), (DeluSheet::Recovery, None));
-                }
-                app.press(way_out);
-                assert_eq!(sheet(&mut app).0, DeluSheet::None, "step {step}");
-                assert!(key_shown(&mut app).is_empty(), "step {step}");
-                let p = prefs::get();
-                assert!(!p.delu_enabled && p.delu_vault_id.is_empty(), "step {step}");
-            }
-            assert_only_asked(&app);
+            turn_on(&mut app);
+            app.press("delu-setup-cancel");
+            assert_eq!(sheet(&mut app).0, DeluSheet::None);
+            assert!(prefs::get().delu_half.is_none());
+
+            ask(&mut app, ORIGIN);
+            let key = key_shown(&mut app);
+            assert!(!key.is_empty());
+            let vault = half_vault();
+            assert!(kept(&app, &vault));
+            app.press("delu-rec-not-now");
+            assert_eq!(sheet(&mut app).0, DeluSheet::None);
+            assert!(key_shown(&mut app).is_empty());
+
+            app.press("delu-continue");
+            assert_eq!(sheet(&mut app), (DeluSheet::Recovery, None));
+            assert_eq!(key_shown(&mut app), key);
+            app.press("delu-key-paper");
+            app.press("delu-key-written");
+            app.press("delu-rec-not-now");
+
+            // A restart: the settings are read again from the file, and nothing is in memory.
+            prefs::forget_for_test();
+            app.ws.update(app.cx, |_, cx| cx.notify());
+            let said = heard(&mut app);
+            let saved = "You\u{2019}ve saved your key. It works once sync is on.";
+            assert!(said.iter().any(|name| name.contains(saved)), "{said:#?}");
+            app.press("delu-continue");
+            assert_eq!(key_shown(&mut app), key);
+            app.press("delu-kept");
+            app.press("delu-rec-finish");
+            assert_eq!(sheet(&mut app), (DeluSheet::None, None));
+            app.assert_synced();
+            assert!(prefs::get().delu_half.is_none());
+            assert!(
+                !kept(&app, &vault),
+                "the key is still kept after sync is on"
+            );
+            assert!(
+                !serde_json::to_string(&prefs::get())
+                    .expect("json")
+                    .contains(&key)
+            );
+        }
+
+        /// Connecting another server drops the key shown for the one before.
+        #[gpui::test]
+        fn another_server_drops_the_kept_key(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = unset(cx);
+            ask(&mut app, ORIGIN);
+            let vault = half_vault();
+            app.press("delu-rec-not-now");
+            app.press("delu-own-server");
+            type_into(
+                &mut app,
+                |ui| &ui.delu_server_own,
+                "https://other.example.com",
+                true,
+            );
+            assert_ne!(half_vault(), vault);
+            assert!(!kept(&app, &vault), "the old server's key is still kept");
         }
 
         /// As on a device that has never synced: no keys, no library, no server,
@@ -4392,7 +4455,6 @@ mod restored_server {
             let mut leaks = watch(&["made-up-unused-secret"]);
             let mut app = unset(cx);
             ask(&mut app, ORIGIN);
-            app.press("delu-sends-next");
             let key = key_shown(&mut app);
             watch_key(&mut leaks, &key);
             // Print is offered only where the app can print.
@@ -4697,7 +4759,6 @@ mod restored_server {
             let _serial = serial_guard();
             let mut app = unset(cx);
             ask(&mut app, ORIGIN);
-            app.press("delu-sends-next");
             keep(&mut app);
             press_then_leave_the_folder(&mut app, Workspace::dsync_recovery_finish);
             assert!(!prefs::get().delu_vault_id.is_empty());
@@ -5018,7 +5079,9 @@ mod restored_server {
             let folder = sync_page_over(&mut app, &dir);
             app.press("delu-recover-open");
             let name = folder.file_name().expect("a name").to_string_lossy();
-            let says = format!("The folder \u{201c}{name}\u{201d} will sync.");
+            let says = format!(
+                "The folder \u{201c}{name}\u{201d} will sync, including the notes already in it."
+            );
             let said = heard(&mut app);
             assert!(said.contains(&says), "{said:#?}");
             app.ws.update(app.cx, |w, cx| w.dsync_close_sheet(cx));
@@ -5105,7 +5168,6 @@ mod restored_server {
             let (mut app, session, key, files) = ten_synced(cx);
             another_folder(&mut app, &[("Own".to_owned(), "its own\n".to_owned())]);
             ask(&mut app, ORIGIN);
-            app.press("delu-sends-next");
             keep(&mut app);
             app.press("delu-rec-finish");
             assert_ne!(
@@ -5315,6 +5377,11 @@ mod restored_server {
                     });
                     app.ws.update(app.cx, open);
                     app.cx.run_until_parked();
+                    // The key sheet says the folder once the key is saved.
+                    app.ws.update(app.cx, |_, cx| {
+                        cx.global_mut::<SyncUi>().key_saved = Some("Saved".into());
+                        cx.notify();
+                    });
                     let said = heard(&mut app);
                     let found = said.iter().any(|n| n == says);
                     assert_eq!(found, told, "sheet {i}: {said:#?}");
@@ -5330,14 +5397,15 @@ mod restored_server {
             let _serial = serial_guard();
             let mut app = unset(cx);
             ask(&mut app, ORIGIN);
-            app.press("delu-sends-next");
+            app.press("delu-key-paper");
+            let shown = heard(&mut app);
+            app.press("delu-key-written");
             app.press("delu-rec-finish");
             assert_eq!(sheet(&mut app), (DeluSheet::Recovery, None));
             assert!(prefs::get().delu_vault_id.is_empty());
             assert_only_asked(&app);
-            let shown = heard(&mut app);
 
-            keep(&mut app);
+            app.press("delu-kept");
             app.press("delu-rec-finish");
             assert_eq!(sheet(&mut app), (DeluSheet::None, None));
             let library = prefs::get().delu_vault_id;
@@ -5371,11 +5439,12 @@ mod restored_server {
                 assert!(said.iter().any(|n| n == what), "no {what} in {said:#?}");
             };
             ask(&mut app, ORIGIN);
-            app.press("delu-sends-next");
             let key = key_shown(&mut app);
             assert!(!key.is_empty());
+            app.press("delu-key-paper");
             has(&mut app, ORIGIN);
             has(&mut app, &key);
+            app.press("delu-key-written");
             app.press("delu-kept");
             app.press("delu-rec-finish");
             assert_eq!(sheet(&mut app), (DeluSheet::None, None));
@@ -5411,11 +5480,11 @@ mod restored_server {
             let _serial = serial_guard();
             let mut app = unset(cx);
             ask(&mut app, ORIGIN);
-            app.press("delu-sends-next");
             let id = app.cx.update(|_, cx| {
                 let prepared = cx.global::<SyncUi>().prepared.as_ref();
                 prepared.expect("prepared").session.vault_id.as_bytes()
             });
+            app.press("delu-key-paper");
             let shown = format_fingerprint(&id);
             let said = heard(&mut app);
             assert!(said.contains(&shown), "no {shown} in {said:#?}");
@@ -5540,13 +5609,10 @@ mod restored_server {
         /// A "Turn on sync" that got halfway, then "Not now", leaves nothing on
         /// the server.
         #[gpui::test]
-        fn review_not_now_after_a_half_done_turn_on_leaves_nothing(cx: &mut TestAppContext) {
-            use delu_sync_server::Store as _;
-
+        fn review_a_half_done_turn_on_is_finished_with_the_same_key(cx: &mut TestAppContext) {
             let _serial = serial_guard();
             let mut app = unset(cx);
             ask(&mut app, ORIGIN);
-            app.press("delu-sends-next");
             let id = app.cx.update(|_, cx| {
                 let prepared = cx.global::<SyncUi>().prepared.as_ref();
                 prepared.expect("prepared").session.vault_id
@@ -5557,13 +5623,12 @@ mod restored_server {
             app.http.server.lock().unwrap().net.offline = false;
             app.press("delu-rec-not-now");
             pass(&mut app);
-            // Gone, or marked for deletion: the server's own delete has a grace.
-            let server = app.http.server.lock().unwrap();
-            let left = server.store.vault(&id).map(|v| v.state);
-            assert!(
-                matches!(left, None | Some(VaultState::Deleting { .. })),
-                "a synced copy is left on the server: {left:?}"
-            );
+            app.press("delu-continue");
+            keep(&mut app);
+            app.press("delu-rec-finish");
+            assert_eq!(sheet(&mut app), (DeluSheet::None, None));
+            assert_eq!(prefs::get().delu_vault_id, id.to_string());
+            app.assert_synced();
         }
 
         /// A setup password typed for one server is gone once set-up is left.
@@ -5722,7 +5787,8 @@ mod restored_server {
         use crate::input::TextFieldEvent;
         use crate::leak_check::{Watch, watch};
 
-        const OVERTAKEN: &str = "Another device already started over. Add this device to it with a code from that device.";
+        const OVERTAKEN: &str =
+            "Another device already made a new copy. Join it with an invite from that device.";
 
         /// A device whose library has synced once.
         fn synced(app: &mut App<'_>) -> VaultSession {
@@ -5795,8 +5861,11 @@ mod restored_server {
         }
 
         fn keep_and_finish(app: &mut App<'_>) {
-            app.cx
-                .update(|_, cx| cx.global_mut::<SyncUi>().kept_recovery = true);
+            app.cx.update(|_, cx| {
+                let ui = cx.global_mut::<SyncUi>();
+                ui.key_saved = Some("Written down".into());
+                ui.kept_recovery = true;
+            });
             app.press("delu-rec-finish");
         }
 
@@ -5908,7 +5977,6 @@ mod restored_server {
             }
 
             // Keep the recovery key, finish.
-            app.press("delu-sends-next");
             assert_eq!(
                 sheet(&mut app).0,
                 DeluSheet::Recovery,
@@ -5925,7 +5993,7 @@ mod restored_server {
             watch_keys(&mut leaks, "first", &load(&app.http, &app.secrets, first));
 
             // A phone joins with the code the app shows, and the person approves it.
-            say(&mut app, "Another phone or computer, Add\u{2026}");
+            app.press("delu-add-device");
             let (code, pairing) = app.cx.update(|_, cx| {
                 let ui = cx.global::<SyncUi>();
                 (ui.manual_code.clone(), ui.pairing_id_text.clone())
@@ -6882,6 +6950,9 @@ fn a_long_sync_sheet_scrolls_its_body_and_keeps_its_buttons(cx: &mut TestAppCont
     let _serial = serial_guard();
     let (ws, cx) = on_the_sync_page(cx);
     show(&ws, cx, 1);
+    cx.update(|_, cx| {
+        cx.global_mut::<crate::delu_sync::ui::SyncUi>().key_saved = Some("Saved".into())
+    });
     draw_arrived(cx, &ws, (320., 480.));
     let card = bounds(cx, "delu-sync-sheet");
     assert!(card.size.height <= gpui::px(480. * 0.85 + 0.5), "{card:?}");
@@ -7044,7 +7115,7 @@ fn the_not_syncing_row_keeps_its_switch_at_the_top_right(cx: &mut TestAppContext
         (DeluFailure::ServerWentBack, "delu-merge"),
         (DeluFailure::MassDeletePaused(12), "delu-mass-restore"),
         (DeluFailure::NewSigner, "delu-add-again"),
-        (DeluFailure::ServerFull, "delu-sync-now"),
+        (DeluFailure::ServerFull, "delu-start-over"),
     ] {
         set_stop(Some(why.clone()), &root);
         ws.update(cx, |_, cx| cx.notify());

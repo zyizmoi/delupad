@@ -40,6 +40,11 @@ macro_rules! off_ui {
 pub(crate) mod capability;
 #[cfg(not(any(target_family = "wasm", target_os = "android")))]
 pub(crate) mod cloudflare;
+#[cfg(not(any(target_family = "wasm", target_os = "android")))]
+mod cloudflare_ui;
+#[cfg(any(target_family = "wasm", target_os = "android"))]
+#[path = "cloudflare_none.rs"]
+mod cloudflare_ui;
 pub(crate) mod gate;
 pub(crate) mod link;
 pub(crate) mod model;
@@ -66,9 +71,12 @@ mod compare_ui;
 mod invite_ui;
 mod not_syncing;
 mod page;
+mod pictures;
 mod recovery_page;
 mod recovery_ui;
 mod setup_ui;
+#[cfg(test)]
+pub(crate) use setup_ui::set_phone_for_test;
 mod sheet;
 pub(crate) mod ui;
 #[cfg(not(target_family = "wasm"))]

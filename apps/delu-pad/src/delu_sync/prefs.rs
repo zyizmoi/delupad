@@ -137,6 +137,26 @@ pub(crate) struct SyncPrefs {
     pub(crate) delu_stop: Option<DeluStop>,
     /// What the sync card says until the person closes the line (`None`: nothing).
     pub(crate) delu_line: Option<CardLine>,
+    /// Sync set up half-way: a server is there and sync is not on yet (`None`: not begun).
+    /// It holds no secret: the recovery key is in the keychain, under `vault`.
+    pub(crate) delu_half: Option<HalfWay>,
+    /// The Cloudflare account and Worker of the server Delupad made, for later changes to it.
+    pub(crate) delu_cf_account: String,
+    pub(crate) delu_cf_worker: String,
+}
+
+/// Where a set-up stopped.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct HalfWay {
+    /// The server's address.
+    pub(crate) server: String,
+    /// Delupad made the server, at Cloudflare.
+    pub(crate) cloudflare: bool,
+    /// The library ID of the prepared copy whose recovery key was shown (empty: none yet).
+    pub(crate) vault: String,
+    /// How the person said they kept that key, as the sheet words it (empty: not yet).
+    pub(crate) kept: String,
 }
 
 impl Default for SyncPrefs {
@@ -178,6 +198,9 @@ impl SyncPrefs {
             delu_starting_over: String::new(),
             delu_stop: None,
             delu_line: None,
+            delu_half: None,
+            delu_cf_account: String::new(),
+            delu_cf_worker: String::new(),
         }
     }
 }

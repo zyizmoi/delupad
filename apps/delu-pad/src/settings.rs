@@ -1639,7 +1639,7 @@ impl Page {
             Page::General => "Opening, saving, searching, writing and your folders.",
             Page::Appearance => "Theme, fonts and size. The preview shows your choice.",
             Page::Reader => "Delupad asks questions about your writing. It never writes for you.",
-            Page::Sync => "The same notes on all your devices, through your own server.",
+            Page::Sync => "The same notes on all your devices.",
             #[cfg(not(target_family = "wasm"))]
             Page::Sharing => {
                 "Links to your notes, from your own server. Anyone with a link can read the note."
@@ -4357,7 +4357,7 @@ impl Workspace {
 
     pub(crate) fn open_settings(&mut self, page: Page, cx: &mut Context<Self>) {
         if page == Page::Sync {
-            self.dsync_look(cx);
+            self.dsync_page_opened(cx);
         }
         // Leaving the Delu AI page empties its key field: an unsaved key
         // never waits readable (or dotted) on another page.
@@ -4530,7 +4530,11 @@ impl Workspace {
                                         .text_size(px(14.5))
                                         .line_height(px(21.))
                                         .text_color(crate::design::color::muted_foreground())
-                                        .child(page.intro_en()),
+                                        .child(if page == Page::Sync {
+                                            crate::delu_sync::ui::sync_intro()
+                                        } else {
+                                            page.intro_en()
+                                        }),
                                 )
                                 .child(body),
                         ),

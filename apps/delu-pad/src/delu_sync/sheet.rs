@@ -18,8 +18,9 @@ use crate::design::{Button, ButtonSize, Field, FieldSize, color, shadow};
 use crate::input::TextField;
 use crate::window_frame::RoundWindow as _;
 
-/// The desktop sheet's width.
+/// The desktop sheet's width, and that of one with three pages to show side by side.
 const WIDTH: f32 = 480.;
+const WIDE: f32 = 600.;
 /// The most of a phone's window a sheet takes before its body scrolls.
 const PHONE_SHARE: f32 = 0.85;
 
@@ -33,13 +34,19 @@ pub(super) struct WayOut {
 
 /// What one sheet says.
 pub(super) struct SheetContent {
-    /// Which step of how many this is ("2 of 3"), above the title.
-    pub(super) step: Option<&'static str>,
+    /// Setting up sync: the step of three this is, drawn above the title, and whether the
+    /// first one is a server of one's own.
+    pub(super) track: Option<(usize, bool)>,
     pub(super) title: SharedString,
     pub(super) description: Option<SharedString>,
     /// The action needs care (it lets a device in, or deletes): the keyboard starts on the way
     /// out and the sheet is announced as an alert.
     pub(super) careful: bool,
+    /// Wider on a desktop, for the pictures of three pages.
+    pub(super) wide: bool,
+    /// Something is under way that a press outside must not stop. Escape and Back still do
+    /// what the way out does.
+    pub(super) stays: bool,
     pub(super) body: Vec<AnyElement>,
     /// What the action waits on: kept with the buttons, so a sheet that
     /// scrolls never shows a grey button and hides why.
@@ -101,10 +108,12 @@ pub(super) fn frame(
         press,
     } = way_out;
     let SheetContent {
-        step,
+        track,
         title,
         description,
         careful,
+        wide,
+        stays,
         body,
         pinned,
         action,
@@ -172,13 +181,10 @@ pub(super) fn frame(
         .flex()
         .flex_col()
         .gap(px(4.))
-        .children(step.map(|step| {
+        .children(track.map(|(current, own)| {
             div()
-                .font_family(crate::theme::MONO_FONT)
-                .text_size(px(11.))
-                .line_height(px(14.))
-                .text_color(delu::color(Token::Ink3))
-                .child(step)
+                .pb(px(12.))
+                .child(super::pictures::track(current, own))
         }))
         .child(title_el)
         .children(description.map(|text| {
@@ -188,8 +194,21 @@ pub(super) fn frame(
                 .text_color(delu::color(Token::Ink3))
                 .child(text)
         }));
+    // A sheet too tall scrolls above its buttons, and a line then says where they begin.
+    let scroll = cx.global::<super::ui::SyncUi>().scroll.clone();
+    let long = scroll.max_offset().y > px(0.);
+    window.on_next_frame({
+        let scroll = scroll.clone();
+        move |window, _| {
+            if (scroll.max_offset().y > px(0.)) != long {
+                window.refresh();
+            }
+        }
+    });
+    let foot = foot.when(long, |d| d.border_t_1().border_color(color::border()));
     let scrolls = div()
         .id("delu-sync-sheet-body")
+        .track_scroll(&scroll)
         .debug_selector(|| "sync-sheet-body".into())
         .min_h_0()
         .overflow_y_scroll()
@@ -247,7 +266,7 @@ pub(super) fn frame(
                             .mt(px(8.)),
                     )
             } else {
-                d.w(px(WIDTH.min(width - 24.)))
+                d.w(px(if wide { WIDE } else { WIDTH }.min(width - 24.)))
                     .rounded(px(14.))
                     .shadow(shadow::dialog())
             }
@@ -274,9 +293,23 @@ pub(super) fn frame(
         .id("delu-sync-scrim")
         .debug_selector(|| "delu-sync-scrim".into())
         .when(phone, |d| d.items_end().pb(px(keyboard)))
+        // The second half of a double press that changed the sheet is dropped: it was meant
+        // for what stood there before.
+        .capture_any_mouse_down(cx.listener(|_, event: &MouseDownEvent, _, cx| {
+            let ui = cx.global_mut::<super::ui::SyncUi>();
+            if event.click_count <= 1 {
+                ui.pressed_on.clone_from(&ui.framed);
+            } else if ui.pressed_on != ui.framed {
+                cx.stop_propagation();
+            }
+        }))
         .on_mouse_down(
             MouseButton::Left,
-            cx.listener(|w, _, _, cx| w.dsync_dismiss(cx)),
+            cx.listener(move |w, _, _, cx| {
+                if !stays {
+                    w.dsync_dismiss(cx);
+                }
+            }),
         )
         .child(
             crate::design::motion::arrive("delu-sync-sheet-arrive", card)

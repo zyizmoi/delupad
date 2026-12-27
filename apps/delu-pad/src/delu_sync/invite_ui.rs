@@ -261,7 +261,7 @@ impl Workspace {
         let invite_id = ui.pairing_id_text.clone();
 
         let mut send = vec![
-            ink("Send it this invite and paste it there. The invite alone lets nobody in.")
+            ink("Send yourself this invite and paste it there. It doesn\u{2019}t work without the code below.")
                 .into_any_element(),
         ];
         if by_hand {
@@ -323,8 +323,7 @@ impl Workspace {
         }
 
         let mut read = vec![
-            ink("Type these 8 digits there. Read them from this screen; don\u{2019}t send them.")
-                .into_any_element(),
+            ink("Enter this code there. Don\u{2019}t send it to anyone.").into_any_element(),
             digits_shown(&code, end.is_some()).into_any_element(),
         ];
         match end {
@@ -346,7 +345,7 @@ impl Workspace {
             numbered(
                 "1",
                 vec![
-                    ink("On the new device, open Settings \u{203a} Sync and press Join.")
+                    ink("On the new device, install Delupad, open Settings \u{203a} Sync and press Join.")
                         .into_any_element(),
                 ],
             )
@@ -360,7 +359,11 @@ impl Workspace {
         }
         body.extend(error.map(|why| alert(why.into(), None).into_any_element()));
         SheetContent {
-            step: None,
+            // The third step of setting up, until a second device is in.
+            track: matches!(cx.global::<SyncUi>().devices.as_slice(), [only] if only.is_own)
+                .then(|| (3, p.delu_cf_worker.is_empty())),
+            wide: false,
+            stays: false,
             pinned: None,
             title: "Add a device".into(),
             description: None,
@@ -426,9 +429,9 @@ impl Workspace {
         } else {
             let help = match &error {
                 Some(why) if under_invite => alert(why.clone().into(), None),
-                _ => {
-                    dim("On the other device: Settings \u{203a} Sync, press Add, then Copy invite.")
-                }
+                _ => dim(
+                    "On your other device, open Settings \u{203a} Sync, press Add, then Copy invite.",
+                ),
             };
             body.push(labelled(box_label("Invite"), invite, Some(help)));
         }
@@ -461,7 +464,7 @@ impl Workspace {
             )
             .into_any_element();
         body.push(labelled(
-            box_label("8 digits"),
+            box_label("8-digit code"),
             big,
             error
                 .filter(|_| !under_invite)
@@ -497,7 +500,9 @@ impl Workspace {
         }
         let ready = self.dsync_join_typed(cx).is_some();
         SheetContent {
-            step: None,
+            track: None,
+            wide: false,
+            stays: false,
             pinned: self.dsync_folder_lines(self.sync_library_root()),
             title: "Join from another device".into(),
             description: None,

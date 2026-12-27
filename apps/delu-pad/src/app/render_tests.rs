@@ -47,6 +47,8 @@ mod drag_qa;
 
 mod drag_v4;
 
+#[cfg(not(any(target_family = "wasm", target_os = "android")))]
+mod cloudflare;
 mod dsync;
 
 mod editor;
