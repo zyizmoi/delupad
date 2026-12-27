@@ -93,7 +93,7 @@ A further try makes a Worker with its storage, its secrets and three rate limits
 4. **Version number.** Tests for an older, equal and newer server.
 5. **First real try** (question 3). Run on 26 December; the open points above are left.
 6. **Sign in and set up**, no screen, against a fake Cloudflare. Tests: refused, no `workers.dev` name yet, name taken, cut off half-way, pressed twice. The sign-in is always given back. [network.md](../architecture/network.md) lists the new host.
-7. **The screen**, drawn first. Closing the browser leaves it usable. Desktop first; phones join by invite.
+7. **The screen**, drawn first: [mockup-sync-cloudflare.html](../../design/mockup-sync-cloudflare.html), which waits for the owner. Closing the browser leaves it usable. Desktop first; phones join by invite.
 8. **Update server, New setup password, Remove server.** An update keeps every file; Remove needs the typed word.
 9. **The guide.** [sync-server.md](../sync-server.md) starts with this way: limits, cost, removal.
 
