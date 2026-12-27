@@ -107,7 +107,7 @@ th,td{padding:8px 16px 8px 0;border-bottom:1px solid var(--rule-2);vertical-alig
 .btn.pri{background:var(--ink);border-color:var(--ink);color:var(--paper)}
 .btn.del{background:var(--danger-soft);border-color:transparent;color:var(--danger)}
 .btn:disabled{opacity:.5;cursor:not-allowed;transform:none}
-.lnk{appearance:none;border:0;background:none;padding:0;font-size:12.5px;font-weight:600;text-decoration:underline;text-underline-offset:3px;cursor:pointer;text-align:left}
+.lnk{appearance:none;color:inherit;border:0;background:none;padding:0;font-size:12.5px;font-weight:600;text-decoration:underline;text-underline-offset:3px;cursor:pointer;text-align:left}
 .sw{appearance:none;width:30px;height:18px;border-radius:99px;border:0;background:var(--rule-3);position:relative;flex:none;cursor:pointer;padding:0}
 .sw::after{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:var(--raised);transition:transform 160ms cubic-bezier(.16,1,.3,1)}
 .sw.on{background:var(--ink)}.sw.on::after{transform:translateX(12px);background:var(--paper)}
@@ -446,7 +446,7 @@ const S=[
 ['before','The opening','Before the browser opens','Three small pictures of the pages at Cloudflare, so nothing there is a surprise. Page 2 is drawn after a real one. Page 1 is drawn from Cloudflare’s documentation, and of page 3 only the button is known.',pOff,
  Object.assign({step:1},three(FIRST))],
 ['address','Join, recover, own server','I have a server','Today’s first step, one press from the page. The setup password box still comes only when the server asks. New is the link to the guide.',pOff,
- {step:1,own:1,t:'Connect to your own server',b:f('Address',fld('','https://sync.example.com'),'Starts with https://. If someone else runs the server, ask them for it.')+'<div>'+link('How to run your own server')+'</div>',ft:cancel()+btn('Next','pri','disabled')}],
+ {step:1,own:1,t:'Connect to your own server',b:f('Address',fld('','https://sync.example.com'),'Starts with https://. If someone else runs the server, ask them for it.')+'<div>'+'<a class="lnk" href="https://github.com/zyizmoi/delupad/blob/main/docs/sync-server.md" target="_blank" rel="noopener">How to run your own server</a>'+'</div>',ft:cancel()+btn('Next','pri','disabled')}],
 ['wait','Set up','Waiting for the browser','The same pictures stay to look back at. Delupad cannot see where a person is, so the help for somebody lost is there from the start and not after a minute: a sign-up takes as long as it takes. It goes on by itself after Authorize.',pOff,
  {step:1,w:1,t:'Continue in your browser',b:'<p class="now" role="status">Delupad continues automatically after you authorize it. If you closed the page or lost your place, open it again.</p>'+trio,ft:cancel()+btn('Open the page again','','','web')}],
 ['making','Set up','Setting up','About ten seconds. One line names the real step. No spinner and no percentage (DESIGN.md §9). Cancel removes what was made so far and gives the permission back.',pOff,

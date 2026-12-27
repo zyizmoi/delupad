@@ -96,7 +96,7 @@ A further try makes a Worker with its storage, its secrets and three rate limits
 6. **Sign in and set up**, no screen, against a fake Cloudflare. Built, see [below](#slice-6-as-built); never run against Cloudflare.
 7. **The screen**, drawn first: [mockup-sync-cloudflare.html](../../design/mockup-sync-cloudflare.html), which waits for the owner. The page keeps three steps (Cloudflare, recovery key, phone) until a second device is in, so a server without a library is a state of its own: go on, or remove it. An account whose email is not confirmed gets its own sentence. Closing the browser leaves it usable. Desktop first; phones join by invite. No sentence names the kind of computer: it is "this device" on every system. What the screen must do beyond the drawing is [below](#slice-7-what-the-screen-must-do).
 8. **Update server, New setup password, Remove server.** An update keeps every file; Remove needs the typed word.
-9. **The guide.** [sync-server.md](../sync-server.md) starts with this way: limits, cost, removal.
+9. **The guide.** [sync-server.md](../sync-server.md) starts with this way: limits, cost, removal. "How to run your own server" opens it in the browser, as today; its steps take the new button names.
 
 ### Slice 7: what the screen must do
 
