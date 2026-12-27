@@ -788,3 +788,196 @@ fn an_edit_on_two_devices_and_a_delete_on_a_third_make_one_note() {
         );
     }
 }
+
+/// Two devices swap, delete, move and edit; the third merges and cannot write the edited note
+/// under the name the merge gives it. The list it publishes still has the edit there.
+#[test]
+fn an_edit_is_published_under_the_name_a_merge_gives_it_though_this_disk_refused_it() {
+    // The merge numbers the note moved to a taken name, which the order of the two sends sets.
+    const HELD: &str = "dir/trial (2).md";
+    let mut w = World::new(3);
+    w.ballast();
+    w.write(0, "dir/second.md", "second\n");
+    w.write(0, "dir/trial.md", "trial\n");
+    w.write(0, "z.md", "zed\n");
+    for device in [0, 1, 2, 0, 1, 2] {
+        w.round(device).expect("shared");
+    }
+    let name = |name| VaultPath::new(name).expect("a path");
+    let mv = |disk: &MemoryVault, from, to| {
+        futures::executor::block_on(disk.rename(&name(from), &name(to))).expect("renamed");
+    };
+    let swaps = &w.devices[1].vault;
+    mv(swaps, "dir/second.md", "dir/aside.md");
+    mv(swaps, "dir/trial.md", "dir/second.md");
+    mv(swaps, "dir/aside.md", "dir/trial.md");
+    let gone = name("dir/second.md");
+    futures::executor::block_on(w.devices[0].vault.remove(&gone)).expect("removed");
+    mv(&w.devices[0].vault, "dir/trial.md", "c.md");
+    w.write(0, "z.md", "zed\nedited\n");
+    mv(&w.devices[0].vault, "z.md", "dir/trial.md");
+    beside(&mut w, 0, 1);
+
+    let refusing = FailOnceVault {
+        inner: w.devices[2].vault.clone(),
+        armed: Arc::new(AtomicBool::new(true)),
+        target: HELD.into(),
+    };
+    let report = round_on(&mut w, 2, &refusing, usize::MAX).expect("round");
+    assert!(report.skipped_dirty.iter().any(|p| p == HELD), "{report:?}");
+    // What the round published is what a device that reads it now has.
+    w.round(0).expect("reads");
+    let edited = Some(b"zed\nedited\n".to_vec());
+    assert_eq!(read(&w.devices[0].vault, HELD), edited, "{:?}", w.all_of(0));
+    for device in [1, 2, 0, 1, 2, 0] {
+        w.round(device).expect("settles");
+    }
+    for device in 0..3 {
+        assert_eq!(
+            read(&w.devices[device].vault, HELD),
+            edited,
+            "device {device}: {:?}",
+            w.all_of(device)
+        );
+    }
+}
+
+/// One device cannot write a file for days. The merge it sends has it all the same: the others
+/// have both edits, everybody's other notes go both ways, and an idle round sends nothing.
+#[test]
+fn a_file_that_cannot_be_written_for_days_holds_up_nothing_else() {
+    for trouble in ["none", "the reply is lost", "the manifest is refused"] {
+        let mut w = World::new(3);
+        w.ballast();
+        w.write(0, "a.md", "one\nmiddle\ntwo\n");
+        for device in [0, 1, 2, 0, 1, 2] {
+            w.round(device).expect("shared");
+        }
+        w.write(0, "a.md", "one from the laptop\nmiddle\ntwo\n");
+        w.write(1, "a.md", "one\nmiddle\ntwo from the phone\n");
+        beside(&mut w, 0, 1);
+        let refusing = FailOnceVault {
+            inner: w.devices[2].vault.clone(),
+            armed: Arc::new(AtomicBool::new(true)),
+            target: "a.md".into(),
+        };
+        let held = |w: &mut World| {
+            refusing.armed.store(true, Ordering::SeqCst);
+            round_on(w, 2, &refusing, usize::MAX)
+        };
+        match trouble {
+            "the reply is lost" => w.h.server.lock().unwrap().lose_manifest_reply = true,
+            "the manifest is refused" => w.h.refuse_manifests(Some((429, "rate_limited"))),
+            _ => {}
+        }
+        let first = held(&mut w);
+        let went = first
+            .as_ref()
+            .is_ok_and(|report| report.refusal.is_none() && !report.pending_push);
+        assert_eq!(went, trouble == "none", "{trouble}: {first:?}");
+        w.h.refuse_manifests(None);
+        let merged = b"one from the laptop\nmiddle\ntwo from the phone\n".to_vec();
+        for day in 0..6 {
+            for device in 0..3 {
+                w.write(device, &format!("day {day} of {device}.md"), "news\n");
+            }
+            for device in [0, 1, 2, 0, 1, 2, 0, 1] {
+                if device < 2 {
+                    w.round(device).expect("syncs");
+                } else {
+                    held(&mut w).expect("syncs");
+                }
+            }
+            for (device, one) in w.devices.iter().enumerate() {
+                for from in 0..3 {
+                    let note = format!("day {day} of {from}.md");
+                    let there = read(&one.vault, &note);
+                    assert!(there.is_some(), "{trouble}: device {device} lacks {note}");
+                }
+            }
+            for device in [0, 1] {
+                let there = read(&w.devices[device].vault, "a.md");
+                assert_eq!(there.as_ref(), Some(&merged), "{trouble}: day {day}");
+            }
+            let sent = w.last_seq();
+            w.round(0).expect("idle");
+            w.round(1).expect("idle");
+            held(&mut w).expect("idle");
+            assert_eq!(w.last_seq(), sent, "{trouble}: day {day}");
+        }
+        for device in [2, 0, 1, 2, 0, 1] {
+            w.round(device).expect("settles");
+        }
+        for (device, one) in w.devices.iter().enumerate() {
+            let there = read(&one.vault, "a.md");
+            assert_eq!(there.as_ref(), Some(&merged), "{trouble}: device {device}");
+        }
+    }
+}
+
+/// Three notes trade names in a ring here while another device edits them, and one cannot be
+/// written: the list the round publishes holds each note once, and none is gone.
+#[test]
+fn renames_that_wait_for_a_held_file_are_held_together() {
+    const NOTES: [&str; 3] = ["a.md", "b.md", "c.md"];
+    let ids = |w: &World, device: usize| {
+        let list = w.saved_state(device)["snapshot"].clone();
+        let mut ids: Vec<String> = NOTES
+            .iter()
+            .flat_map(|path| list[*path]["n"].as_array().cloned().unwrap_or_default())
+            .map(|id| id.to_string())
+            .collect();
+        ids.sort();
+        ids
+    };
+    for refused in NOTES {
+        let mut w = World::new(3);
+        w.ballast();
+        for path in NOTES {
+            w.write(0, path, &format!("{path}\n"));
+        }
+        w.write(0, "z.md", "zed\n");
+        for device in [0, 1, 2, 0, 1, 2] {
+            w.round(device).expect("shared");
+        }
+        let notes = ids(&w, 1);
+        assert_eq!(notes.len(), 3);
+        let name = |name| VaultPath::new(name).expect("a path");
+        for path in NOTES {
+            w.write(1, path, &format!("{path}\nedited\n"));
+        }
+        w.round(1).expect("sends");
+        for (from, to) in [
+            ("c.md", "aside.md"),
+            ("b.md", "c.md"),
+            ("a.md", "b.md"),
+            ("aside.md", "a.md"),
+        ] {
+            let disk = &w.devices[2].vault;
+            futures::executor::block_on(disk.rename(&name(from), &name(to))).expect("renamed");
+        }
+        let refusing = FailOnceVault {
+            inner: w.devices[2].vault.clone(),
+            armed: Arc::new(AtomicBool::new(true)),
+            target: refused.into(),
+        };
+        let report = round_on(&mut w, 2, &refusing, usize::MAX).expect("round");
+        assert!(
+            report.skipped_dirty.iter().any(|p| p == refused),
+            "{report:?}"
+        );
+        w.round(1).expect("reads");
+        assert_eq!(ids(&w, 1), notes, "{refused}");
+        for device in [2, 0, 1, 2, 0, 1] {
+            w.round(device).expect("settles");
+        }
+        for device in 0..3 {
+            assert_eq!(ids(&w, device), notes, "{refused}: device {device}");
+            let all = w.all_of(device);
+            for path in NOTES {
+                let edit = format!("{path}\nedited");
+                assert!(all.contains(&edit), "{refused}: device {device}: {all:?}");
+            }
+        }
+    }
+}

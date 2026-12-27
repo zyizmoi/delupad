@@ -526,8 +526,8 @@ proptest! {
 #[test]
 #[rustfmt::skip]
 fn the_runs_that_failed_once_hold() {
-    use Op::{Capitals, Delete, Edit, New, Rename, Round, Together};
-    let runs: [(usize, &[Op]); 4] = [
+    use Op::{Aside, Capitals, Cut, Delete, Edit, New, Rename, Round, Swap, Together};
+    let runs: [(usize, &[Op]); 5] = [
         (4, &[Rename(2, 3, 1, true), New(0, 0, false), New(1, 0, false), Round(2),
             New(0, 2, false), Round(0), New(0, 2, false), Round(3), Rename(0, 0, 1, false),
             New(3, 0, true), New(3, 1, false)]),
@@ -540,6 +540,9 @@ fn the_runs_that_failed_once_hold() {
         (4, &[New(3, 3, false), Round(3), Rename(2, 0, 0, false), Round(1), New(3, 4, true),
             Rename(1, 4, 4, true), Round(0), Delete(3, 1), Round(1), Together(2, 3),
             Edit(2, 5), Capitals(2, 3), Round(2), New(0, 0, false), Delete(2, 2)]),
+        (3, &[Rename(0, 2, 2, false), Swap(1, 3, 4), Delete(0, 1), Round(2), Edit(3, 2),
+            Swap(3, 2, 1), Together(3, 1), Aside(2, 7, 0), New(2, 2, false), Cut(2, 17, false),
+            New(0, 0, false)]),
     ];
     for (devices, ops) in runs {
         replay(devices, 0, ops).unwrap_or_else(|e| panic!("{ops:?}: {e}"));

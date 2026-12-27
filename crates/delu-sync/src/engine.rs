@@ -2884,12 +2884,9 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         let mut clashes: Vec<ClashRecord> = Vec::new();
         let mut their_sides: BTreeMap<String, (String, String)> = BTreeMap::new();
         let mut left_out = folded.left_out.clone();
-        let mut contested = BTreeMap::new();
         if folded.heads.len() <= 1 {
             return Ok(ResolvedRemote {
                 left_out,
-                contested,
-                respelled: Vec::new(),
                 files: folded.files.clone(),
                 roster: folded.roster.clone(),
                 texts,
@@ -2898,7 +2895,6 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                 their_sides,
             });
         }
-        let mut respelled: Vec<(String, String)> = Vec::new();
         let ancestor = crate::graph::common_ancestor(graph, &folded.heads);
         let base_files = match &ancestor {
             Some(id) => snapshot_at(graph, id)?,
@@ -2928,7 +2924,6 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             for moves in [&settled.base, &settled.theirs] {
                 names::respell(&mut left_out, moves);
             }
-            respelled.extend(settled.all().cloned());
             let merged = merge_head_entries(&base, &acc, &head_files);
             acc = merged.files.clone();
             let their_device = graph
@@ -2944,7 +2939,6 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                 .unwrap_or_default();
             let their_date = today_from_ms(graph.get(head).map_or(0, |node| node.at));
             for path in &merged.conflicts {
-                contested.insert(path.clone(), base.get(path).map(|e| e.h.clone()));
                 self.resolve_entry_conflict(
                     graph,
                     (&folded.heads[..before], head),
@@ -2967,8 +2961,6 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         }
         Ok(ResolvedRemote {
             left_out,
-            contested,
-            respelled,
             files: acc,
             roster: folded.roster.clone(),
             texts,
@@ -3224,50 +3216,12 @@ fn settle_heads(
     (settled, base)
 }
 
-/// The names, folded, that `list` holds for more than one file, where one of `paths` is one of
-/// them: two spellings of a name, or one note under two names.
-fn two_spellings<'a>(
-    list: &BTreeMap<String, ManifestEntry>,
-    paths: impl Iterator<Item = &'a str>,
-) -> BTreeSet<String> {
-    let paths: BTreeSet<&str> = paths.filter(|path| !is_own_file(path)).collect();
-    let mut held = BTreeSet::new();
-    if paths.is_empty() {
-        return held;
-    }
-    let mut named: BTreeMap<String, usize> = BTreeMap::new();
-    let mut holding: BTreeMap<NoteId, Vec<&str>> = BTreeMap::new();
-    for (path, entry) in list {
-        *named.entry(names::fold(path)).or_default() += 1;
-        for id in &entry.n {
-            holding.entry(*id).or_default().push(path);
-        }
-    }
-    for path in paths {
-        let name = names::fold(path);
-        if named.get(&name).is_some_and(|count| *count > 1) {
-            held.insert(name);
-        }
-        for id in list.get(path).into_iter().flat_map(|entry| &entry.n) {
-            if let Some(under) = holding.get(id).filter(|under| under.len() > 1) {
-                held.extend(under.iter().map(|path| names::fold(path)));
-            }
-        }
-    }
-    held
-}
-
 /// The remote snapshot after head merging.
 struct ResolvedRemote {
     files: BTreeMap<String, crate::manifest::ManifestEntry>,
     /// The versions the list leaves out, what this merge could not read with
     /// them (§7.2).
     left_out: LeftOut,
-    /// Each path the heads changed differently, with its hash at their common
-    /// ancestor.
-    contested: BTreeMap<String, Option<String>>,
-    /// The names the head merge spelled anew, as (from, to).
-    respelled: Vec<(String, String)>,
     roster: Vec<RosterEntry>,
     texts: BTreeMap<String, String>,
     conflicts: Vec<ConflictRecord>,
@@ -5391,8 +5345,6 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             .collect();
         let mut remote = ResolvedRemote {
             left_out: remote.left_out,
-            contested: remote.contested,
-            respelled: remote.respelled,
             files: remote_files,
             roster: remote.roster.clone(),
             texts: remote.texts.clone(),
@@ -5400,6 +5352,11 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             clashes: Vec::new(),
             their_sides: remote.their_sides.clone(),
         };
+        // The merge of the heads as the heads alone make it (§7.4), before anything of this
+        // disk goes in: what is published for a file this disk cannot write. With one head
+        // that is the list as read, which the round has again when it sends.
+        let merged = (folded.heads.len() > 1).then(|| (remote.files.clone(), remote.texts.clone()));
+        let merged_left_out = remote.left_out.clone();
         // §7.2 "What cannot be read": where this device's copy is a version
         // the list names as left out, it is no base. Both texts are kept and
         // nothing is deleted. Remembered for what this round sends.
@@ -5582,7 +5539,6 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         names::respell(&mut remote.files, &settled.theirs);
         names::respell(&mut remote.texts, &settled.theirs);
         names::respell(&mut remote.their_sides, &settled.theirs);
-        names::respell(&mut remote.contested, &settled.theirs);
         names::respell(&mut remote.left_out, &settled.theirs);
         // Links followed a numbered file, before anything of this round was written: the
         // notes they are in have changed.
@@ -6454,7 +6410,11 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             .into_iter()
             .filter(|(path, _)| is_synced(path) && VaultPath::new(path).is_ok())
             .collect();
-        let mut intended = reader_base.clone();
+        let (merged_files, merged_texts) = match merged {
+            Some((files, texts)) => (files, texts),
+            None => (reader_base.clone(), BTreeMap::new()),
+        };
+        let mut intended = merged_files.clone();
         let mut push_skips: Vec<String> = Vec::new();
         for (path, entry) in &remote.files {
             intended.insert(path.clone(), entry.clone());
@@ -6476,15 +6436,12 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         // The person's files first, so what they wrote does not wait for the app's own.
         to_send.sort_by_key(|path| is_own_file(path));
         // The first upload of a library is one round. After it, only so many of the app's
-        // own files go in one; a merge of two heads goes whole.
+        // own files go in one.
         let mut deferred = false;
         if !reader_base.is_empty() {
             let mut own = 0;
             to_send.retain(|path| {
-                if !is_own_file(path)
-                    || remote.texts.contains_key(*path)
-                    || remote.contested.contains_key(*path)
-                {
+                if !is_own_file(path) {
                     return true;
                 }
                 own += 1;
@@ -6539,21 +6496,31 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                 upload.done += 1;
             }
         }
-        // A new spelling is published whole or not at all: it must never read as a delete. A
-        // folder's is one for all that is in it, or the next round takes it back.
-        let stuck: BTreeSet<String> = skipped
-            .iter()
-            .chain(&push_skips)
-            .flat_map(|path| names::folders_of(path).map(|(folder, _)| folder))
-            .collect();
-        for (from, to) in remote.respelled.iter().chain(settled.all()) {
-            let left = |path: &String| skipped.contains(path) || push_skips.contains(path);
-            let in_stuck_folder = names::folders_of(from)
-                .zip(names::folders_of(to))
-                .any(|((folder, was), (_, is))| was != is && stuck.contains(&folder));
-            if left(from) || left(to) || in_stuck_folder {
-                push_skips.push(from.clone());
-                push_skips.push(to.clone());
+        // A new spelling is published whole or not at all: it must never read as a delete, and
+        // notes that trade names are held with every name they trade with. A folder's spelling
+        // is one for all that is in it, or the next round takes it back.
+        loop {
+            let stuck: BTreeSet<String> = skipped
+                .iter()
+                .chain(&push_skips)
+                .flat_map(|path| names::folders_of(path).map(|(folder, _)| folder))
+                .collect();
+            let held = push_skips.len();
+            for (from, to) in settled.all() {
+                let left = |path: &String| skipped.contains(path) || push_skips.contains(path);
+                let in_stuck_folder = names::folders_of(from)
+                    .zip(names::folders_of(to))
+                    .any(|((folder, was), (_, is))| was != is && stuck.contains(&folder));
+                if left(from) || left(to) || in_stuck_folder {
+                    for path in [from, to] {
+                        if !push_skips.contains(path) {
+                            push_skips.push(path.clone());
+                        }
+                    }
+                }
+            }
+            if push_skips.len() == held {
+                break;
             }
         }
         let deleted: Vec<String> = intended
@@ -6568,20 +6535,19 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         for path in &deleted {
             intended.remove(path);
         }
-        // Reader-intended snapshot (what the published manifest folds
-        // to): skipped paths keep the reader base. Pushed base snapshot
-        // (this device's new base after the push commit): skipped paths
-        // keep their previous base entry instead.
+        // A file left alone this round is published as the merge of the heads has it, so
+        // nothing leaves the list because of this disk. This device's base keeps the entry it
+        // had, and its next round merges what is here against the published one.
         let sent = as_sent(&pull_snapshot);
         let mut reader_intended = intended.clone();
         let mut pushed_snapshot = intended;
-        let skipped_paths: Vec<&str> = skipped
+        let held: BTreeSet<&str> = skipped
             .iter()
+            .chain(&push_skips)
             .map(String::as_str)
-            .chain(push_skips.iter().map(String::as_str))
             .collect();
-        for path in skipped_paths {
-            match reader_base.get(path) {
+        for &path in &held {
+            match merged_files.get(path) {
                 Some(entry) => {
                     reader_intended.insert(path.to_string(), entry.clone());
                 }
@@ -6598,51 +6564,27 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                 }
             }
         }
-        // A name that the heads hold under two spellings, and that could not be written here,
-        // goes out as the head merge's one entry. This device's base keeps what it had, so
-        // the next round merges what is here against it.
-        let held = two_spellings(
-            &reader_base,
-            skipped.iter().chain(&push_skips).map(String::as_str),
-        );
-        let mut keep: Vec<String> = held.iter().cloned().collect();
-        if !held.is_empty() {
-            // Each file of those names, and each one of them that took another.
-            let numbered: BTreeSet<&String> = remote
-                .respelled
-                .iter()
-                .chain(settled.all())
-                .filter(|(from, to)| {
-                    names::renumbered(from, to) && held.contains(&names::fold(from))
-                })
-                .map(|(_, to)| to)
-                .collect();
-            let merged: Vec<(&String, &ManifestEntry)> = remote
-                .files
-                .iter()
-                .filter(|(path, _)| held.contains(&names::fold(path)) || numbered.contains(path))
-                .collect();
-            reader_intended.retain(|path, _| !held.contains(&names::fold(path)));
-            for (path, entry) in merged {
-                let mut entry = entry.clone();
-                if entry.b.is_empty()
-                    && let Some(text) = remote.texts.get(path)
-                {
-                    let ids = entry.n;
-                    entry = match self.upload_file(path, text.as_bytes(), &mut journal).await {
-                        Err(error) if is_stale_epoch(&error) => {
-                            return Ok(self.cut_short(report, &state));
-                        }
-                        Err(error) => return self.held_back(error, report, &state),
-                        Ok(entry) => entry,
-                    };
-                    entry.n = ids;
+        // A text the merge made, for a file that was not written and so not sent above.
+        let unsent: Vec<(String, ManifestEntry)> = reader_intended
+            .iter()
+            .filter(|(path, entry)| entry.b.is_empty() && merged_texts.contains_key(*path))
+            .map(|(path, entry)| (path.clone(), entry.clone()))
+            .collect();
+        for (path, merged) in unsent {
+            let Some(text) = merged_texts.get(&path) else {
+                continue;
+            };
+            let mut entry = match self.upload_file(&path, text.as_bytes(), &mut journal).await {
+                Err(error) if is_stale_epoch(&error) => {
+                    return Ok(self.cut_short(report, &state));
                 }
-                reader_intended.insert(path.clone(), entry);
-            }
-            keep.extend(numbered.iter().map(|path| names::fold(path)));
+                Err(error) => return self.held_back(error, report, &state),
+                Ok(entry) => entry,
+            };
+            entry.n = merged.n;
+            reader_intended.insert(path, entry);
         }
-        journal.sealed_keep = keep;
+        journal.sealed_keep = held.iter().map(|path| names::fold(path)).collect();
         // Every note of the list has an id of its own.
         one_id_each(&mut reader_intended, &pull_snapshot);
         for (path, entry) in &mut reader_intended {
@@ -6652,7 +6594,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             if let Some(mine) = pushed_snapshot.get_mut(path)
                 && mine.h == entry.h
             {
-                mine.n.clone_from(&entry.n);
+                mine.clone_from(entry);
             }
         }
         let mut delta_upserts: BTreeMap<String, ManifestEntry> = BTreeMap::new();
@@ -6671,44 +6613,19 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         // Names (§7.2): a version leaves the list's names once a device
         // that held it has sent what it merged it into.
         let mut left_out = remote.left_out.clone();
-        // A file left alone this round reaches readers as the first head has
-        // it, so what the other heads changed is what is left out.
-        for path in skipped
-            .iter()
-            .map(String::as_str)
-            .chain(push_skips.iter().map(String::as_str))
-        {
-            if journal.sealed_keep.contains(&names::fold(path)) {
-                continue;
-            }
-            if let Some(kept) = remote.contested.get(path) {
-                let others = folded.heads.get(1..).unwrap_or_default();
-                let (mut had, _) = versions_since(&graph, others, path, kept.as_deref());
-                had.extend(folded.left_out.get(path).into_iter().flatten().cloned());
-                left_out.insert(path.to_string(), had);
-            }
-            // Where the merge brought the note here from another name, readers do not follow:
-            // what a head wrote under that name is named too.
-            let readers = reader_base.get(path).map(|entry| entry.h.as_str());
-            if remote.files.get(path).map(|entry| entry.h.as_str()) == readers {
-                continue;
-            }
-            for (from, _) in remote.respelled.iter().filter(|(_, to)| to == path) {
-                let (mut had, _) = versions_since(&graph, &folded.heads, from, readers);
-                if let Some(listed) = reader_base.get(from) {
-                    had.remove(&listed.h);
-                }
-                if !had.is_empty() {
-                    left_out.entry(path.to_string()).or_default().extend(had);
-                }
-            }
-        }
         for (path, entry) in &changed {
             if let Some(named) = left_out.get_mut(path) {
                 named.remove(&entry.h);
                 if let Some(hash) = dropped.get(path) {
                     named.remove(hash);
                 }
+            }
+        }
+        // A file left alone is published as the merge has it, so its names are the merge's.
+        for &path in &held {
+            left_out.remove(path);
+            if let Some(named) = merged_left_out.get(path) {
+                left_out.insert(path.to_string(), named.clone());
             }
         }
         left_out.retain(|_, named| !named.is_empty());
