@@ -26,7 +26,7 @@ This needs a build that can sign in to Cloudflare. A build made from this source
 3. Delupad makes the server. Then save your recovery key and press **Turn on sync**.
 4. Add your phone or another computer with **Add…**.
 
-The permission gives Delupad temporary access to all Workers (Cloudflare's servers) in the account you choose. It ends as soon as the work is done. Delupad makes one Worker, named `delupad-sync` (or `delupad-sync-2` to `-9`), and changes no other. A new account also gets a `workers.dev` name, which is part of your server's address.
+The permission gives Delupad temporary access to all Workers (Cloudflare's servers) in the account you choose. Delupad gives it back as soon as the work is done; if it cannot, for instance because you quit in the middle, the permission ends by itself within an hour. Delupad makes one Worker, named `delupad-sync` (or `delupad-sync-2` to `-9`), and changes no other. A new account also gets a `workers.dev` name, which is part of your server's address.
 
 If the account already has a Delupad server, you choose: **Use it with a new setup password** (libraries and devices that already use it keep syncing), or **Create another server**.
 
@@ -52,7 +52,7 @@ Cloudflare's figures change; these are theirs: [Workers limits](https://develope
 
 These are in Settings, under Sync, in **Your sync server**, on the computer that made or took over the server. Each asks you to approve it in the browser; choose the same account.
 
-- **Update…** appears when your server is older than your Delupad. Your notes, devices and passwords stay. If it does not finish, the old server goes on working; try again.
+- **Update…** appears when your server is older than your Delupad. Your notes, devices and passwords stay. It needs the server to answer: if it does not, nothing is changed. If an update does not finish, try again.
 - **Reset…** sets a new setup password, which you only need to sync another library. The old one stops working. Your devices keep syncing.
 - **Remove…** asks you to type REMOVE. It deletes the server and everything synced to it at once, with no way back, and your recovery key stops working. Sync stops on all your devices.
 

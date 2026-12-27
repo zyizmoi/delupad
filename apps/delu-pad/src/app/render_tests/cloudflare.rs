@@ -863,6 +863,86 @@ fn a_server_is_removed_after_the_typed_word_and_sync_is_off(cx: &mut TestAppCont
     assert_eq!(app.fake.workers(), ["personal-site", "delupad-sync-2"]);
 }
 
+/// Also the second try after a removal whose answer was lost, and after a crash between the
+/// delete and forgetting the server here.
+#[gpui::test]
+fn removing_a_server_that_is_gone_already_is_a_removal(cx: &mut TestAppContext) {
+    let _serial = serial_guard();
+    let mut app = on_a_made_server(cx, true, |_| {});
+    app.fake
+        .world
+        .lock()
+        .unwrap()
+        .workers
+        .retain(|name| name != "delupad-sync");
+    app.until("Your sync server");
+    app.press("delu-cf-remove");
+    app.type_word("REMOVE");
+    app.press("delu-cf-remove-go");
+    app.until("Continue in your browser");
+    app.back_allowed();
+    app.closed();
+    assert!(toasted(
+        app.cx,
+        "Server removed. Your notes are still on this device."
+    ));
+    let p = prefs::get();
+    assert!(p.delu_made.is_none() && p.delu_vault_id.is_empty() && !p.delu_enabled);
+    assert_eq!(app.password(), None);
+}
+
+#[gpui::test]
+fn a_removal_forgets_the_server_it_was_pressed_for_and_no_other(cx: &mut TestAppContext) {
+    let _serial = serial_guard();
+    let mut app = on_a_made_server(cx, true, |_| {});
+    app.until("Your sync server");
+    app.press("delu-cf-remove");
+    app.type_word("REMOVE");
+    app.press("delu-cf-remove-go");
+    app.until("Continue in your browser");
+    // Another server is connected here before the browser answers.
+    let mut other = prefs::get().delu_made.expect("the server made");
+    other.address = "https://sync.example.com".into();
+    other.worker_id = "f".repeat(32);
+    let _ = prefs::update(|p| {
+        p.delu_made = Some(other.clone());
+        p.delu_server_own.clone_from(&other.address);
+    });
+    app.back_allowed();
+    app.closed();
+    let p = prefs::get();
+    assert_eq!(p.delu_made, Some(other.clone()));
+    assert_eq!(p.delu_server_own, other.address);
+    assert!(
+        p.delu_vault_origin.is_empty(),
+        "the removed one is let go of"
+    );
+    assert_eq!(app.password(), None);
+}
+
+/// A take-over that failed leaves nothing behind it: what is made next is this device's.
+#[gpui::test]
+fn a_server_made_after_a_failed_take_over_is_not_taken_over(cx: &mut TestAppContext) {
+    let _serial = serial_guard();
+    let mut app = open(cx, true, |w| w.version = None);
+    app.fake.has_server("delupad-sync", OLD);
+    app.allow();
+    app.until("You already have a Delupad server");
+    app.press("delu-cf-choice Use it with a new setup password");
+    app.press("delu-cf-next");
+    app.until("Continue to Cloudflare");
+    {
+        let mut world = app.fake.world.lock().unwrap();
+        world.workers.retain(|name| name != "delupad-sync");
+        world.version = Some(delu_cloudflare::SERVER_VERSION);
+    }
+    app.press("delu-cf-continue");
+    app.until("Continue in your browser");
+    app.back_allowed();
+    app.until("Your sync server is ready");
+    assert!(!prefs::get().delu_made.expect("the server made").adopted);
+}
+
 #[gpui::test]
 fn another_account_is_named_and_nothing_is_forgotten(cx: &mut TestAppContext) {
     let _serial = serial_guard();
@@ -886,7 +966,14 @@ fn a_server_gone_from_the_account_is_forgotten_on_the_press_only(cx: &mut TestAp
         .retain(|name| name != "delupad-sync");
     let before = prefs::get();
     app.change("delu-cf-reset");
-    app.until("Set up again");
+    let gone = app.until("Set up again");
+    says(
+        &gone,
+        &[
+            "Your sync server is gone",
+            "Your computer is no longer connected to your server",
+        ],
+    );
     app.press("delu-cf-cancel");
     assert_eq!(prefs::get(), before, "Cancel forgets nothing");
     app.change("delu-cf-reset");

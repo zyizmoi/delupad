@@ -428,7 +428,10 @@ impl Releaser {
             if same(&p.delu_server_own) {
                 p.delu_server_own.clear();
             }
-            forget_cloudflare(p);
+            // Another server's record stays.
+            if p.made_at(address).is_some() {
+                forget_cloudflare(p);
+            }
         });
         if cx.has_global::<SyncUi>() {
             let ui = cx.global_mut::<SyncUi>();

@@ -170,6 +170,7 @@ impl Problem {
         match (self, job) {
             (Self::Email, _) => "Confirm your email",
             (Self::NoWorkersName, _) => "One more step at Cloudflare",
+            (Self::Gone, _) => "Your sync server is gone",
             (_, Some(Change::Update)) => "Update didn\u{2019}t finish",
             (_, Some(Change::ResetPassword)) => "Reset didn\u{2019}t finish",
             (_, Some(Change::Remove)) => "Removal didn\u{2019}t finish",
@@ -186,6 +187,9 @@ struct Flow {
     cancelling: bool,
     /// What is being changed; `None`: a set-up.
     job: Option<Change>,
+    /// The server the change was pressed for. The settings may name another by the time it
+    /// ends.
+    made: Option<prefs::Made>,
     /// The set-up takes over the server that is there.
     adopting: bool,
     /// The setup password the keychain held, to put back if the server never got the new one.
@@ -200,20 +204,20 @@ const NOT_SAVED: &str = "Delupad couldn\u{2019}t save your server\u{2019}s setup
 
 const TEMPORARY: &str = "This gives Delupad temporary access to all Workers (Cloudflare\u{2019}s servers) in the account you choose. Access ends as soon as the change is made.";
 
-/// The record of the server Delupad made, as the engine takes it.
-fn target() -> Option<Target> {
-    let made = prefs::get().delu_made?;
+/// The record of a server Delupad made, as the engine takes it.
+fn target(made: &prefs::Made) -> Option<Target> {
     let account = Account {
-        id: made.account_id,
-        name: made.account,
+        id: made.account_id.clone(),
+        name: made.account.clone(),
     };
     Target::new(account, &made.worker, &made.worker_id)
 }
 
 /// The name of the account the server is in, for the words that say which one to choose.
-fn account_name() -> String {
-    prefs::get()
-        .delu_made
+fn account_name(pressed: Option<&prefs::Made>) -> String {
+    pressed
+        .cloned()
+        .or_else(|| prefs::get().delu_made)
         .map(|made| made.account)
         .unwrap_or_default()
 }
@@ -230,6 +234,7 @@ impl Workspace {
             flow.stage = Stage::Before;
             flow.cancelling = false;
             flow.job = None;
+            flow.made = None;
             flow.adopting = false;
         }
         cx.global_mut::<SyncUi>().sheet = DeluSheet::Cloudflare;
@@ -255,6 +260,7 @@ impl Workspace {
             flow.stage = Stage::Confirm(change);
             flow.cancelling = false;
             flow.job = Some(change);
+            flow.made = None;
             flow.adopting = false;
             let word = cx.global::<SyncUi>().delu_remove.clone();
             word.update(cx, |f, cx| f.set_text("", cx));
@@ -290,7 +296,7 @@ impl Workspace {
     /// The server is gone from the account: this device forgets it, on the person's press
     /// only. `again`: and sets one up.
     fn dsync_cf_forget_gone(&mut self, again: bool, cx: &mut Context<Self>) {
-        let Some(made) = prefs::get().delu_made else {
+        let Some(made) = cx.default_global::<Flow>().made.clone() else {
             return;
         };
         let releaser = self.dsync_releaser(cx);
@@ -318,6 +324,13 @@ impl Workspace {
         flow.run += 1;
         flow.cancelling = false;
         flow.before = None;
+        // A take-over that failed says nothing about what this run makes.
+        flow.adopting = false;
+        // The press that starts a change fixes its server; "Continue" after an ending
+        // stays with it.
+        if matches!(flow.stage, Stage::Confirm(_)) {
+            flow.made = prefs::get().delu_made;
+        }
         let run = flow.run;
         let job = flow.job;
         let releaser = self.dsync_releaser(cx);
@@ -326,7 +339,11 @@ impl Workspace {
         let flow = cx.global_mut::<Flow>();
         let started = match job {
             None => Some(super::cloudflare::start()),
-            Some(change) => target().map(|target| super::cloudflare::change(change, target)),
+            Some(change) => flow
+                .made
+                .as_ref()
+                .and_then(target)
+                .map(|target| super::cloudflare::change(change, target)),
         };
         // One run at a time and `Flow` holds it, so an error is a thread that did not
         // start, or a record that names nothing.
@@ -492,7 +509,7 @@ impl Workspace {
                 Stage::Confirm(Change::Remove)
             }
             "gone" => {
-                job = Some(Change::Remove);
+                job = Some(Change::ResetPassword);
                 ended(Problem::Gone, None)
             }
             other => panic!("no Cloudflare sheet {other}"),
@@ -810,10 +827,10 @@ impl Workspace {
                 sheet.track = (!changing).then_some((1, false));
                 sheet.title = problem.title(job).into();
                 sheet.body.push(pictures::scene(
-                    if changing {
-                        Scene::Made
-                    } else {
-                        Scene::Creating
+                    match problem {
+                        Problem::Gone => Scene::Gone,
+                        _ if changing => Scene::Made,
+                        _ => Scene::Creating,
                     },
                     false,
                 ));
@@ -825,8 +842,12 @@ impl Workspace {
                     }
                     (Problem::OtherAccount, _) => format!(
                         "Your server isn\u{2019}t in that account. Choose \u{201c}{}\u{201d}.",
-                        account_name()
+                        account_name(flow.made.as_ref())
                     ),
+                    // "Setup timed out" is of a set-up; a change times out before it is sent.
+                    (Problem::TimedOut, _) if job.is_some() => {
+                        "Timed out. Your server wasn\u{2019}t changed.".to_owned()
+                    }
                     _ => problem.words().to_owned(),
                 };
                 let left = left_behind.map(|name| {
@@ -917,7 +938,7 @@ fn heard(run: u64, state: State, ends: &mut Option<Ends>, secrets: &Secrets, cx:
         }
         State::KeepPassword { address, password } => {
             // A reset knows its server; a server taken over is named by the engine.
-            let address = address.or_else(|| prefs::get().delu_made.map(|made| made.address));
+            let address = address.or_else(|| flow.made.as_ref().map(|made| made.address.clone()));
             flow.stage = Stage::Keeping {
                 address: address.unwrap_or_default(),
                 password,
@@ -1057,6 +1078,7 @@ fn changed(releaser: Releaser, cx: &mut App) {
     flow.before = None;
     flow.stage = Stage::Before;
     let job = flow.job.take();
+    let made = flow.made.take();
     let ui = cx.global_mut::<SyncUi>();
     if ui.sheet == DeluSheet::Cloudflare {
         ui.sheet = DeluSheet::None;
@@ -1071,7 +1093,7 @@ fn changed(releaser: Releaser, cx: &mut App) {
             "New setup password saved"
         }
         Some(Change::Remove) => {
-            let Some(made) = prefs::get().delu_made else {
+            let Some(made) = made else {
                 return;
             };
             releaser.forget_server(&made.address, cx);
@@ -1174,7 +1196,7 @@ fn confirm(
     go: impl Fn(&'static str, &Context<Workspace>) -> Button,
     cx: &Context<Workspace>,
 ) {
-    let account = account_name();
+    let account = account_name(None);
     sheet.track = None;
     match change {
         Change::Update | Change::ResetPassword => {

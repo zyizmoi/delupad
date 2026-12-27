@@ -632,6 +632,17 @@ fn a_server_another_device_updated_is_not_uploaded_again() {
     assert_eq!(writes(&fake), [""; 0]);
 }
 
+/// It may be newer than this build's: nothing is put over a server that did not say.
+#[test]
+fn a_server_that_does_not_say_its_version_is_not_uploaded_over() {
+    let (fake, target) = made(|w| w.version = None);
+    let states = change(&fake, Change::Update, target);
+    let end = ended(&states);
+    assert_eq!((end.why, end.unchanged), (Why::Offline, true));
+    assert_eq!(writes(&fake), [""; 0]);
+    assert!(fake.given_back());
+}
+
 #[test]
 fn a_new_password_is_asked_to_be_kept_before_the_server_takes_it() {
     let (fake, target) = made(|_| {});
@@ -702,16 +713,25 @@ fn another_account_is_said_and_nothing_is_touched() {
     }
 }
 
+/// Gone ends an update and a reset; for a removal it is what was asked for.
+fn assert_gone(job: Change, states: &[State]) {
+    if job == Change::Remove {
+        assert_eq!(states.last(), Some(&State::Changed), "{states:?}");
+    } else {
+        assert_eq!(ended(states).why, Why::Gone, "{job:?}");
+    }
+}
+
 #[test]
 fn a_server_is_gone_only_when_the_whole_list_says_so() {
     for job in [Change::Update, Change::ResetPassword, Change::Remove] {
         // Not there at all, and another Worker under its name.
         let (absent, target) = made(|w| w.workers.retain(|n| n != "delupad-sync"));
-        assert_eq!(ended(&change(&absent, job, target)).why, Why::Gone);
+        assert_gone(job, &change(&absent, job, target));
         let (anew, target) = made(|w| {
             w.other_ids.push(("delupad-sync".into(), "f".repeat(32)));
         });
-        assert_eq!(ended(&change(&anew, job, target)).why, Why::Gone);
+        assert_gone(job, &change(&anew, job, target));
         assert_eq!(writes(&anew), [""; 0]);
         assert_eq!(anew.workers(), ["personal-site", "delupad-sync"]);
     }

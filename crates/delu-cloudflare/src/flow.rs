@@ -371,10 +371,14 @@ impl Flow {
         self.go_on()?;
         // Gone only when the whole list was read and has no Worker with its id.
         let workers = self.workers(api, &account).await?;
-        let (_, name) = workers
-            .iter()
-            .find(|(id, _)| id == target.worker_id())
-            .ok_or(Why::Gone)?;
+        let Some((_, name)) = workers.iter().find(|(id, _)| id == target.worker_id()) else {
+            // For a removal that is what was asked for: the answer to an earlier one was
+            // lost, or the app ended before it forgot the server.
+            return match change {
+                Change::Remove => Ok(()),
+                Change::Update | Change::ResetPassword => Err(Why::Gone),
+            };
+        };
         if !name.eq_ignore_ascii_case(target.worker()) {
             return Err(Why::Failed);
         }
@@ -402,11 +406,9 @@ impl Flow {
     async fn update(&mut self, api: &Api, account: &AccountId, worker: &Worker) -> Result<(), Why> {
         let name = self.workers_dev_name(api, account).await?;
         let address = self.address(worker.name(), &name);
-        // Another device may have updated it, to this version or a newer one.
-        if version(api, &address)
-            .await
-            .is_some_and(|v| v >= crate::SERVER_VERSION)
-        {
+        // Another device may have updated it, to this version or a newer one. A server that
+        // does not say which it is may be newer: nothing is put over it.
+        if version(api, &address).await.ok_or(Why::Offline)? >= crate::SERVER_VERSION {
             return Ok(());
         }
         let boundary = format!("delupad-{}", hex(&random::<16>()?));

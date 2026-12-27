@@ -20,6 +20,8 @@ pub(super) enum Scene {
     Connecting,
     /// It is there and joined to this device, and is being changed.
     Made,
+    /// It is not in the account any more.
+    Gone,
     /// Made and answering: the phone is still to come.
     Ready,
     /// A second device is in, under this name.
@@ -74,6 +76,7 @@ pub(super) fn scene(mode: Scene, phone: bool) -> AnyElement {
         Scene::Creating => "Your sync server is being created",
         Scene::Connecting => "Your sync server is created and connecting",
         Scene::Made => "Your computer is connected to your server",
+        Scene::Gone => "Your computer is no longer connected to your server",
         Scene::Ready => {
             "Your server is ready, with Delu asleep on top. Your phone is still to come"
         }
@@ -153,7 +156,10 @@ pub(super) fn scene(mode: Scene, phone: bool) -> AnyElement {
         .py(px(8.))
         .when(asleep, |d| d.pt(px(28.)))
         .child(thing(drawing("laptop", false), mine.into(), None))
-        .child(line(matches!(mode, Scene::Creating | Scene::Connecting)))
+        .child(line(matches!(
+            mode,
+            Scene::Creating | Scene::Connecting | Scene::Gone
+        )))
         .child(thing(server, "Your sync server".into(), Some(small)));
     if two {
         let name: SharedString = match &mode {

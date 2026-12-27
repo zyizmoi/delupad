@@ -144,8 +144,9 @@ The screens are in `apps/delu-pad/src/delu_sync/`: `cloudflare_ui.rs` (the sheet
 
 - **One engine path**: a change (update, new password, remove) signs in, picks no account but the one the server is in, and gives the permission back as a set-up does (`Cloudflare::change`).
 - **One record** of the server Delupad made: its address, the account's name and ID, the Worker's name and ID, and whether it was taken over. The rows show only with that record and a build that can sign in. Neither ID is shown or logged.
-- **Only that Worker** is touched, found by its ID. Another account chosen says so and nothing is forgotten. Only a complete list without it offers "Set up again" and "Turn off sync", and nothing is forgotten before the press.
-- **Update** uploads the files with `keep_bindings` and no migration, so no secret is sent or dropped. A server already at this version is left alone.
+- **Only that Worker** is touched, found by its ID. Another account chosen says so and nothing is forgotten. Only a complete list without it says "Your sync server is gone" and offers "Set up again" and "Turn off sync", and nothing is forgotten before the press. For a removal the same list is success: it is forgotten here with the usual notice.
+- **The server a change was pressed for** is the one forgotten when it ends, whatever the settings name by then.
+- **Update** uploads the files with `keep_bindings` and no migration, so no secret is sent or dropped. A server already at this version is left alone, and one that does not say its version is not uploaded over: it may be newer.
 - **A new password** is saved in the keychain before the server takes it. A refused save sends nothing; a change that surely did not arrive puts the old one back.
 - **Using the server that is there** sets a new password and nothing else, and never removes it. Half way, it offers "Start again", not removal.
 - **Not tried against Cloudflare**: any of this.
