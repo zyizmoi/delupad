@@ -14,7 +14,7 @@ Status: design, 24 December 2026, with what tries on a real account showed on 26
 
 ## What a person sees
 
-**In Delupad:** press Set up with Cloudflare. In the browser, sign in, or sign up with an email and a password. Tick the account (no box is ticked for you, and we found no way to do it from the link), press Review permissions, then Authorize. Back in Delupad, address and setup password are filled in. Delupad says "tick your account" before the browser opens.
+**In Delupad:** press Set up with Cloudflare. In the browser, sign in, or sign up with [an email and a password](https://developers.cloudflare.com/fundamentals/account/create-account/), or with [Google, Apple or GitHub](https://developers.cloudflare.com/fundamentals/user-profiles/login/). Cloudflare then [sends a mail with a link](https://developers.cloudflare.com/fundamentals/user-profiles/verify-email-address/); [people report](https://community.cloudflare.com/t/workers-deploy-blocked-by-email-verification-error-10034/956849) that a new account may not run a server (error 10034) until that link is pressed. Tick the account (no box is ticked for you, and we found no way to do it from the link), press Review permissions, then Authorize. Back in Delupad, address and setup password are filled in. Delupad says "tick your account" before the browser opens.
 
 **With Cloudflare's button:** the same sign-in; sign in to GitHub or GitLab and let Cloudflare in; choose names; paste a password; deploy; wait; copy the address; type both in Delupad.
 
@@ -76,6 +76,7 @@ On 27 December a Mac and an Android phone synced for an hour and a half against 
 
 Still open:
 
+- a new account: whether it is asked for a card, whether the mail must be confirmed first, and whether Cloudflare goes back to our page after a sign-up;
 - Cancel on Cloudflare's page, an account with no `workers.dev` name, an update to a different version;
 - the daily limit and a full database;
 - the timer that deletes a library after 7 days;
@@ -93,7 +94,7 @@ A further try makes a Worker with its storage, its secrets and three rate limits
 4. **Version number.** Tests for an older, equal and newer server.
 5. **First real try** (question 3). Run on 26 December; the open points above are left.
 6. **Sign in and set up**, no screen, against a fake Cloudflare. Tests: refused, no `workers.dev` name yet, name taken, cut off half-way, pressed twice. The sign-in is always given back. [network.md](../architecture/network.md) lists the new host.
-7. **The screen**, drawn first: [mockup-sync-cloudflare.html](../../design/mockup-sync-cloudflare.html), which waits for the owner. Closing the browser leaves it usable. Desktop first; phones join by invite.
+7. **The screen**, drawn first: [mockup-sync-cloudflare.html](../../design/mockup-sync-cloudflare.html), which waits for the owner. The page keeps three steps (Cloudflare, recovery key, phone) until a second device is in, so a server without a library is a state of its own: go on, or remove it. An account whose email is not confirmed gets its own sentence. Closing the browser leaves it usable. Desktop first; phones join by invite.
 8. **Update server, New setup password, Remove server.** An update keeps every file; Remove needs the typed word.
 9. **The guide.** [sync-server.md](../sync-server.md) starts with this way: limits, cost, removal.
 
