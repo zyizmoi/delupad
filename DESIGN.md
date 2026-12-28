@@ -455,7 +455,7 @@ Anatomy: 312 wide, `--raised`, 1 px `--rule-2`, radius 10, pop shadow, padding 6
 - Stepper: bordered `--rule-3`, mono 12.5, 28 × 26 keys.
 - Kind rows show a sample: the label, then "underlined like this" in serif with that kind's underline.
 - A privacy line with a lock icon sits under the provider list and names where the key lives.
-- Do: put cost-related settings beside the key. The Delu AI page is two tiers (maintainer, ux-simplify slice 10; three connect choices — ChatGPT, OpenAI, OpenCode — and the "More" disclosure renamed 13 Dec 2026): connect choices, key or sign-in, model where a choice exists, when it reads, today's spend and the one privacy line first; kinds, caps and battery, the daily-cap stepper and the full privacy block behind one More disclosure, closed by default. Don't: add a second disclosure, or hide anything else behind it.
+- Do: put cost-related settings beside the key. The Delu AI page is two tiers (maintainer, ux-simplify slice 10; connect choices, easiest first — ChatGPT, OpenAI, Anthropic, Google, OpenRouter, OpenCode Zen, OpenCode Go, On this computer; the web build lists only OpenAI and Anthropic — and the "More" disclosure renamed 13 Dec 2026): connect choices, key or sign-in, model where a choice exists, when it reads, today's spend and the one privacy line first; kinds, caps and battery, the daily-cap stepper and the full privacy block behind one More disclosure, closed by default. Don't: add a second disclosure, or hide anything else behind it.
 
 <a href="design/settings.png"><img src="design/settings.png" width="420" alt="Delu AI settings"></a>
 

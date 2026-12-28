@@ -55,6 +55,7 @@ www.baidu.com
 duckduckgo.com
 github.com
 chatgpt.com
+ai.google.dev
 
 # XML / plist namespace identifiers, never fetched
 www.w3.org

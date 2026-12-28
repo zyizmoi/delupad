@@ -131,7 +131,24 @@ impl PriceTable {
                 "gpt-6-1-terra",
                 price(1_000_000, 5_000_000, 50_000, 1_250_000, 2_500_000),
             ),
-            ("gemini-3-8-flash", price(750_000, 3_750_000, 75_000, 0, 0)),
+            // ai.google.dev/gemini-api/docs/pricing, read 29 Dec 2026: the price from
+            // 1 Jan 2027 (half that until then, so the cap counts high for two days).
+            (
+                "gemini-3-8-flash",
+                price(1_500_000, 7_500_000, 150_000, 0, 0),
+            ),
+            (
+                "gemini-3-6-flash",
+                price(1_500_000, 7_500_000, 150_000, 0, 0),
+            ),
+            (
+                "gemini-flash-latest",
+                price(1_500_000, 7_500_000, 150_000, 0, 0),
+            ),
+            (
+                "gemini-3-5-flash-lite",
+                price(300_000, 2_500_000, 30_000, 0, 0),
+            ),
             ("jev-1-14", price(42_000, 0, 0, 0, 0)),
             ("jev-1-13", price(42_000, 0, 0, 0, 0)),
             (

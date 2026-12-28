@@ -36,6 +36,33 @@ fn siwc_code(body_lower: &str) -> Option<&'static str> {
     .find(|code| body_lower.contains(code))
 }
 
+/// The status a reply really stands for: OpenRouter reports a failure that came
+/// after it started answering inside a 200 (or status-less stream event) body, as
+/// `error.code`.
+fn effective_status(status: u16, body_lower: &str) -> u16 {
+    if status != 0 && status != 200 {
+        return status;
+    }
+    serde_json::from_str::<serde_json::Value>(body_lower)
+        .ok()
+        .and_then(|v| v.get("error").unwrap_or(&v).get("code")?.as_u64())
+        .and_then(|c| u16::try_from(c).ok())
+        .filter(|c| (400..600).contains(c))
+        .unwrap_or(status)
+}
+
+/// Whether a 403 is a content filter's answer (OpenRouter's moderation metadata).
+fn moderated(body_lower: &str) -> bool {
+    ["flagged_input", "moderation", "content_policy"]
+        .iter()
+        .any(|w| body_lower.contains(w))
+}
+
+/// Google's words for a key it does not know.
+pub(crate) fn google_bad_key(body_lower: &str) -> bool {
+    body_lower.contains("api_key_invalid") || body_lower.contains("api key not valid")
+}
+
 fn retry_after_ms(h: Option<&http::HeaderMap>) -> Option<u64> {
     let h = h?;
     if let Some(ms) = h
@@ -72,8 +99,38 @@ pub(crate) fn map(e: &ProviderError) -> LlmError {
     match e {
         ProviderError::InvalidAuthentication(_) => LlmError::KeyRefused,
         ProviderError::ProviderResponse(r) => {
-            let status = r.status.map_or(0, |s| s.as_u16());
             let body = r.body.to_lowercase();
+            let status = effective_status(r.status.map_or(0, |s| s.as_u16()), &body);
+            // Before the quota words: a moderation body echoes the person's
+            // own flagged text.
+            if status == 403 && moderated(&body) {
+                return LlmError::InvalidResponse(delu_ai::BLOCKED_BY_PROVIDER.into());
+            }
+            // Google answers a key it does not know with 400, not 401.
+            if google_bad_key(&body) && (400..=403).contains(&status) {
+                return LlmError::KeyRefused;
+            }
+            // Out of credit (OpenRouter and Google both say 402), a key's own
+            // spending limit (OpenRouter, 403) and the day's free requests
+            // (OpenRouter, 429): waiting a moment does not help any of them.
+            if status == 402
+                || (status == 403 && body.contains("limit exceeded"))
+                || (status == 429 && body.contains("free-models-per-day"))
+            {
+                return LlmError::QuotaExceeded(r.body.chars().take(300).collect());
+            }
+            // Google's per-minute limit speaks of "quota" but is only "slow down".
+            if status == 429 && body.contains("perminute") {
+                return LlmError::RateLimited {
+                    retry_after_ms: retry_after_ms(r.headers.as_ref()),
+                };
+            }
+            if status == 404 && body.contains("data policy") {
+                return LlmError::Unsupported(delu_ai::DATA_POLICY_REFUSED.into());
+            }
+            if status == 404 && body.contains("requested parameters") {
+                return LlmError::Unsupported("no endpoint takes these parameters".into());
+            }
             // SIWC codes first, each with its documented recovery (never a sign-in loop
             // for an ineligible account; credentials preserved on 503s for backoff).
             match siwc_code(&body) {
@@ -324,6 +381,11 @@ pub(crate) fn model_gone(e: &ProviderError, provider: &ProviderKind, model: &str
     }
     // OpenRouter names no model in this phrase's own words beyond the id it
     // follows; the named check in `model_unavailable` covers its 404.
+    // OpenRouter's "no endpoints" for the person's data policy or for our
+    // parameters is not a withdrawn model ([`map`] names both).
+    if status == 404 && (body.contains("data policy") || body.contains("requested parameters")) {
+        return false;
+    }
     if status == 404 && (body.contains("no endpoints found") || body.contains("model_not_found")) {
         return true;
     }
@@ -380,7 +442,7 @@ pub(crate) fn finish(
         Some(FinishReason::Length) => return Err((LlmError::Truncated, usage)),
         Some(FinishReason::ContentFilter) => {
             return Err((
-                LlmError::InvalidResponse("blocked by the provider".into()),
+                LlmError::InvalidResponse(delu_ai::BLOCKED_BY_PROVIDER.into()),
                 usage,
             ));
         }
@@ -415,6 +477,71 @@ mod tests {
             r.headers = Some(h);
         }
         ProviderError::ProviderResponse(r)
+    }
+
+    /// The failures OpenRouter and Google word their own way
+    /// (openrouter.ai/docs/api_reference/errors-and-debugging,
+    /// ai.google.dev/gemini-api/docs/troubleshooting).
+    #[test]
+    fn openrouter_and_google_failures_keep_their_meaning() {
+        let quota = |e: LlmError| matches!(e, LlmError::QuotaExceeded(_));
+        assert!(quota(map(&resp(
+            402,
+            r#"{"error":{"code":402,"message":"Insufficient credits"}}"#,
+            None
+        ))));
+        assert!(quota(map(&resp(403, "Key limit exceeded", None))));
+        assert!(quota(map(&resp(
+            429,
+            "Rate limit exceeded: free-models-per-day",
+            None
+        ))));
+        // A failure inside a 200 reply is read by its own code.
+        assert!(quota(map(&resp(
+            200,
+            r#"{"error":{"code":402,"message":"Insufficient credits"}}"#,
+            None
+        ))));
+        assert_eq!(
+            map(&resp(
+                429,
+                r#"{"error":{"message":"You exceeded your current quota","details":[{"quotaId":"GenerateRequestsPerMinutePerProject"}]}}"#,
+                None
+            )),
+            LlmError::RateLimited {
+                retry_after_ms: None
+            }
+        );
+        assert_eq!(
+            map(&resp(
+                403,
+                r#"{"error":{"code":403,"metadata":{"flagged_input":"my quota"}}}"#,
+                None
+            )),
+            LlmError::InvalidResponse(delu_ai::BLOCKED_BY_PROVIDER.into())
+        );
+        assert_eq!(
+            map(&resp(
+                400,
+                "API key not valid. Please pass a valid API key.",
+                None
+            )),
+            LlmError::KeyRefused
+        );
+        let policy = resp(404, "No endpoints found matching your data policy", None);
+        assert_eq!(
+            map_model(&policy, &ProviderKind::OpenRouter, "a/b:free"),
+            LlmError::Unsupported(delu_ai::DATA_POLICY_REFUSED.into())
+        );
+        let params = resp(
+            404,
+            "No endpoints found that can handle the requested parameters",
+            None,
+        );
+        assert!(matches!(
+            map_model(&params, &ProviderKind::OpenRouter, "a/b"),
+            LlmError::Unsupported(_)
+        ));
     }
 
     #[test]

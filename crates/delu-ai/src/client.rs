@@ -362,6 +362,14 @@ impl CompletionResponse {
 /// itself declined to send) instead of failing it.
 pub const PROMPT_TOO_LONG: &str = "prompt too long for this model";
 
+/// The `InvalidResponse` text for a request or answer the provider's content
+/// filter blocked, so the words can say so.
+pub const BLOCKED_BY_PROVIDER: &str = "blocked by the provider";
+
+/// The `Unsupported` text for a model the person's own `OpenRouter` privacy
+/// settings rule out (an HTTP 404 about their data policy).
+pub const DATA_POLICY_REFUSED: &str = "refused by the account's data policy";
+
 /// Errors from an LLM provider.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
