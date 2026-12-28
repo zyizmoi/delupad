@@ -221,12 +221,13 @@ th,td{padding:8px 16px 8px 0;border-bottom:1px solid var(--rule-2);vertical-alig
 .trio{list-style:none;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
 .trio li{display:grid;grid-template-rows:168px auto;gap:12px}
 .trio .cfp{padding:12px;align-self:stretch}.trio .it{padding-left:8px}
+.trio .up{gap:6px}.trio .up .it{min-height:26px;justify-content:center;font-weight:650;padding:3px 8px}
 .trio .w{display:grid;gap:2px;align-content:start}
 .trio b{font-weight:650}.trio small{font-size:12.5px;color:var(--ink-3)}
 .phone .trio{grid-template-columns:minmax(0,1fr);gap:16px}
 .phone .trio li{grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-rows:auto;gap:12px;align-items:center}
 .phone .trio .w{order:-1}.phone .trio small{font-size:13.5px}
-.phone .trio .cfp{padding:8px;gap:4px}.phone .trio .up .who,.phone .trio .me{display:none}
+.phone .trio .cfp{padding:8px;gap:4px}.phone .trio .up .who,.phone .trio .cfp:not(.up) .me{display:none}
 .sheet.w .now{min-height:0}
 
 /* the three steps, on the page */
@@ -389,12 +390,12 @@ const cfpic='<div class="cf" role="img" aria-label="At Cloudflare: 1, choose you
  '<div class="cfp"><div class="bar1"></div><div class="bar1" style="width:70%"></div><div class="it go">'+n(3)+'Authorize</div></div></div>';
 /* the three pages, in the order a newcomer meets them */
 const PG={
- up:'<div class="cfp up" aria-hidden="true"><div class="who">Sign up</div><div class="it in">Email</div><div class="it in">Password</div><div class="it go">Create Account</div></div>',
+ up:'<div class="cfp up" aria-hidden="true"><div class="who">Sign up</div><div class="it">Google</div><div class="it">Apple</div><div class="it">GitHub</div><div class="me">or email and password</div></div>',
  tick:'<div class="cfp" aria-hidden="true"><div class="who">Delupad wants to access your account</div><div class="me">mika@example.com</div><div class="it">'+TICK+'Your account</div><div class="it go">Review permissions</div></div>',
  ok:'<div class="cfp" aria-hidden="true"><div class="bar1"></div><div class="bar1" style="width:70%"></div><div class="it go">Authorize</div></div>'};
 const U=t=>'<span class="tocheck">'+t+'</span>';
 const pg=(k,t,s)=>'<li>'+PG[k]+'<div class="w"><b>'+t+'</b><small>'+s+'</small></div></li>';
-const trio='<ol class="trio">'+pg('up','Sign in or sign up','The free plan is enough. New account? Confirm your email, then come back here.')+pg('tick','Choose your account','Then press Review permissions.')+pg('ok','Authorize','Delupad takes it from there.')+'</ol>';
+const trio='<ol class="trio">'+pg('up','Sign in or sign up','Google, Apple or GitHub is quickest. Signing up with a password? Confirm your email, then come back here.')+pg('tick','Choose your account','Then press Review permissions.')+pg('ok','Authorize','Delupad takes it from there.')+'</ol>';
 const ALLOW='<p class="dim">This gives Delupad temporary access to all Workers (Cloudflare’s servers) in the account you choose. Access ends as soon as your sync server is set up.</p>';
 const PERM='<p class="dim">This gives Delupad temporary access to all Workers (Cloudflare’s servers) in the account you choose. Access ends as soon as the change is made.</p>';
 
@@ -409,7 +410,7 @@ const more=(t,b,k='')=>'<details class="more '+k+'"><summary>'+t+i('next')+'</su
 const SEES='Privacy and encryption';
 const tick=i('check');
 /* the three steps: on the page with words, over a sheet with names only */
-const STEPS=[['Connect Cloudflare','Sign in or create a free account, then approve Delupad in a few clicks. The rest is automatic. '+U('No credit card required.'),'Cloudflare connected','Your sync server is ready.'],
+const STEPS=[['Connect Cloudflare','Sign in or create a free account, then approve Delupad in a few clicks. The rest is automatic. No credit card required.','Cloudflare connected','Your sync server is ready.'],
  ['Save your recovery key','It restores your notes if you lose all your devices.','Recovery key saved','Delupad doesn’t have a copy.'],
  ['Add another device','An Android phone or another computer.']];
 const path=(cur,b,now)=>'<ol class="path">'+STEPS.map((s,x)=>{const d=x+1<cur,c=x+1===cur;return '<li class="'+(d?'did':c?'now':'')+'"'+(c?' aria-current="step"':'')+'><span class="disc">'+(d?tick:x+1)+'</span><div><div class="t">'+(d?s[2]:s[0])+'</div><div class="h">'+(d?s[3]:c&&now||s[1])+'</div></div>'+(c?b:'')+'</li>';}).join('')+'</ol>';
@@ -443,7 +444,7 @@ const making=(t,m,say,extra={})=>Object.assign({t,b:scene(m)+'<p class="now" rol
 /* id, group, name, why it is so, page, sheet, more */
 const S=[
 ['off','The opening','Sync is off','The picture shows what sync does. The three steps show all there is to do, and the first says how little of it is work. The same steps stay on this page and over every sheet until a second device is in.',pOff],
-['before','The opening','Before the browser opens','Three small pictures of the pages at Cloudflare, so nothing there is a surprise. Cloudflare does not bring a new account back to page 2, and refuses it a server until its email is confirmed. So page 1 says both, in the order that needs only one approval. Page 2 is drawn after a real one. Page 1 is drawn from Cloudflare’s documentation, and of page 3 only the button is known.',pOff,
+['before','The opening','Before the browser opens','Three small pictures of the pages at Cloudflare, so nothing there is a surprise. Page 1 puts the shorter way first: an account made with Google had no email to confirm. An account with a password gets no server until its email is confirmed, and Cloudflare does not bring it back to page 2, so the words say both, in the order that needs only one approval. Page 2 is drawn after a real one. Page 1 shows the ways to sign up, not Cloudflare’s own layout, and of page 3 only the button is known.',pOff,
  Object.assign({step:1},three(FIRST))],
 ['address','Join, recover, own server','I have a server','Today’s first step, one press from the page. The setup password box still comes only when the server asks. New is the link to the guide.',pOff,
  {step:1,own:1,t:'Connect to your own server',b:f('Address',fld('','https://sync.example.com'),'Starts with https://. If someone else runs the server, ask them for it.')+'<div>'+'<a class="lnk" href="https://github.com/zyizmoi/delupad/blob/main/docs/sync-server.md" target="_blank" rel="noopener">How to run your own server</a>'+'</div>',ft:cancel()+btn('Next','pri','disabled')}],
@@ -453,7 +454,7 @@ const S=[
  Object.assign({step:1},making('Setting up your sync server','todo','Creating the server…')),{auto:['making-wait',1800]}],
 ['making-wait','Set up','Setting up, waiting for its answer','The server is drawn in full once it is made; the line to it follows when it answers. So something changes at each real step, without a spinner.',pOff,
  Object.assign({step:1},making('Setting up your sync server','wake','Connecting to the server…')),{auto:['making-slow',2200]}],
-['making-slow','Set up','Setting up, when the address is slow','After 20 seconds the line says what it waits for. In a new account it took two minutes, most likely for the address’s certificate. Delupad goes on asking for up to 15 minutes, which the line does not promise, and Cancel is there all the time.',pOff,
+['making-slow','Set up','Setting up, when the address is slow','After 20 seconds the line says what it waits for. In a new account it took two minutes, most likely for the address’s certificate; once the account had its name, 4 and 30 seconds. Delupad goes on asking for up to 15 minutes, which the line does not promise, and Cancel is there all the time.',pOff,
  Object.assign({step:1},making('Setting up your sync server','wake','Cloudflare is still preparing your server’s address. This can take a few minutes.')),{auto:['ready',2600]}],
 ['cancelling','Set up','Cancelling','Shown only while Delupad takes away what it made. It can last up to a minute, because a request that is on its way is waited for. If the server was finished first, “Your sync server is ready” comes instead.',pOff,
  Object.assign({step:1},making('Setting up your sync server','todo','Cancelling…',{ft:btn('Cancel','','disabled')})),{auto:['off',1600]}],
@@ -517,9 +518,9 @@ const shell=(kind,s,over='')=>'<div class="frame '+kind+'"><div class="app"'+(s[
 /* the browser, for clicking through only */
 const TILES='<div class="logos"><span class="tile">'+LOGO+'</span>'+i('next')+'<span class="tile">'+i('cloud')+'</span></div>';
 const web={
- up:'<div class="web" tabindex="-1">'+TILES+'<h3>Sign up</h3><div class="card"><label>Email</label><label>Password</label><button class="wb go" data-web="mail">Create Account</button><button class="wb" data-web="tick">I have an account</button><p>Drawn from Cloudflare’s documentation, not from a picture. A mail with a link follows.</p></div></div>',
- mail:'<div class="web" tabindex="-1">'+TILES+'<h3>Confirm your email</h3><div class="card"><p>Cloudflare sends a mail with a link and stays on its own pages. This page is made up: it stands for the mail and what follows.</p><button class="wb go" data-web="back">Email confirmed, back to Delupad</button></div></div>',
- tick:'<div class="web" tabindex="-1">'+TILES+'<h3>Delupad wants to access your account</h3><div class="card"><label><input type="checkbox" data-acc>Mika’s account</label><label><input type="checkbox" data-acc>Studio Kerb</label><button class="wb go" data-web="allow" disabled>Review permissions</button><button class="wb" data-web="cancel">Cancel</button><p>Delupad will only be able to access the accounts you choose.</p></div></div>',
+ up:'<div class="web" tabindex="-1">'+TILES+'<h3>Sign up</h3><div class="card"><button class="wb" data-web="tick" data-fresh>Google</button><button class="wb" data-web="tick" data-fresh>Apple</button><button class="wb" data-web="tick" data-fresh>GitHub</button><label>Email</label><label>Password</label><button class="wb go" data-web="mail">Create Account</button><button class="wb" data-web="tick">I have an account</button><p>This shows the ways to sign up, not Cloudflare’s own layout. After Create Account a mail with a link follows.</p></div></div>',
+ mail:'<div class="web" tabindex="-1">'+TILES+'<h3>Confirm your email</h3><div class="card"><p>Cloudflare sends a mail with a link and stays on its own pages. This page is made up: it stands for the mail and what follows.</p><button class="wb go" data-web="back" data-fresh>Email confirmed, back to Delupad</button><button class="wb" data-web="early" data-fresh>Not confirmed, back to Delupad</button></div></div>',
+ tick:'<div class="web" tabindex="-1">'+TILES+'<h3>Delupad wants to access your account</h3><div class="card"><p>mika@example.com</p><label><input type="checkbox" data-acc>Mika’s account</label><label data-second><input type="checkbox" data-acc>Studio Kerb</label><button class="wb go" data-web="allow" disabled>Review permissions</button><button class="wb" data-web="cancel">Cancel</button><p>Delupad will only be able to access the accounts you choose.</p></div></div>',
  allow:'<div class="web" tabindex="-1">'+TILES+'<h3>Review permissions</h3><div class="card"><p>Cloudflare lists the permission here. We have no picture of this page yet.</p><button class="wb go" data-web="ok">Authorize</button><button class="wb" data-web="cancel">Cancel</button></div></div>',
  ok:'<div class="web" tabindex="-1">'+LOGO+'<h3>Delupad is connected</h3><p>You can close this page and go back to Delupad.</p><button class="wb" data-web="done" style="padding:0 16px">Back to Delupad</button></div>',
  cancel:'<div class="web" tabindex="-1">'+LOGO+'<h3>Setup cancelled</h3><p>Nothing was changed. You can close this page.</p><button class="wb" data-web="cancelled" style="padding:0 16px">Back to Delupad</button></div>'};
@@ -545,10 +546,11 @@ const says=[
 const D='https://developers.cloudflare.com/';
 const checks=[
 ['No credit card required','<a href="'+D+'workers/platform/pricing/">The free plan is what every account starts with.</a> Our count of normal use is far below its limits. A new account made on 28 December 2026 with an email and a password was not asked for a card.'],
-['Page 1: email, password, Create Account','<a href="'+D+'fundamentals/account/create-account/">Create account</a> names these three.'],
-['New account? Confirm your email, then come back here','<a href="'+D+'fundamentals/user-profiles/verify-email-address/">Cloudflare always sends one.</a> Seen on 28 December 2026: until its link is pressed, a server is refused with error 10034. The account’s workers.dev name can be made before that. An approval after it is enough.'],
+['Page 1: Google, Apple or GitHub is quickest','<a href="'+D+'fundamentals/user-profiles/login/">Cloudflare’s sign-in page</a> says that each of the three makes a new account when there is none. Seen on 28 December 2026 with Google: the server was made with no email to confirm. Apple and GitHub are not tried.'],
+['Page 1: or email and password','<a href="'+D+'fundamentals/account/create-account/">Create account</a> names both. Seen on 28 December 2026.'],
+['Signing up with a password? Confirm your email, then come back here','<a href="'+D+'fundamentals/user-profiles/verify-email-address/">Cloudflare always sends one.</a> Seen on 28 December 2026: until its link is pressed, a server is refused with error 10034. The account’s workers.dev name can be made before that. An approval after it is enough.'],
 ['Your new account isn’t ready for servers yet','<a href="'+D+'workers/configuration/routing/workers-dev/">Cloudflare’s page</a> says where an account gets its name. Delupad’s permission was enough to make one on 28 December 2026. Cloudflare’s own error says that opening the Workers page once makes one too; that is not tried.'],
- ['Page 1, then page 2','Seen on 28 December 2026 with an email and a password: Cloudflare does not go back to page 2 after a sign-up. “Open the page again” is the way on. For Google, Apple and GitHub it is not written down.']];
+ ['Page 1, then page 2','Seen on 28 December 2026 with an email and a password: Cloudflare does not go back to page 2 after a sign-up. “Open the page again” is the way on. After a sign-up with Google the approval page was seen; whether it came by itself is not written down. The words fit both.']];
 
 const q=new URLSearchParams(location.search),root=document.documentElement;
 if(q.get('theme')) root.dataset.theme=q.get('theme');
@@ -565,6 +567,7 @@ const live=()=>{
  const s=[...by[at]],kind=extra(s).phone?'phone':width,back=OPENS.includes(at)&&/^paused/.test(from);
  if(back) s[4]=by[from][4];
  document.getElementById('live').innerHTML=shell(kind,s,screen?web[screen]:'');
+ if(screen==='tick'&&live.fresh&&!job) document.querySelector('#live [data-second]').remove();
  if(back&&!screen) document.querySelector('#live [data-esc]').dataset.go=from;
  document.getElementById('about').innerHTML='<b>'+(screen?'In the browser':s[2])+'.</b> '+(screen?'Cloudflare’s page, or the last page that Delupad shows there. A new account first, then tick one account, or both, or press Cancel.':s[3]);
  document.querySelectorAll('.side .go').forEach(b=>{if(b.dataset.go===at)b.setAttribute('aria-current','true');else b.removeAttribute('aria-current');});
@@ -575,7 +578,7 @@ const live=()=>{
 const go=(id,self)=>{
  const was=at,on=document.activeElement,held=on?.matches('#live [data-esc]'),inside=document.getElementById('live').contains(on);
  if(!by[at][5]) from=at;
- if(id==='web'){job=['update','password','remove'].includes(at)?at:at==='wait'?job:'';const back=at==='wait';if(!job)at='wait';screen=job||back?'tick':'up';}
+ if(id==='web'){job=['update','password','remove'].includes(at)?at:at==='wait'?job:'';const known=at!=='before'&&at!=='cancelled';if(!job)at='wait';screen=job||known?'tick':'up';}
  else{at=id;screen='';}
  live();
  /* the keyboard goes into a new sheet, and back to the button that opened it */
@@ -594,11 +597,11 @@ document.addEventListener('click',e=>{
  const t=e.target,b=t.closest('button'); if(!b||b.disabled||e.detail>1&&(b.dataset.go||b.dataset.web)) return; /* the second half of a double press never reaches the next sheet */
  if(b.matches('[data-theme-btn]')) root.dataset.theme=root.dataset.theme==='dark'?'light':'dark';
  else if(b.dataset.width){width=b.dataset.width;if(extra(by[at]).phone)at='off';live();}
- else if(b.dataset.web){const w=b.dataset.web;
+ else if(b.dataset.web){const w=b.dataset.web;if('fresh' in b.dataset) live.fresh=true;else if(screen==='up'&&w==='tick') live.fresh=false;
   if(w==='allow'){live.two=document.querySelectorAll('[data-acc]:checked').length>1;screen='allow';live();}
-  else if(w==='done') go(job?NEXT[job]:live.two?'accounts':'making');
+  else if(w==='done'){const next=job?NEXT[job]:live.early?'confirm':live.two?'accounts':'making';live.early=false;go(next);}
   else if(w==='cancelled') go(job||'cancelled');
-  else if(w==='back') go('wait');
+  else if(w==='back'||w==='early'){live.early=w==='early';go('wait');}
   else{screen=w;live();}
   if(screen) document.querySelector('#live .web').focus({preventScroll:true});}
  else if(b.dataset.go&&!shot){go(b.dataset.go);const how=document.querySelector('#live [data-how]');if(how&&b.dataset.kept)how.textContent=b.dataset.kept;}

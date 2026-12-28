@@ -225,14 +225,17 @@ Asking again is safe. A 5xx in the object is rolled back (`run_tx`, `worker.rs:6
 
 Design, 28 December 2026. Drawn in [the mockup](../../design/mockup-sync-cloudflare.html) as `before` and `wait`. Not built.
 
-Two sentences change, and nothing else:
+The first picture and two sentences change, and nothing else. The owner agreed to the sentences on 28 December 2026 and asked for the hint to sign up with Google, Apple or GitHub:
 
 | Where | Today | New |
 |---|---|---|
-| Under picture 1, before and during the wait (`trio`, `pictures.rs:286`) | The free plan is enough. New accounts need a confirmed email. | The free plan is enough. New account? Confirm your email, then come back here. |
+| Picture 1 (`trio`, `pictures.rs:264`) | Sign up: Email, Password, Create Account | Sign up: Google, Apple, GitHub, "or email and password" |
+| Under it, before and during the wait (`pictures.rs:286`) | The free plan is enough. New accounts need a confirmed email. | Google, Apple or GitHub is quickest. Signing up with a password? Confirm your email, then come back here. |
 | "Continue in your browser" (`cloudflare_ui.rs:628`) | Delupad continues automatically after you authorize it. If you closed the page or lost your place, open it again. | Delupad continues automatically after you authorize it. If you just signed up or lost your place, open the page again. |
 
-The button under it is "Open the page again", as today.
+The button under it is "Open the page again", as today. That the plan is free stands on the page before, with "No credit card required."
+
+**Why these three first.** An account made with one of them [is created on the first sign-in](https://developers.cloudflare.com/fundamentals/user-profiles/login/). The one made with Google on 28 December 2026 got its server with no email to confirm. Apple and GitHub are not tried, so the words promise only "quickest". The approval page was seen after that sign-up; whether it came by itself is not written down, and the sentence for the wait fits both.
 
 **One approval is enough when the email is confirmed before it.** Cloudflare refuses the server, not the approval, and the approval given after the mail was confirmed worked. The order sign up, confirm, open the page again, authorize was not walked in one go. Delupad waits 30 minutes for the browser, which leaves time for the mail. It cannot check the email earlier: it knows nothing of the account before the approval. Who authorizes first still gets "Confirm your email" and approves a second time.
 
