@@ -3972,7 +3972,7 @@ pub(crate) struct ReaderUi {
     pub(crate) check_gens: std::collections::HashMap<Provider, u64>,
     /// On a refused check, the provider whose key this looks like by prefix
     /// (set by the check path only; the key itself never reaches a view).
-    wrong_service: std::collections::HashMap<Provider, Provider>,
+    pub(crate) wrong_service: std::collections::HashMap<Provider, Provider>,
     /// Saving or removing a key failed: the secret store refused it. Shown in the
     /// key field until the next save succeeds.
     pub(crate) store_failed: bool,

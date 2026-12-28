@@ -1300,7 +1300,9 @@ fn dsync_offscreen() {
 /// model-menu, just-switched, could-not-reach, offline, failed-save,
 /// removing, header-hint, getting-started, getting-started-picker(-long), or the owner's QA states:
 /// nothing-connected, permission-missing, row-open-no-key, key-refused,
-/// more-open; `AI_SIZE` WxH (default 1280x900); `AI_LOOK` light|dark
+/// more-open, connect-google, connect-openrouter, refused-openrouter,
+/// models-openrouter, models-google, sheet-google, sheet-openrouter;
+/// `AI_SIZE` WxH (default 1280x900); `AI_LOOK` light|dark
 /// (default light).
 ///
 /// ```sh
@@ -1315,6 +1317,8 @@ fn ai_settings_offscreen() {
         "sk-failed-save-7777",
         "sk-openai-0000000000",
         "sk-test-000000000",
+        "AIzaSy-test-00000000",
+        "test-key-000000000",
     ]);
     use crate::delu_settings::{KeyCheck, Provider, ReaderUi};
     let Some(out_raw) = std::env::var("AI_SHOT").ok() else {
@@ -1603,6 +1607,77 @@ fn ai_settings_offscreen() {
             frame(&mut cx);
             click(&mut cx, "OpenAI");
             frame(&mut cx);
+        }
+        // The Google and OpenRouter rows: the key field, a refused key that is
+        // another service's, the model menu and the sheet asked before a send.
+        "connect-google" | "connect-openrouter" | "refused-openrouter" | "models-openrouter"
+        | "models-google" | "sheet-google" | "sheet-openrouter" => {
+            let p = if state.ends_with("google") {
+                Provider::Google
+            } else {
+                Provider::OpenRouter
+            };
+            let name = p.name();
+            if state.starts_with("connect") {
+                open_reader(&mut cx);
+                frame(&mut cx);
+                click(&mut cx, name);
+                frame(&mut cx);
+            } else if state.starts_with("refused") {
+                open_reader(&mut cx);
+                frame(&mut cx);
+                cx.update(|app| {
+                    crate::delu_settings::save_test_key(app, p, "AIzaSy-test-00000000");
+                    crate::delu_settings::seed_test_key_check(app, p, KeyCheck::Refused);
+                    app.global_mut::<ReaderUi>()
+                        .wrong_service
+                        .insert(p, Provider::Google);
+                });
+                frame(&mut cx);
+                click(&mut cx, name);
+                frame(&mut cx);
+            } else {
+                cx.update(|app| {
+                    crate::delu_settings::save_test_key(app, p, "test-key-000000000");
+                });
+                let consented = state.starts_with("models");
+                ws.update(&mut cx, |w, cx| {
+                    w.set_pref(
+                        |prefs| {
+                            prefs.reader.provider = p;
+                            prefs.reader.consent_once = consented;
+                        },
+                        cx,
+                    );
+                });
+                open_reader(&mut cx);
+                frame(&mut cx);
+                seed(&mut cx, p, KeyCheck::Works(p.models()[0].to_owned()));
+                if p == Provider::OpenRouter {
+                    ws.update(&mut cx, |_, cx| {
+                        crate::delu_settings::seed_test_live_models(
+                            cx,
+                            p,
+                            &[
+                                "anthropic/claude-haiku-5.5",
+                                "openai/gpt-6.1-terra",
+                                "deepseek/deepseek-v4.1-flash:free",
+                                "google/gemma-4-31b-it:free",
+                                "openai/gpt-oss-120b:free",
+                                "mistralai/mistral-medium-4",
+                                "qwen/qwen4-plus",
+                            ],
+                        );
+                    });
+                }
+                frame(&mut cx);
+                if consented {
+                    click(&mut cx, "reader-model");
+                } else {
+                    ws.update(&mut cx, |_, cx| crate::delu_consent::review(cx));
+                }
+                frame(&mut cx);
+            }
         }
         "more-open" => {
             anthropic_in_use(&mut cx, &frame, true);
