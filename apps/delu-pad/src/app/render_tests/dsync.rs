@@ -3812,6 +3812,37 @@ mod restored_server {
             }
         }
 
+        /// On a phone with the keys up the sheet is short: the box of the 8-digit code is
+        /// scrolled clear of the buttons under it.
+        #[gpui::test]
+        fn the_code_box_scrolls_above_the_sheet_buttons(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = unset(cx);
+            let invite = Invite::open(&app);
+            join_open(&mut app);
+            copy(&mut app, &invite.line());
+            app.press("delu-invite-paste");
+            let size = (390., 844.);
+            app.ws.update_in(app.cx, |_, window, cx| {
+                let field = cx.global::<SyncUi>().delu_code.clone();
+                window.focus(&field.focus_handle(cx), cx);
+            });
+            draw(app.cx, &app.ws, size);
+            crate::delu_mobile::set_keyboard(320.);
+            for _ in 0..4 {
+                draw(app.cx, &app.ws, size);
+            }
+            let code = app.cx.update(|window, cx| {
+                window
+                    .focused(cx)
+                    .and_then(|h| crate::design::focus::field_bounds_of(&h))
+            });
+            let foot = app.cx.debug_bounds("sync-sheet-foot");
+            crate::delu_mobile::set_keyboard(0.);
+            let (code, foot) = (code.expect("the code box"), foot.expect("the buttons"));
+            assert!(code.bottom() <= foot.top(), "covered: {code:?} {foot:?}");
+        }
+
         /// Slice 5: after a paste only the digits are left to type, and the
         /// server's name is on screen.
         #[gpui::test]

@@ -147,6 +147,9 @@ pub(crate) struct SyncUi {
     pub(crate) pressed_on: Option<SharedString>,
     /// The open sheet's scroll.
     pub(crate) scroll: ScrollHandle,
+    /// The box of the sheet last brought above the on-screen keyboard
+    /// ([`crate::delu_settings::reveal_field_above_keyboard`]).
+    pub(super) revealed: std::rc::Rc<std::cell::RefCell<Option<(gpui::FocusHandle, u32)>>>,
     /// "Privacy and encryption" is open on the page, and on a sheet.
     pub(crate) more_page: bool,
     pub(crate) more_sheet: bool,
@@ -446,6 +449,7 @@ pub(crate) fn ensure_ui(cx: &mut Context<Workspace>) {
         framed: None,
         pressed_on: None,
         scroll: ScrollHandle::new(),
+        revealed: Default::default(),
         more_page: false,
         more_sheet: false,
         more_paper: false,
