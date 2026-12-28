@@ -1775,6 +1775,11 @@ fn ai_settings_offscreen() {
         other => panic!("unknown AI_SHOT_STATE {other:?}"),
     }
 
+    // Page fades run on the test clock: move it, or the page stays unpainted.
+    for _ in 0..10 {
+        cx.advance_clock(Duration::from_millis(50));
+        frame(&mut cx);
+    }
     std::thread::sleep(Duration::from_millis(600));
     cx.run_until_parked();
     for _ in 0..3 {
