@@ -4096,30 +4096,41 @@ impl Store {
             index.insert(id, m);
         }
         let rels: Vec<String> = index.values().map(|m| m.rel.clone()).collect();
-        for rel in rels {
-            let mut up = parent_rel(&rel);
+        let mut met: Vec<&str> = Vec::new();
+        for rel in &rels {
+            let mut up = parent_rel(rel);
             while !up.is_empty() {
                 if folders.insert(up.to_string()) {
-                    // Its own time on the disk, as `list` gives the folders it finds: with the
-                    // clock, those met here would stand in a chance order.
-                    let t = crate::vfs::metadata(self.abs(up))
-                        .ok()
-                        .and_then(|m| m.modified().ok())
-                        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-                        .map_or_else(now, |d| d.as_secs());
-                    index.insert(
-                        uuid::Uuid::new_v4().to_string(),
-                        Meta {
-                            folder: Some(String::new()),
-                            rel: up.to_string(),
-                            created: t,
-                            modified: t,
-                            ..Default::default()
-                        },
-                    );
+                    met.push(up);
                 }
                 up = parent_rel(up);
             }
+        }
+        // New ids, handed out in name order: folders with one time on the disk stand by id.
+        met.sort_unstable();
+        let mut ids: Vec<String> = met
+            .iter()
+            .map(|_| uuid::Uuid::new_v4().to_string())
+            .collect();
+        ids.sort_unstable();
+        for (up, id) in met.into_iter().zip(ids) {
+            // Its own time on the disk, as `list` gives the folders it finds: with the clock,
+            // those met here would stand in a chance order.
+            let t = crate::vfs::metadata(self.abs(up))
+                .ok()
+                .and_then(|m| m.modified().ok())
+                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                .map_or_else(now, |d| d.as_secs());
+            index.insert(
+                id,
+                Meta {
+                    folder: Some(String::new()),
+                    rel: up.to_string(),
+                    created: t,
+                    modified: t,
+                    ..Default::default()
+                },
+            );
         }
         derive_tree(&mut index);
         for (id, m) in &local.files {
@@ -13755,7 +13766,16 @@ mod tests {
     #[test]
     fn folders_met_through_their_notes_keep_their_times() {
         let lib = Lib::new("met-folders");
-        let folders = [("older", 1_600_000_000), ("newer", 1_700_000_000)];
+        // Those of one time stand by name.
+        let folders = [
+            ("older", 1_600_000_000),
+            ("newer", 1_700_000_000),
+            ("b", 1_500_000_000),
+            ("e", 1_500_000_000),
+            ("a", 1_500_000_000),
+            ("d", 1_500_000_000),
+            ("c", 1_500_000_000),
+        ];
         let mut items = serde_json::Map::new();
         for (name, t) in folders {
             let dir = lib.0.join(name);
@@ -13788,7 +13808,12 @@ mod tests {
             .iter()
             .map(|e| (e.title.as_str(), e.meta.modified))
             .collect();
-        assert_eq!(met, [("newer", 1_700_000_000), ("older", 1_600_000_000)]);
+        assert_eq!(
+            met[..2],
+            [("newer", 1_700_000_000), ("older", 1_600_000_000)]
+        );
+        let tied: Vec<&str> = met[2..].iter().map(|(name, _)| *name).collect();
+        assert_eq!(tied, ["a", "b", "c", "d", "e"]);
     }
 
     #[test]
