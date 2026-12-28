@@ -190,9 +190,10 @@ pub(crate) fn waits_for_the_address(inner: HttpArc) -> HttpArc {
 #[cfg(not(target_family = "wasm"))]
 struct WaitsForTheAddress(HttpArc);
 
-/// The pauses before a request goes again, in seconds (milliseconds in tests).
-#[cfg(not(target_family = "wasm"))]
-const ADDRESS_PAUSES: [u64; 6] = [2, 3, 5, 10, 20, 20];
+/// The pauses before a new sync server is asked again, in seconds. A request the address does
+/// not serve yet waits them here (milliseconds in tests); "Turn on sync" waits them for the
+/// first library of a server Delupad made.
+pub(crate) const ADDRESS_PAUSES: [u64; 6] = [2, 3, 5, 10, 20, 20];
 
 #[cfg(not(target_family = "wasm"))]
 async fn address_pause(length: u64) {

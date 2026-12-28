@@ -1642,6 +1642,7 @@ pub(crate) fn failure_of_client(
                 "Finish using your recovery key on the other device first, or use it here.".into(),
             ),
             "daily_limit" => DeluFailure::DailyLimit,
+            "internal_error" => DeluFailure::Other(SERVER_PROBLEM.into()),
             "server_limit" => DeluFailure::ServerLimit,
             _ => DeluFailure::Other(format!(
                 "Your sync server refused the request ({code}). Your notes are unchanged. Try again later, or ask whoever runs the server."
@@ -1674,6 +1675,10 @@ pub(crate) fn failure_of_client(
         other => DeluFailure::Other(other.to_string()),
     }
 }
+
+/// The server failed. Whoever set it up through Delupad runs it, so nobody is sent elsewhere.
+const SERVER_PROBLEM: &str =
+    "Your sync server had a problem. Your notes are unchanged. Try again in a few minutes.";
 
 /// For what the server sends that cannot be made sense of: the reason is in the
 /// log, not on the screen.
@@ -3419,6 +3424,8 @@ pub(crate) mod test_server {
         pub(crate) no_creation_route: bool,
         /// Every request is answered with this status and error code.
         pub(crate) refuse: Option<(u16, &'static str)>,
+        /// How many of the next requests for a new library fail inside the server.
+        pub(crate) failing_libraries: usize,
     }
 
     #[derive(Clone)]
@@ -3473,6 +3480,14 @@ pub(crate) mod test_server {
                         headers: vec![],
                         body: format!(r#"{{"error":{{"code":"{code}","message":"no"}}}}"#)
                             .into_bytes(),
+                    });
+                }
+                if net.failing_libraries > 0 && method == "POST" && path == "/v1/vaults" {
+                    net.failing_libraries -= 1;
+                    return Ok(HttpResponse {
+                        status: 500,
+                        headers: vec![],
+                        body: br#"{"error":{"code":"internal_error","message":"no"}}"#.to_vec(),
                     });
                 }
                 let mut answer_lost = false;

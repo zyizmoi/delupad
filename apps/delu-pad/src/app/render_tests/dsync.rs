@@ -4204,6 +4204,127 @@ mod restored_server {
             app.ws.update(app.cx, |_, cx| cx.notify());
         }
 
+        const SERVER_PROBLEM: &str =
+            "Your sync server had a problem. Your notes are unchanged. Try again in a few minutes.";
+
+        /// "Turn on sync" on a server whose next `failing` answers to a new library are a
+        /// 500, not yet pressed.
+        fn server_just_made(cx: &mut TestAppContext, failing: usize, made: bool) -> App<'_> {
+            let mut app = unset(cx);
+            ask(&mut app, ORIGIN);
+            keep(&mut app);
+            let _ = prefs::update(|p| {
+                p.delu_half.as_mut().expect("half-way").cloudflare = made;
+            });
+            app.http.server.lock().unwrap().net.failing_libraries = failing;
+            app
+        }
+
+        fn libraries_asked(app: &App<'_>) -> usize {
+            let server = app.http.server.lock().unwrap();
+            let asked = server.net.asked.iter();
+            asked.filter(|r| *r == "POST /v1/vaults").count()
+        }
+
+        fn wait(app: &mut App<'_>, seconds: u64) {
+            app.cx
+                .executor()
+                .advance_clock(std::time::Duration::from_secs(seconds));
+            app.cx.run_until_parked();
+        }
+
+        fn busy(app: &mut App<'_>) -> bool {
+            app.cx.update(|_, cx| cx.global::<SyncUi>().busy)
+        }
+
+        /// A new server can refuse its first library: it is asked again, after the pauses of
+        /// a new address, and sync turns on with that one library.
+        #[gpui::test]
+        fn a_new_server_is_asked_again_for_its_first_library(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = server_just_made(cx, 2, true);
+            let vault = half_vault();
+            app.press("delu-rec-finish");
+            assert_eq!(libraries_asked(&app), 1);
+            assert!(busy(&mut app));
+            wait(&mut app, 1);
+            assert_eq!(libraries_asked(&app), 1, "asked before the pause was over");
+            wait(&mut app, 1);
+            assert_eq!(libraries_asked(&app), 2);
+            wait(&mut app, 3);
+            assert_eq!(libraries_asked(&app), 3);
+            assert!(!busy(&mut app));
+            assert_eq!(sheet(&mut app), (DeluSheet::None, None));
+            assert_eq!(prefs::get().delu_vault_id, vault);
+            app.assert_synced();
+        }
+
+        /// A server that keeps failing: the sentence after about a minute, the key kept, and
+        /// the button works once the server does. The old sentence goes with the press.
+        #[gpui::test]
+        fn a_server_that_keeps_failing_is_said_and_can_be_pressed_again(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = server_just_made(cx, usize::MAX, true);
+            let (vault, key) = (half_vault(), key_shown(&mut app));
+            app.press("delu-rec-finish");
+            for pause in [2, 3, 5, 10, 20, 20] {
+                assert!(busy(&mut app));
+                wait(&mut app, pause);
+            }
+            assert_eq!(libraries_asked(&app), 7);
+            assert!(!busy(&mut app));
+            let failed = (DeluSheet::Recovery, Some(SERVER_PROBLEM.to_owned()));
+            assert_eq!(sheet(&mut app), failed);
+            assert_eq!(key_shown(&mut app), key);
+
+            app.press("delu-rec-finish");
+            assert!(busy(&mut app));
+            assert_eq!(
+                sheet(&mut app),
+                (DeluSheet::Recovery, None),
+                "the old sentence"
+            );
+            app.http.server.lock().unwrap().net.failing_libraries = 0;
+            wait(&mut app, 2);
+            assert_eq!(sheet(&mut app), (DeluSheet::None, None));
+            assert_eq!(prefs::get().delu_vault_id, vault);
+            app.assert_synced();
+        }
+
+        /// A server typed by hand is asked once, and so is one Delupad made that answers
+        /// with anything else.
+        #[gpui::test]
+        fn only_a_fault_of_a_server_delupad_made_is_asked_again(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = server_just_made(cx, 1, false);
+            app.press("delu-rec-finish");
+            wait(&mut app, 60);
+            assert_eq!(libraries_asked(&app), 1);
+            assert_eq!(sheet(&mut app).1.as_deref(), Some(SERVER_PROBLEM));
+
+            let _ = prefs::update(|p| {
+                p.delu_half.as_mut().expect("half-way").cloudflare = true;
+            });
+            app.http.server.lock().unwrap().net.refuse = Some((507, "storage_full"));
+            app.press("delu-rec-finish");
+            assert!(!busy(&mut app));
+            assert_ne!(sheet(&mut app).1.as_deref(), Some(SERVER_PROBLEM));
+        }
+
+        /// Sync turned off during a pause: nothing more is asked.
+        #[gpui::test]
+        fn turning_sync_off_ends_the_wait_for_the_first_library(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = server_just_made(cx, usize::MAX, true);
+            app.press("delu-rec-finish");
+            app.ws.update(app.cx, |w, cx| w.dsync_turn_off(cx));
+            wait(&mut app, 60);
+            assert_eq!(libraries_asked(&app), 1);
+            assert!(!busy(&mut app));
+            assert_eq!(sheet(&mut app), (DeluSheet::None, None));
+            assert!(prefs::get().delu_vault_id.is_empty());
+        }
+
         /// Slice 3: a wrong address or a server that will not make a copy is
         /// said in step 1, before there is a key.
         #[gpui::test]

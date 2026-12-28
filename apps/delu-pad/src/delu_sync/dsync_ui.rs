@@ -33,6 +33,7 @@ use super::sheet::{SheetContent, WayOut, labelled, sheet_box};
 use super::ui::AddEnd;
 use super::ui::{DeluSheet, JoinPhase, RecoverPhase, SyncUi, field, row_box};
 use crate::app::Workspace;
+use crate::delu_egress::ADDRESS_PAUSES;
 use crate::delu_theme::{self as delu, Token};
 use crate::design::{Button, ButtonSize};
 use crate::input::TextField;
@@ -1134,7 +1135,7 @@ impl Workspace {
         self.epoch_gate_invalidate();
     }
 
-    pub(super) fn dsync_turn_off(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn dsync_turn_off(&mut self, cx: &mut Context<Self>) {
         let _ = prefs::update(|p| {
             p.delu_enabled = false;
             p.delu_stop = None;
@@ -1592,6 +1593,7 @@ impl Workspace {
         let ui = cx.global_mut::<SyncUi>();
         ui.busy = true;
         ui.commit_tried = true;
+        ui.delu_error = None;
         let releaser = self.dsync_releaser(cx);
         let ports = self.dsync_ports();
         let secrets = self.dsync_secrets_arc(cx);
@@ -1604,30 +1606,69 @@ impl Workspace {
         let window = cx.weak_entity();
         let app: &mut App = cx;
         app.spawn(async move |cx| {
-            let result = off_ui!(cx, async move {
-                let created_secret =
-                    super::dsync::creation_secret_for(secrets.as_ref(), &config.server_origin)
-                        .await;
-                let config = ClientConfig {
-                    creation_secret: created_secret,
-                    ..config
-                };
-                let mut rng = platform_random();
-                match Client::try_new(
-                    ports.http.as_ref(),
-                    secrets.as_ref(),
-                    &ports.clock,
-                    config,
-                    &mut rng,
-                ) {
-                    Ok(mut client) => match client.commit_create(&mut prepared).await {
-                        Ok(_) => Ok(prepared),
-                        Err(e) => Err((e, prepared)),
-                    },
-                    Err(e) => Err((e, prepared)),
-                }
+            let (store, origin) = (secrets.clone(), config.server_origin.clone());
+            let creation_secret = off_ui!(cx, async move {
+                super::dsync::creation_secret_for(store.as_ref(), &origin).await
             })
             .await;
+            let config = ClientConfig {
+                creation_secret,
+                ..config
+            };
+            // A server made seconds ago can refuse its first library: the one Delupad made
+            // is asked again, with the same copy, after the pauses of a new address.
+            let mut pauses = half
+                .cloudflare
+                .then_some(ADDRESS_PAUSES)
+                .into_iter()
+                .flatten();
+            let result = loop {
+                let (ports, secrets, config) = (ports.clone(), secrets.clone(), config.clone());
+                let result = off_ui!(cx, async move {
+                    let mut rng = platform_random();
+                    match Client::try_new(
+                        ports.http.as_ref(),
+                        secrets.as_ref(),
+                        &ports.clock,
+                        config,
+                        &mut rng,
+                    ) {
+                        Ok(mut client) => match client.commit_create(&mut prepared).await {
+                            Ok(_) => Ok(prepared),
+                            Err(e) => Err((e, prepared)),
+                        },
+                        Err(e) => Err((e, prepared)),
+                    }
+                })
+                .await;
+                let refused = matches!(
+                    &result,
+                    Err((ClientError::Rejected { code, .. }, _)) if code == "internal_error"
+                );
+                match (refused.then(|| pauses.next()).flatten(), result) {
+                    (Some(pause), Err((_, kept))) => {
+                        prepared = kept;
+                        cx.background_executor()
+                            .timer(Duration::from_secs(pause))
+                            .await;
+                    }
+                    (_, result) => break result,
+                }
+                // Sync was turned off or the set-up reset meanwhile: nobody waits for this.
+                let wanted = cx.update(|cx| {
+                    cx.global::<SyncUi>().sheet == DeluSheet::Recovery
+                        && prefs::get()
+                            .delu_half
+                            .is_some_and(|now| now.vault == half.vault)
+                });
+                if !wanted {
+                    cx.update(|cx| {
+                        cx.global_mut::<SyncUi>().busy = false;
+                        cx.refresh_windows();
+                    });
+                    return;
+                }
+            };
             cx.update(|cx| {
                 cx.refresh_windows();
                 let ui = cx.global_mut::<SyncUi>();
