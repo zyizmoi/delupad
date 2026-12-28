@@ -1,6 +1,6 @@
 # Your own sync server on Cloudflare
 
-Status: design, 24 December 2026, with what tries on a real account showed on 26 and 27 December: the server works there, and so does the sign-in the button stands on. The app's button is built (slices 6 to 9) and offered by no build yet. Cloudflare's side is from its documentation and those tries, ours from the code and local runs.
+Status: design, 24 December 2026, with what tries on real accounts showed from 26 to 28 December: the server works there, and so does the sign-in the button stands on. The app's button is built (slices 6 to 9) and offered by no build yet. Cloudflare's side is from its documentation and those tries, ours from the code and local runs.
 
 **In short.** Cloudflare's own Deploy button is the wrong one for most people: it also needs a GitHub or GitLab account, and it leaves a copy that does not update. Since June 2026 an app can do the same after [one Cloudflare sign-in](https://developers.cloudflare.com/fundamentals/oauth/create-an-oauth-client/). So the button belongs in Delupad: **Set up with Cloudflare**. The server still runs in the person's own account.
 
@@ -14,7 +14,7 @@ Status: design, 24 December 2026, with what tries on a real account showed on 26
 
 ## What a person sees
 
-**In Delupad:** press Set up with Cloudflare. In the browser, sign in, or sign up with [an email and a password](https://developers.cloudflare.com/fundamentals/account/create-account/), or with [Google, Apple or GitHub](https://developers.cloudflare.com/fundamentals/user-profiles/login/). Cloudflare then [sends a mail with a link](https://developers.cloudflare.com/fundamentals/user-profiles/verify-email-address/); [people report](https://community.cloudflare.com/t/workers-deploy-blocked-by-email-verification-error-10034/956849) that a new account may not run a server (error 10034) until that link is pressed. Tick the account (no box is ticked for you, and we found no way to do it from the link), press Review permissions, then Authorize. Back in Delupad, address and setup password are filled in. Delupad says "tick your account" before the browser opens.
+**In Delupad:** press Set up with Cloudflare. In the browser, sign in, or sign up with [an email and a password](https://developers.cloudflare.com/fundamentals/account/create-account/), or with [Google, Apple or GitHub](https://developers.cloudflare.com/fundamentals/user-profiles/login/). Cloudflare then [sends a mail with a link](https://developers.cloudflare.com/fundamentals/user-profiles/verify-email-address/); a new account may not run a server (error 10034) until that link is pressed. After a sign-up with an email and a password Cloudflare does not go back to the approval page, so the person opens it again from Delupad ([below](#after-a-sign-up)). Tick the account (no box is ticked for you, and we found no way to do it from the link), press Review permissions, then Authorize. Back in Delupad, address and setup password are filled in. Delupad says "tick your account" before the browser opens.
 
 **With Cloudflare's button:** the same sign-in; sign in to GitHub or GitLab and let Cloudflare in; choose names; paste a password; deploy; wait; copy the address; type both in Delupad.
 
@@ -78,17 +78,25 @@ On 27 December a Mac and an Android phone synced for an hour and a half against 
 **An account that never had a Worker was tried on 28 December**, the same way. The server worked, but the first `workers.dev` name showed two things:
 
 - **Cloudflare can fail to make the name.** The first request was answered 500 with code 10013, "An unknown error has occurred", and no name was there. The same request 14 minutes later worked. Why is not known.
-- **A new name's address cannot be reached for about two minutes.** 118 requests in a row failed, each within about 20 ms, for 121 seconds; then every one worked. Accounts that had a name took 17 and 42 seconds in all. The likely cause is the certificate: each account name is a DNS zone of its own with [its own certificate](https://developers.cloudflare.com/ssl/edge-certificates/universal-ssl/enable-universal-ssl/) (`*.<name>.workers.dev`), and Cloudflare refuses the connection until that is issued. A kept "no such name" answer does not fit: macOS gives a kept one in about 1 ms, and `workers.dev` lets it be kept for 30 minutes, not two.
+- **A new name's address cannot be reached for about two minutes.** 118 requests in a row failed, each within about 20 ms, for 121 seconds; then every one worked. Accounts that had a name took 17 and 42 seconds in all. The cause is the certificate, as far as we can see: the name was found and the connection opened, and then it broke off; and a server made two minutes after its name answered at once. Each account name is a DNS zone of its own with [its own certificate](https://developers.cloudflare.com/ssl/edge-certificates/universal-ssl/enable-universal-ssl/) (`*.<name>.workers.dev`), and Cloudflare refuses the connection until that is issued. A kept "no such name" answer does not fit: macOS gives a kept one in about 1 ms, and `workers.dev` lets it be kept for 30 minutes, not two.
+
+**Two more new accounts followed the same day, through a public sign-in client.** Neither had anything to do with the client's own account, so a public client works for strangers.
+
+- **The email comes first.** One account signed up with an email and a password. Before its mail was confirmed, Cloudflare made the `workers.dev` name but refused the Worker: 403 with code 10034. After the mail was confirmed, a second approval made the server. The other signed up with Google and met no 10034.
+- **No return after the sign-up** with an email and a password: the person had to open the approval link again by hand.
+- **1042 on a new address is documented now**: "[typically a few seconds, up to two minutes](https://developers.cloudflare.com/workers/observability/errors/)". It came back twice a few seconds after "Done", and one pause of 2 seconds was enough each time.
+- **One of the three servers made in these two accounts refused its first library**, see [below](#a-new-server-can-refuse-its-first-library).
 
 Still open:
 
-- a new account: whether it is asked for a card, whether the mail must be confirmed first, and whether Cloudflare goes back to our page after a sign-up;
-- how long the certificate of a new `workers.dev` name takes at worst (one was seen, see above);
+- whether a new account is asked for a card: it was not written down, so these tries do not prove the page's line "No credit card required.";
+- whether Cloudflare goes back to our page after a sign-up with Google, Apple or GitHub;
+- why a new server refused its first library once, and whether asking again is enough ([below](#a-new-server-can-refuse-its-first-library));
+- how long the certificate of a new `workers.dev` name takes at worst (two were seen, about two minutes each);
 - the daily limit and a full database;
 - the timer that deletes a library after 7 days;
 - whether old files really go after a removal or a library delete;
-- what stored logs would hold (logging was never turned on);
-- a public sign-in client, used by someone outside the account.
+- what stored logs would hold (logging was never turned on).
 
 A further try makes a Worker with its storage, its secrets and three rate limits, uses made-up notes only, and is removed afterwards.
 
@@ -130,7 +138,7 @@ A further try makes a Worker with its storage, its secrets and three rate limits
 - **An account without a `workers.dev` name** is the normal case for a new account, so Delupad makes one: `notes-` and 8 random letters and digits, never from a name, an e-mail or a library. A refused name is followed by another, five requests in all; if the permission does not allow it, the set-up ends with a link to the Workers page. A name that exists is never changed. The person can change it later: Cloudflare's [workers.dev page](https://developers.cloudflare.com/workers/configuration/routing/workers-dev/) says "To change your `workers.dev` subdomain: In the Cloudflare dashboard, go to the Workers & Pages page. Select Change next to Your subdomain." The server's address changes with it, so every device would need the new one. Cloudflare's [API page](https://developers.cloudflare.com/api/workers/subdomains/methods/update/) lists our permission as enough for it, and on 28 December 2026 it was.
 - **When Cloudflare fails to make the name** (decided 28 December 2026): after a 5xx or a lost answer the name may have been made all the same. So Delupad waits (2, 4, 8, 16 and 32 seconds), reads the name again and uses it if it is there. Only an answer that says there is none leads to another request, and from then on every request asks for the same name, so a name that was made late is never changed. After five requests the set-up ends as "One more step at Cloudflare" with the button to the Workers page, because Cloudflare makes the name itself when that page is first opened; if the last answer was lost, it ends as "couldn't reach Cloudflare".
 - **The new address** must answer three times in a row. It has 15 minutes, for every set-up, because a second try can meet a name that was made minutes before; after 20 seconds the screen says "Cloudflare is still preparing your server’s address. This can take a few minutes.", and Cancel stays. It names no limit, because the 15 minutes are ours and not Cloudflare's. Then the Worker is removed: it is empty, and the name keeps its certificate for the next try.
-- **An e-mail that is not confirmed** (error 10034 on any call up to the upload) has its own end, with nothing left behind. The code is from [people's reports](https://community.cloudflare.com/t/workers-deploy-blocked-by-email-verification-error-10034/956849), not from Cloudflare's pages, and is not tried.
+- **An e-mail that is not confirmed** (error 10034 on any call up to the upload) has its own end, with nothing left behind. Seen on 28 December 2026, on the call that makes the Worker. The `workers.dev` name can be made before that, and the next set-up finds and uses it.
 - **Every other way without a server** removes what was made (or names what it could not remove) and gives the permission back. Quitting the app in the middle does neither: the permission ends within the hour, and a Worker may stay.
 - **The server's files** go into the app when the build is given their folder (`DELU_SYNC_SERVER_DIR`, read at build time only), compressed: 1.09 MB becomes 0.37 MB. No packaging script sets it while the client id is empty.
 
@@ -157,6 +165,77 @@ The screens are in `apps/delu-pad/src/delu_sync/`: `cloudflare_ui.rs` (the sheet
 - **A new password** is saved in the keychain before the server takes it. A refused save sends nothing; a change that surely did not arrive puts the old one back. For about 15 seconds after Cloudflare took it, the server answers now with the new one, now with the old one, so a reset, like using the server that is there, waits for three good answers in a row before it says done. That makes a refusal just after it rare, not impossible: devices that sync already never use this password.
 - **Using the server that is there** sets a new password and nothing else, and never removes it. Half way, it offers "Start again", not removal.
 - **Tried on the real Cloudflare on 27 December 2026**, with a test program and not the app: update, new password, using the server that is there, and remove all work, and test notes went on syncing. The wait after a new password came out of that try and has run only against the fake.
+
+## A new server can refuse its first library
+
+Design, 28 December 2026. Not built.
+
+**What was seen.** Three servers were made from the same files:
+
+| | Upload to first `POST /v1/vaults` | Answer |
+|---|---|---|
+| New name | about 2 minutes | 201 in 389 ms |
+| Name 2 minutes old | **about 6 seconds** | **500 `internal_error` in 644 ms** |
+| Same account, made again | about 33 seconds | 201 in 343 ms |
+
+The refused one had just given three good answers to `GET /v1/creation`. It was asked for the library once only.
+
+**The gap.** The set-up says "ready" after three good `GET /v1/creation` (`ready`, `crates/delu-cloudflare/src/flow.rs:666`). The entry answers that alone (`creation_check`, `crates/delu-sync-server/src/worker.rs:431`) and names no Durable Object. The first library is the first request that needs one (`forward`, `worker.rs:454`). And the app asks for it once: `dsync_recovery_finish` (`apps/delu-pad/src/delu_sync/dsync_ui.rs:1623`) shows any refusal at once, and the app's wait for a new address (`waits_for_the_address`, `apps/delu-pad/src/delu_egress.rs:186`) repeats only a 404 with "error code: 1042".
+
+**Every way to this 500.** The answer had our version and our code `internal_error`, so the entry ran and answered. That leaves out Cloudflare's own error pages, `plain_error` (no code) and the rate limit (503).
+
+| Where in `worker.rs` | What fails | Fits? |
+|---|---|---|
+| `config_error`, 146, at the entry | the setup password | No: the same entry took it a second earlier |
+| `config_error`, 146, in the object | the object has no password yet | Possible, if it runs other settings than the entry |
+| 270, before the object is called (461 to 464) | rebuilding the request, no binding, no stub | Hardly: nothing there waits, and 644 ms is long |
+| **270, from the call to the object (466)** | Cloudflare cannot start or reach the object, or it breaks off | **Best**: a good first library took 343 and 389 ms, so this one got as far as the object or waited for it |
+| 663 and 796, in the object | its storage or the transaction fails | Possible: the time fits too |
+| `internal()` in `handler.rs`, from `create_vault` or `add_device` | a fault of our own | Hardly: the same files and the same request worked twice |
+
+The log kept the code and not the message, and only `config_error` has a message of its own. So it cannot tell these apart.
+
+**What Cloudflare says.** New code is released "[globally in an eventually consistent manner](https://developers.cloudflare.com/durable-objects/platform/known-issues/#code-updates)", and a new Worker can call an object that runs the version before. Ours has such a version: the empty Worker that holds the name, which has no storage class. For a renamed class, the class and the code can be out of step "[for a few seconds](https://developers.cloudflare.com/durable-objects/reference/durable-objects-migrations/)". No page says this of a new class. The runtime [tries some failed calls again by itself](https://developers.cloudflare.com/durable-objects/best-practices/automatic-retries/), up to five times in ten seconds, but not a failure inside the object.
+
+**Not proven:** that the object was not ready yet; that time was the reason (6 seconds against 33 and 120 is three cases); that a second ask would have worked.
+
+**The fix: the app asks again when it makes the first library.** One owner, `dsync_recovery_finish`:
+
+1. While `commit_create` ends in `Rejected` with the code `internal_error`, and the half-way set-up says Delupad made the server (`HalfWay::cloudflare`), wait and call it again with the same `prepared`. The pauses are those of the new address, `ADDRESS_PAUSES` with `address_pause` in `delu_egress.rs` (2, 3, 5, 10, 20, 20 s: one minute), which are private to that file and native only today, as making a server is. Any other answer ends it at once, and so does every answer of a server typed by hand.
+2. The button says "Turning on…" meanwhile, as today. No new state and no new words.
+3. An old error goes from the sheet when the button is pressed (`delu_error = None`); today it stays under "Turning on…".
+4. `failure_of_client` (`dsync.rs:1614`) gives `internal_error` its own sentence: "Your sync server had a problem. Your notes are unchanged. Try again in a few minutes."
+
+Asking again is safe. A 5xx in the object is rolled back (`run_tx`, `worker.rs:612`). Had the library been made all the same, the next ask gets 409 `vault_exists`, which `commit_create` takes as made (`crates/delu-sync/src/client.rs:1544`). Each ask is signed anew, so it is no replay; that is why the loop is here and not in the transport, which sends the same bytes again.
+
+**It holds if the guess is wrong**, for any fault that passes within a minute. For one that does not, the person gets the sentence and the button.
+
+**If it comes anyway, today:** the sheet "Keep a copy somewhere else" stays with "Your sync server refused the request (internal_error). Your notes are unchanged. Try again later, or ask whoever runs the server." They run it themselves, so that helps nobody. The key, the tick and the button stay, and pressing again sends the same library; after a restart Continue leads there too. From the code this works; on the real Cloudflare nobody has pressed twice.
+
+**Turned down:**
+
+- *A readiness check that wakes an object.* It would wake another object than the library's, and one good answer says little: the address itself went back to 404 after good ones. If the fault lasted, the set-up would remove a server that may be fine.
+- *A fixed wait before "Done".* Everybody waits, for a guess.
+- *A change of the server.* The runtime repeats already what is safe to repeat, and the app must handle a 500 anyway.
+
+**Tests for the builder:** a server that answers 500 twice and then works ends with sync on and one library; one that always answers 500 ends with the sentence, the key kept and a second press that works; a server typed by hand is asked once. The next real try should note how many asks it took; the test program does so already.
+
+## After a sign-up
+
+Design, 28 December 2026. Drawn in [the mockup](../../design/mockup-sync-cloudflare.html) as `before` and `wait`. Not built.
+
+Two sentences change, and nothing else:
+
+| Where | Today | New |
+|---|---|---|
+| Under picture 1, before and during the wait (`trio`, `pictures.rs:286`) | The free plan is enough. New accounts need a confirmed email. | The free plan is enough. New account? Confirm your email, then come back here. |
+| "Continue in your browser" (`cloudflare_ui.rs:628`) | Delupad continues automatically after you authorize it. If you closed the page or lost your place, open it again. | Delupad continues automatically after you authorize it. If you just signed up or lost your place, open the page again. |
+
+The button under it is "Open the page again", as today.
+
+**One approval is enough when the email is confirmed before it.** Cloudflare refuses the server, not the approval, and the approval given after the mail was confirmed worked. The order sign up, confirm, open the page again, authorize was not walked in one go. Delupad waits 30 minutes for the browser, which leaves time for the mail. It cannot check the email earlier: it knows nothing of the account before the approval. Who authorizes first still gets "Confirm your email" and approves a second time.
+
+For update, new password and remove the wait sheet has the same sentence. There it is harmless: "or lost your place" is the part that fits.
 
 ## Owner questions
 
