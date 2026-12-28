@@ -845,7 +845,7 @@ impl Workspace {
                         q.delu_newer_missing = session.newer_missing;
                         // What stopped the device this was is over.
                         q.delu_stop = None;
-                        half = super::setup_ui::end_half(q, true);
+                        half = super::setup_ui::end_half(q);
                     });
                     if let Some(half) = half {
                         releaser.release(half, cx);

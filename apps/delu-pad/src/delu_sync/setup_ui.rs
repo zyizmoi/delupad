@@ -356,7 +356,7 @@ pub(super) fn note_half(
         ..HalfWay::default()
     });
     if !cloudflare {
-        forget_cloudflare(p);
+        forget_another_made(p);
     }
     old
 }
@@ -370,18 +370,19 @@ fn take_half(p: &mut prefs::SyncPrefs) -> Option<HalfWay> {
     Some(half)
 }
 
-/// This device is tied to a synced copy, in the same save: setting up is over. `joined`: the
-/// copy was made elsewhere, so its server is not known to be one Delupad made.
-pub(super) fn end_half(p: &mut prefs::SyncPrefs, joined: bool) -> Option<HalfWay> {
+/// This device is tied to a synced copy, in the same save: setting up is over. The server
+/// Delupad made here stays known as that, also when the copy on it was restored or joined.
+pub(super) fn end_half(p: &mut prefs::SyncPrefs) -> Option<HalfWay> {
     let half = take_half(p);
-    let origin = p.delu_server_origin();
-    let made = half
-        .as_ref()
-        .is_some_and(|half| half.cloudflare && half.server == origin);
-    if !made && (joined || half.as_ref().is_some_and(|half| !half.cloudflare)) {
+    forget_another_made(p);
+    half
+}
+
+/// The record of a server Delupad made goes, unless that is the server in use.
+fn forget_another_made(p: &mut prefs::SyncPrefs) {
+    if p.made().is_none() {
         forget_cloudflare(p);
     }
-    half
 }
 
 /// The server in use is not the one Delupad made: nothing is said of it as Cloudflare's.
@@ -1359,7 +1360,34 @@ fn replacing_line() -> AnyElement {
 
 #[cfg(test)]
 mod tests {
-    use super::{HalfWay, own_server};
+    use super::{HalfWay, end_half, own_server};
+    use crate::delu_sync::prefs::{Made, SyncPrefs};
+
+    fn tied_to(address: &str) -> SyncPrefs {
+        SyncPrefs {
+            delu_vault_origin: address.to_owned(),
+            delu_made: Some(Made {
+                address: "https://delupad-sync.mika.workers.dev".to_owned(),
+                ..Made::default()
+            }),
+            ..SyncPrefs::default()
+        }
+    }
+
+    /// A restore ties this device to the same server again: Reset and Remove stay on offer.
+    #[test]
+    fn the_server_made_here_stays_known_after_a_restore() {
+        let mut p = tied_to("https://delupad-sync.mika.workers.dev");
+        end_half(&mut p);
+        assert!(p.made().is_some());
+    }
+
+    #[test]
+    fn a_move_to_another_server_forgets_the_one_made_here() {
+        let mut p = tied_to("https://sync.example.com");
+        end_half(&mut p);
+        assert!(p.delu_made.is_none());
+    }
 
     #[test]
     fn a_server_typed_by_hand_is_ones_own() {

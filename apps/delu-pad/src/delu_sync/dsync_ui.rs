@@ -161,7 +161,7 @@ fn bind_copy(
         }
         q.delu_vault_id = vault_id.to_string();
         q.delu_vault_origin = origin;
-        half = super::setup_ui::end_half(q, false);
+        half = super::setup_ui::end_half(q);
     });
     half
 }
@@ -3888,7 +3888,7 @@ impl Workspace {
                                 q.delu_consent_pending = 1;
                                 q.delu_starting_over.clear();
                                 q.delu_newer_missing = false;
-                                half = super::setup_ui::end_half(q, true);
+                                half = super::setup_ui::end_half(q);
                             });
                             if let Some(half) = half {
                                 releaser.release(half, cx);
