@@ -2223,6 +2223,7 @@ impl Window {
 
         let accessibility_force_disabled = cx.accessibility_force_disabled;
         let a11y_active_flag = Arc::new(AtomicBool::new(false));
+        let a11y_fresh_flag = Arc::new(AtomicBool::new(true)); // delu: a11y-changed-nodes
 
         #[cfg(not(target_family = "wasm"))]
         if !accessibility_force_disabled {
@@ -2244,8 +2245,10 @@ impl Window {
             platform_window.a11y_init(crate::A11yCallbacks {
                 activation: {
                     let active_flag = a11y_active_flag.clone();
+                    let fresh_flag = a11y_fresh_flag.clone();
                     Box::new(move || {
                         log::info!("Accessibility activated");
+                        fresh_flag.store(true, SeqCst); // delu: a11y-changed-nodes
                         active_flag.store(true, SeqCst);
                         activation_sender
                             .send_blocking(())
@@ -3006,6 +3009,7 @@ impl Window {
             debug_frame_overlay: crate::debug_overlay::DebugFrameOverlay::new(),
             a11y: A11y::new(
                 a11y_active_flag,
+                a11y_fresh_flag,
                 accessibility_force_disabled,
                 initial_window_title,
             ),
@@ -5051,9 +5055,13 @@ impl Window {
                 tab_stop_count: self.next_frame.tab_stops.tab_stop_count(),
             };
             // clear the builder state regardless
-            let tree_update = self.a11y.end_frame(frame_info, &self.next_frame.hitboxes);
+            let tree_update = self.a11y.end_frame(
+                frame_info,
+                &self.next_frame.hitboxes,
+                should_send_a11y_update,
+            );
 
-            if should_send_a11y_update {
+            if let Some(tree_update) = tree_update {
                 log::debug!(
                     "Sending a11y tree update: {} nodes",
                     tree_update.nodes.len()
@@ -9360,6 +9368,13 @@ impl Window {
     #[cfg(any(test, feature = "test-support"))]
     pub fn a11y_tree_for_test(&self) -> Option<accesskit::TreeUpdate> {
         self.a11y.last_update_for_test()
+    }
+
+    /// delu: a11y-changed-nodes — for tests: takes what was handed to the platform since the
+    /// last call, oldest first.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn take_a11y_handed_for_test(&mut self) -> Vec<accesskit::TreeUpdate> {
+        self.a11y.take_handed_for_test()
     }
 
     /// delu: a11y-names — for tests: a screen reader's press on a node.
