@@ -168,7 +168,7 @@ The screens are in `apps/delu-pad/src/delu_sync/`: `cloudflare_ui.rs` (the sheet
 
 ## A new server can refuse its first library
 
-Design, 28 December 2026. Not built.
+Design, 28 December 2026. Built.
 
 **What was seen.** Three servers were made from the same files:
 
@@ -201,7 +201,7 @@ The log kept the code and not the message, and only `config_error` has a message
 
 **The fix: the app asks again when it makes the first library.** One owner, `dsync_recovery_finish`:
 
-1. While `commit_create` ends in `Rejected` with the code `internal_error`, and the half-way set-up says Delupad made the server (`HalfWay::cloudflare`), wait and call it again with the same `prepared`. The pauses are those of the new address, `ADDRESS_PAUSES` with `address_pause` in `delu_egress.rs` (2, 3, 5, 10, 20, 20 s: one minute), which are private to that file and native only today, as making a server is. Any other answer ends it at once, and so does every answer of a server typed by hand.
+1. While `commit_create` ends in `Rejected` with the code `internal_error`, and the half-way set-up says Delupad made the server (`HalfWay::cloudflare`), wait and call it again with the same `prepared`. The pauses are those of the new address, `ADDRESS_PAUSES` with `address_pause` in `delu_egress.rs` (2, 3, 5, 10, 20, 20 s: one minute), which `dsync_ui.rs` shares (it waits them on the app's clock, so tests move it). Any other answer ends it at once, and so does every answer of a server typed by hand.
 2. The button says "Turning on…" meanwhile, as today. No new state and no new words.
 3. An old error goes from the sheet when the button is pressed (`delu_error = None`); today it stays under "Turning on…".
 4. `failure_of_client` (`dsync.rs:1614`) gives `internal_error` its own sentence: "Your sync server had a problem. Your notes are unchanged. Try again in a few minutes."
