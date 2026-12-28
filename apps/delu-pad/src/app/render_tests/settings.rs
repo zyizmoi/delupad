@@ -1807,7 +1807,7 @@ fn settings_nav_pages_with_about_as_the_footer(cx: &mut TestAppContext) {
 #[gpui::test]
 fn delu_advanced_is_closed_by_default_and_opens_the_caps_and_kinds(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
-    for (w, h) in [(1440., 1500.), (390., 2100.)] {
+    for (w, h) in [(1440., 1800.), (390., 2400.)] {
         ws.update(cx, |x, cx| {
             x.open_settings(Page::Reader, cx);
             cx.notify();
