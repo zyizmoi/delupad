@@ -898,6 +898,9 @@ impl Workspace {
             if let Some(upstream) = provider.upstream(prefs.model()) {
                 body = body.child(line("consent-upstream").child(upstream));
             }
+            if let Some(note) = provider.sheet_note() {
+                body = body.child(line("consent-provider-note").child(note));
+            }
         }
         let voice = crate::settings::prefs().voice;
         if cfg!(feature = "voice") && (voice.ai_routing || voice.suggest_title) {

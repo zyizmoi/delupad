@@ -16,6 +16,8 @@ use crate::auth::Auth;
 const TIMEOUT_MS: u64 = 15_000;
 /// The most ids one picker menu can usefully show from one feed.
 const MAX_MODELS: usize = 200;
+/// OpenRouter offers several hundred, newest first; the free ones must not fall off the end.
+const MAX_OPENROUTER_MODELS: usize = 1_000;
 
 /// Whether Anthropic refused this reply because the organization blocks
 /// browser requests: a 401/403 whose message begins "CORS requests are not
@@ -126,6 +128,13 @@ pub async fn list_models(
         return Err(LlmError::KeyRefused);
     }
     if !response.is_success() {
+        if matches!(provider, ProviderKind::Google)
+            && crate::errors::google_bad_key(
+                &String::from_utf8_lossy(&response.body).to_lowercase(),
+            )
+        {
+            return Err(LlmError::KeyRefused);
+        }
         return Err(LlmError::ProviderRefused {
             status: response.status,
         });
@@ -136,19 +145,52 @@ pub async fn list_models(
         google_ids(&value)
     } else if matches!(provider, ProviderKind::OpenCode) {
         chat_data_ids(&value)
+    } else if matches!(provider, ProviderKind::OpenRouter) {
+        openrouter_ids(&value)
     } else {
         data_ids(&value)
+    };
+    let max = if matches!(provider, ProviderKind::OpenRouter) {
+        MAX_OPENROUTER_MODELS
+    } else {
+        MAX_MODELS
     };
     let mut out: Vec<String> = Vec::new();
     for id in ids {
         if !id.is_empty() && !out.contains(&id) {
             out.push(id);
         }
-        if out.len() >= MAX_MODELS {
+        if out.len() >= max {
             break;
         }
     }
     Ok(out)
+}
+
+/// OpenRouter's models that can take the questions' request: we send a structured
+/// output schema and a reasoning effort with `provider.require_parameters`, so a
+/// model without both would be turned down at the first read
+/// (openrouter.ai/docs/guides/routing/provider-selection). A row that does not list
+/// its parameters is kept.
+fn openrouter_ids(value: &Value) -> Vec<String> {
+    value
+        .get("data")
+        .and_then(Value::as_array)
+        .map_or_default(|items| {
+            items
+                .iter()
+                .filter(|m| {
+                    m.get("supported_parameters")
+                        .and_then(Value::as_array)
+                        .is_none_or(|p| {
+                            let has = |n: &str| p.iter().any(|v| v.as_str() == Some(n));
+                            has("reasoning")
+                                && (has("structured_outputs") || has("response_format"))
+                        })
+                })
+                .filter_map(|m| m.get("id").and_then(Value::as_str).map(str::to_owned))
+                .collect()
+        })
 }
 
 /// Why a key check failed, classified for display: the four answers a person can act on
@@ -229,7 +271,9 @@ fn is_timeout(msg: &str) -> bool {
 }
 
 /// The lightest authenticated call a key affords: the same `GET /models` as
-/// [`list_models`], classified for the settings page. Sends no note text and costs
+/// [`list_models`], classified for the settings page. OpenRouter's list is public,
+/// so its key is asked about first (`GET /api/v1/key`,
+/// openrouter.ai/docs/api/reference/limits). Sends no note text and costs
 /// no tokens. On success the model ids come back (the picker reuses them as its
 /// live list).
 ///
@@ -245,6 +289,11 @@ pub async fn check_key(
     config: &ProviderConfig,
     auth: &Auth,
 ) -> Result<Vec<String>, KeyCheckError> {
+    if matches!(config.provider, ProviderKind::OpenRouter) {
+        ask_about_key(http, config, auth)
+            .await
+            .map_err(KeyCheckError::from)?;
+    }
     let ids = list_models(http, config, auth)
         .await
         .map_err(KeyCheckError::from)?;
@@ -252,6 +301,39 @@ pub async fn check_key(
         return Err(KeyCheckError::Unconfirmed);
     }
     Ok(ids)
+}
+
+/// Asks OpenRouter about the key itself: free, carries no text, and answers 401 to a
+/// key it does not know.
+async fn ask_about_key(
+    http: &dyn HttpClient,
+    config: &ProviderConfig,
+    auth: &Auth,
+) -> Result<(), LlmError> {
+    let base = auth
+        .base_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|b| !b.is_empty())
+        .or(config.base_url.as_deref());
+    let key = auth.api_key.as_ref().ok_or(LlmError::Auth)?;
+    let url = join(base, "https://openrouter.ai", "/api/v1/key");
+    if let Err(e) = crate::endpoint::check_endpoint(&url) {
+        return Err(LlmError::Unsupported(e.to_string()));
+    }
+    let request = HttpRequest::new(HttpMethod::Get, url)
+        .timeout_ms(TIMEOUT_MS)
+        .header("authorization", format!("Bearer {}", key.expose()));
+    let response = http
+        .send(request)
+        .await
+        .map_err(|e| LlmError::Network(e.to_string()))?;
+    match response.status {
+        401 | 403 => Err(LlmError::KeyRefused),
+        s if s >= 500 => Err(LlmError::Unavailable { status: s }),
+        _ if response.is_success() => Ok(()),
+        status => Err(LlmError::ProviderRefused { status }),
+    }
 }
 
 /// The list endpoint for `provider`: its URL under `base` (or the provider's default root),
@@ -1540,6 +1622,67 @@ mod tests {
             &config(provider),
             &Auth::api_key("sk-test"),
         ))
+    }
+
+    fn url(stub: &Stub) -> String {
+        stub.seen
+            .lock()
+            .expect("lock")
+            .as_ref()
+            .expect("a request")
+            .url
+            .clone()
+    }
+
+    /// OpenRouter's model list is public, so only `/key` can turn a key down.
+    #[test]
+    fn openrouter_key_is_asked_about_before_the_public_list() {
+        let refused = Stub {
+            status: 401,
+            ..Stub::default()
+        };
+        assert_eq!(
+            check(&refused, ProviderKind::OpenRouter),
+            Err(KeyCheckError::Refused)
+        );
+        assert_eq!(url(&refused), "https://openrouter.ai/api/v1/key");
+        let works = Stub::ok(r#"{"data":[{"id":"a/b"}]}"#);
+        assert_eq!(
+            check(&works, ProviderKind::OpenRouter),
+            Ok(vec!["a/b".to_owned()])
+        );
+        assert_eq!(url(&works), "https://openrouter.ai/api/v1/models");
+    }
+
+    #[test]
+    fn openrouter_lists_only_models_that_take_the_request() {
+        let stub = Stub::ok(
+            r#"{"data":[
+                {"id":"a/full:free","supported_parameters":["reasoning","structured_outputs"]},
+                {"id":"a/json","supported_parameters":["reasoning","response_format"]},
+                {"id":"a/no-schema","supported_parameters":["reasoning"]},
+                {"id":"a/no-reasoning","supported_parameters":["structured_outputs"]},
+                {"id":"a/unsaid"}]}"#,
+        );
+        assert_eq!(
+            check(&stub, ProviderKind::OpenRouter),
+            Ok(["a/full:free", "a/json", "a/unsaid"]
+                .map(str::to_owned)
+                .to_vec())
+        );
+    }
+
+    #[test]
+    fn google_refuses_an_unknown_key_with_a_400() {
+        let stub = Stub {
+            status: 400,
+            body: r#"{"error":{"message":"API key not valid. Please pass a valid API key.","status":"INVALID_ARGUMENT","details":[{"reason":"API_KEY_INVALID"}]}}"#.to_owned(),
+            ..Stub::default()
+        };
+        assert_eq!(
+            check(&stub, ProviderKind::Google),
+            Err(KeyCheckError::Refused)
+        );
     }
 
     #[test]

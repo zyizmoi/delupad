@@ -160,7 +160,7 @@ The prompt is ordered for provider caching: rules and schema, your settings, the
 
 ### 4.4 Providers and cost
 
-The provider layer (`delu-llm`, over rig-core) serves ChatGPT sign-in, OpenAI, OpenCode, Anthropic, Google, OpenRouter, the Vercel AI Gateway and local servers behind one client trait; Settings › Delu AI offers the choices DESIGN.md lists. Keys live in the OS keychain, and a saved key is never shown in full again. A model with no price in `crates/delu-ai/src/cost.rs` is refused, so the daily dollar cap always has a number to count. Local embeddings are optional and downloaded once; with them on, near-duplicate notes are dropped by meaning.
+The provider layer (`delu-llm`, over rig-core) serves ChatGPT sign-in, OpenAI, OpenCode, Anthropic, Google, OpenRouter, the Vercel AI Gateway and local servers behind one client trait; Settings › Delu AI offers the choices DESIGN.md lists. Keys live in the OS keychain, and a saved key is never shown in full again. The daily dollar cap counts the cost the provider reports (OpenRouter does), else the price in `crates/delu-ai/src/cost.rs`, else a deliberately high guess, never zero; Google reports none, so only priced models are offered for it. Local embeddings are optional and downloaded once; with them on, near-duplicate notes are dropped by meaning.
 
 ### 4.5 Relations Delu finds
 

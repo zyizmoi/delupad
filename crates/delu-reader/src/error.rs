@@ -78,6 +78,18 @@ impl ReaderError {
     }
 }
 
+/// Whether a limit's body says the account has no money left: OpenRouter's
+/// "insufficient credits", Google's "prepay credit balance is depleted".
+fn out_of_credit(body: &str) -> bool {
+    let b = body.to_ascii_lowercase();
+    b.contains("insufficient credits") || b.contains("credit balance is depleted")
+}
+
+/// OpenRouter's limit on free models for the day.
+fn free_requests_used_up(body: &str) -> bool {
+    body.contains("free-models-per-day")
+}
+
 /// What to tell the author about a failed model call, with a next step.
 ///
 /// ```
@@ -126,6 +138,12 @@ pub fn friendly_llm(e: &delu_ai::LlmError) -> String {
         E::QuotaExceeded(body) if body.to_ascii_lowercase().contains("subscription_sharing_usage_limit_exceeded") => {
             "ChatGPT plan limit reached. Manage usage in ChatGPT settings. The Manage usage link is in Settings \u{203a} Delu AI.".into()
         }
+        E::QuotaExceeded(body) if out_of_credit(body) => {
+            "The AI service says your account has no credit left. Add some there, or pick another model in Settings \u{203a} Delu AI.".into()
+        }
+        E::QuotaExceeded(body) if free_requests_used_up(body) => {
+            "Today's free requests are used up. Pick a paid model in Settings \u{203a} Delu AI, or try tomorrow.".into()
+        }
         E::QuotaExceeded(_) => {
             "The model's limit was reached. Check your plan in Settings \u{203a} Delu AI.".into()
         }
@@ -133,8 +151,14 @@ pub fn friendly_llm(e: &delu_ai::LlmError) -> String {
             "ChatGPT plan usage isn't available for this account. Use your own API key in Settings \u{203a} Delu AI, or check ChatGPT Settings \u{203a} Usage.".into()
         }
         E::RateLimited { .. } => "The model asked Delu to slow down. Try again in a moment.".into(),
+        E::InvalidResponse(m) if m == delu_ai::BLOCKED_BY_PROVIDER => {
+            "The AI service blocked this text. Pick another model in Settings \u{203a} Delu AI.".into()
+        }
         E::Truncated | E::InvalidResponse(_) => {
             "The model's answer didn't come through. Try again.".into()
+        }
+        E::Unsupported(m) if m == delu_ai::DATA_POLICY_REFUSED => {
+            "Your OpenRouter privacy settings don't allow this model. Change them there, or pick another in Settings \u{203a} Delu AI.".into()
         }
         E::Unsupported(_) => {
             "This model can't do that. Pick another in Settings \u{203a} Delu AI.".into()
@@ -587,6 +611,16 @@ pub fn plain_llm_failure(e: &delu_ai::LlmError, now_ms: u64, tz_offset_ms: i64) 
         reset_ms,
     };
     match e {
+        E::QuotaExceeded(body) if out_of_credit(body) => plain(
+            "no credit left at the AI service",
+            FailureAction::ChangeModel,
+            None,
+        ),
+        E::QuotaExceeded(body) if free_requests_used_up(body) => plain(
+            "today's free requests are used up",
+            FailureAction::ChangeModel,
+            None,
+        ),
         E::QuotaExceeded(_) | E::PlanRefused(_) => {
             let reset = quota_reset_ms(e, now_ms);
             let line = match reset {
@@ -635,6 +669,11 @@ pub fn plain_llm_failure(e: &delu_ai::LlmError, now_ms: u64, tz_offset_ms: i64) 
             FailureAction::ChangeModel,
             None,
         ),
+        E::Unsupported(m) if m == delu_ai::DATA_POLICY_REFUSED => plain(
+            "your OpenRouter privacy settings don't allow this model",
+            FailureAction::ChangeModel,
+            None,
+        ),
         E::Unsupported(_) => plain("this model can't do that", FailureAction::ChangeModel, None),
         E::Network(m) if is_timeout_message(m) => {
             plain("took too long", FailureAction::TryAgain, None)
@@ -648,6 +687,11 @@ pub fn plain_llm_failure(e: &delu_ai::LlmError, now_ms: u64, tz_offset_ms: i64) 
         E::Unavailable { .. } => plain(
             "the AI service is unavailable",
             FailureAction::TryAgain,
+            None,
+        ),
+        E::InvalidResponse(m) if m == delu_ai::BLOCKED_BY_PROVIDER => plain(
+            "the AI service blocked this text",
+            FailureAction::ChangeModel,
             None,
         ),
         E::Truncated | E::InvalidResponse(_) => plain(
@@ -667,6 +711,24 @@ mod tests {
     };
 
     const NOW: u64 = 1_766_105_600_000; // 2025-12-15T00:00:00Z
+
+    #[test]
+    fn a_limit_or_a_block_at_the_service_says_which_it_is() {
+        use delu_ai::LlmError as E;
+        let line = |e: &E| plain_llm_failure(e, NOW, 0).line;
+        let no_credit = E::QuotaExceeded("Insufficient credits".into());
+        assert_eq!(line(&no_credit), "no credit left at the AI service");
+        assert!(friendly_llm(&no_credit).contains("no credit left"));
+        let day = E::QuotaExceeded("free-models-per-day".into());
+        assert_eq!(line(&day), "today's free requests are used up");
+        assert!(friendly_llm(&day).contains("free requests"));
+        let blocked = E::InvalidResponse(delu_ai::BLOCKED_BY_PROVIDER.into());
+        assert_eq!(line(&blocked), "the AI service blocked this text");
+        assert!(friendly_llm(&blocked).contains("blocked"));
+        let policy = E::Unsupported(delu_ai::DATA_POLICY_REFUSED.into());
+        assert!(line(&policy).contains("privacy settings"));
+        assert!(friendly_llm(&policy).contains("privacy settings"));
+    }
 
     /// H7: a server that was loading its model answered, so neither line says it
     /// could not be reached.
