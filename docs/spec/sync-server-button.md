@@ -31,6 +31,8 @@ The download asks for no account at all, but the app needs https from other devi
 
 ## Card, limits, cost
 
+**No card for a new account.** An account made on 28 December 2026 with an email and a password was not asked for one.
+
 **R2 brings in the card question.** It needs a [checkout](https://developers.cloudflare.com/r2/get-started/) even for free use; Cloudflare's [product page](https://www.cloudflare.com/developer-platform/products/r2/) says no card, so this is open. If a payment fails, [data may be deleted after 30 days](https://developers.cloudflare.com/billing/understand/billing-policy/). Keep the encrypted files in the Durable Object's database instead: no R2, no checkout.
 
 1,000 small notes on three devices. Rows are counted from the code, in Cloudflare's runtime; the rest is estimated:
@@ -89,7 +91,6 @@ On 27 December a Mac and an Android phone synced for an hour and a half against 
 
 Still open:
 
-- whether a new account is asked for a card: it was not written down, so these tries do not prove the page's line "No credit card required.";
 - whether Cloudflare goes back to our page after a sign-up with Google, Apple or GitHub;
 - why a new server refused its first library once, and whether asking again is enough ([below](#a-new-server-can-refuse-its-first-library));
 - how long the certificate of a new `workers.dev` name takes at worst (two were seen, about two minutes each);
