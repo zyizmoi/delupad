@@ -227,7 +227,7 @@ th,td{padding:8px 16px 8px 0;border-bottom:1px solid var(--rule-2);vertical-alig
 .phone .trio{grid-template-columns:minmax(0,1fr);gap:16px}
 .phone .trio li{grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-rows:auto;gap:12px;align-items:center}
 .phone .trio .w{order:-1}.phone .trio small{font-size:13.5px}
-.phone .trio .cfp{padding:8px;gap:4px}.phone .trio .up .who,.phone .trio .cfp:not(.up) .me{display:none}
+.phone .trio .cfp{padding:8px;gap:4px}.phone .trio .up .who{display:none}
 .sheet.w .now{min-height:0}
 
 /* the three steps, on the page */
@@ -391,7 +391,7 @@ const cfpic='<div class="cf" role="img" aria-label="At Cloudflare: 1, choose you
 /* the three pages, in the order a newcomer meets them */
 const PG={
  up:'<div class="cfp up" aria-hidden="true"><div class="who">Sign up</div><div class="it">Google</div><div class="it">Apple</div><div class="it">GitHub</div><div class="me">or email and password</div></div>',
- tick:'<div class="cfp" aria-hidden="true"><div class="who">Delupad wants to access your account</div><div class="me">mika@example.com</div><div class="it">'+TICK+'Your account</div><div class="it go">Review permissions</div></div>',
+ tick:'<div class="cfp" aria-hidden="true"><div class="who">Delupad wants to access your account</div><div class="it">'+TICK+'Your account</div><div class="it go">Review permissions</div></div>',
  ok:'<div class="cfp" aria-hidden="true"><div class="bar1"></div><div class="bar1" style="width:70%"></div><div class="it go">Authorize</div></div>'};
 const U=t=>'<span class="tocheck">'+t+'</span>';
 const pg=(k,t,s)=>'<li>'+PG[k]+'<div class="w"><b>'+t+'</b><small>'+s+'</small></div></li>';

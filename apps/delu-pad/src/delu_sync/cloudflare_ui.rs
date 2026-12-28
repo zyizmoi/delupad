@@ -625,7 +625,7 @@ impl Workspace {
                 sheet.stays = true;
                 sheet.title = "Continue in your browser".into();
                 sheet.body.push(status(
-                    "Delupad continues automatically after you authorize it. If you closed the page or lost your place, open it again.",
+                    "Delupad continues automatically after you authorize it. If you just signed up or lost your place, open the page again.",
                 ));
                 sheet.body.push(if job.is_some() {
                     sheet.wide = false;

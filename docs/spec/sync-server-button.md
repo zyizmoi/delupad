@@ -223,7 +223,7 @@ Asking again is safe. A 5xx in the object is rolled back (`run_tx`, `worker.rs:6
 
 ## After a sign-up
 
-Design, 28 December 2026. Drawn in [the mockup](../../design/mockup-sync-cloudflare.html) as `before` and `wait`. Not built.
+Design, 28 December 2026. Drawn in [the mockup](../../design/mockup-sync-cloudflare.html) as `before` and `wait`. Built.
 
 The first picture and two sentences change, and nothing else. The owner agreed to the sentences on 28 December 2026 and asked for the hint to sign up with Google, Apple or GitHub:
 
