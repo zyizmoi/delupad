@@ -394,7 +394,7 @@ const PG={
  ok:'<div class="cfp" aria-hidden="true"><div class="bar1"></div><div class="bar1" style="width:70%"></div><div class="it go">Authorize</div></div>'};
 const U=t=>'<span class="tocheck">'+t+'</span>';
 const pg=(k,t,s)=>'<li>'+PG[k]+'<div class="w"><b>'+t+'</b><small>'+s+'</small></div></li>';
-const trio='<ol class="trio">'+pg('up','Sign in or sign up','The free plan is enough. '+U('New accounts need a confirmed email.'))+pg('tick','Choose your account','Then press Review permissions.')+pg('ok','Authorize','Delupad takes it from there.')+'</ol>';
+const trio='<ol class="trio">'+pg('up','Sign in or sign up','The free plan is enough. New account? Confirm your email, then come back here.')+pg('tick','Choose your account','Then press Review permissions.')+pg('ok','Authorize','Delupad takes it from there.')+'</ol>';
 const ALLOW='<p class="dim">This gives Delupad temporary access to all Workers (Cloudflare’s servers) in the account you choose. Access ends as soon as your sync server is set up.</p>';
 const PERM='<p class="dim">This gives Delupad temporary access to all Workers (Cloudflare’s servers) in the account you choose. Access ends as soon as the change is made.</p>';
 
@@ -443,17 +443,17 @@ const making=(t,m,say,extra={})=>Object.assign({t,b:scene(m)+'<p class="now" rol
 /* id, group, name, why it is so, page, sheet, more */
 const S=[
 ['off','The opening','Sync is off','The picture shows what sync does. The three steps show all there is to do, and the first says how little of it is work. The same steps stay on this page and over every sheet until a second device is in.',pOff],
-['before','The opening','Before the browser opens','Three small pictures of the pages at Cloudflare, so nothing there is a surprise. Page 2 is drawn after a real one. Page 1 is drawn from Cloudflare’s documentation, and of page 3 only the button is known.',pOff,
+['before','The opening','Before the browser opens','Three small pictures of the pages at Cloudflare, so nothing there is a surprise. Cloudflare does not bring a new account back to page 2, and refuses it a server until its email is confirmed. So page 1 says both, in the order that needs only one approval. Page 2 is drawn after a real one. Page 1 is drawn from Cloudflare’s documentation, and of page 3 only the button is known.',pOff,
  Object.assign({step:1},three(FIRST))],
 ['address','Join, recover, own server','I have a server','Today’s first step, one press from the page. The setup password box still comes only when the server asks. New is the link to the guide.',pOff,
  {step:1,own:1,t:'Connect to your own server',b:f('Address',fld('','https://sync.example.com'),'Starts with https://. If someone else runs the server, ask them for it.')+'<div>'+'<a class="lnk" href="https://github.com/zyizmoi/delupad/blob/main/docs/sync-server.md" target="_blank" rel="noopener">How to run your own server</a>'+'</div>',ft:cancel()+btn('Next','pri','disabled')}],
-['wait','Set up','Waiting for the browser','The same pictures stay to look back at. Delupad cannot see where a person is, so the help for somebody lost is there from the start and not after a minute: a sign-up takes as long as it takes. It goes on by itself after Authorize.',pOff,
- {step:1,w:1,t:'Continue in your browser',b:'<p class="now" role="status">Delupad continues automatically after you authorize it. If you closed the page or lost your place, open it again.</p>'+trio,ft:cancel()+btn('Open the page again','','','web')}],
+['wait','Set up','Waiting for the browser','The same pictures stay to look back at. After a sign-up with email and password Cloudflare stays on its own pages, so the line names who just signed up first, and the button brings them to page 2. Delupad cannot see where a person is, so this help is there from the start and not after a minute: a sign-up takes as long as it takes. It goes on by itself after Authorize.',pOff,
+ {step:1,w:1,t:'Continue in your browser',b:'<p class="now" role="status">Delupad continues automatically after you authorize it. If you just signed up or lost your place, open the page again.</p>'+trio,ft:cancel()+btn('Open the page again','','','web')}],
 ['making','Set up','Setting up','About ten seconds. One line names the real step. No spinner and no percentage (DESIGN.md §9). Cancel removes what was made so far and gives the permission back.',pOff,
  Object.assign({step:1},making('Setting up your sync server','todo','Creating the server…')),{auto:['making-wait',1800]}],
 ['making-wait','Set up','Setting up, waiting for its answer','The server is drawn in full once it is made; the line to it follows when it answers. So something changes at each real step, without a spinner.',pOff,
  Object.assign({step:1},making('Setting up your sync server','wake','Connecting to the server…')),{auto:['making-slow',2200]}],
-['making-slow','Set up','Setting up, when the address is slow','After 20 seconds the line says what it waits for. A new account’s first address took two minutes. Delupad goes on asking for up to 15 minutes, which the line does not promise, and Cancel is there all the time.',pOff,
+['making-slow','Set up','Setting up, when the address is slow','After 20 seconds the line says what it waits for. In a new account it took two minutes, most likely for the address’s certificate. Delupad goes on asking for up to 15 minutes, which the line does not promise, and Cancel is there all the time.',pOff,
  Object.assign({step:1},making('Setting up your sync server','wake','Cloudflare is still preparing your server’s address. This can take a few minutes.')),{auto:['ready',2600]}],
 ['cancelling','Set up','Cancelling','Shown only while Delupad takes away what it made. It can last up to a minute, because a request that is on its way is waited for. If the server was finished first, “Your sync server is ready” comes instead.',pOff,
  Object.assign({step:1},making('Setting up your sync server','todo','Cancelling…',{ft:btn('Cancel','','disabled')})),{auto:['off',1600]}],
@@ -472,8 +472,8 @@ const S=[
 ['in','Set up','The phone is in','What they came for: the same note on both. The line to the phone is drawn once. The picture stays until they leave the page; next time it is the page under Later.',pIn],
 ['cancelled','What goes wrong','They pressed Cancel at Cloudflare','Back at the same sheet. One line says what happened, where the first line was. The button is the way on.',pOff,
  Object.assign({step:1},three(al('Cloudflare setup was cancelled. Nothing was changed.')))],
-['confirm','What goes wrong','The email is not confirmed yet','People report that Cloudflare refuses a new account until the link in its mail is pressed. Page 1 says so beforehand; this is for who missed it. Nobody has seen it with Delupad yet.',pOff,
- Object.assign({step:1},making('Confirm your email','todo','',{b:scene('todo')+'<div class="now">'+al(U('Cloudflare can’t create a server until you confirm your email. Open the link it sent you, then continue.'))+'</div>',ft:cancel()+btn('Continue to Cloudflare','pri','','web')}))],
+['confirm','What goes wrong','The email is not confirmed yet','Cloudflare refuses a new account a server until the link in its mail is pressed (error 10034, seen on 28 December 2026). Page 1 says so beforehand; this is for who missed it. They approve a second time, because the permission was given back.',pOff,
+ Object.assign({step:1},making('Confirm your email','todo','',{b:scene('todo')+'<div class="now">'+al('Cloudflare can’t create a server until you confirm your email. Open the link it sent you, then continue.')+'</div>',ft:cancel()+btn('Continue to Cloudflare','pri','','web')}))],
 ['offline','What goes wrong','Cloudflare can’t be reached','Every ending gives the permission back, so the way on is through Cloudflare once more, and the button says so. Delupad cannot tell a lost connection from a Cloudflare that is down, so the line does not say which. With no internet at the very start, the browser says it.',pOff,
  Object.assign({step:1},making('Setup didn’t finish','todo','',{b:scene('todo')+'<div class="now">'+al('Delupad couldn’t reach Cloudflare. Check your internet connection, then continue.')+'</div>',ft:cancel()+btn('Continue to Cloudflare','pri','','web')}))],
 ['gave-up','What goes wrong','The address never answered','After 15 minutes Delupad takes the server away again and says so.',pOff,
@@ -517,7 +517,8 @@ const shell=(kind,s,over='')=>'<div class="frame '+kind+'"><div class="app"'+(s[
 /* the browser, for clicking through only */
 const TILES='<div class="logos"><span class="tile">'+LOGO+'</span>'+i('next')+'<span class="tile">'+i('cloud')+'</span></div>';
 const web={
- up:'<div class="web" tabindex="-1">'+TILES+'<h3>Sign up</h3><div class="card"><label>Email</label><label>Password</label><button class="wb go" data-web="tick">Create Account</button><button class="wb" data-web="tick">I have an account</button><p>Drawn from Cloudflare’s documentation, not from a picture. A mail with a link follows.</p></div></div>',
+ up:'<div class="web" tabindex="-1">'+TILES+'<h3>Sign up</h3><div class="card"><label>Email</label><label>Password</label><button class="wb go" data-web="mail">Create Account</button><button class="wb" data-web="tick">I have an account</button><p>Drawn from Cloudflare’s documentation, not from a picture. A mail with a link follows.</p></div></div>',
+ mail:'<div class="web" tabindex="-1">'+TILES+'<h3>Confirm your email</h3><div class="card"><p>Cloudflare sends a mail with a link and stays on its own pages. This page is made up: it stands for the mail and what follows.</p><button class="wb go" data-web="back">Email confirmed, back to Delupad</button></div></div>',
  tick:'<div class="web" tabindex="-1">'+TILES+'<h3>Delupad wants to access your account</h3><div class="card"><label><input type="checkbox" data-acc>Mika’s account</label><label><input type="checkbox" data-acc>Studio Kerb</label><button class="wb go" data-web="allow" disabled>Review permissions</button><button class="wb" data-web="cancel">Cancel</button><p>Delupad will only be able to access the accounts you choose.</p></div></div>',
  allow:'<div class="web" tabindex="-1">'+TILES+'<h3>Review permissions</h3><div class="card"><p>Cloudflare lists the permission here. We have no picture of this page yet.</p><button class="wb go" data-web="ok">Authorize</button><button class="wb" data-web="cancel">Cancel</button></div></div>',
  ok:'<div class="web" tabindex="-1">'+LOGO+'<h3>Delupad is connected</h3><p>You can close this page and go back to Delupad.</p><button class="wb" data-web="done" style="padding:0 16px">Back to Delupad</button></div>',
@@ -526,11 +527,12 @@ const web={
 const says=[
 ['Before the browser','Another window is setting up sync','Sync is already being set up in another window.','Cancel'],
 ['Before the browser','Other programs hold all three ports','Delupad couldn’t connect to your browser. Restart this device, then try again.','Try again'],
-['Before the browser, or a choice','Ten minutes without an answer','Setup timed out. Nothing was changed.','Continue to Cloudflare'],
+['Before the browser, or a choice','No answer for 30 minutes in the browser, or 10 at a choice','Setup timed out. Nothing was changed.','Continue to Cloudflare'],
 ['Setting up','No account was ticked','You didn’t choose an account at Cloudflare. Continue, then choose one.','Continue to Cloudflare'],
 ['Setting up','All nine names are taken','This account has no free name for another sync server. Continue, then choose another account.','Continue to Cloudflare'],
 ['Setting up','Cloudflare refuses, or answers in a way Delupad does not know','Cloudflare couldn’t create the server. Nothing was charged.','Continue to Cloudflare'],
 ['Turn on sync','While it runs','Turning on… (on the button, which is grey; Not now too)','none'],
+['Turn on sync','The new server still answers with a fault of its own (500) after a minute of asking again','Your sync server had a problem. Your notes are unchanged. Try again in a few minutes.','The same button'],
 ['Turn on sync, Add a device','The server can’t be reached','Today’s sentence: “Can’t reach '+HOST+'. Check your connection, then try again. …” The sheet, the tick and the key stay.','The same button'],
 ['Update, password, remove','While it runs','Installing the update… · Setting the new password… · Removing the server…','none'],
 ['Update, password, remove','Cancelled at Cloudflare','Cancelled. Your server wasn’t changed.','Continue to Cloudflare'],
@@ -542,11 +544,11 @@ const says=[
 
 const D='https://developers.cloudflare.com/';
 const checks=[
-['No credit card required','<a href="'+D+'workers/platform/pricing/">The free plan is what every account starts with.</a> Our count of normal use is far below its limits. Nobody has made a new account to see whether a card is asked for.'],
+['No credit card required','<a href="'+D+'workers/platform/pricing/">The free plan is what every account starts with.</a> Our count of normal use is far below its limits. New accounts were made on 28 December 2026; whether one was asked for a card is not written down, so this stays open.'],
 ['Page 1: email, password, Create Account','<a href="'+D+'fundamentals/account/create-account/">Create account</a> names these three.'],
-['New accounts need a confirmed email','<a href="'+D+'fundamentals/user-profiles/verify-email-address/">Cloudflare always sends one.</a> <a href="https://community.cloudflare.com/t/workers-deploy-blocked-by-email-verification-error-10034/956849">People report</a> that a server is refused until its link is pressed.'],
-['Your new account isn’t ready for servers yet','<a href="'+D+'workers/configuration/routing/workers-dev/">Cloudflare’s page</a> says where an account gets its name. Nobody has tried whether Delupad’s permission is enough to make one, or whether opening the Workers page once is enough when it is not.'],
- ['Page 1, then page 2','Not known: whether Cloudflare goes back to Delupad’s page by itself after a sign-up. If not, “Open the page again” is the way on.']];
+['New account? Confirm your email, then come back here','<a href="'+D+'fundamentals/user-profiles/verify-email-address/">Cloudflare always sends one.</a> Seen on 28 December 2026: until its link is pressed, a server is refused with error 10034. The account’s workers.dev name can be made before that. An approval after it is enough.'],
+['Your new account isn’t ready for servers yet','<a href="'+D+'workers/configuration/routing/workers-dev/">Cloudflare’s page</a> says where an account gets its name. Delupad’s permission was enough to make one on 28 December 2026. Cloudflare’s own error says that opening the Workers page once makes one too; that is not tried.'],
+ ['Page 1, then page 2','Seen on 28 December 2026 with an email and a password: Cloudflare does not go back to page 2 after a sign-up. “Open the page again” is the way on. For Google, Apple and GitHub it is not written down.']];
 
 const q=new URLSearchParams(location.search),root=document.documentElement;
 if(q.get('theme')) root.dataset.theme=q.get('theme');
@@ -596,6 +598,7 @@ document.addEventListener('click',e=>{
   if(w==='allow'){live.two=document.querySelectorAll('[data-acc]:checked').length>1;screen='allow';live();}
   else if(w==='done') go(job?NEXT[job]:live.two?'accounts':'making');
   else if(w==='cancelled') go(job||'cancelled');
+  else if(w==='back') go('wait');
   else{screen=w;live();}
   if(screen) document.querySelector('#live .web').focus({preventScroll:true});}
  else if(b.dataset.go&&!shot){go(b.dataset.go);const how=document.querySelector('#live [data-how]');if(how&&b.dataset.kept)how.textContent=b.dataset.kept;}
