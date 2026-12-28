@@ -658,6 +658,7 @@ mod restored_server {
     use std::sync::{Arc, Mutex};
 
     use delu_crypt::{PairContext, VaultId};
+    use delu_doc::editor::core::{Pos, Selection};
     use delu_ports::{
         MemorySecretStore, MemorySyncStateStore, MemoryVault, SequenceRandomSource, Vault as _,
         VaultPath,
@@ -666,7 +667,7 @@ mod restored_server {
     use delu_sync::engine::{NoopHistory, SyncEngine};
     use delu_sync_server::{CreationGate, Limits, MemoryStore, ServerConfig, Store as _};
     use futures::executor::block_on;
-    use gpui::{TestAppContext, VisualTestContext, px};
+    use gpui::{EntityInputHandler as _, TestAppContext, VisualTestContext, px};
 
     use super::{TALL, delu_prefs, press, serial_guard, set_stop};
     use crate::app::View;
@@ -1561,6 +1562,12 @@ mod restored_server {
             block_on(self.notes.write_if_unchanged(&path, "", text.as_bytes())).expect("write");
         }
 
+        /// Writes over a note this device has.
+        fn rewrite(&self, name: &str, text: &str) {
+            let path = VaultPath::new(name).expect("path");
+            block_on(self.notes.write(&path, text.as_bytes())).expect("write");
+        }
+
         /// The note as the server has it.
         fn reads(&self, name: &str) -> Option<String> {
             self.round();
@@ -1908,6 +1915,91 @@ mod restored_server {
         assert_eq!(asked(&app), before);
         peer.round();
         assert_eq!(peer.reads("Plan.md").as_deref(), Some("# Plan\n\nWords.\n"));
+    }
+
+    /// Another device settled a clash with this device's own words, while the note is open here
+    /// and still shows the clash. The first press after a minute both looks for changes and opens
+    /// an empty line (`Editor::on_click_below`), so the settled note meets an editor with an edit
+    /// to save. The clash must stay settled, here and on the other device.
+    #[gpui::test]
+    fn a_settled_clash_stays_settled_where_the_note_is_open(cx: &mut TestAppContext) {
+        let _serial = serial_guard();
+        let (mut app, peer) = synced_pair(cx);
+        app.ws.update(app.cx, |w, cx| w.show_view(View::Doc, cx));
+        draw(app.cx, &app.ws, (1100., 820.));
+        write_here(&mut app, "Words.", "The lamp stays dim.");
+        app.ws.update(app.cx, |w, cx| assert!(w.flush(cx)));
+        let typed_here = std::fs::read_to_string(app.root.join("Plan.md")).expect("read");
+        app.sync();
+        // The other device wrote the same line meanwhile: its round makes the clash.
+        peer.rewrite("Plan.md", "# Plan\n\nLeave the lamp on.\n");
+        peer.round();
+        app.sync();
+        let clash = std::fs::read_to_string(app.root.join("Plan.md")).expect("read");
+        let pairs = delu_sync::find_clashes(&clash);
+        assert_eq!(pairs.len(), 1, "both hold the clash: {clash:?}");
+        // "Use this one" there: this device's version stays.
+        let settled = [
+            delu_sync::ClashAction::KeepMine,
+            delu_sync::ClashAction::UseOther,
+        ]
+        .map(|choice| delu_sync::apply_clash_action(&clash, &pairs[0], choice, true))
+        .into_iter()
+        .find(|text| text.contains("The lamp stays dim."))
+        .expect("one choice keeps this device's words");
+        assert_eq!(settled, typed_here, "the bytes this device last saved");
+        peer.rewrite("Plan.md", &settled);
+        peer.round();
+
+        later(&mut app, 61);
+        press_below_the_text(&mut app);
+        later(&mut app, 2);
+        app.sync();
+        assert_eq!(
+            std::fs::read_to_string(app.root.join("Plan.md")).expect("read"),
+            settled,
+            "the file here"
+        );
+        assert_eq!(
+            peer.reads("Plan.md").as_deref(),
+            Some(settled.as_str()),
+            "the other device"
+        );
+    }
+
+    /// Writes `new` over the line `old` of the open note.
+    fn write_here(app: &mut App<'_>, old: &str, new: &str) {
+        let editor = app
+            .ws
+            .read_with(app.cx, |w, _| w.editor.clone().expect("a note is open"));
+        editor.update_in(app.cx, |e, window, cx| {
+            let mut line = None;
+            e.core.doc.for_each_block(|b| {
+                if b.text.text == old {
+                    line = Some(b.id);
+                }
+            });
+            let line = line.expect("the line");
+            e.core.sel = Selection {
+                anchor: Pos::new(line, 0),
+                head: Pos::new(line, old.len()),
+            };
+            e.replace_text_in_range(None, new, window, cx);
+        });
+        app.cx.run_until_parked();
+    }
+
+    /// Presses the empty space under the clash that ends the note: an empty line opens there.
+    fn press_below_the_text(app: &mut App<'_>) {
+        let clash = app.cx.debug_bounds("clash").expect("the clash, last");
+        let at = gpui::point(clash.center().x, clash.bottom() + px(60.));
+        app.cx.simulate_click(at, gpui::Modifiers::none());
+        let empty_line = app.ws.read_with(app.cx, |w, cx| {
+            let e = w.editor.as_ref().expect("a note is open").read(cx);
+            e.core.doc.blocks.last().is_some_and(|b| b.text.is_empty())
+        });
+        assert!(empty_line, "the press opened an empty line");
+        app.cx.run_until_parked();
     }
 
     #[gpui::test]

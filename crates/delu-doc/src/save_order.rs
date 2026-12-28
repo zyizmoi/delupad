@@ -36,8 +36,9 @@ pub(super) struct Gate {
     written: AtomicU64,
     /// The newest text written through this gate, verbatim. A save of this
     /// library may read it back from disk before `adopt_saved` lands it as
-    /// the baseline (F3); byte-identical is byte-identical, so accepting it
-    /// never overwrites an outside change.
+    /// the baseline (F3). Matching bytes are ours only until the editor takes
+    /// in another text (`Gates::forget_written`): after that, finding these
+    /// again is an outside change.
     written_text: Mutex<Option<String>>,
     /// Background saves (`Job`s) not landed or dropped yet.
     flying: AtomicUsize,
@@ -111,6 +112,17 @@ impl Gates {
     /// Records `text` as the newest text written through `id`'s gate.
     pub(super) fn note_written(&self, id: &str, text: String) {
         self.of(id).note_written(text);
+    }
+
+    /// The editor's baseline of `id` is now a text read from its file: what was written here
+    /// before it is no longer the newest known, so finding that text again is an outside change.
+    pub(super) fn forget_written(&self, id: &str) {
+        if let Some(gate) = self.map().get(id) {
+            *gate
+                .written_text
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner) = None;
+        }
     }
 
     /// Whether `text` is byte-identical to the newest text this library
