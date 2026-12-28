@@ -79,15 +79,17 @@ impl A11yDebug {
         self.last_tree_update.clone()
     }
 
+    /// Keeps `update` and returns the one kept before it (delu: a11y-changed-nodes).
     pub(crate) fn capture(
         &mut self,
-        update: &TreeUpdate,
+        update: TreeUpdate,
         gpui_focus: Option<NodeId>,
         active_descendant: Option<NodeId>,
         window_title: Option<&SharedString>,
         frame: FrameDebugInfo,
-    ) {
-        self.last_tree_update = Some(update.clone());
+    ) -> Option<TreeUpdate> {
+        let node_count = update.nodes.len();
+        let previous = self.last_tree_update.replace(update);
         self.last_gpui_focus = gpui_focus;
         self.last_active_descendant = active_descendant;
         self.frame_number += 1;
@@ -97,11 +99,12 @@ impl A11yDebug {
                 .to_string(),
             frame_number: self.frame_number,
             window_title: window_title.cloned(),
-            node_count: update.nodes.len(),
+            node_count,
             tab_stop_count: frame.tab_stop_count,
             viewport_size: frame.viewport_size,
             scale_factor: frame.scale_factor,
         });
+        previous
     }
 
     #[cfg(debug_assertions)]

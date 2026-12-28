@@ -137,6 +137,13 @@ pub(crate) struct A11y {
     /// Updated by AccessKit using callbacks provided to the adapter. Can change
     /// halfway through a frame.
     active_flag: Arc<AtomicBool>,
+    /// delu: a11y-changed-nodes — the adapter does not hold the last tree (it has just been
+    /// activated, or a tree was built and not handed over), so the next one goes whole. Set by
+    /// the activation callback.
+    fresh_flag: Arc<AtomicBool>,
+    /// delu: a11y-changed-nodes — for tests: every update handed to the platform, oldest first.
+    #[cfg(any(test, feature = "test-support"))]
+    handed: Vec<TreeUpdate>,
     /// Whether a11y features are active for *this specific frame*.
     ///
     /// At the start of each frame, we load [`Self::active_flag`] (using
@@ -174,12 +181,16 @@ pub(crate) struct A11y {
 impl A11y {
     pub(crate) fn new(
         active_flag: Arc<AtomicBool>,
+        fresh_flag: Arc<AtomicBool>,
         force_disabled: bool,
         window_title: Option<SharedString>,
     ) -> Self {
         Self {
             force_disabled,
             active_flag,
+            fresh_flag,
+            #[cfg(any(test, feature = "test-support"))]
+            handed: Vec::new(),
             active_this_frame: false,
             nodes: A11yNodeBuilder::new(),
             focus_ids: FxHashMap::default(),
@@ -339,18 +350,21 @@ impl A11y {
         self.nodes.begin_frame(self.window_title.as_ref());
     }
 
-    /// Finalize the tree and produce a [`TreeUpdate`] for the platform adapter.
+    /// Finalize the tree and produce a [`TreeUpdate`] for the platform adapter: none unless it
+    /// is to be handed over, and then only the nodes that changed since the last one
+    /// (delu: a11y-changed-nodes).
     pub(crate) fn end_frame(
         &mut self,
         frame: debug::FrameDebugInfo,
         hitboxes: &[Hitbox],
-    ) -> TreeUpdate {
+        send: bool,
+    ) -> Option<TreeUpdate> {
         self.nodes
             .name_menus(self.pressed.as_ref(), &mut self.menu_names); // delu: a11y-menu-names
         self.nodes.hide_unreachable(&self.node_bounds, hitboxes); // delu: a11y-names
         let update = self.nodes.finalize();
-        self.debug.capture(
-            &update,
+        let previous = self.debug.capture(
+            update,
             self.nodes.focus,
             self.nodes.active_descendant,
             self.window_title.as_ref(),
@@ -358,13 +372,29 @@ impl A11y {
         );
         #[cfg(debug_assertions)]
         self.debug.capture_node_info(&self.nodes.node_info);
-        update
+        if !send {
+            self.fresh_flag.store(true, Ordering::SeqCst);
+            return None;
+        }
+        let previous = previous.filter(|_| !self.fresh_flag.swap(false, Ordering::SeqCst));
+        let update = changed_since(previous.as_ref(), self.debug.last()?);
+        #[cfg(any(test, feature = "test-support"))]
+        self.handed.push(update.clone());
+        Some(update)
+    }
+
+    /// delu: a11y-changed-nodes — for tests: takes what was handed to the platform since the
+    /// last call.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn take_handed_for_test(&mut self) -> Vec<TreeUpdate> {
+        std::mem::take(&mut self.handed)
     }
 
     /// delu: a11y-names — switches the tree on, as a screen reader's first request does.
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn activate_for_test(&self) {
         self.active_flag.store(true, Ordering::SeqCst);
+        self.fresh_flag.store(true, Ordering::SeqCst);
     }
 
     /// delu: a11y-names — the last tree sent.
@@ -375,6 +405,28 @@ impl A11y {
 
     pub(crate) fn debug_tree_json(&self) -> Option<String> {
         self.debug.to_json()
+    }
+}
+
+/// delu: a11y-changed-nodes — what an adapter holding `sent` needs to hold `now`: the nodes that
+/// are new or differ. A node that left is dropped by the adapter, as its old parent no longer
+/// lists it. The root always goes: Android gives it the window's size on the way.
+fn changed_since(sent: Option<&TreeUpdate>, now: &TreeUpdate) -> TreeUpdate {
+    let Some(sent) = sent else {
+        return now.clone();
+    };
+    let old: FxHashMap<NodeId, &accesskit::Node> =
+        sent.nodes.iter().map(|(id, node)| (*id, node)).collect();
+    TreeUpdate {
+        nodes: now
+            .nodes
+            .iter()
+            .filter(|(id, node)| *id == ROOT_NODE_ID || old.get(id) != Some(&node))
+            .cloned()
+            .collect(),
+        tree: now.tree.clone(),
+        tree_id: now.tree_id,
+        focus: now.focus,
     }
 }
 
@@ -1068,7 +1120,7 @@ mod tests {
     }
 
     fn new_a11y() -> A11y {
-        let mut a11y = A11y::new(Arc::new(AtomicBool::new(true)), false, None);
+        let mut a11y = A11y::new(Arc::new(AtomicBool::new(true)), Default::default(), false, None);
         a11y.begin_frame();
         a11y
     }
@@ -1077,7 +1129,8 @@ mod tests {
     fn accessibility_enabled_is_independent_of_activation() {
         for force_disabled in [false, true] {
             for active in [false, true] {
-                let mut a11y = A11y::new(Arc::new(AtomicBool::new(active)), force_disabled, None);
+                let flag = Arc::new(AtomicBool::new(active));
+                let mut a11y = A11y::new(flag, Default::default(), force_disabled, None);
                 a11y.sync_active_flag();
 
                 assert_eq!(a11y.is_enabled(), !force_disabled);
@@ -1314,7 +1367,7 @@ mod tests {
         a11y.nodes.pop(); // c
         a11y.nodes.pop(); // b
 
-        let update = a11y.end_frame(Default::default());
+        let update = a11y.end_frame(Default::default(), &[], true).unwrap();
         assert_eq!(update.focus, a);
     }
 }

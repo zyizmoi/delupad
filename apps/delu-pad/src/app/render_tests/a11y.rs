@@ -1668,20 +1668,102 @@ fn sent(cx: &mut VisualTestContext) -> gpui::accesskit::TreeUpdate {
     cx.update(|window, _| window.a11y_tree_for_test().expect("a tree was sent"))
 }
 
-/// What an adapter does with the update that follows `before`.
+/// What the platform was handed since the last call.
+fn handed(cx: &mut VisualTestContext) -> Vec<gpui::accesskit::TreeUpdate> {
+    cx.update(|window, _| window.take_a11y_handed_for_test())
+}
+
+/// What an adapter does with the updates that follow `before`.
 fn apply(
     before: &gpui::accesskit::TreeUpdate,
-    after: &gpui::accesskit::TreeUpdate,
+    after: &[gpui::accesskit::TreeUpdate],
 ) -> std::time::Duration {
     best(
         || {
             (
                 accesskit_consumer::Tree::new(before.clone(), true),
-                after.clone(),
+                after.to_vec(),
             )
         },
-        |(mut tree, after)| tree.update_and_process_changes(after, &mut Unheard),
+        |(mut tree, after)| {
+            for update in after {
+                tree.update_and_process_changes(update, &mut Unheard);
+            }
+        },
     )
+}
+
+/// Feeds an adapter what was handed to it since the last call, and holds what it then has against
+/// the whole tree of the last frame. Returns how many nodes the largest of those updates had.
+fn heard_as_sent(
+    cx: &mut VisualTestContext,
+    adapter: &mut accesskit_consumer::Tree,
+    nodes: &mut std::collections::HashMap<gpui::accesskit::NodeId, gpui::accesskit::Node>,
+) -> usize {
+    let mut largest = 0;
+    for update in handed(cx) {
+        largest = largest.max(update.nodes.len());
+        nodes.extend(update.nodes.iter().cloned());
+        adapter.update_and_process_changes(update, &mut Unheard);
+    }
+    let whole = sent(cx);
+    // what no parent lists any more, an adapter drops
+    let root = whole.tree.as_ref().expect("a root").root;
+    let mut reached = std::collections::HashMap::new();
+    let mut next = vec![root];
+    while let Some(id) = next.pop() {
+        let node = nodes.get(&id).expect("a listed child was handed over");
+        next.extend(node.children().iter().copied());
+        reached.insert(id, node.clone());
+    }
+    *nodes = reached;
+    assert_eq!(*nodes, whole.nodes.into_iter().collect());
+    largest
+}
+
+#[gpui::test]
+fn only_what_changed_is_sent_and_the_reader_hears_the_same(cx: &mut TestAppContext) {
+    let paragraphs: String = (0..40).map(|i| format!("Paragraph {i}.\n\n")).collect();
+    let (ws, cx) = open_with_text(cx, &format!("# Parking\n\n{paragraphs}"));
+    draw(cx, &ws, DESK);
+    cx.update(|window, _| window.activate_a11y_for_test());
+    draw(cx, &ws, DESK);
+    let mut first = handed(cx).into_iter();
+    let start = first.next().expect("the first tree");
+    let mut nodes: std::collections::HashMap<_, _> = start.nodes.iter().cloned().collect();
+    let all = nodes.len();
+    let mut adapter = accesskit_consumer::Tree::new(start, true);
+    for update in first {
+        nodes.extend(update.nodes.iter().cloned());
+        adapter.update_and_process_changes(update, &mut Unheard);
+    }
+
+    let block = block_with_text(&ws, cx, "Paragraph 2.");
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        window.focus(&ed.read(cx).focus.clone(), cx);
+        ed.update(cx, |e, cx| {
+            use delu_doc::editor::core::{Pos, Selection};
+            e.core.sel = Selection::caret(Pos::new(block, 0));
+            e.changed(window, cx);
+        });
+    });
+    draw(cx, &ws, DESK);
+    heard_as_sent(cx, &mut adapter, &mut nodes);
+
+    // a letter, a caret move, a new line, a line gone and Undo: a few nodes each
+    for keys in ["a", "right", "enter", "backspace", "cmd-z"] {
+        cx.simulate_keystrokes(keys);
+        draw(cx, &ws, DESK);
+        let largest = heard_as_sent(cx, &mut adapter, &mut nodes);
+        assert!(largest < all / 2, "{keys}: {largest} of {all} nodes");
+    }
+
+    // a reader that connects again holds nothing, and is handed all of it
+    cx.update(|window, _| window.activate_a11y_for_test());
+    draw(cx, &ws, DESK);
+    let again = handed(cx);
+    assert_eq!(again[0].nodes.len(), sent(cx).nodes.len());
 }
 
 /// What a reader costs on a note of `blocks` paragraphs: a frame with none and with one, what an
@@ -1729,12 +1811,17 @@ fn what_a_reader_costs(cx: &mut TestAppContext, blocks: usize) {
         |update| drop(accesskit_consumer::Tree::new(update, true)),
     );
 
+    handed(cx);
     cx.simulate_input("a");
     draw(cx, &ws, DESK);
-    let typed = sent(cx);
+    let typed = handed(cx);
+    let after_typing = sent(cx);
     cx.simulate_keystrokes("right");
     draw(cx, &ws, DESK);
-    let moved = sent(cx);
+    let moved = handed(cx);
+    let count = |updates: &[gpui::accesskit::TreeUpdate]| {
+        updates.iter().map(|u| u.nodes.len()).sum::<usize>()
+    };
     let text_bytes = |update: &gpui::accesskit::TreeUpdate| {
         let values = update.nodes.iter().filter_map(|(_, n)| n.value());
         values.map(str::len).sum::<usize>()
@@ -1743,12 +1830,14 @@ fn what_a_reader_costs(cx: &mut TestAppContext, blocks: usize) {
         "{blocks} blocks, {} nodes, {} bytes of words\n  \
          a frame: {off:?} with no reader, {on:?} with one; the first with one {first:?}\n  \
          an adapter: the first tree {build_first:?}, after a typed letter {:?}, after a caret \
-         move {:?}\n  resident memory with the tree sent and an adapter's copy: +{} KiB\n  \
+         move {:?}; nodes handed over: {} and {}\n  resident memory with the tree sent and an adapter's copy: +{} KiB\n  \
          of each frame with a reader, the test build's own copy of the update: {copy:?}",
         start.nodes.len(),
         text_bytes(&start),
         apply(&start, &typed),
-        apply(&typed, &moved),
+        apply(&after_typing, &moved),
+        count(&typed),
+        count(&moved),
         with.saturating_sub(without),
     );
 }
