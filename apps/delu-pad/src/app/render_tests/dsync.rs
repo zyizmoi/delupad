@@ -5355,6 +5355,24 @@ mod restored_server {
             sync_page_over(app, &dir)
         }
 
+        /// Added from a note of another folder, the new one's own page takes the note's place,
+        /// the note saved first: the Sync page then speaks of the folder just added.
+        #[gpui::test]
+        fn an_added_folder_takes_the_place_of_the_note_on_screen(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = App::open(cx);
+            draw(app.cx, &app.ws, (1100., 820.));
+            app.cx.simulate_input("typed ");
+            let (_, dir) = add_second_folder(&mut app, &[]);
+            let held = std::fs::read_to_string(app.root.join("Plan.md")).expect("the note");
+            assert!(held.contains("typed"), "not saved first: {held:?}");
+            app.ws.read_with(app.cx, |w, _| {
+                assert!(w.current.is_none(), "the other folder's note is still open");
+                assert!(w.view == crate::app::View::Folder, "no folder page");
+            });
+            sync_page_over(&mut app, &dir);
+        }
+
         /// Two folders that hold one name give it one id. The folder that syncs is the one
         /// whose row was clicked, so whose note is on the screen.
         #[gpui::test]
@@ -5365,10 +5383,12 @@ mod restored_server {
                 .iter()
                 .map(|(name, text)| (name.clone(), format!("elsewhere, {text}")))
                 .collect();
+            let shared = app
+                .ws
+                .read_with(app.cx, |w, _| w.current.clone().expect("a note is open"));
             let (key, _) = add_second_folder(&mut app, &theirs);
             // The open note's row in each folder.
             let rows = app.ws.read_with(app.cx, |w, _| {
-                let shared = w.current.clone().expect("a note is open");
                 [false, true].map(|second| {
                     let row = w
                         .entries

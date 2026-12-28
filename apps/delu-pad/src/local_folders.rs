@@ -251,7 +251,7 @@ impl Workspace {
         }
     }
 
-    pub(crate) fn folder_added(&mut self, key: &str, _window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn folder_added(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.folded_tops.remove(key);
         if self.store.set_active_top(key) {
             cx.defer(crate::settings::top_switched);
@@ -263,6 +263,8 @@ impl Workspace {
             self.entries.set(entries);
             self.sort();
         }
+        // As when it is chosen in the menu: the note on screen, another folder's, gives way.
+        self.give_way_to(key, window, cx);
         self.graph_soon(cx);
         self.show_store_warnings_from(&self.store.take_warnings(), cx);
         cx.notify();
