@@ -36,6 +36,11 @@ It does not send your own notes or your highlights. Your key goes only to the pr
 
 A model on your own computer (Mac and Linux) needs no key. Delupad looks for one only after you choose **On this computer**. It never sends to a model that Ollama runs online. An app can still pass text on by itself: LM Studio with LM Link on runs a model on another of your devices. That is set in the app.
 
+What happens to the text at Google and OpenRouter depends on the plan and the model:
+
+- **Google, free tier:** Google may use what you send to improve its products, and people may read it. With billing on, it does not. In the EEA, the UK and Switzerland, Google requires billing on ([Google's terms](https://ai.google.dev/gemini-api/terms)).
+- **OpenRouter:** OpenRouter passes your text to the maker of the model. It does not keep it unless you turn logging on in your OpenRouter account. Makers of free models may keep your text or train on it.
+
 With no provider connected, Delu makes no network call and makes no reads.
 
 Before the first read, a sheet names the provider and the host and asks when Delu should read. Until you choose, automatic reads wait and **Check me** opens the sheet. The same hold covers relation checks.

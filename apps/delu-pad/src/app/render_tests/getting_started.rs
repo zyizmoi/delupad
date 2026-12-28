@@ -4159,6 +4159,11 @@ fn meet_delu_local_detail_open_on_arrival_scrolls_into_view(cx: &mut TestAppCont
     crate::design::motion::set_test_level(None);
 }
 
+/// How many rights take the roving tiles from the first one to the last.
+fn rights_to_the_last_tile() -> usize {
+    crate::delu_settings::Provider::listed(false).count() - 1
+}
+
 /// Keyboard: arrowing the roving tiles to On this computer picks it and
 /// scrolls its detail into view at 900x700, tile still visible.
 #[gpui::test]
@@ -4176,9 +4181,9 @@ fn meet_delu_detail_scrolls_into_view_keyboard(cx: &mut TestAppContext) {
     // Dismiss chips, then the connect tiles' one roving stop.
     tab_n(cx, 4);
     // Arrows move within the roving tiles (the group does not pick on arrow,
-    // like Settings): five rights land on the last tile, Enter picks it (GPUI
+    // like Settings): the rights land on the last tile, Enter picks it (GPUI
     // activates a focused control on the key release, released by hand here).
-    for _ in 0..5 {
+    for _ in 0..rights_to_the_last_tile() {
         cx.simulate_keystrokes("right");
         cx.run_until_parked();
         draw(cx, &ws, (900., 700.));
@@ -4338,9 +4343,10 @@ fn step5_low_window_sample_leaves_short_scroll_at_900x700(cx: &mut TestAppContex
     // reachable by wheel (previous test) and found-first below. The
     // 30-character ChatGPT sub now wraps one tile row taller under the
     // harness metrics (90px measured); the real font fits it on one line.
+    // Google and OpenRouter add one more tile row (152px measured).
     let max = crate::design::scroll::handle("gs-scroll").max_offset();
     assert!(
-        f32::from(max.y) <= 95.,
+        f32::from(max.y) <= 155.,
         "low-window sample leaves at most a short scroll at 900x700 (max {max:?})"
     );
     assert!(
@@ -4362,7 +4368,7 @@ fn step5_tab_arrows_scroll_focused_row_into_view(cx: &mut TestAppContext) {
     draw(cx, &ws, (900., 700.));
     focus_primary(cx);
     tab_n(cx, 4);
-    for _ in 0..5 {
+    for _ in 0..rights_to_the_last_tile() {
         cx.simulate_keystrokes("right");
         cx.run_until_parked();
         draw(cx, &ws, (900., 700.));
@@ -4440,7 +4446,7 @@ fn step5_found_row_stays_put_until_next_opening(cx: &mut TestAppContext) {
     // keyboard (which also starts the gated search on Enter).
     focus_primary(cx);
     tab_n(cx, 4);
-    for _ in 0..5 {
+    for _ in 0..rights_to_the_last_tile() {
         cx.simulate_keystrokes("right");
         cx.run_until_parked();
         draw(cx, &ws, (900., 700.));
@@ -4584,7 +4590,7 @@ fn step5_try_again_growth_does_not_move_rows(cx: &mut TestAppContext) {
     // Pick by keyboard (the tile sits below the fold at this size).
     focus_primary(cx);
     tab_n(cx, 4);
-    for _ in 0..5 {
+    for _ in 0..rights_to_the_last_tile() {
         cx.simulate_keystrokes("right");
         cx.run_until_parked();
         draw(cx, &ws, (900., 700.));

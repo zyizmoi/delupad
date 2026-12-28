@@ -580,9 +580,10 @@ impl Provider {
     }
 
     /// The providers this build lists, in order, easiest first: ChatGPT (sign in),
-    /// OpenAI (your own key), Anthropic (your own key), OpenCode Zen (your own
+    /// OpenAI, Anthropic, Google and OpenRouter (your own key), OpenCode Zen (your own
     /// key, pay as you go) and OpenCode Go (your Go plan), each only where it can run here (ChatGPT is
-    /// hidden on the web build; both OpenCode rows are hidden there until their
+    /// hidden on the web build; so are Google and OpenRouter, because no key goes from the
+    /// web straight to a provider it did not already reach, and both OpenCode rows until their
     /// inference CORS checks pass), then the
     /// dev-only rows under the dev options (see [`dev_options`]). Every other provider
     /// is hidden from the list for now; its code, key and tests stay, and a saved hidden
@@ -594,19 +595,27 @@ impl Provider {
     /// such variants and `dev_options` is false there, so a saved dev-proxy choice read
     /// by a release build runs with no provider (X05-03).
     pub fn listed(dev: bool) -> impl Iterator<Item = Provider> {
-        const SHOWN: [Provider; 6] = [
+        const SHOWN: [Provider; 8] = [
             Provider::ChatGpt,
             Provider::OpenAi,
             Provider::Anthropic,
+            Provider::Google,
+            Provider::OpenRouter,
             Provider::OpenCode,
             Provider::OpenCodeGo,
             Provider::OnThisComputer,
         ];
-        SHOWN.into_iter().filter(|p| p.available()).chain(
-            Provider::ALL
-                .into_iter()
-                .filter(move |p| dev && p.available() && p.is_dev_proxy()),
-        )
+        let desktop_only = |p: &Provider| {
+            cfg!(target_family = "wasm") && matches!(p, Provider::Google | Provider::OpenRouter)
+        };
+        SHOWN
+            .into_iter()
+            .filter(move |p| p.available() && !desktop_only(p))
+            .chain(
+                Provider::ALL
+                    .into_iter()
+                    .filter(move |p| dev && p.available() && p.is_dev_proxy()),
+            )
     }
 
     /// The extra row for a saved provider the list hides: a library saved on a hidden
@@ -653,7 +662,7 @@ impl Provider {
             Provider::NotConnected => &[],
             Provider::Anthropic => &["claude-haiku-5-5", "claude-sonnet-5-5"],
             Provider::OpenAi | Provider::ChatGpt => &["gpt-6.1-terra"],
-            Provider::Google => &["gemini-3.8-flash"],
+            Provider::Google => &["gemini-3.5-flash-lite", "gemini-3.8-flash"],
             Provider::OpenRouter => &["anthropic/claude-haiku-5.5", "openai/gpt-6.1-terra"],
             // The first is the no-pick default (`delu_ai::tiers`); a picked model answers the
             // light and heavy tiers at their efforts; only the decision tier is fixed (Jev).
@@ -733,10 +742,42 @@ impl Provider {
                 push(&model.id);
             }
         }
+        // Google reports no cost, so only a model the table prices is offered (the daily
+        // cap counts it), and only one that answers in text.
+        if self == Provider::Google {
+            let prices = delu_ai::PriceTable::bundled();
+            out.retain(|id| {
+                prices.price_for(id).is_some()
+                    && !["-image", "-live", "-tts", "deep-research"]
+                        .iter()
+                        .any(|other| id.contains(other))
+            });
+        }
         if !saved.is_empty() && !out.iter().any(|x| x == saved) {
             out.push(saved.to_owned());
         }
         out
+    }
+
+    /// A free OpenRouter model: its maker may keep or train on the text, and the
+    /// picker says so beside it.
+    fn is_free_openrouter(self, id: &str) -> bool {
+        self == Provider::OpenRouter && (id.ends_with(":free") || id == "openrouter/free")
+    }
+
+    /// What a provider does with the text beyond answering, for the sheet that asks
+    /// before anything is sent.
+    #[must_use]
+    pub(crate) fn sheet_note(self) -> Option<&'static str> {
+        match self {
+            Provider::OpenRouter => {
+                Some("Makers of free models may keep your text or train on it.")
+            }
+            Provider::Google => Some(
+                "On Google\u{2019}s free tier, Google may use your text and people may read it. In the EEA, UK and Switzerland, turn billing on.",
+            ),
+            _ => None,
+        }
     }
 
     /// A model's name for people (the menu and the field); other ids show as they are.
@@ -799,6 +840,9 @@ impl Provider {
         let kind = self
             .kind()
             .or_else(|| self.proxy_for().and_then(|p| p.kind()));
+        if self.is_free_openrouter(id) {
+            return Some("Free \u{b7} its maker may keep or train on your text");
+        }
         if let Some(kind) = kind
             && delu_ai::bundled_catalogue(&kind).iter().any(|m| {
                 m.id == id
@@ -3213,18 +3257,22 @@ fn key_check_http() -> crate::delu_egress::HttpArc {
 
 /// The provider a refused key most likely belongs to, by its well-known
 /// prefix: Anthropic keys start `sk-ant-`, OpenRouter `sk-or-`, OpenAI `sk-`
-/// (the other two excluded). Prefix only — this runs inside the key check,
-/// the one reader of the secret besides the request path.
+/// (the other two excluded), Google `AIza` or, for the keys AI Studio makes now,
+/// `AQ.`. Only a provider the list offers is named. Prefix only — this runs inside
+/// the key check, the one reader of the secret besides the request path.
 fn wrong_service_for(p: Provider, key: &str) -> Option<Provider> {
-    let anthropic = key.starts_with("sk-ant-");
-    let openrouter = key.starts_with("sk-or-");
-    let openai = key.starts_with("sk-") && !anthropic && !openrouter;
-    match (p, anthropic, openrouter, openai) {
-        (Provider::Anthropic, false, false, true) => Some(Provider::OpenAi),
-        (Provider::OpenAi, true, _, _) => Some(Provider::Anthropic),
-        (Provider::OpenAi, _, true, _) => Some(Provider::OpenRouter),
-        _ => None,
-    }
+    let other = if key.starts_with("sk-ant-") {
+        Provider::Anthropic
+    } else if key.starts_with("sk-or-") {
+        Provider::OpenRouter
+    } else if key.starts_with("sk-") {
+        Provider::OpenAi
+    } else if key.starts_with("AIza") || key.starts_with("AQ.") {
+        Provider::Google
+    } else {
+        return None;
+    };
+    (other != p && Provider::listed(false).any(|q| q == other)).then_some(other)
 }
 
 /// The live `/models` ids already fetched for `provider` this session, if any.
@@ -3737,7 +3785,7 @@ pub(crate) const ALPHA_MODEL_LINE: &str = "Subq Savant 1.4 Free \u{b7} high";
 /// short key never mostly shows itself. The full key is never shown again.
 #[must_use]
 pub fn key_hint_for(key: &str) -> String {
-    const PREFIXES: [&str; 5] = ["sk-ant-", "sk-or-v1-", "oc_sk_", "sk-", "AIza"];
+    const PREFIXES: [&str; 6] = ["sk-ant-", "sk-or-v1-", "oc_sk_", "sk-", "AIza", "AQ."];
     /// Minimum hidden span: a hint is shown only when more than this many
     /// characters stay hidden between the shown prefix and the last four.
     const MIN_HIDDEN: usize = 8;
@@ -3924,7 +3972,7 @@ pub(crate) struct ReaderUi {
     pub(crate) check_gens: std::collections::HashMap<Provider, u64>,
     /// On a refused check, the provider whose key this looks like by prefix
     /// (set by the check path only; the key itself never reaches a view).
-    wrong_service: std::collections::HashMap<Provider, Provider>,
+    pub(crate) wrong_service: std::collections::HashMap<Provider, Provider>,
     /// Saving or removing a key failed: the secret store refused it. Shown in the
     /// key field until the next save succeeds.
     pub(crate) store_failed: bool,
@@ -4772,6 +4820,13 @@ pub(crate) const OPENAI_PRIVACY_NOTE: &str = "Billed by OpenAI per token, separa
 /// Anthropic tier-1 privacy note (spec §4.4).
 pub(crate) const ANTHROPIC_PRIVACY_NOTE: &str = "Billed by Anthropic per token, separately from Claude subscriptions. Anthropic does not train on what you send through the API.";
 
+/// Google's terms (ai.google.dev/gemini-api/terms): free and billed use differ.
+pub(crate) const GOOGLE_PRIVACY_NOTE: &str = "On Google\u{2019}s free tier, Google may use what you send to improve its products, and people may read it. With billing on, it does not. Users in the EEA, UK and Switzerland need billing on.";
+/// Where Google states it.
+pub(crate) const GOOGLE_TERMS_URL: &str = "https://ai.google.dev/gemini-api/terms";
+/// OpenRouter passes the text on (openrouter.ai/docs/guides/privacy/data-collection).
+pub(crate) const OPENROUTER_PRIVACY_NOTE: &str = "Billed from your OpenRouter credit. OpenRouter passes your text to the maker of the model and does not keep it unless you turn logging on there. How long the maker keeps it depends on the model. Makers of free models may keep your text or train on it.";
+
 /// The per-provider facts for "What leaves this device": who bills, what
 /// is trained on, how long logs are kept, and where the key stays — short
 /// sentences, kept in full (never shortened away).
@@ -4798,6 +4853,8 @@ fn provider_privacy_full_for(p: Provider, kept_in: KeptIn) -> Option<String> {
             "You bring your own OpenCode Console API key, billed per token by OpenCode. How long OpenCode and the model maker keep what you send depends on the model. Muse Ember 1.1 Free is not used for training and is retained for 30 days. {kept}"
         ),
         Provider::OpenAi => format!("{OPENAI_PRIVACY_NOTE} {kept}"),
+        Provider::Google => format!("{GOOGLE_PRIVACY_NOTE} {kept}"),
+        Provider::OpenRouter => format!("{OPENROUTER_PRIVACY_NOTE} {kept}"),
         Provider::Anthropic => format!(
             "{ANTHROPIC_PRIVACY_NOTE} Its abuse-monitoring logs are kept for a limited time. {kept}"
         ),
@@ -5017,14 +5074,20 @@ fn provider_tile_copy(
         _ if refused && keyed => "Key refused".into(),
         Provider::ChatGpt if signed_in => connected(&shown_label),
         Provider::ChatGpt => "Sign in with your ChatGPT plan".into(),
-        Provider::OpenAi | Provider::Anthropic if !keyed || failed => "Your own API key".into(),
+        Provider::OpenAi | Provider::Anthropic | Provider::Google | Provider::OpenRouter
+            if !keyed || failed =>
+        {
+            "Your own API key".into()
+        }
         Provider::OpenCode if (!keyed || failed) && !builtin::present(q) => {
             "Your own key, pay as you go".into()
         }
         Provider::OpenCodeGo if (!keyed || failed) && !builtin::present(q) => "Your Go plan".into(),
         _ if keyed && !failed => connected(&shown_label),
         _ if keyed => "Saved key".into(),
-        Provider::OpenAi | Provider::Anthropic => "Your own API key".into(),
+        Provider::OpenAi | Provider::Anthropic | Provider::Google | Provider::OpenRouter => {
+            "Your own API key".into()
+        }
         Provider::OpenCode => "Your own key, pay as you go".into(),
         Provider::OpenCodeGo => "Your Go plan".into(),
         _ => "No key yet".into(),
@@ -6133,6 +6196,25 @@ impl Workspace {
                         )
                         .on_click(cx.listener(|w, _, window, cx| w.open_network_guide(window, cx))),
                     )
+                    .children((in_use == Some(Provider::Google)).then(|| {
+                        crate::design::focus::control(
+                            div()
+                                .id("privacy-google-terms")
+                                .debug_selector(|| "privacy-google-terms".into())
+                                .text_size(px(12.5))
+                                .font_weight(FontWeight(650.))
+                                .text_color(ink(Token::Ink))
+                                .cursor_pointer()
+                                .child("Google\u{2019}s terms"),
+                            4.,
+                            false,
+                            false,
+                            true,
+                            window,
+                            cx,
+                        )
+                        .on_click(cx.listener(|_, _, _, cx| cx.open_url(GOOGLE_TERMS_URL)))
+                    }))
                     .children(
                         (p != Provider::NotConnected && prefs.is_confirmed()).then(|| {
                             crate::design::focus::control(
@@ -7106,6 +7188,17 @@ impl Workspace {
         // rows, so a refusal may mean the workspace lacks the other plan
         // rather than a bad key. Offered as a possibility, with the switch.
         let wrong_service: Option<(Provider, String)> = match (&check, p) {
+            (Some(KeyCheck::Refused | KeyCheck::Unconfirmed), _) if looks_like.is_some() => {
+                looks_like.map(|other| {
+                    let name = other.name();
+                    let article = if name.starts_with(['A', 'O']) {
+                        "an"
+                    } else {
+                        "a"
+                    };
+                    (other, format!("This looks like {article} {name} key."))
+                })
+            }
             (Some(KeyCheck::Refused | KeyCheck::Unconfirmed), Provider::OpenCode) => Some((
                 Provider::OpenCodeGo,
                 "This key may not include OpenCode Zen.".into(),
@@ -7114,9 +7207,6 @@ impl Workspace {
                 Provider::OpenCode,
                 "This key may not include OpenCode Go.".into(),
             )),
-            (Some(KeyCheck::Refused | KeyCheck::Unconfirmed), _) => {
-                looks_like.map(|other| (other, format!("This looks like an {} key.", other.name())))
-            }
             _ => None,
         };
         // Opt-in providers show their warning first; nothing can be pasted until it is accepted.
@@ -9317,10 +9407,14 @@ impl Workspace {
             .iter()
             .filter(|id| !rec.contains(id.as_str()))
             .collect();
+        // OpenRouter's free models come next, so they are easy to find among hundreds.
+        let free = |id: &str| provider.is_free_openrouter(id);
         rest.sort_by(|a, b| {
             let (fa, va, da) = Self::model_family_version(a);
             let (fb, vb, db) = Self::model_family_version(b);
-            fa.cmp(&fb)
+            free(b)
+                .cmp(&free(a))
+                .then_with(|| fa.cmp(&fb))
                 .then_with(|| vb.cmp(&va))
                 .then_with(|| db.cmp(&da))
                 .then_with(|| a.cmp(b))
@@ -11593,7 +11687,7 @@ mod tests {
         // pass); the dev server and proxy entries stay behind the dev options.
         assert_eq!(
             Provider::listed(false).count(),
-            if cfg!(target_family = "wasm") { 2 } else { 6 }
+            if cfg!(target_family = "wasm") { 2 } else { 8 }
         );
         let proxies = Provider::ALL
             .iter()
@@ -11842,9 +11936,10 @@ mod tests {
             .find(|m| m.price.is_some_and(|p| p.input == 0 && p.output == 0))
             .map(|m| m.id.clone());
         if let Some(id) = free {
-            assert_eq!(
-                Provider::OpenRouter.model_note(&id),
-                Some("Free"),
+            assert!(
+                Provider::OpenRouter
+                    .model_note(&id)
+                    .is_some_and(|n| n.starts_with("Free")),
                 "{id} is priced zero in the snapshot"
             );
         }
@@ -12102,6 +12197,8 @@ mod tests {
                     Provider::ChatGpt,
                     Provider::OpenAi,
                     Provider::Anthropic,
+                    Provider::Google,
+                    Provider::OpenRouter,
                     Provider::OpenCode,
                     Provider::OpenCodeGo,
                     Provider::OnThisComputer
@@ -12113,7 +12210,7 @@ mod tests {
             "no selection is its shape"
         );
         assert!(
-            !listed.contains(&Provider::Google),
+            !listed.contains(&Provider::VercelGateway),
             "hidden for now, code kept"
         );
         assert!(!Provider::listed(true).any(|p| p == Provider::NotConnected));
@@ -12285,7 +12382,11 @@ mod tests {
     /// Spec §9.2/§5: a saved hidden provider keeps running and shows its extra row.
     #[test]
     fn hidden_provider_code_still_runs() {
-        for hidden in [Provider::Google, Provider::Ollama, Provider::OpenRouter] {
+        for hidden in [
+            Provider::VercelGateway,
+            Provider::Ollama,
+            Provider::LmStudio,
+        ] {
             let prefs = ReaderPrefs {
                 provider: hidden,
                 ..ReaderPrefs::default()
@@ -12722,6 +12823,79 @@ mod tests {
         );
         assert_eq!(wrong_service_for(Provider::OpenAi, "sk-proj-abc"), None);
         assert_eq!(wrong_service_for(Provider::OpenCode, "oc_sk_abc"), None);
+        for google in ["AIzaSyabc", "AQ.abc"] {
+            assert_eq!(
+                wrong_service_for(Provider::OpenRouter, google),
+                Some(Provider::Google)
+            );
+            assert_eq!(wrong_service_for(Provider::Google, google), None);
+        }
+        assert_eq!(
+            wrong_service_for(Provider::Google, "sk-or-v1-abc"),
+            Some(Provider::OpenRouter)
+        );
+        assert_eq!(
+            wrong_service_for(Provider::OpenRouter, "sk-ant-api03-abc"),
+            Some(Provider::Anthropic)
+        );
+    }
+
+    /// Google reports no cost, so only priced text models are offered; a saved pick
+    /// stays. The default is priced.
+    #[test]
+    fn google_offers_only_priced_text_models() {
+        let live: Vec<String> = [
+            "gemini-3.8-flash",
+            "gemini-unpriced-9",
+            "gemini-3.8-flash-tts",
+        ]
+        .map(str::to_owned)
+        .to_vec();
+        let list = Provider::Google.effective_models(Some(&live), "gemini-saved-old");
+        assert_eq!(list[0], "gemini-3.5-flash-lite");
+        assert!(list.iter().any(|m| m == "gemini-3.8-flash"));
+        assert!(list.iter().any(|m| m == "gemini-saved-old"));
+        assert!(!list.iter().any(|m| m == "gemini-unpriced-9"));
+        assert!(
+            !list
+                .iter()
+                .any(|m| m.contains("-tts") || m.contains("-image"))
+        );
+        let prices = delu_ai::PriceTable::bundled();
+        for m in Provider::Google.models() {
+            assert!(prices.price_for(m).is_some(), "{m}");
+        }
+    }
+
+    /// Free OpenRouter models come right after the recommended ones and say what
+    /// their makers may do with the text.
+    #[test]
+    fn openrouter_free_models_come_next_and_say_so() {
+        let list: Vec<String> = [
+            "zeta/big",
+            "openai/gpt-6.1-terra",
+            "zz/small:free",
+            "aa/mid",
+        ]
+        .map(str::to_owned)
+        .to_vec();
+        let order = Workspace::menu_model_order(Provider::OpenRouter, &list);
+        assert_eq!(
+            order,
+            [
+                "openai/gpt-6.1-terra",
+                "zz/small:free",
+                "aa/mid",
+                "zeta/big"
+            ]
+        );
+        assert!(
+            Provider::OpenRouter
+                .model_note("zz/small:free")
+                .is_some_and(|n| n.contains("keep or train"))
+        );
+        assert!(Provider::OpenRouter.sheet_note().is_some());
+        assert_eq!(key_hint_for("AQ.abcdefghijklmnop"), "AQ.\u{2026}mnop");
     }
 
     /// Spec §9.10: the section reads "Delu AI" at its one rename point.

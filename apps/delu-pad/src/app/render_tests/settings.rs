@@ -1807,7 +1807,7 @@ fn settings_nav_pages_with_about_as_the_footer(cx: &mut TestAppContext) {
 #[gpui::test]
 fn delu_advanced_is_closed_by_default_and_opens_the_caps_and_kinds(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
-    for (w, h) in [(1440., 1500.), (390., 2100.)] {
+    for (w, h) in [(1440., 1800.), (390., 2400.)] {
         ws.update(cx, |x, cx| {
             x.open_settings(Page::Reader, cx);
             cx.notify();
@@ -1920,13 +1920,13 @@ fn static_model_line_is_plain_text_not_a_box(cx: &mut TestAppContext) {
     cx.update(|_, app| {
         crate::delu_settings::save_test_key(
             app,
-            crate::delu_settings::Provider::Google,
+            crate::delu_settings::Provider::OpenAi,
             "g-test-1",
         );
     });
     ws.update(cx, |w, cx| {
         w.set_pref(
-            |p| p.reader.provider = crate::delu_settings::Provider::Google,
+            |p| p.reader.provider = crate::delu_settings::Provider::OpenAi,
             cx,
         );
     });
@@ -1949,9 +1949,7 @@ fn static_model_line_is_plain_text_not_a_box(cx: &mut TestAppContext) {
         );
         if let Some(tree) = cx.update(|window, _| window.debug_a11y_tree_json()) {
             assert!(
-                tree.contains(
-                    &crate::delu_settings::Provider::Google.label_for("gemini-3.8-flash")
-                ),
+                tree.contains(&crate::delu_settings::Provider::OpenAi.label_for("gpt-6.1-terra")),
                 "the one model's name is shown as text at {w}: {tree}"
             );
         }
@@ -2180,13 +2178,13 @@ fn screen_fits_1280_and_390(cx: &mut TestAppContext) {
     cx.update(|_, app| {
         crate::delu_settings::save_test_key(
             app,
-            crate::delu_settings::Provider::Google,
+            crate::delu_settings::Provider::OpenAi,
             "g-test-1",
         );
     });
     ws.update(cx, |w, cx| {
         w.set_pref(
-            |p| p.reader.provider = crate::delu_settings::Provider::Google,
+            |p| p.reader.provider = crate::delu_settings::Provider::OpenAi,
             cx,
         );
     });
