@@ -78,14 +78,14 @@ impl ReaderError {
     }
 }
 
-/// Whether a limit's body says the account has no money left: OpenRouter's
+/// Whether a limit's body says the account has no money left: `OpenRouter`'s
 /// "insufficient credits", Google's "prepay credit balance is depleted".
 fn out_of_credit(body: &str) -> bool {
     let b = body.to_ascii_lowercase();
     b.contains("insufficient credits") || b.contains("credit balance is depleted")
 }
 
-/// OpenRouter's limit on free models for the day.
+/// `OpenRouter`'s limit on free models for the day.
 fn free_requests_used_up(body: &str) -> bool {
     body.contains("free-models-per-day")
 }

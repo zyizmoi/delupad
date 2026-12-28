@@ -141,14 +141,19 @@ pub async fn list_models(
     }
     let value: Value = serde_json::from_slice(&response.body)
         .map_err(|e| LlmError::InvalidResponse(e.to_string()))?;
+    Ok(chat_ids(provider, parse_google, &value))
+}
+
+/// The ids one reply offers: unique, in its order, at most what a menu can use.
+fn chat_ids(provider: &ProviderKind, parse_google: bool, value: &Value) -> Vec<String> {
     let ids = if parse_google {
-        google_ids(&value)
+        google_ids(value)
     } else if matches!(provider, ProviderKind::OpenCode) {
-        chat_data_ids(&value)
+        chat_data_ids(value)
     } else if matches!(provider, ProviderKind::OpenRouter) {
-        openrouter_ids(&value)
+        openrouter_ids(value)
     } else {
-        data_ids(&value)
+        data_ids(value)
     };
     let max = if matches!(provider, ProviderKind::OpenRouter) {
         MAX_OPENROUTER_MODELS
@@ -164,7 +169,7 @@ pub async fn list_models(
             break;
         }
     }
-    Ok(out)
+    out
 }
 
 /// OpenRouter's models that can take the questions' request: we send a structured
