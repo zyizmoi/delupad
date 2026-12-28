@@ -23,6 +23,24 @@ if ($signed) {
     $SignTool = (Get-Command $SignTool -CommandType Application).Source
 }
 $mode = if ($signed) { 'signed' } else { 'unsigned' }
+# The finished sync server for Set up with Cloudflare (scripts/sync-worker-build.sh). Its files are the same
+# for every system, so they are built once on macOS or Linux and handed in; this script builds no beta.
+$server = $env:DELU_SYNC_SERVER_DIR
+if (!$server -or !(Test-Path (Join-Path $server 'SHA256SUMS'))) {
+    throw 'Set DELU_SYNC_SERVER_DIR to a finished sync server: run scripts/sync-worker-build.sh on macOS or Linux and copy crates/delu-sync-server/build here'
+}
+$server = (Resolve-Path $server).Path
+$sums = @{}
+foreach ($line in Get-Content (Join-Path $server 'SHA256SUMS')) {
+    $hash, $file = $line -split '\s+', 2
+    $sums[$file] = $hash
+}
+foreach ($file in 'index.js', 'index_bg.wasm') {
+    if (!$sums[$file] -or (Get-FileHash (Join-Path $server $file) -Algorithm SHA256).Hash -ne $sums[$file]) {
+        throw "DELU_SYNC_SERVER_DIR: $file does not match SHA256SUMS; copy the folder again"
+    }
+}
+$env:DELU_SYNC_SERVER_DIR = $server
 $output = Join-Path $root "dist/windows/$mode"
 $stage = Join-Path $output ([guid]::NewGuid().ToString('N'))
 Push-Location $root

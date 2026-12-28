@@ -131,7 +131,11 @@ fn run(fake: &Fake) -> Vec<State> {
 
 #[test]
 fn an_empty_client_id_or_no_server_file_is_not_available() {
-    let no_client = Cloudflare::new(Config::default(), Some(files()));
+    let config = Config {
+        client_id: String::new(),
+        ..Config::default()
+    };
+    let no_client = Cloudflare::new(config, Some(files()));
     let fake = Fake::new(|_| {});
     let no_server = Cloudflare::new(fake.config(), None);
     for app in [no_client, no_server] {
@@ -141,9 +145,15 @@ fn an_empty_client_id_or_no_server_file_is_not_available() {
             NotStarted::NotAvailable
         );
     }
+}
+
+#[test]
+fn the_sign_in_client_id_has_cloudflares_shape() {
+    let id = delu_cloudflare::CLIENT_ID;
+    assert_eq!(id.len(), 32, "{id}");
     assert!(
-        delu_cloudflare::CLIENT_ID.is_empty(),
-        "no public client yet"
+        id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')),
+        "{id}"
     );
 }
 

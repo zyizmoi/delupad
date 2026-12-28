@@ -1,6 +1,7 @@
 #!/bin/sh
 # The finished Cloudflare sync server (docs/spec/sync-server-button.md): the files a Worker upload is made
-# of, in crates/delu-sync-server/build, with the SHA-256 of each. Nothing is deployed.
+# of, in crates/delu-sync-server/build, with the SHA-256 of each, printed and kept in SHA256SUMS there
+# (scripts/lib/sync-server.sh checks it). Nothing is deployed.
 #
 # The same commit gives the same files from any folder: the toolchain (rust-toolchain.toml), the crates
 # (Cargo.lock) and worker-build's own tools are pinned, build-machine paths are remapped, and the guard
@@ -41,4 +42,8 @@ delu_build_paths_scan "$root" "$out"
 sum='shasum -a 256'
 command -v shasum >/dev/null || sum=sha256sum
 echo "SHA-256, in $out:"
-(cd "$out" && find . -type f | LC_ALL=C sort | while read -r made; do $sum "$made"; done)
+# Written last, after the guard: a folder with this list is a checked one.
+(cd "$out" && find . -type f ! -name 'SHA256SUMS*' | sed 's|^\./||' | LC_ALL=C sort \
+  | while read -r made; do $sum "$made"; done) >"$out/SHA256SUMS.part"
+mv "$out/SHA256SUMS.part" "$out/SHA256SUMS"
+cat "$out/SHA256SUMS"

@@ -28,6 +28,8 @@ export PATH="$HOME/.cargo/bin:$PATH"
 . "$root/scripts/lib/mac-links.sh"
 # shellcheck source=lib/build-paths.sh
 . "$root/scripts/lib/build-paths.sh"
+# shellcheck source=lib/sync-server.sh
+. "$root/scripts/lib/sync-server.sh"
 : "${SIGNING_IDENTITY:?Set SIGNING_IDENTITY to your Developer ID Application identity}"
 if [ "$SIGNING_IDENTITY" != - ]; then
   : "${NOTARY_PROFILE:?Set NOTARY_PROFILE to a notarytool keychain profile}"
@@ -40,6 +42,7 @@ if [ "$SIGNING_IDENTITY" != - ]; then
   for var in DELU_PRERELEASE DELU_STAMP DELU_BUILD_TIME DELU_BUILD_NUMBER DELU_BUILD_ID DELU_NIGHTLY_VERSION; do
     [ -z "${!var:-}" ] || { echo "release.sh: $var is set ('${!var}'); a signed release takes its stamp from the tag (unset it)" >&2; exit 1; }
   done
+  [ -z "${DELU_SYNC_SERVER_DIR:-}" ] || { echo "release.sh: DELU_SYNC_SERVER_DIR is set; a signed release builds the sync server from the tag (unset it)" >&2; exit 1; }
   [ -z "$(git status --porcelain --untracked-files=no)" ] || { echo "release.sh: the tree has tracked changes; a signed release is built from the clean tag" >&2; exit 1; }
   release_version=$(scripts/version.sh print)
   release_tag=$(git describe --exact-match --tags --match "v$release_version" HEAD 2>/dev/null || true)
@@ -125,6 +128,9 @@ if [ "$with_updater" = 1 ]; then
     feature_args[1]="${feature_args[1]},updater"
   fi
 fi
+# The finished sync server for Set up with Cloudflare, unless this is a beta (scripts/lib/sync-server.sh).
+# Before the remapping, which its own build sets up.
+delu_sync_server "$root" "${DELU_APP_FEATURES:-}"
 # No build-machine path in a shipped file: the workspace, CARGO_HOME, the sysroot and the target directory are
 # remapped for rustc and the C compilers (scripts/lib/build-paths.sh), and everything handed out is scanned.
 delu_remap_paths "$root"

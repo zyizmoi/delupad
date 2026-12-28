@@ -11,7 +11,7 @@ There are two ways to get a server:
 
 ## With Cloudflare
 
-This needs a build that can sign in to Cloudflare. A build made from this source cannot: it offers only your own server. It is on computers only; a phone joins with an invite.
+This needs a build that carries the server Delupad puts in your account. The desktop packaging scripts add it to builds that are not betas; a plain `cargo build` does not, and offers only your own server. It is on computers only; a phone joins with an invite.
 
 ### What you need
 

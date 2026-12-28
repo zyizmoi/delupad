@@ -17,8 +17,29 @@ cleanup() {
 trap cleanup EXIT
 fail() { echo "test-packaging: FAIL: $*" >&2; exit 1; }
 pass() { echo "test-packaging: ok: $*"; }
+# stub_server CHECKOUT: the real sync-server.sh, with a sync-worker-build.sh that writes a stand-in server.
+stub_server() {
+  mkdir -p "$1/scripts/lib"
+  cp "$root/scripts/lib/sync-server.sh" "$1/scripts/lib/"
+  cat >"$1/scripts/sync-worker-build.sh" <<'EOF'
+#!/bin/sh
+[ -z "${NO_WORKER_BUILD:-}" ] || exit 1
+out=$(cd "$(dirname "$0")/.." && pwd)/crates/delu-sync-server/build
+mkdir -p "$out" && cd "$out" && echo s >index.js && echo w >index_bg.wasm || exit 1
+if command -v shasum >/dev/null; then shasum -a 256 index.js index_bg.wasm >SHA256SUMS; else /usr/bin/sha256sum index.js index_bg.wasm >SHA256SUMS; fi
+EOF
+  chmod +x "$1/scripts/sync-worker-build.sh"
+}
+# server FILE: every build recorded in FILE got a server, or (with `none`) none did.
+server() {
+  [ -s "$1" ] || fail "$2: no build was recorded"
+  case $3 in
+    none) if grep -vqx none "$1"; then fail "$2: a sync server in: $(cat "$1")"; fi ;;
+    *) if grep -vqx -- ".*/$3" "$1"; then fail "$2: no sync server in: $(cat "$1")"; fi ;;
+  esac
+}
 # Nothing a caller exported may change what the scripts decide.
-unset DELU_APP_FEATURES DELU_PRERELEASE DELU_STAMP DELU_BUILD_ID DELU_BUILD_NUMBER \
+unset DELU_SYNC_SERVER_DIR DELU_APP_FEATURES DELU_PRERELEASE DELU_STAMP DELU_BUILD_ID DELU_BUILD_NUMBER \
   DELU_PERSONAL DELU_QUEUED DELU_QUEUE_LABEL VARIANT FORMAT ALLOW_UNSIGNED ABI
 
 repo=$work/repo
@@ -34,6 +55,7 @@ printf '#!/bin/sh\necho "prerelease=${DELU_PRERELEASE:-none}" >> "$CALLS"\n' > "
 # The scripts run these by path.
 chmod +x "$repo"/scripts/*.sh
 version() { printf '[workspace.package]\nversion = "%s"\n' "$1" > "$repo/Cargo.toml"; }
+stub_server "$repo"
 
 # docker: answers the probes of linux-build.sh, records the build's environment and stops there.
 cat > "$work/bin/docker" <<'EOF'
@@ -44,7 +66,9 @@ case "$*" in
   *"df -Pk /t") printf 'h\nx 1 1 99999999 1 /t\n' ;;
   *linux-release-container.sh*)
     for arg in "$@"; do
-      case $arg in DELU_APP_FEATURES=* | DELU_STAMP=*) echo "$arg" >> "$CALLS" ;; esac
+      case $arg in
+        DELU_APP_FEATURES=* | DELU_STAMP=* | DELU_SYNC_SERVER_DIR=* | *:/sync-server:ro) echo "$arg" >> "$CALLS" ;;
+      esac
     done
     exit 1
     ;;
@@ -90,6 +114,28 @@ version 0.2.0-beta.3
 built DELU_PRERELEASE=nightly.20260102 -- scripts/linux-build.sh
 hasnt DELU_APP_FEATURES "a nightly from a beta tree"
 pass "linux-build.sh adds the beta feature to a numbered beta only, and keeps a caller's"
+version 0.2.0
+built -- scripts/linux-build.sh
+has DELU_SYNC_SERVER_DIR=/sync-server "a normal Linux build"
+grep -q '/crates/delu-sync-server/build:/sync-server:ro$' "$CALLS" || fail "linux-build.sh does not mount the server it built: $(cat "$CALLS")"
+# A finished server handed in is the one mounted, and one that does not match its sums is refused.
+(cd "$repo" && scripts/sync-worker-build.sh)
+mv "$repo/crates/delu-sync-server/build" "$work/handed"
+built DELU_SYNC_SERVER_DIR="$work/handed" NO_WORKER_BUILD=1 -- scripts/linux-build.sh
+has ".*/handed:/sync-server:ro" "a server handed in"
+echo changed >"$work/handed/index.js"
+built DELU_SYNC_SERVER_DIR="$work/handed" -- scripts/linux-build.sh
+hasnt . "a handed-in server that does not match"
+grep -q 'do not match its SHA256SUMS' "$work/out.log" || fail "no reason for the refusal: $(tail -3 "$work/out.log")"
+built NO_WORKER_BUILD=1 -- scripts/linux-build.sh
+hasnt . "a server that cannot be built"
+grep -q 'could not be built' "$work/out.log" || fail "no reason for the stop: $(tail -3 "$work/out.log")"
+version 0.2.0-beta.3
+built DELU_SYNC_SERVER_DIR="$work/handed" NO_WORKER_BUILD=1 -- scripts/linux-build.sh
+has DELU_APP_FEATURES=beta "a beta Linux build"
+hasnt sync-server "a beta Linux build"
+hasnt SYNC_SERVER "a beta Linux build"
+pass "linux-build.sh mounts a checked sync server into a normal build, none into a beta, and stops without one"
 
 # --- --reuse-binary: only a tarball of this build, and a numbered beta's with the beta feature ----
 # The real package-linux.sh makes the tarballs, with stand-ins for the Linux tools around it.
@@ -101,7 +147,8 @@ cp "$root/scripts/version.sh" "$pack/scripts/"
 : >"$pack/target/dist/delu-pad"; : >"$pack/target/dist/delu"
 tool() { printf '#!/bin/sh\n%s\n' "$2" >"$pack/bin/$1"; chmod +x "$pack/bin/$1"; }
 tool uname 'case $1 in -s) echo Linux ;; *) echo x86_64 ;; esac'
-tool cargo 'exit 0'
+tool cargo 'echo "${DELU_SYNC_SERVER_DIR:-none}" >>"$CALLS.server"; exit 0'
+stub_server "$pack"
 # shellcheck disable=SC2016 # the stand-in's own variables
 tool magick 'for a in "$@"; do last=$a; done; : >"$last"'
 tool ldd 'echo libc.so'
@@ -120,6 +167,14 @@ refused() {
   if reused ''; then fail "$1: it packed $(grep 'reusing binary' "$work/out.log")"; fi
   grep -q -- "$2" "$work/out.log" || fail "$1: no '$2' in: $(tail -3 "$work/out.log")"
 }
+: >"$CALLS.server"
+tarball 0.2.0 abc1234
+server "$CALLS.server" "package-linux.sh" crates/delu-sync-server/build
+: >"$CALLS.server"
+tarball 0.2.0-beta.3 abc1234 DELU_APP_FEATURES=beta
+server "$CALLS.server" "package-linux.sh, beta" none
+pass "package-linux.sh builds with a sync server, and a beta without one"
+rm -rf "$repo/target/dist/linux"
 version 0.2.0-beta.3
 mkdir -p "$repo/target/dist/linux"
 tarball 0.2.0-beta.2 abc1234 DELU_APP_FEATURES=beta
@@ -154,9 +209,12 @@ cat >"$work/machome/.cargo/bin/cargo" <<'EOF'
 #!/bin/sh
 echo "$*" >>"$CALLS"
 printf '%s\n' "$CARGO_ENCODED_RUSTFLAGS" >>"$CALLS.flags"
+echo "${DELU_SYNC_SERVER_DIR:-none}" >>"$CALLS.server"
 exit 1
 EOF
 chmod +x "$work/machome/.cargo/bin/cargo"
+stub_server "$mac"
+cp "$root/scripts/mac-app.sh" "$mac/scripts/"
 # tagged VERSION: the checkout committed at that version and its tag.
 tagged() {
   printf '[workspace.package]\nversion = "%s"\n' "$1" >"$mac/Cargo.toml"
@@ -172,6 +230,7 @@ release() {
   local identity=$1
   shift
   : >"$CALLS"
+  : >"$CALLS.server"
   (cd "$mac" && env "$@" SIGNING_IDENTITY="$identity" NOTARY_PROFILE=none MACOS_TARGET=aarch64-apple-darwin \
     HOME="$work/machome" DELU_NO_QUEUE=1 bash scripts/release.sh >"$work/out.log" 2>&1) || true
   grep -q '^build --profile dist' "$CALLS" || fail "release.sh did not reach the build: $(tail -3 "$work/out.log")"
@@ -189,6 +248,23 @@ tagged 0.2.0
 release -
 plain_build "a plain version"
 pass "release.sh builds a numbered beta with the beta feature, sync greyed out"
+release -
+server "$CALLS.server" "release.sh" crates/delu-sync-server/build
+release "Developer ID Application: nobody"
+server "$CALLS.server" "release.sh, signed" crates/delu-sync-server/build
+tagged 0.2.0-beta.4
+release - DELU_SYNC_SERVER_DIR=/elsewhere
+server "$CALLS.server" "release.sh, beta" none
+: >"$CALLS"
+if (cd "$mac" && env NO_WORKER_BUILD=1 SIGNING_IDENTITY=- DELU_PRERELEASE=nightly.20260102 HOME="$work/machome" DELU_NO_QUEUE=1 \
+  MACOS_TARGET=aarch64-apple-darwin bash scripts/release.sh >"$work/out.log" 2>&1); then fail "release.sh went on without a sync server"; fi
+[ ! -s "$CALLS" ] || fail "release.sh built without a sync server: $(cat "$CALLS")"
+grep -q 'could not be built' "$work/out.log" || fail "no reason for the stop: $(tail -3 "$work/out.log")"
+pass "release.sh builds with a sync server, a beta without one, and stops when it cannot have one"
+: >"$CALLS.server"
+(cd "$mac" && env HOME="$work/machome" DELU_NO_QUEUE=1 zsh scripts/mac-app.sh >"$work/out.log" 2>&1) || true
+server "$CALLS.server" "mac-app.sh" crates/delu-sync-server/build
+pass "mac-app.sh builds with a sync server"
 unset GIT_CONFIG_GLOBAL GIT_CONFIG_NOSYSTEM
 
 # --- build-machine paths: what the build is started with ------------------------------------------
@@ -280,6 +356,16 @@ case $nested in
   *"/delupad"*"/target"*) ;;
   *) fail "build-paths.sh: the target directory prefix does not come after the workspace's: $nested" ;;
 esac
+
+# No PowerShell here: the Windows script's rule is read, not run.
+grep -q "SHA256SUMS" "$root/platforms/windows/package-windows.ps1" && grep -q '\$env:DELU_SYNC_SERVER_DIR = \$server' "$root/platforms/windows/package-windows.ps1" \
+  || fail "package-windows.ps1 no longer takes a checked sync server"
+pass "package-windows.ps1 asks for a checked sync server (read, not run)"
+# The web and Android builds neither build nor carry it.
+if grep -nE 'sync-server\.sh|DELU_SYNC_SERVER_DIR|sync-worker-build' "$root/platforms/web/build.sh" "$root/scripts/android-build.sh"; then
+  fail "the web or Android build handles the sync server"
+fi
+pass "the web and Android builds leave the sync server out"
 
 # Every packaging script remaps, scans what it hands out, or both; a script that stops doing so fails here.
 for script in scripts/release.sh scripts/mac-app.sh scripts/linux-build.sh scripts/linux-flatpak.sh scripts/android-build.sh \
@@ -428,7 +514,8 @@ chmod +x "$img/scripts/xtask.sh" "$img/target/debug/xtask"
 stand_in() { printf '#!/bin/sh\n%s\n' "$2" > "$img/bin/$1"; chmod +x "$img/bin/$1"; }
 stand_in uname 'case $1 in -s) echo Linux ;; *) echo x86_64 ;; esac'
 # cargo builds nothing here; the guard itself asks it for the workspace's metadata.
-stand_in cargo 'case $1 in metadata) exec "'"$(command -v cargo)"'" "$@" ;; esac'
+stand_in cargo 'case $1 in metadata) exec "'"$(command -v cargo)"'" "$@" ;; build) echo "${DELU_SYNC_SERVER_DIR:-none}" >>"$CALLS.server" ;; esac'
+stub_server "$img"
 stand_in convert 'exit 0'
 stand_in install 'exit 0'
 stand_in sha256sum 'cat >/dev/null 2>&1; echo "0  $1"'
@@ -466,7 +553,12 @@ appimage() {
     DELU_BUILD_ID=abc1234 DELU_BUILD_TIME=20260102T0304Z bash platforms/linux/package-appimage.sh >"$work/out.log" 2>&1)
 }
 packed() { compgen -G "$img/out/*.AppImage" >/dev/null; }
+: >"$CALLS.server"
 appimage clean && packed || fail "a clean AppImage did not package: $(tail -5 "$work/out.log")"
+server "$CALLS.server" "package-appimage.sh" crates/delu-sync-server/build
+: >"$CALLS.server"
+appimage clean DELU_APP_FEATURES=beta && packed || fail "a beta AppImage did not package: $(tail -5 "$work/out.log")"
+server "$CALLS.server" "package-appimage.sh, beta" none
 if appimage delu-personal-build-marker; then fail "an AppImage with a personal-build marker passed"; fi
 if packed; then fail "the AppImage that failed the check was left behind"; fi
 if appimage find-generic-password DELU_APP_FEATURES=beta; then fail "a beta AppImage with the dev-key reader passed"; fi

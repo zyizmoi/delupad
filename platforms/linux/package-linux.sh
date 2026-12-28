@@ -19,6 +19,11 @@ profile=${DELU_BUILD_PROFILE:-dist}
 profile_name=${DELU_PROFILE_NAME:-dist}
 case $profile in dist | linux-test) ;; *) echo "unknown build profile: $profile" >&2; exit 2 ;; esac
 target_dir="${CARGO_TARGET_DIR:-target}/$profile"
+# The finished sync server for Set up with Cloudflare, unless this is a beta. In the release container
+# the host built it and names its folder.
+# shellcheck source=../../scripts/lib/sync-server.sh
+. scripts/lib/sync-server.sh
+delu_sync_server "$PWD" "${DELU_APP_FEATURES:-}"
 stamp=$(scripts/version.sh stamp); export DELU_STAMP="$stamp"
 DELU_BUILD_ID=$(scripts/version.sh build-id); export DELU_BUILD_ID
 personal=()

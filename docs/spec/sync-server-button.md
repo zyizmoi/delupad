@@ -1,6 +1,6 @@
 # Your own sync server on Cloudflare
 
-Status: design, 24 December 2026, with what tries on real accounts showed from 26 to 28 December: the server works there, and so does the sign-in the button stands on. The app's button is built (slices 6 to 9) and offered by no build yet. Cloudflare's side is from its documentation and those tries, ours from the code and local runs.
+Status: design, 24 December 2026, with what tries on real accounts showed from 26 to 28 December: the server works there, and so does the sign-in the button stands on. The app's button is built (slices 6 to 9), with the public sign-in client's id and the server files in the desktop packaging scripts. No release offers it yet: beta builds lock sync. Cloudflare's side is from its documentation and those tries, ours from the code and local runs.
 
 **In short.** Cloudflare's own Deploy button is the wrong one for most people: it also needs a GitHub or GitLab account, and it leaves a copy that does not update. Since June 2026 an app can do the same after [one Cloudflare sign-in](https://developers.cloudflare.com/fundamentals/oauth/create-an-oauth-client/). So the button belongs in Delupad: **Set up with Cloudflare**. The server still runs in the person's own account.
 
@@ -131,7 +131,7 @@ A further try makes a Worker with its storage, its secrets and three rate limits
 
 ### Slice 6 as built
 
-`crates/delu-cloudflare` (desktop only) holds it; `apps/delu-pad/src/delu_sync/cloudflare.rs` is what the screen calls. One function starts a set-up and hands back what to show (waiting for the browser, choose an account, there is a server already, setting up, taking longer than usual, done, ended and why), the answers and cancel. The sign-in client's id is one constant and **empty**, so no build offers the button yet.
+`crates/delu-cloudflare` (desktop only) holds it; `apps/delu-pad/src/delu_sync/cloudflare.rs` is what the screen calls. One function starts a set-up and hands back what to show (waiting for the browser, choose an account, there is a server already, setting up, taking longer than usual, done, ended and why), the answers and cancel. The sign-in client's id is one constant, `CLIENT_ID`; it is not a secret. A build offers the button only when it also carries the server files, so a plain `cargo build` shows no Cloudflare step.
 
 - **The browser comes back** to `http://localhost:47613/callback`, or 47614 or 47615 if that is taken: **register all three** with the client, exactly so. They are unassigned by IANA and are not wrangler's 8976. That Cloudflare takes each of these three is not tried: the tries used one other address.
 - **A server that is there** is asked about before anything is made: the screen gets the account, the names found and the name another would take, and answers "make another" or cancels. "Use it, with a new setup password" is [slice 8](#slice-8-as-built). All nine names taken ends the set-up.
@@ -141,7 +141,8 @@ A further try makes a Worker with its storage, its secrets and three rate limits
 - **The new address** must answer three times in a row. It has 15 minutes, for every set-up, because a second try can meet a name that was made minutes before; after 20 seconds the screen says "Cloudflare is still preparing your server’s address. This can take a few minutes.", and Cancel stays. It names no limit, because the 15 minutes are ours and not Cloudflare's. Then the Worker is removed: it is empty, and the name keeps its certificate for the next try.
 - **An e-mail that is not confirmed** (error 10034 on any call up to the upload) has its own end, with nothing left behind. Seen on 28 December 2026, on the call that makes the Worker. The `workers.dev` name can be made before that, and the next set-up finds and uses it.
 - **Every other way without a server** removes what was made (or names what it could not remove) and gives the permission back. Quitting the app in the middle does neither: the permission ends within the hour, and a Worker may stay.
-- **The server's files** go into the app when the build is given their folder (`DELU_SYNC_SERVER_DIR`, read at build time only), compressed: 1.09 MB becomes 0.37 MB. No packaging script sets it while the client id is empty.
+- **The server's files** go into the app when the build is given their folder (`DELU_SYNC_SERVER_DIR`, read at build time only), compressed: 1.09 MB becomes 0.37 MB. The desktop packaging scripts set it through one helper, `scripts/lib/sync-server.sh`: `mac-app.sh`, `release.sh`, `package-linux.sh` and `package-appimage.sh`. They build the server with `sync-worker-build.sh` or take a finished folder that the variable already names (a signed macOS release refuses one and builds its own). `linux-build.sh` does it on the host and mounts the folder into the container; `package-windows.ps1` only takes a finished folder. A beta build gets none, nor do web and Android. A packaging script that cannot get the server stops.
+- **The check of those files**: `sync-worker-build.sh` writes their SHA-256 to `SHA256SUMS` after the build-path guard passed, and every packaging script compares the folder with it before the app is built. That matters for a folder handed to a container or another computer, and the app holds the files compressed, where no later scan can read them.
 
 If the sign-in fails in slice 5, slices 1 to 4 stand and the fallback is Cloudflare's button on a small repository.
 
@@ -151,7 +152,7 @@ If the sign-in fails in slice 5, slices 1 to 4 stand and the fallback is Cloudfl
 
 The screens are in `apps/delu-pad/src/delu_sync/`: `cloudflare_ui.rs` (the sheets of the set-up), `setup_ui.rs` (the page while sync is off, the address and key sheets) and `pictures.rs`. `cargo xtask shot sync-setup` draws each screen offscreen, against a fake Cloudflare, under the drawing's name for it.
 
-- A build with no sign-in client offers no Cloudflare step: step 1 connects a server by its address, and no words name Cloudflare.
+- A build with no sign-in client or no server files offers no Cloudflare step: step 1 connects a server by its address, and no words name Cloudflare.
 - A server typed by hand gets no "ready" sheet: Next goes straight to the recovery key, step 1 reads "Server connected", and the privacy words say "the server you connect to", because someone else may run it.
 - "Not now" on a new copy's key throws that key away and says once that it will not work.
 - A new copy's key is saved as "Delupad recovery key (new).txt", so that it does not write over the old key's file.

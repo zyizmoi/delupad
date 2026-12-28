@@ -13,6 +13,8 @@ No Windows build ships or is tested yet; this script is the manual path. It uses
   -TimestampUrl 'http://time.certum.pl'
 ```
 
+The installer carries the sync server for Set up with Cloudflare. Build it on macOS or Linux with `scripts/sync-worker-build.sh`, copy `crates/delu-sync-server/build` to the Windows machine and set `$env:DELU_SYNC_SERVER_DIR` to that folder. The script stops without it, or when a file does not match the folder's `SHA256SUMS`.
+
 Signing uses `signtool.exe` from the Windows SDK; `-SignTool` sets its path. The timestamp URL should be the certificate authority's RFC 3161 service (Certum in the example). The script signs the app, the installer and the uninstaller separately, checks the publisher, the trusted signature and the timestamp, and stops on any failure. The final installer and its SHA-256 go to `dist/windows/signed/` or `dist/windows/unsigned/`; the intermediate directories are not for release.
 
 The installer lets you choose the location and an optional desktop shortcut, and by default installs for the current user only. Uninstalling keeps your documents. On Windows, documents live in `Delupad` inside the system Documents folder.

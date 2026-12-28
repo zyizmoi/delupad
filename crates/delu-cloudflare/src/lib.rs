@@ -27,9 +27,9 @@ use std::time::Duration;
 use delu_ports::{HttpClient, SecretValue};
 use futures::channel::{mpsc, oneshot};
 
-/// The id of Delupad's public sign-in client. Empty: the client does not exist yet, and
-/// until it does the set-up reports itself as not available.
-pub const CLIENT_ID: &str = "";
+/// The id of Delupad's public sign-in client at Cloudflare. It is not a secret: the client is
+/// public (code flow with PKCE), it has no client secret, and every sign-in link carries the id.
+pub const CLIENT_ID: &str = "9f0b795e9e05ecae8c696a3484c30359";
 
 /// The ports the browser may come back to, the first free one: each is registered with the
 /// sign-in client as `http://localhost:<port>/callback`. Unassigned by IANA (47558-47623),
