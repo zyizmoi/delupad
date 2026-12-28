@@ -261,13 +261,22 @@ fn cf_who(words: &'static str) -> Div {
 
 /// The three pages at Cloudflare, in the order a newcomer meets them, with what to do on each.
 pub(super) fn trio() -> AnyElement {
-    let dim = |words: &'static str| cf_item(words).text_color(rgb(cf::DIM));
+    let with = |words: &'static str| {
+        cf_item(words)
+            .justify_center()
+            .font_weight(FontWeight(650.))
+    };
     let pages = [
         cf_page(vec![
             cf_who("Sign up"),
-            dim("Email"),
-            dim("Password"),
-            cf_go("Create Account"),
+            with("Google"),
+            with("Apple"),
+            with("GitHub"),
+            div()
+                .w_full()
+                .text_center()
+                .text_color(rgb(cf::DIM))
+                .child("or email and password"),
         ]),
         cf_page(vec![
             cf_who("Delupad wants to access your account"),
@@ -283,7 +292,7 @@ pub(super) fn trio() -> AnyElement {
     const UNDER: [[&str; 2]; 3] = [
         [
             "Sign in or sign up",
-            "The free plan is enough. New accounts need a confirmed email.",
+            "Google, Apple or GitHub is quickest. Signing up with a password? Confirm your email, then come back here.",
         ],
         ["Choose your account", "Then press Review permissions."],
         ["Authorize", "Delupad takes it from there."],
