@@ -2516,6 +2516,12 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.give_way_to(key, window, cx);
+        self.pick_library(key, cx);
+    }
+
+    /// Library `key` comes to the front: a page of another gives way to its own page (saved first).
+    pub(crate) fn give_way_to(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
         let other = |id: &String| self.store.top_of(id).is_some_and(|t| t != key);
         let gives_way = match self.view {
             View::Doc => self.current.as_ref().is_some_and(other),
@@ -2529,7 +2535,6 @@ impl Workspace {
             let page = EntryKey::new(key, &crate::shared_store::top_row(key));
             self.open_folder(&page, window, cx);
         }
-        self.pick_library(key, cx);
     }
 
     /// Every list brings the row of the library in front to its top when next drawn. With one

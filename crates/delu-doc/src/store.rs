@@ -4585,7 +4585,7 @@ impl Store {
         );
         let doc = self.markdown_after_parse(id, &read.text, read.doc, None);
         if !shared {
-            self.loaded.borrow_mut().insert(id.to_string(), read.text);
+            self.hold(id, read.text);
             self.written.borrow_mut().remove(id);
         }
         Ok(doc)
@@ -7152,7 +7152,7 @@ impl Store {
         let doc = self.parse_doc(id, &xml)?;
         if !shared {
             self.opened.borrow_mut().insert(id.to_string(), xml.clone());
-            self.loaded.borrow_mut().insert(id.to_string(), xml);
+            self.hold(id, xml);
             self.written.borrow_mut().remove(id);
         }
         Ok(doc)
@@ -7198,10 +7198,17 @@ impl Store {
         // is typed in (a Markdown editor) adds one every five minutes, as a sitting here does.
         let taken = self.written.borrow_mut().insert(id.into(), false) == Some(false);
         self.opened.borrow_mut().insert(id.into(), disk.clone());
-        if let Some(base) = self.loaded.borrow_mut().insert(id.into(), disk) {
+        if let Some(base) = self.hold(id, disk) {
             self.keep_version(id, &base, !taken, true);
         }
         Ok(Some(doc))
+    }
+
+    /// The open editor of `id` holds `text`, read from its file: the one baseline its next save is
+    /// checked against. What was written here before is no longer the file's newest known text.
+    fn hold(&self, id: &str, text: String) -> Option<String> {
+        self.gates.forget_written(id);
+        self.loaded.borrow_mut().insert(id.to_string(), text)
     }
 
     /// `id`'s file was just saved through another library (the same file, through a top-level
@@ -7212,9 +7219,7 @@ impl Store {
         if !self.loaded.borrow().contains_key(id) {
             return;
         }
-        self.loaded
-            .borrow_mut()
-            .insert(id.to_string(), text.to_string());
+        self.hold(id, text.to_string());
         self.written.borrow_mut().remove(id);
     }
 
@@ -7384,10 +7389,7 @@ impl Store {
         // against the newest version). The save's own snapshot then adds
         // nothing.
         self.keep_version(id, &disk, true, true);
-        let before = self
-            .loaded
-            .borrow_mut()
-            .insert(id.to_string(), disk.clone());
+        let before = self.hold(id, disk.clone());
         let meta = self
             .parse_doc(id, merged)
             .and_then(|doc| self.write_doc_against(id, &doc, Some(disk.clone()), false))
@@ -7917,7 +7919,8 @@ impl Store {
             // F3 (H1 review): text this library's own gated writers put on
             // disk (a background save `adopt_saved` has not landed as the
             // baseline yet) is our own change, not an outside one. The gate
-            // holds it verbatim, so this accepts only byte-identical text.
+            // holds it verbatim, and only until the editor takes in another
+            // text (`hold`): matching bytes are ours until then.
             if disk != previous.as_str() && disk != xml && !self.gates.last_written_is(id, disk) {
                 return Err(ChangedOnDisk::new(message).into());
             }

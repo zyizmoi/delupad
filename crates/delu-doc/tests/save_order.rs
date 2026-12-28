@@ -161,3 +161,90 @@ fn an_overtaken_docxml_save_does_not_write() {
     assert_eq!(std::fs::read_to_string(&file).expect("read"), after);
     drop(job);
 }
+
+/// Another writer (a device that syncs, git, an editor beside Delupad) replaces what this library
+/// wrote, the open editor takes that in, and then the first text is put back, byte for byte. That
+/// is a change like any other: a save of what the editor holds must not write over it.
+#[test]
+fn our_own_older_text_put_back_from_outside_is_not_written_over() {
+    let (dir, mut s, id, doc) = open_note("put-back");
+    s.save_editor(&id, &typed(&doc, " ours")).expect("our save");
+    let ours = on_disk(&dir);
+    std::fs::write(dir.join("Note.md"), "AAA theirs\n").expect("another writer");
+    let shown = s
+        .refresh_external(&id)
+        .expect("read")
+        .expect("the editor takes it in");
+    std::fs::write(dir.join("Note.md"), &ours).expect("put back");
+    let saved = s.save_editor(&id, &shown);
+    assert_eq!(on_disk(&dir), ours, "the text put back was written over");
+    assert!(
+        saved.is_err_and(|e| e.is::<delu_doc::store::ChangedOnDisk>()),
+        "the save is refused, for the merge"
+    );
+}
+
+/// A note whose own saved text was put back from outside after the editor had taken in another:
+/// the note's folder, the store, its id, what the editor shows and the text put back.
+fn put_back(name: &str) -> (PathBuf, Store, String, Document, String) {
+    let (dir, mut s, id, doc) = open_note(name);
+    s.save_editor(&id, &typed(&doc, " ours")).expect("our save");
+    let ours = on_disk(&dir);
+    std::fs::write(dir.join("Note.md"), "AAA theirs\n").expect("another writer");
+    let shown = s
+        .refresh_external(&id)
+        .expect("read")
+        .expect("the editor takes it in");
+    std::fs::write(dir.join("Note.md"), &ours).expect("put back");
+    (dir, s, id, shown, ours)
+}
+
+#[test]
+fn a_word_typed_after_our_text_was_put_back_does_not_write_over_it() {
+    let (dir, mut s, id, shown, ours) = put_back("put-back-typed");
+    let saved = s.save_editor(&id, &typed(&shown, " more"));
+    assert_eq!(on_disk(&dir), ours, "the text put back was written over");
+    assert!(saved.is_err_and(|e| e.is::<delu_doc::store::ChangedOnDisk>()));
+}
+
+#[test]
+fn a_background_save_does_not_write_over_our_text_put_back() {
+    let (dir, s, id, shown, ours) = put_back("put-back-background");
+    let mut job = s.save_writer(&id);
+    let saved = job.save_editor_naming_later(&id, &shown);
+    assert_eq!(on_disk(&dir), ours, "the text put back was written over");
+    assert!(saved.is_err_and(|e| e.is::<delu_doc::store::ChangedOnDisk>()));
+    drop(job);
+    let mut job = s.save_writer(&id);
+    let title = shown.title.text.clone();
+    let saved = job.save_editor_titled(&id, &typed(&shown, " more"), &title, true);
+    assert_eq!(on_disk(&dir), ours, "the text put back was written over");
+    assert!(saved.is_err_and(|e| e.is::<delu_doc::store::ChangedOnDisk>()));
+}
+
+#[test]
+fn the_id_line_does_not_make_our_text_put_back_the_editors_own() {
+    let (dir, mut s, id, shown, _) = put_back("put-back-id");
+    assert!(
+        s.set_note_id(&id, Some("01ARZ3NDEKTSV4RRFFQ69G5FAV"))
+            .expect("id line")
+    );
+    let saved = s.save_editor(&id, &shown);
+    assert!(on_disk(&dir).contains("AAA ours"), "{:?}", on_disk(&dir));
+    assert!(saved.is_err_and(|e| e.is::<delu_doc::store::ChangedOnDisk>()));
+}
+
+#[test]
+fn a_merge_that_took_the_other_text_whole_forgets_our_older_save() {
+    let (dir, mut s, id, doc) = open_note("put-back-merge");
+    s.save_editor(&id, &typed(&doc, " ours")).expect("our save");
+    let ours = on_disk(&dir);
+    let theirs = "AAA theirs\n";
+    std::fs::write(dir.join("Note.md"), theirs).expect("another writer");
+    s.adopt_merged(&id, theirs, theirs).expect("merged");
+    let shown = s.load(&id).expect("load");
+    std::fs::write(dir.join("Note.md"), &ours).expect("put back");
+    let saved = s.save_editor(&id, &shown);
+    assert_eq!(on_disk(&dir), ours, "the text put back was written over");
+    assert!(saved.is_err_and(|e| e.is::<delu_doc::store::ChangedOnDisk>()));
+}

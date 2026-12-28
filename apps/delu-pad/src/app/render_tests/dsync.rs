@@ -658,6 +658,7 @@ mod restored_server {
     use std::sync::{Arc, Mutex};
 
     use delu_crypt::{PairContext, VaultId};
+    use delu_doc::editor::core::{Pos, Selection};
     use delu_ports::{
         MemorySecretStore, MemorySyncStateStore, MemoryVault, SequenceRandomSource, Vault as _,
         VaultPath,
@@ -666,7 +667,7 @@ mod restored_server {
     use delu_sync::engine::{NoopHistory, SyncEngine};
     use delu_sync_server::{CreationGate, Limits, MemoryStore, ServerConfig, Store as _};
     use futures::executor::block_on;
-    use gpui::{TestAppContext, VisualTestContext, px};
+    use gpui::{EntityInputHandler as _, TestAppContext, VisualTestContext, px};
 
     use super::{TALL, delu_prefs, press, serial_guard, set_stop};
     use crate::app::View;
@@ -1561,6 +1562,12 @@ mod restored_server {
             block_on(self.notes.write_if_unchanged(&path, "", text.as_bytes())).expect("write");
         }
 
+        /// Writes over a note this device has.
+        fn rewrite(&self, name: &str, text: &str) {
+            let path = VaultPath::new(name).expect("path");
+            block_on(self.notes.write(&path, text.as_bytes())).expect("write");
+        }
+
         /// The note as the server has it.
         fn reads(&self, name: &str) -> Option<String> {
             self.round();
@@ -1908,6 +1915,91 @@ mod restored_server {
         assert_eq!(asked(&app), before);
         peer.round();
         assert_eq!(peer.reads("Plan.md").as_deref(), Some("# Plan\n\nWords.\n"));
+    }
+
+    /// Another device settled a clash with this device's own words, while the note is open here
+    /// and still shows the clash. The first press after a minute both looks for changes and opens
+    /// an empty line (`Editor::on_click_below`), so the settled note meets an editor with an edit
+    /// to save. The clash must stay settled, here and on the other device.
+    #[gpui::test]
+    fn a_settled_clash_stays_settled_where_the_note_is_open(cx: &mut TestAppContext) {
+        let _serial = serial_guard();
+        let (mut app, peer) = synced_pair(cx);
+        app.ws.update(app.cx, |w, cx| w.show_view(View::Doc, cx));
+        draw(app.cx, &app.ws, (1100., 820.));
+        write_here(&mut app, "Words.", "The lamp stays dim.");
+        app.ws.update(app.cx, |w, cx| assert!(w.flush(cx)));
+        let typed_here = std::fs::read_to_string(app.root.join("Plan.md")).expect("read");
+        app.sync();
+        // The other device wrote the same line meanwhile: its round makes the clash.
+        peer.rewrite("Plan.md", "# Plan\n\nLeave the lamp on.\n");
+        peer.round();
+        app.sync();
+        let clash = std::fs::read_to_string(app.root.join("Plan.md")).expect("read");
+        let pairs = delu_sync::find_clashes(&clash);
+        assert_eq!(pairs.len(), 1, "both hold the clash: {clash:?}");
+        // "Use this one" there: this device's version stays.
+        let settled = [
+            delu_sync::ClashAction::KeepMine,
+            delu_sync::ClashAction::UseOther,
+        ]
+        .map(|choice| delu_sync::apply_clash_action(&clash, &pairs[0], choice, true))
+        .into_iter()
+        .find(|text| text.contains("The lamp stays dim."))
+        .expect("one choice keeps this device's words");
+        assert_eq!(settled, typed_here, "the bytes this device last saved");
+        peer.rewrite("Plan.md", &settled);
+        peer.round();
+
+        later(&mut app, 61);
+        press_below_the_text(&mut app);
+        later(&mut app, 2);
+        app.sync();
+        assert_eq!(
+            std::fs::read_to_string(app.root.join("Plan.md")).expect("read"),
+            settled,
+            "the file here"
+        );
+        assert_eq!(
+            peer.reads("Plan.md").as_deref(),
+            Some(settled.as_str()),
+            "the other device"
+        );
+    }
+
+    /// Writes `new` over the line `old` of the open note.
+    fn write_here(app: &mut App<'_>, old: &str, new: &str) {
+        let editor = app
+            .ws
+            .read_with(app.cx, |w, _| w.editor.clone().expect("a note is open"));
+        editor.update_in(app.cx, |e, window, cx| {
+            let mut line = None;
+            e.core.doc.for_each_block(|b| {
+                if b.text.text == old {
+                    line = Some(b.id);
+                }
+            });
+            let line = line.expect("the line");
+            e.core.sel = Selection {
+                anchor: Pos::new(line, 0),
+                head: Pos::new(line, old.len()),
+            };
+            e.replace_text_in_range(None, new, window, cx);
+        });
+        app.cx.run_until_parked();
+    }
+
+    /// Presses the empty space under the clash that ends the note: an empty line opens there.
+    fn press_below_the_text(app: &mut App<'_>) {
+        let clash = app.cx.debug_bounds("clash").expect("the clash, last");
+        let at = gpui::point(clash.center().x, clash.bottom() + px(60.));
+        app.cx.simulate_click(at, gpui::Modifiers::none());
+        let empty_line = app.ws.read_with(app.cx, |w, cx| {
+            let e = w.editor.as_ref().expect("a note is open").read(cx);
+            e.core.doc.blocks.last().is_some_and(|b| b.text.is_empty())
+        });
+        assert!(empty_line, "the press opened an empty line");
+        app.cx.run_until_parked();
     }
 
     #[gpui::test]
@@ -3720,6 +3812,58 @@ mod restored_server {
             }
         }
 
+        /// On a phone with the keys up the sheet is short: the box of the 8-digit code is
+        /// scrolled clear of the buttons under it.
+        #[gpui::test]
+        fn the_code_box_scrolls_above_the_sheet_buttons(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = unset(cx);
+            let invite = Invite::open(&app);
+            join_open(&mut app);
+            copy(&mut app, &invite.line());
+            app.press("delu-invite-paste");
+            let size = (390., 844.);
+            app.ws.update_in(app.cx, |_, window, cx| {
+                let field = cx.global::<SyncUi>().delu_code.clone();
+                window.focus(&field.focus_handle(cx), cx);
+            });
+            draw(app.cx, &app.ws, size);
+            crate::delu_mobile::set_keyboard(320.);
+            for _ in 0..4 {
+                draw(app.cx, &app.ws, size);
+            }
+            let code = app.cx.update(|window, cx| {
+                window
+                    .focused(cx)
+                    .and_then(|h| crate::design::focus::field_bounds_of(&h))
+            });
+            let foot = app.cx.debug_bounds("sync-sheet-foot");
+            crate::delu_mobile::set_keyboard(0.);
+            let (code, foot) = (code.expect("the code box"), foot.expect("the buttons"));
+            assert!(code.bottom() <= foot.top(), "covered: {code:?} {foot:?}");
+        }
+
+        /// "Your notes now sync between both devices" never stands above "Not syncing".
+        #[gpui::test]
+        fn the_connected_block_goes_when_sync_does_not_go_on(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = App::open(cx);
+            app.bind(VaultId::from_bytes([9; 16]));
+            open_page(&app.ws, app.cx, "sync", false);
+            app.ws.update(app.cx, |_, cx| {
+                cx.global_mut::<SyncUi>().just_in = Some("Pixel 9".into());
+                cx.notify();
+            });
+            draw(app.cx, &app.ws, (1100., TALL));
+            assert!(app.cx.debug_bounds("delu-device-in").is_some());
+            app.ws.update(app.cx, |w, cx| {
+                w.sync.native.delu_failed = Some(DeluFailure::Unreachable);
+                cx.notify();
+            });
+            super::super::assert_says(app.cx, &app.ws, &["Not syncing"]);
+            assert!(app.cx.debug_bounds("delu-device-in").is_none());
+        }
+
         /// Slice 5: after a paste only the digits are left to type, and the
         /// server's name is on screen.
         #[gpui::test]
@@ -5263,6 +5407,24 @@ mod restored_server {
             sync_page_over(app, &dir)
         }
 
+        /// Added from a note of another folder, the new one's own page takes the note's place,
+        /// the note saved first: the Sync page then speaks of the folder just added.
+        #[gpui::test]
+        fn an_added_folder_takes_the_place_of_the_note_on_screen(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = App::open(cx);
+            draw(app.cx, &app.ws, (1100., 820.));
+            app.cx.simulate_input("typed ");
+            let (_, dir) = add_second_folder(&mut app, &[]);
+            let held = std::fs::read_to_string(app.root.join("Plan.md")).expect("the note");
+            assert!(held.contains("typed"), "not saved first: {held:?}");
+            app.ws.read_with(app.cx, |w, _| {
+                assert!(w.current.is_none(), "the other folder's note is still open");
+                assert!(w.view == crate::app::View::Folder, "no folder page");
+            });
+            sync_page_over(&mut app, &dir);
+        }
+
         /// Two folders that hold one name give it one id. The folder that syncs is the one
         /// whose row was clicked, so whose note is on the screen.
         #[gpui::test]
@@ -5273,10 +5435,12 @@ mod restored_server {
                 .iter()
                 .map(|(name, text)| (name.clone(), format!("elsewhere, {text}")))
                 .collect();
+            let shared = app
+                .ws
+                .read_with(app.cx, |w, _| w.current.clone().expect("a note is open"));
             let (key, _) = add_second_folder(&mut app, &theirs);
             // The open note's row in each folder.
             let rows = app.ws.read_with(app.cx, |w, _| {
-                let shared = w.current.clone().expect("a note is open");
                 [false, true].map(|second| {
                     let row = w
                         .entries

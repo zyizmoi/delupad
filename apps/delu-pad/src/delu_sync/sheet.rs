@@ -195,7 +195,10 @@ pub(super) fn frame(
                 .child(text)
         }));
     // A sheet too tall scrolls above its buttons, and a line then says where they begin.
-    let scroll = cx.global::<super::ui::SyncUi>().scroll.clone();
+    let ui = cx.global::<super::ui::SyncUi>();
+    let (scroll, revealed) = (ui.scroll.clone(), ui.revealed.clone());
+    // With the keys up the sheet is short: the box being typed in scrolls into what is left.
+    crate::delu_settings::reveal_field_above_keyboard(&revealed, &scroll, window, cx);
     let long = scroll.max_offset().y > px(0.);
     window.on_next_frame({
         let scroll = scroll.clone();

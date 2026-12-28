@@ -287,7 +287,18 @@ impl Workspace {
         }
         let deleting = p.delu_deleting && bound_here;
         let member = member(stop.as_ref());
-        let mut groups = vec![self.dsync_state_group(on_here, deleting, stop.as_ref(), cx)];
+        // Why sync is not going on: what waits for the person, else what the last round ran
+        // into. A pause of the person's own says neither, while this device is still in.
+        let why = if !on_here {
+            stop.clone().filter(|why| *why == DeluFailure::VaultGone)
+        } else if p.delu_paused && member {
+            None
+        } else {
+            stop.clone()
+                .or_else(|| self.sync.native.delu_failed.clone())
+        };
+        let syncing = on_here && !p.delu_paused && why.is_none();
+        let mut groups = vec![self.dsync_state_group(on_here, deleting, stop.as_ref(), why, cx)];
         if on_here && stop == Some(DeluFailure::KeyLost) {
             groups.push(self.dsync_get_back_in_group(cx));
         }
@@ -299,7 +310,8 @@ impl Workspace {
             && !deleting
             && ui.just_in.is_none()
             && matches!(ui.devices.as_slice(), [only] if only.is_own);
-        if let Some(name) = ui.just_in.clone() {
+        // "Now sync between both devices" holds only while they do.
+        if let Some(name) = ui.just_in.clone().filter(|_| syncing) {
             groups.insert(0, device_in(name));
         }
         if alone {
@@ -343,21 +355,12 @@ impl Workspace {
         on_here: bool,
         deleting: bool,
         stop: Option<&DeluFailure>,
+        why: Option<DeluFailure>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let p = prefs::get();
         let member = member(stop);
         let mut rows: Vec<AnyElement> = Vec::new();
-        // Why sync is not going on: what waits for the person, else what the last round ran
-        // into. A pause of the person's own says neither, while this device is still in.
-        let why = if !on_here {
-            stop.filter(|why| **why == DeluFailure::VaultGone).cloned()
-        } else if p.delu_paused && member {
-            None
-        } else {
-            stop.cloned()
-                .or_else(|| self.sync.native.delu_failed.clone())
-        };
         // "Start over" with the recovery key has not deleted the old copy.
         let old_left = on_here && !p.delu_old_copy.is_empty();
         let unfinished = !p.delu_starting_over.is_empty();
