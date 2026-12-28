@@ -11,6 +11,11 @@ root=${0:A:h:h}
 . "$root/scripts/local-env.sh"
 delu_run_queued "$root/scripts/mac-app.sh" "$@"
 export PATH="$HOME/.cargo/bin:$PATH"
+# The finished sync server for Set up with Cloudflare (scripts/lib/sync-server.sh; needs worker-build, see
+# scripts/sync-worker-build.sh). This bundle is never a beta, so it carries one. Built before the remapping
+# below, which its own script sets up.
+. "$root/scripts/lib/sync-server.sh"
+delu_sync_server "$root" ""
 # Build-machine paths are remapped for the build and the finished bundle is scanned (scripts/lib/build-paths.sh).
 . "$root/scripts/lib/build-paths.sh"
 delu_remap_paths "$root"

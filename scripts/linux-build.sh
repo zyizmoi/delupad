@@ -43,6 +43,8 @@ export PATH="$HOME/.cargo/bin:$PATH"
 . "$root/scripts/lib/no-key-scan.sh"
 # shellcheck source=lib/build-paths.sh
 . "$root/scripts/lib/build-paths.sh"
+# shellcheck source=lib/sync-server.sh
+. "$root/scripts/lib/sync-server.sh"
 if [ -z "${DELU_APP_FEATURES:-}" ] && numbered_beta "$root"; then
   export DELU_APP_FEATURES=beta
 fi
@@ -210,6 +212,15 @@ build_number=$("$root/scripts/version.sh" build-number)
 
 mode=build
 (( preflight )) && mode=check
+# The finished sync server for Set up with Cloudflare, unless this is a beta. The image has no tools for
+# it, and the files are the same for every system: built here (or handed in), mounted read-only.
+server_args=()
+if [ "$mode" = build ]; then
+  delu_sync_server "$root" "${DELU_APP_FEATURES:-}" || die "no sync server to pack"
+  if [ -n "${DELU_SYNC_SERVER_DIR:-}" ]; then
+    server_args=(-v "$DELU_SYNC_SERVER_DIR:/sync-server:ro" -e DELU_SYNC_SERVER_DIR=/sync-server)
+  fi
+fi
 started=$(date +%s)
 echo "linux-build: ${mode} $arch in the container"
 feature_args=()
@@ -235,6 +246,7 @@ docker run --rm --platform "$platform" \
   -e DELU_STAMP="$stamp" \
   -e DELU_BUILD_ID="$build_id" \
   "${feature_args[@]+"${feature_args[@]}"}" \
+  "${server_args[@]+"${server_args[@]}"}" \
   -e DELU_BUILD_NUMBER="$build_number" \
   "$image" /work/scripts/linux-release-container.sh "$mode" 2>&1 | tee "$log"
 container_status=${PIPESTATUS[0]}
