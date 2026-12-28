@@ -3843,6 +3843,27 @@ mod restored_server {
             assert!(code.bottom() <= foot.top(), "covered: {code:?} {foot:?}");
         }
 
+        /// "Your notes now sync between both devices" never stands above "Not syncing".
+        #[gpui::test]
+        fn the_connected_block_goes_when_sync_does_not_go_on(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = App::open(cx);
+            app.bind(VaultId::from_bytes([9; 16]));
+            open_page(&app.ws, app.cx, "sync", false);
+            app.ws.update(app.cx, |_, cx| {
+                cx.global_mut::<SyncUi>().just_in = Some("Pixel 9".into());
+                cx.notify();
+            });
+            draw(app.cx, &app.ws, (1100., TALL));
+            assert!(app.cx.debug_bounds("delu-device-in").is_some());
+            app.ws.update(app.cx, |w, cx| {
+                w.sync.native.delu_failed = Some(DeluFailure::Unreachable);
+                cx.notify();
+            });
+            super::super::assert_says(app.cx, &app.ws, &["Not syncing"]);
+            assert!(app.cx.debug_bounds("delu-device-in").is_none());
+        }
+
         /// Slice 5: after a paste only the digits are left to type, and the
         /// server's name is on screen.
         #[gpui::test]
