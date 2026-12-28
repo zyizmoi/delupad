@@ -3,7 +3,7 @@
 
 use std::io::{Read as _, Write as _};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use delu_cloudflare::fake::{Fake, OTHER, back, files, link_parts};
@@ -418,11 +418,11 @@ fn a_claim_whose_answer_is_lost_is_removed_by_its_mark() {
 }
 
 #[test]
-fn a_new_address_gets_five_minutes_and_says_slow_after_twenty_seconds() {
+fn a_new_address_gets_fifteen_minutes_and_says_slow_after_twenty_seconds() {
     let config = Config::default();
     // signing up and confirming an e-mail takes a while
     assert_eq!(config.browser_wait, Duration::from_mins(30));
-    assert_eq!(config.ready_wait, Duration::from_mins(5));
+    assert_eq!(config.ready_wait, Duration::from_mins(15));
     assert_eq!(config.slow_after, Duration::from_secs(20));
 }
 
@@ -519,15 +519,126 @@ fn a_404_that_does_not_say_no_name_makes_none() {
     assert!(fake.given_back());
 }
 
+/// Sends the address a real set-up would ask, which has the name in it, to the fake.
+struct AtItsAddress {
+    fake: String,
+    name_seen: Arc<Mutex<Option<String>>>,
+}
+
+impl HttpClient for AtItsAddress {
+    fn send(&self, mut request: HttpRequest) -> PortFuture<'_, Result<HttpResponse, PortError>> {
+        let address = request
+            .url
+            .strip_prefix("https://delupad-sync.")
+            .and_then(|rest| rest.split_once(".workers.dev"));
+        if let Some((name, path)) = address {
+            *self.name_seen.lock().unwrap() = Some(name.to_owned());
+            request.url = format!("{}{path}", self.fake);
+        }
+        Plain.send(request)
+    }
+}
+
 #[test]
-fn an_unclear_answer_to_a_new_name_is_not_followed_by_another() {
+fn a_name_made_despite_an_unclear_answer_is_read_and_used() {
+    for lost in [false, true] {
+        let fake = Fake::new(|w| {
+            w.name = None;
+            w.name_answer_500 = !lost;
+            w.cut_name = lost;
+        });
+        let mut config = fake.config();
+        config.server = None;
+        let app = Cloudflare::new(config, Some(files()));
+        let name_seen = Arc::new(Mutex::new(None));
+        let http = AtItsAddress {
+            fake: fake.base.clone(),
+            name_seen: name_seen.clone(),
+        };
+        let mut setup = app.start(Arc::new(http)).unwrap();
+        allow(&mut setup);
+        let states = rest(&mut setup);
+        let Some(State::Done(server)) = states.last() else {
+            panic!("{states:?}")
+        };
+        assert_eq!(fake.asked("PUT "), 2, "the name and the upload");
+        let asked = fake.world.lock().unwrap().names_asked.clone();
+        let [name] = asked.as_slice() else {
+            panic!("{asked:?}")
+        };
+        assert_eq!(name_seen.lock().unwrap().as_ref(), Some(name));
+        assert_eq!(
+            server.address,
+            format!("https://delupad-sync.{name}.workers.dev")
+        );
+    }
+}
+
+#[test]
+fn a_name_cloudflare_failed_to_make_is_asked_for_again() {
     let fake = Fake::new(|w| {
         w.name = None;
-        w.name_answer_500 = true;
+        w.name_fails = 2;
     });
-    assert_eq!(ended(&run(&fake)).why, Why::Failed);
+    assert!(matches!(run(&fake).last(), Some(State::Done(_))));
+    let asked = fake.world.lock().unwrap().names_asked.clone();
+    assert_eq!(asked.len(), 3);
+    assert!(asked.iter().all(|name| *name == asked[0]), "{asked:?}");
+}
+
+#[test]
+fn a_name_made_late_is_not_changed() {
+    let fake = Fake::new(|w| {
+        w.name = None;
+        w.name_late = true;
+    });
+    assert!(matches!(run(&fake).last(), Some(State::Done(_))));
+    let world = fake.world.lock().unwrap();
+    assert_eq!(world.name.as_ref(), world.names_asked.first());
+}
+
+#[test]
+fn a_name_cloudflare_keeps_failing_to_make_ends_at_its_page() {
+    let fake = Fake::new(|w| {
+        w.name = None;
+        w.name_fails = 9;
+    });
+    assert_eq!(ended(&run(&fake)).why, Why::NoWorkersName);
+    assert_eq!(fake.asked("PUT "), 5);
+    assert_eq!(fake.world.lock().unwrap().name, None);
+    assert_eq!(fake.workers(), ["personal-site"]);
+    assert!(fake.given_back());
+}
+
+#[test]
+fn cancel_ends_the_pause_before_a_name_is_asked_again() {
+    let fake = Fake::new(|w| {
+        w.name = None;
+        w.name_fails = 9;
+    });
+    let mut config = fake.config();
+    config.pause = Duration::from_secs(10);
+    let app = Cloudflare::new(config, Some(files()));
+    let mut setup = start(&app);
+    allow(&mut setup);
+    let asked_by = tokio::time::Instant::now() + Duration::from_secs(10);
+    while fake.asked("PUT ") == 0 {
+        assert!(tokio::time::Instant::now() < asked_by, "{:?}", fake.log());
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let cancelled = tokio::time::Instant::now();
+    setup.cancel();
+    assert_eq!(ended(&rest(&mut setup)).why, Why::Cancelled);
+    assert!(cancelled.elapsed() < Duration::from_secs(4));
     assert_eq!(fake.asked("PUT "), 1);
     assert!(fake.given_back());
+}
+
+#[test]
+fn an_address_that_closes_on_the_first_questions_is_asked_again() {
+    let fake = Fake::new(|w| w.early_cut = 3);
+    assert!(matches!(run(&fake).last(), Some(State::Done(_))));
+    assert_eq!(fake.asked("GET /v1/creation"), 3 + 3);
 }
 
 #[test]

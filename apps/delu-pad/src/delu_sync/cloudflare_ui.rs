@@ -677,7 +677,7 @@ impl Workspace {
                     Stage::Connecting => (Scene::Connecting, "Connecting to the server\u{2026}"),
                     _ => (
                         Scene::Connecting,
-                        "This is taking longer than usual. Delupad will keep trying for up to 5 minutes.",
+                        "Cloudflare is still preparing your server\u{2019}s address. This can take a few minutes.",
                     ),
                 };
                 sheet.body.push(pictures::scene(scene, false));

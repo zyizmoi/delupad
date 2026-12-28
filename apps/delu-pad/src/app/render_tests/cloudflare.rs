@@ -653,7 +653,9 @@ fn a_slow_address_is_said_to_be_slow(cx: &mut TestAppContext) {
     let _serial = serial_guard();
     let mut app = waiting_on_a_server(cx, Duration::from_millis(20));
     app.allow();
-    app.until("This is taking longer than usual. Delupad will keep trying for up to 5 minutes.");
+    app.until(
+        "Cloudflare is still preparing your server\u{2019}s address. This can take a few minutes.",
+    );
     app.press("delu-cf-cancel");
     app.closed();
 }

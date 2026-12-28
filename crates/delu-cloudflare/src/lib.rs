@@ -93,7 +93,7 @@ impl Default for Config {
             server: None,
             browser_wait: Duration::from_mins(30),
             choice_wait: Duration::from_mins(10),
-            ready_wait: Duration::from_mins(5),
+            ready_wait: Duration::from_mins(15),
             slow_after: Duration::from_secs(20),
             pause: Duration::from_secs(1),
         }
@@ -260,7 +260,8 @@ pub enum Why {
     PortBusy,
     /// No account was ticked.
     NoAccount,
-    /// The account has no `workers.dev` name and Cloudflare would not take one from us. It
+    /// The account has no `workers.dev` name and Cloudflare would not, or could not, make
+    /// one for us. It
     /// gives one when its Workers page is first opened ([`WORKERS_PAGE`]).
     NoWorkersName,
     /// Every name the server could take (`delupad-sync`, `-2` to `-9`) is a Worker already.

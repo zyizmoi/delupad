@@ -271,7 +271,7 @@ impl Flow {
             .map_err(|Lost| Why::Offline)?;
         let name = match api::workers_name(&account, &response) {
             WorkersName::Has(name) => name,
-            WorkersName::None(missing) => self.make_name(api, &missing).await?,
+            WorkersName::None(missing) => self.make_name(api, &account, missing).await?,
             WorkersName::Unknown => return Err(refused(&response)),
         };
         let password = SecretValue::new(hex(&random::<16>()?));
@@ -607,30 +607,57 @@ impl Flow {
     }
 
     /// Makes the `workers.dev` name of an account that has none, as most new accounts do.
-    /// The name is public, so it says nothing about the person.
-    async fn make_name(&self, api: &Api, missing: &NoName) -> Result<String, Why> {
-        for _ in 0..NAME_TRIES {
+    /// The name is public, so it says nothing about the person. After a 5xx or a lost answer
+    /// it may have been made: it is read again, and only that same name is asked for.
+    async fn make_name(
+        &self,
+        api: &Api,
+        account: &AccountId,
+        missing: NoName,
+    ) -> Result<String, Why> {
+        // `None`: the last read did not say that there is no name, so nothing is sent.
+        let mut missing = Some(missing);
+        let mut name = random_name()?;
+        let mut unclear = false;
+        let mut why = Why::NoWorkersName;
+        for turn in 0..NAME_TRIES {
             self.go_on()?;
-            let name = random_name()?;
-            let response = api
-                .send(Call::MakeWorkersName {
+            if let Some(missing) = &missing {
+                let call = Call::MakeWorkersName {
                     missing,
                     name: &name,
-                })
-                .await
-                .map_err(|Lost| Why::Offline)?;
-            match response.status {
-                _ if api::result(&response).is_some() => return Ok(name),
-                _ if api::unconfirmed(&response) => return Err(Why::EmailNotConfirmed),
-                // Our permission does not reach this far.
-                401 | 403 => break,
-                // Refused: another name.
-                400..500 => {}
-                // The name may have been made: another one would change it.
-                _ => return Err(Why::Failed),
+                };
+                match api.send(call).await {
+                    Ok(r) if api::result(&r).is_some() => return Ok(name),
+                    Ok(r) if api::unconfirmed(&r) => return Err(Why::EmailNotConfirmed),
+                    // Our permission does not reach this far.
+                    Ok(r) if matches!(r.status, 401 | 403) => return Err(Why::NoWorkersName),
+                    // Refused, and none was made: another name.
+                    Ok(r) if !unclear && (400..500).contains(&r.status) => {
+                        name = random_name()?;
+                        continue;
+                    }
+                    Ok(_) => why = Why::NoWorkersName,
+                    Err(Lost) => why = Why::Offline,
+                }
+                unclear = true;
             }
+            self.pause(self.config.pause * (2 << turn)).await?;
+            let read = api.send(Call::WorkersName(account)).await;
+            missing = match read.map(|r| api::workers_name(account, &r)) {
+                Ok(WorkersName::Has(name)) => return Ok(name),
+                Ok(WorkersName::None(none)) => Some(none),
+                Ok(WorkersName::Unknown) => {
+                    why = Why::NoWorkersName;
+                    None
+                }
+                Err(Lost) => {
+                    why = Why::Offline;
+                    None
+                }
+            };
         }
-        Err(Why::NoWorkersName)
+        Err(why)
     }
 
     /// Waits for the address to take the password. An answer that is not our server's (no

@@ -61,6 +61,17 @@ pub struct World {
     pub odd_name_read: bool,
     /// The workers.dev name is made and the answer is a 500.
     pub name_answer_500: bool,
+    /// This many requests for a workers.dev name are a 500 that makes none.
+    pub name_fails: u32,
+    /// The workers.dev name is made and the connection closed without an answer.
+    pub cut_name: bool,
+    /// The answer is a 500 and the next read still says none; the name is there after it.
+    pub name_late: bool,
+    pub late_name: Option<String>,
+    /// The workers.dev names that were asked for.
+    pub names_asked: Vec<String>,
+    /// Questions to the new address that are closed without an answer.
+    pub early_cut: u32,
     /// Takes the claim of a name and closes without an answer.
     pub cut_claim: bool,
     /// The e-mail is not confirmed: this call is refused with 10034.
@@ -267,6 +278,10 @@ fn answer(
         return Some((404, NOT_SERVED_YET.into()));
     }
     if path == "/v1/creation" {
+        if world.early_cut > 0 {
+            world.early_cut -= 1;
+            return None;
+        }
         if world.never_ready || world.early_404 > 0 {
             world.early_404 = world.early_404.saturating_sub(1);
             return Some((404, NOT_SERVED_YET.into()));
@@ -428,12 +443,23 @@ fn answer(
             ok(Value::Null)
         }
         ("GET", "subdomain", _) if world.odd_name_read => no(404, 7003),
-        ("GET", "subdomain", _) => match &world.name {
-            Some(name) => ok(json!({ "subdomain": name })),
-            None => no(404, 10007),
-        },
+        ("GET", "subdomain", _) => {
+            if let Some(name) = &world.name {
+                ok(json!({ "subdomain": name }))
+            } else {
+                // Made late: it is there for the read after this one.
+                world.name = world.late_name.take();
+                no(404, 10007)
+            }
+        }
         ("PUT", "subdomain", _) => {
-            assert!(world.name.is_none(), "a name is never replaced");
+            let asked: Value = serde_json::from_slice(body).unwrap();
+            let name = asked["subdomain"].as_str().unwrap().to_owned();
+            assert!(
+                world.name.as_ref().is_none_or(|there| *there == name),
+                "a name is never replaced"
+            );
+            world.names_asked.push(name.clone());
             if world.name_forbidden {
                 return no(403, 10000);
             }
@@ -441,9 +467,18 @@ fn answer(
                 world.names_taken -= 1;
                 return no(409, 10036);
             }
-            let asked: Value = serde_json::from_slice(body).unwrap();
-            let name = asked["subdomain"].as_str().unwrap().to_owned();
+            if world.name_fails > 0 {
+                world.name_fails -= 1;
+                return no(500, 10013);
+            }
+            if std::mem::take(&mut world.name_late) {
+                world.late_name = Some(name);
+                return no(500, 10013);
+            }
             world.name = Some(name.clone());
+            if world.cut_name {
+                return None;
+            }
             if world.name_answer_500 {
                 return no(500, 10002);
             }
