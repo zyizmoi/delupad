@@ -1351,6 +1351,8 @@ fn ai_settings_offscreen() {
     delu_doc::store::Store::set_active_dir(&root);
     crate::settings::load();
 
+    // Settled states only: a picture taken mid-fade shows an empty page.
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
     let text = std::sync::Arc::new(gpui_platform_apple::AppleTextSystem::new());
     // The real asset source (not the empty one the note-page captures use):
     // these pictures are for the owner, so the SVG icons must paint.
