@@ -291,6 +291,9 @@ impl World {
             .iter()
             .filter(|(at, _)| *at == self.calls)
             .map(|(_, a)| *a)
+            // A folder is chosen under the same lock as a run (`android::scan_lock`): never
+            // in the middle of one.
+            .filter(|a| !matches!(a, Act::ChooseAgain | Act::ChooseOther))
             .collect();
         for act in due {
             self.act(act);
