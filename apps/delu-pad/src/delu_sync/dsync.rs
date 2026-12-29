@@ -1663,7 +1663,7 @@ pub(crate) fn failure_of_client(
         ClientError::Crypto(delu_crypt::Error::Authentication) if recovering => {
             DeluFailure::WrongRecoveryKey
         }
-        ClientError::Transport(_) => DeluFailure::Unreachable,
+        ClientError::Transport(_) | ClientError::NoServer => DeluFailure::Unreachable,
         ClientError::Crypto(_) if recovering => DeluFailure::WrongRecoveryKey,
         ClientError::Crypto(delu_crypt::Error::UnknownVersion(_))
         | ClientError::Manifest(delu_sync::manifest::ManifestError::UnknownVersion(_)) => {
@@ -3793,10 +3793,7 @@ mod flow_tests {
             let mut client = a.client_via(&bare, &h.clock, &mut rng_a, None, "alpha");
             futures::executor::block_on(client.commit_create(&mut prepared)).expect_err("refused")
         };
-        assert_eq!(
-            failure_of_client(&error, false),
-            DeluFailure::Other(super::UNREADABLE.to_owned())
-        );
+        assert_eq!(failure_of_client(&error, false), DeluFailure::Unreachable);
 
         // Through the app's wait, nothing fails.
         let http = crate::delu_egress::waits_for_the_address(Arc::new(starting()));
@@ -4297,7 +4294,10 @@ mod flow_tests {
             };
             let refused = |result: Result<(), DeluFailure>| {
                 assert!(
-                    matches!(result, Err(DeluFailure::OldServer | DeluFailure::Other(_))),
+                    matches!(
+                        result,
+                        Err(DeluFailure::OldServer | DeluFailure::Unreachable)
+                    ),
                     "{page}: {result:?}"
                 );
             };
@@ -4386,6 +4386,10 @@ mod flow_tests {
         assert_eq!(refused, DeluFailure::RootRefused);
         assert!(refused.needs_you());
         assert_eq!(super::retry_edit_at(&refused, 0, now, true).0, None);
+        let deleted = failure_of_engine(&delu_sync::engine::EngineError::Client(
+            delu_sync::client::ClientError::NoServer,
+        ));
+        assert_eq!(deleted, DeluFailure::Unreachable);
         let garbled = failure_of_engine(&delu_sync::engine::EngineError::Client(
             delu_sync::client::ClientError::BadResponse,
         ));
