@@ -236,8 +236,7 @@ pub trait Phone: SharedFolder {
     fn remember(&mut self, rel: &str) -> bool;
     /// Whether two mirror files hold the same bytes.
     fn same(&mut self, a: &str, b: &str) -> bool;
-    /// Removes a mirror file for good: only for a copy [`fetch`](Self::fetch) or
-    /// [`copy`](Self::copy) made.
+    /// Removes a mirror file for good: only for a copy [`fetch`](Self::fetch) made.
     fn discard(&mut self, rel: &str);
     /// Moves these mirror files to the app's Trash, all in one go, so that its lists are written
     /// once however many there are. Says for each of `rels` whether it went.
@@ -541,6 +540,12 @@ fn keep_theirs(
 ) -> bool {
     // Ours is in the copy before theirs takes its place, so there is no moment with neither,
     // and none with no note under the name.
+    // Saved here since the scan: the next rescan looks at that text.
+    if phone.stamp(rel) != Some(mine) {
+        phone.discard(theirs);
+        rep.kept += 1;
+        return false;
+    }
     let kept = phone.copy(rel, copy);
     let landed = phone.stamp(theirs);
     let (Some(kept), Some(landed)) = (kept, landed) else {
@@ -549,12 +554,8 @@ fn keep_theirs(
         return false;
     };
     if !phone.place(theirs, rel, Some(mine)) {
-        // Saved here meanwhile: the next rescan looks at that text.
+        // Saved in this very moment. The copy stays: it is a note now, and may be typed into.
         phone.discard(theirs);
-        // Unless typed into already: then it is a note like any other.
-        if phone.stamp(copy) == Some(kept) {
-            phone.discard(copy);
-        }
         rep.kept += 1;
         return false;
     }
