@@ -21,6 +21,8 @@ use super::*;
 mod attacks;
 #[path = "batched_reads.rs"]
 mod batched;
+#[path = "clearing.rs"]
+mod clearing;
 #[path = "conflict_copies.rs"]
 mod copies;
 #[path = "cuts.rs"]
@@ -31,6 +33,8 @@ mod deletions;
 mod history;
 #[path = "left_out.rs"]
 mod left_out;
+#[path = "pin.rs"]
+mod pin;
 #[path = "recover_attacks.rs"]
 mod recover_attacks;
 #[path = "restored_twice.rs"]
@@ -122,19 +126,45 @@ impl World {
             .expect("enrolled")
     }
 
+    /// The head `device` signs into an invite made now.
+    fn head_to_give(&mut self, device: usize) -> BlobId {
+        // Loaded with a generator of its own: looking must not move the seeds
+        // on, which set the order of ids in the scenes.
+        let mut rng = LcgRandom::new(1);
+        let mut client = self
+            .h
+            .client(&self.devices[device].secrets, &mut rng, "Device");
+        let session = futures::executor::block_on(client.load_session(self.vault_id))
+            .expect("load")
+            .expect("enrolled");
+        futures::executor::block_on(delu_sync::engine::approver_head(
+            &self.devices[device].state,
+            &session,
+        ))
+        .expect("a head")
+    }
+
     /// Pairs a new device through `approver`.
     fn add(&mut self, approver: usize) -> usize {
+        let head = self.head_to_give(approver);
+        self.add_given(approver, head)
+    }
+
+    /// Pairs a new device through `approver`, which signs `head` into the
+    /// invite.
+    fn add_given(&mut self, approver: usize, head: BlobId) -> usize {
         let mut session = self.session(approver);
         let mut rng_a = self.rng();
         let mut rng_b = self.rng();
         let kept = Kept::new();
-        pair_b(
+        pair_b_with_head(
             &self.h,
             &self.devices[approver].secrets,
             &kept.secrets,
             &mut rng_a,
             &mut rng_b,
             &mut session,
+            head,
         );
         self.devices.push(kept);
         self.devices.len() - 1

@@ -4264,6 +4264,27 @@ mod restored_server {
             }
         }
 
+        /// The new device checks the head it was shown, so a round while the
+        /// codes are compared must not change what is approved.
+        #[gpui::test]
+        fn a_round_between_invite_and_approval_does_not_stop_it(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = App::open(cx);
+            let session = create(&app.http, &app.secrets);
+            app.bind(session.vault_id);
+            app.sync();
+            app.assert_synced();
+            draw(app.cx, &app.ws, (1100., 820.));
+            app.press("delu-add-device");
+            app.write("Later.md", "written after the invite\n");
+            app.sync();
+            app.assert_synced();
+            let phone = Phone::ask(&mut app, session.vault_id);
+            app.press("delu-approve-go");
+            app.cx.run_until_parked();
+            phone.told(&app).expect("added");
+        }
+
         /// How many approvals the server was sent.
         fn approvals(app: &App<'_>) -> usize {
             let server = app.http.server.lock().unwrap();

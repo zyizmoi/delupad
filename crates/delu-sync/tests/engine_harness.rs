@@ -904,6 +904,20 @@ fn pair_b(
     rng_b: &mut LcgRandom,
     session_a: &mut VaultSession,
 ) -> VaultSession {
+    let head = session_a.head_manifest_id.expect("head");
+    pair_b_with_head(h, secrets_a, secrets_b, rng_a, rng_b, session_a, head)
+}
+
+/// [`pair_b`] with the head A signs into the wrap.
+fn pair_b_with_head(
+    h: &Harness,
+    secrets_a: &MemorySecretStore,
+    secrets_b: &MemorySecretStore,
+    rng_a: &mut LcgRandom,
+    rng_b: &mut LcgRandom,
+    session_a: &mut VaultSession,
+    head: BlobId,
+) -> VaultSession {
     let mut a = h.client(secrets_a, rng_a, "Laptop");
     let invite = futures::executor::block_on(a.open_pairing(session_a)).expect("open pairing");
     let identity_b = futures::executor::block_on(DeviceIdentity::load_or_create(
@@ -917,7 +931,6 @@ fn pair_b(
         futures::executor::block_on(b.join_pairing(&invite, &identity_b, "Phone")).expect("join");
     let payload =
         futures::executor::block_on(a.poll_pairing_join(session_a, &invite)).expect("poll");
-    let head = session_a.head_manifest_id.expect("head");
     futures::executor::block_on(a.approve_pairing(session_a, &invite, &payload, head))
         .expect("approve");
     futures::executor::block_on(b.collect_pairing(&progress, &identity_b)).expect("collect")

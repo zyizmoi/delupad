@@ -195,6 +195,8 @@ pub(crate) struct SyncUi {
     pub(crate) join_payload: Option<delu_crypt::JoinPayload>,
     pub(crate) manual_approver: Option<delu_sync::client::ManualApprover>,
     pub(crate) manual_ctx: Option<delu_crypt::PairContext>,
+    /// The head the invite shows the new device, signed again at approval.
+    pub(crate) invite_head: Option<delu_crypt::BlobId>,
     /// 0 = create consent, 1 = consent after Join collect, 2 = after Recover
     /// (M5): nothing uploads until the person accepts on this device.
     pub(crate) consent_return: u8,
@@ -492,6 +494,7 @@ pub(crate) fn ensure_ui(cx: &mut Context<Workspace>) {
         join_payload: None,
         manual_approver: None,
         manual_ctx: None,
+        invite_head: None,
         consent_return: 0,
         join_preview: None,
         join_checking: false,

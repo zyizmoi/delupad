@@ -19,16 +19,14 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use delu_crypt::{BlobId, RecoveryKey, VaultId, b64_encode};
+use delu_crypt::{RecoveryKey, VaultId, b64_encode};
 #[cfg(not(target_family = "wasm"))]
 use delu_native::{FsVault, OsRandomSource, SystemClock};
 use delu_ports::{
     Clock, HttpClient, HttpMethod, HttpRequest, Meta, PortError, PortFuture, SecretStore,
     SyncStateStore, Vault, VaultPath,
 };
-use delu_sync::client::{
-    Client, ClientConfig, DeviceIdentity, PreparedVault, RemovedDevice, VaultSession,
-};
+use delu_sync::client::{Client, ClientConfig, DeviceIdentity, PreparedVault, RemovedDevice};
 use delu_sync::engine::{
     FileProgress, HistoryHook, JoinPreview, LibraryDevices, NoopHistory, RoundReport, SyncEngine,
 };
@@ -2459,17 +2457,6 @@ pub(crate) async fn replace_with_key(
             old_deleting: false,
         },
     }
-}
-
-/// The head manifest id an approver signs into a pairing wrap: the session's
-/// pinned head, or the creation snapshot when nothing has synced yet. A device
-/// back by the recovery key has none until its first round ends.
-pub(crate) fn approver_head(
-    session: &VaultSession,
-) -> Result<BlobId, delu_sync::client::ClientError> {
-    session
-        .head_manifest_id
-        .ok_or(delu_sync::client::ClientError::NotSyncedYet)
 }
 
 /// An ID as it was typed, without the spaces and hyphens it is read in.
