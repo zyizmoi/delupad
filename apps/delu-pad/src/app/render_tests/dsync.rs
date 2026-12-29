@@ -5250,13 +5250,14 @@ mod restored_server {
             ask(&mut app, ORIGIN);
             keep(&mut app);
             app.ws.update(app.cx, |w, _| {
-                w.settings_scroll.set_offset(gpui::point(px(0.), px(-200.)));
+                w.settings_scroll
+                    .set_offset(gpui::point(gpui::px(0.), gpui::px(-200.)));
             });
             app.ws.update(app.cx, |w, cx| w.dsync_recovery_finish(cx));
             app.cx.run_until_parked();
             assert!(!prefs::get().delu_vault_id.is_empty(), "no copy is bound");
             app.ws.read_with(app.cx, |w, _| {
-                assert_eq!(w.settings_scroll.offset().y, px(0.));
+                assert_eq!(w.settings_scroll.offset().y, gpui::px(0.));
             });
         }
 

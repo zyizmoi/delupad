@@ -5556,7 +5556,7 @@ impl Workspace {
     /// What "Remove Delupad's data…" asks about: every note folder, the app data and caches
     /// this run uses, and what the sheet warns about.
     #[cfg(all(not(target_family = "wasm"), not(target_os = "android")))]
-    fn remove_data_plan(&self) -> crate::remove_data::Plan {
+    pub(crate) fn remove_data_plan(&self) -> crate::remove_data::Plan {
         let notes = self.store.top_folders().into_iter().map(|r| r.2);
         let library = crate::store::Store::legacy_dir();
         let mut data = vec![delu_doc::app_dirs::data_dir()];
