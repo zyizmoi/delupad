@@ -95,7 +95,7 @@ B is not offered as a second choice either: two ways to store notes means two se
 | Android 8 to 10 | The second line reads: "Android asks first: make a folder in Documents, open it and allow it." The picker opens at Documents |
 | **Back or Cancel in the picker** | The page stays, with: "**No folder chosen yet.** Try again, or keep your notes inside Delupad." |
 | **Keep notes inside Delupad** | A library in private storage, as today, then page 2 |
-| **× on the page**, or Android's Back on it | The same, and once: "Your notes are inside Delupad. Removing the app deletes them." with **Choose a folder** |
+| **× on the page**, or Android's Back on it | The same, and once: "Your notes are inside Delupad. Removing the app deletes them." with **Choose a folder**, which makes the folder and opens the picker in it, as Continue does |
 
 Nothing is created before one of these. The app never opens the picker by itself.
 
@@ -158,6 +158,7 @@ sides are joined line by line, never kept twice.
 - **A save is on disk in the mirror before the folder is touched.** No failure of the folder can lose it.
 - A failed write is tried at the next save, at the next open and when **Try again** is pressed. No timer.
 - A folder that cannot be listed is never read as empty, so nothing goes to the Trash. This holds today.
+- **Android takes the permission away when the folder is renamed, moved or deleted,** and does not give it back when the old name returns (seen on a Pixel 7, 29 December 2026, three ways: no permission is left on the app's list). Only the person can give it again, so the line keeps **Choose the folder**, and what waits goes out then.
 - **Choosing the folder again** keeps the mirror and forgets what the folder held: both sides are joined and nothing is deleted. Remembered, it would read an empty new folder as "all deleted". The price: a note deleted elsewhere in that time comes back. The record keeps only which files were written here since the last sync:
   - A file not written here takes the folder's text, and the text it had goes to History.
   - A file written here goes out. If the folder's changed too, the folder's is kept beside it as a conflict copy.
