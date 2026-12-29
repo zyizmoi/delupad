@@ -84,6 +84,9 @@ struct World {
     their_buffer: BTreeMap<String, Vec<u32>>,
     /// The other app has written over text with something that does not hold it.
     overwrote: bool,
+    /// Words the other app deleted while the app's mirror still held them: once a folder with an
+    /// older text is chosen, that text takes the name and these are in History.
+    deleted_under_us: BTreeSet<u32>,
     /// Nothing more can be written to the folder.
     full: bool,
     /// The folder can be neither listed nor changed.
@@ -133,7 +136,11 @@ impl World {
         // A half-arrived copy is hidden: its words are not counted as kept.
         let mirror = self.mirror.iter().flatten().filter(|(k, _)| !is_temp(k));
         // What the other app saved over is in History once it is pulled.
-        let history = self.history.iter().filter(|_| self.overwrote).flatten();
+        let history = self
+            .history
+            .iter()
+            .flatten()
+            .filter(|w| self.overwrote || self.deleted_under_us.contains(w));
         self.shared
             .values()
             .chain(self.other.values())
@@ -212,6 +219,7 @@ impl World {
                 let present = self.present();
                 let gone = f.words.iter().filter(|w| !present.contains(w));
                 self.gone_by_them.extend(gone);
+                self.deleted_under_us.extend(&f.words);
                 self.their_bin.insert(name, f.words);
             }
             Act::TheyRename(i) => {
@@ -369,7 +377,7 @@ impl World {
                 .map(|(k, f)| (k.clone(), f.words.clone()))
                 .collect()
         };
-        let mirror = self.mirror.as_ref().map(text).unwrap_or_default();
+        let mirror = self.mirror.as_ref().map_or_default(text);
         assert_eq!(mirror, text(&self.shared), "app and folder differ");
     }
 }
