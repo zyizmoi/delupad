@@ -2691,7 +2691,10 @@ impl Workspace {
                 } else if let Some(why) = n.delu_failed.as_ref().filter(|_| told.is_some()) {
                     self.sync.status = Status::Failed(said(why, &[]));
                 } else if !unknown {
-                    let _ = prefs::update(|q| q.delu_last_sync_secs = at);
+                    let _ = prefs::update(|q| {
+                        q.delu_last_sync_secs = at;
+                        q.note_library_of_the_server();
+                    });
                     self.sync.status = Status::Synced(at, n.delu_skips.len());
                 }
                 self.dsync_after_round(unknown, told, cx);

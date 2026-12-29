@@ -1027,7 +1027,10 @@ fn save(ends: Ends, cx: &mut App) {
             let mut old = None;
             let _ = prefs::update(|p| {
                 p.delu_server_own.clone_from(&address);
+                // The same server, taken over again, keeps what syncs with it.
+                let libraries = p.made_at(&address).map(|made| made.libraries.clone());
                 p.delu_made = Some(prefs::Made {
+                    libraries: libraries.unwrap_or_default(),
                     address: address.clone(),
                     account,
                     account_id,
@@ -1238,6 +1241,9 @@ fn confirm(
                 ink("Syncing stops on all your devices. Your notes stay on each of them.")
                     .into_any_element(),
             );
+            if let Some(words) = also_deleted(&prefs::get()) {
+                sheet.body.push(ink(words).into_any_element());
+            }
             sheet.body.push(labelled(
                 box_label("Type REMOVE to confirm"),
                 sheet_box("delu-remove-type", &word),
@@ -1254,6 +1260,29 @@ fn confirm(
             );
         }
     }
+}
+
+/// What removing the server takes besides this library: the other folders of this device that
+/// have synced with it, by name.
+fn also_deleted(p: &prefs::SyncPrefs) -> Option<String> {
+    let names: Vec<String> = p
+        .delu_made
+        .as_ref()?
+        .libraries
+        .iter()
+        .filter(|root| **root != p.delu_root)
+        .map(|root| {
+            let path = std::path::Path::new(root);
+            let name = path.file_name().map(|name| name.to_string_lossy());
+            format!("\u{201c}{}\u{201d}", name.as_deref().unwrap_or(root))
+        })
+        .collect();
+    (!names.is_empty()).then(|| {
+        format!(
+            "This also deletes the synced copy of {}.",
+            names.join(" and ")
+        )
+    })
 }
 
 /// The one line of the sheet that changes, which a screen reader is told.
@@ -1309,4 +1338,37 @@ fn choice(
     crate::design::focus::focusable(row, 6.)
         .on_click(press)
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{also_deleted, prefs};
+
+    #[test]
+    fn removing_a_server_names_the_other_folders_that_sync_with_it() {
+        let server = "https://delupad-sync.mika.workers.dev";
+        let mut p = prefs::SyncPrefs {
+            delu_vault_origin: server.to_owned(),
+            delu_made: Some(prefs::Made {
+                address: server.to_owned(),
+                ..prefs::Made::default()
+            }),
+            ..prefs::SyncPrefs::default()
+        };
+        p.delu_root = "/n/Work".to_owned();
+        p.note_library_of_the_server();
+        assert_eq!(also_deleted(&p), None, "only this library");
+        p.delu_root = "/n/Essays".to_owned();
+        p.note_library_of_the_server();
+        p.note_library_of_the_server();
+        assert_eq!(
+            also_deleted(&p).as_deref(),
+            Some("This also deletes the synced copy of \u{201c}Work\u{201d}.")
+        );
+        // A server of one's own is not one Delupad can remove.
+        p.delu_vault_origin = "https://sync.example.com".to_owned();
+        p.delu_root = "/n/Other".to_owned();
+        p.note_library_of_the_server();
+        assert_eq!(p.delu_made.expect("kept").libraries.len(), 2);
+    }
 }

@@ -1488,6 +1488,37 @@ mod restored_server {
         assert_eq!(after, None);
     }
 
+    /// "Full" and "daily limit" show the one that is true now.
+    #[gpui::test]
+    fn the_newest_of_a_full_server_and_a_spent_day_is_said(cx: &mut TestAppContext) {
+        let _serial = serial_guard();
+        let mut app = App::open(cx);
+        let session = create(&app.http, &app.secrets);
+        app.bind(session.vault_id);
+        app.sync();
+        app.assert_synced();
+        app.write("Other.md", "another note\n");
+        let said_after = |app: &mut App<'_>, status, code| {
+            app.http.server.lock().unwrap().refuse_manifests = Some((status, code));
+            app.sync();
+            let Status::Failed(words) = app.status() else {
+                panic!("{code}: {:?}", app.status());
+            };
+            let stop = app.ws.read_with(app.cx, |w, _| w.dsync_stop());
+            (words, stop)
+        };
+        let (full, stop) = said_after(&mut app, 507, "storage_full");
+        assert!(full.starts_with("Your server is full."), "{full}");
+        assert_eq!(stop, Some(DeluFailure::ServerFull));
+        let (spent, stop) = said_after(&mut app, 429, "daily_limit");
+        assert!(spent.contains("free daily limit"), "{spent}");
+        assert_eq!(stop, None, "the old reason is not left standing");
+        // A refusal that passes by itself says nothing about a full server.
+        said_after(&mut app, 507, "storage_full");
+        let (_, stop) = said_after(&mut app, 500, "internal_error");
+        assert_eq!(stop, Some(DeluFailure::ServerFull));
+    }
+
     /// Rounds that fail while the server cannot be reached, then the wait left
     /// before the next one, in ms.
     fn fail_offline(app: &mut App<'_>, rounds: u32) -> u64 {
@@ -3908,7 +3939,7 @@ mod restored_server {
             assert!(code.bottom() <= foot.top(), "covered: {code:?} {foot:?}");
         }
 
-        /// "Your notes now sync between both devices" never stands above "Not syncing".
+        /// "Your notes now sync between your devices" never stands above "Not syncing".
         #[gpui::test]
         fn the_connected_block_goes_when_sync_does_not_go_on(cx: &mut TestAppContext) {
             let _serial = serial_guard();
@@ -3921,6 +3952,12 @@ mod restored_server {
             });
             draw(app.cx, &app.ws, (1100., TALL));
             assert!(app.cx.debug_bounds("delu-device-in").is_some());
+            // True with any number of devices.
+            super::super::assert_says(
+                app.cx,
+                &app.ws,
+                &["Your notes now sync between your devices."],
+            );
             app.ws.update(app.cx, |w, cx| {
                 w.sync.native.delu_failed = Some(DeluFailure::Unreachable);
                 cx.notify();

@@ -685,7 +685,7 @@ impl AppHistory {
     /// Records, for each clash pair `after` brought to the note at `path` which read `before`,
     /// which version was this device's (sync-clash-and-caret §2.4): the two versions' hashes and
     /// the other device's name, in the sidecar beside the note's snapshots, never synced.
-    /// Best-effort: without it the pair says "Two versions".
+    /// Best-effort: without it the pair says "Different versions".
     pub(crate) fn record_clash_versions(
         &self,
         path: &str,
@@ -1513,6 +1513,15 @@ impl DeluFailure {
             Self::ServerLimit => {
                 "Your sync server ran over a Cloudflare limit. Your changes are saved on this device, and Delupad will try again."
                     .to_owned()
+            }
+            // A server Delupad made is updated from the device that holds its record.
+            Self::OldServer
+                if host.ends_with(".workers.dev")
+                    && prefs::get().delu_made.as_ref().is_none_or(|made| {
+                        prefs::server_name(&made.address).as_deref() != Some(host)
+                    }) =>
+            {
+                "Your sync server is older than this app. Update it from the device that set it up. Your notes are unchanged.".to_owned()
             }
             Self::OldServer => delu_sync::client::ClientError::OldServer.to_string(),
             Self::UncheckedKey => {
@@ -3799,6 +3808,31 @@ mod flow_tests {
         assert_eq!(told(99), 0);
         assert_eq!(told(100), 11);
         assert!((99..=103).contains(&told(2_307)), "{}", told(2_307));
+    }
+
+    /// An older server can be updated only from the device that holds the record of the
+    /// Cloudflare account it is in: another says so.
+    #[test]
+    fn an_older_server_says_which_device_updates_it() {
+        let host = "delupad-sync.mika.workers.dev";
+        let said = || DeluFailure::OldServer.sentence(host);
+        prefs::update(|p| p.delu_made = None).expect("save");
+        assert!(said().contains("Update it from the device that set it up."));
+        assert!(
+            DeluFailure::OldServer
+                .sentence("sync.example.com")
+                .contains("Update the server"),
+            "a server of one's own"
+        );
+        prefs::update(|p| {
+            p.delu_made = Some(prefs::Made {
+                address: format!("https://{host}"),
+                ..prefs::Made::default()
+            });
+        })
+        .expect("save");
+        assert!(said().contains("Update the server"), "{}", said());
+        prefs::update(|p| p.delu_made = None).expect("save");
     }
 
     /// Only an address that has never answered is waited for: once a round has finished, a

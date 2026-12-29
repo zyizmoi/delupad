@@ -163,6 +163,8 @@ pub(crate) struct Made {
     pub(crate) worker: String,
     /// The server was there already, and this device took it over: others may sync with it.
     pub(crate) adopted: bool,
+    /// The folders this device has synced with it. Never sent.
+    pub(crate) libraries: Vec<String>,
 }
 
 impl std::fmt::Debug for Made {
@@ -298,6 +300,18 @@ impl SyncPrefs {
         self.delu_made
             .as_ref()
             .filter(|made| made.address.trim_end_matches('/') == address)
+    }
+
+    /// Keeps, on the record of a server Delupad made, that the bound folder syncs with it.
+    pub(crate) fn note_library_of_the_server(&mut self) {
+        let origin = self.delu_server_origin();
+        let root = self.delu_root.clone();
+        if let Some(made) = self.delu_made.as_mut()
+            && made.address.trim_end_matches('/') == origin
+            && !made.libraries.contains(&root)
+        {
+            made.libraries.push(root);
+        }
     }
 
     /// Whether a server is set up: a bound vault's, or one the person typed.

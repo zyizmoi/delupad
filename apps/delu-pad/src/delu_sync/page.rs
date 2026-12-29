@@ -158,7 +158,7 @@ fn device_in(name: SharedString) -> AnyElement {
             div()
                 .text_size(px(12.5))
                 .text_color(delu::color(Token::Ink2))
-                .child("Your notes now sync between both devices."),
+                .child("Your notes now sync between your devices."),
         )
         .into_any_element()
 }
@@ -310,7 +310,7 @@ impl Workspace {
             && !deleting
             && ui.just_in.is_none()
             && matches!(ui.devices.as_slice(), [only] if only.is_own);
-        // "Now sync between both devices" holds only while they do.
+        // "Now sync between your devices" holds only while they do.
         if let Some(name) = ui.just_in.clone().filter(|_| syncing) {
             groups.insert(0, device_in(name));
         }

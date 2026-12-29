@@ -36,6 +36,16 @@ new device sends anything. Pairing is by typed digits, not by QR.
   for each file, nothing wakes to draw it, and no time left is guessed. A smaller round says only
   "Syncing…".
 
+## Words that depend on where you stand
+
+- A clash whose texts have no known writer reads "Different versions": there may be three.
+- A second device in reads "Your notes now sync between your devices."
+- A server Delupad made that is older than the app: a device that holds no record of it says
+  "Update it from the device that set it up", because only that one has the Update button.
+- Removing a server names the other folders of this device that have synced with it.
+- A spent daily limit takes over from "Your server is full": it is what stops sync until
+  midnight, and a server still full says so again then.
+
 ## A device's name
 
 A device nobody named is called by its hardware model ("MacBook Air", "Mac mini", "Pixel 7"),

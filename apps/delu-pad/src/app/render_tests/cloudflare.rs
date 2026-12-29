@@ -728,6 +728,7 @@ fn on_a_made_server(
             worker: target.worker().into(),
             worker_id: target.worker_id().into(),
             adopted: false,
+            libraries: Vec::new(),
         });
     });
     open_page(&app.ws, app.cx, "sync", false);

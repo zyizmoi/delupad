@@ -417,10 +417,10 @@ impl PairInfo {
         }
     }
 
-    /// The drawn label ("Also from Pixel · 2 min ago", "Two versions").
+    /// The drawn label ("Also from Pixel · 2 min ago", "Different versions").
     pub fn label(&self) -> String {
         match (self.known(), self.rel.is_empty()) {
-            (false, _) => "Two versions".to_owned(),
+            (false, _) => "Different versions".to_owned(),
             (true, true) => format!("Also from {}", self.device()),
             (true, false) => format!("Also from {} · {}", self.device(), self.rel),
         }
@@ -429,7 +429,7 @@ impl PairInfo {
     /// What a screen reader calls the label.
     pub fn spoken(&self) -> String {
         let said = match (self.known(), self.rel.is_empty()) {
-            (false, _) => "Two versions".to_owned(),
+            (false, _) => "Different versions".to_owned(),
             (true, true) => format!("Also from {}", self.device()),
             (true, false) => format!(
                 "Also from {}, {}",
@@ -1003,7 +1003,7 @@ impl Editor {
     }
 
     /// A pair's label button ("Also from Pixel · 2 min ago ⌄" over the other
-    /// version, "Two versions ⌄" over the clash where whose is not known,
+    /// version, "Different versions ⌄" over the clash where whose is not known,
     /// mockup-sync-clash frames 1 and 7): a real focusable button
     /// with button role and expanded state (round-1 review M3) — Tab
     /// reaches it, Enter opens the menu. In focus mode it fades with its
@@ -6637,5 +6637,19 @@ impl Editor {
     /// document's own, never the folders'.
     pub fn holds_focus(&self, window: &Window, cx: &App) -> bool {
         self.focus.contains_focused(window, cx)
+    }
+}
+
+#[cfg(test)]
+mod pair_label_tests {
+    use super::PairInfo;
+
+    /// Where whose is not known the pair may hold more than two texts, so the label counts
+    /// none.
+    #[test]
+    fn a_pair_of_unknown_texts_does_not_count_them() {
+        let pair = PairInfo::default();
+        assert_eq!(pair.label(), "Different versions");
+        assert_eq!(pair.spoken(), "Different versions. Choose what to keep.");
     }
 }
