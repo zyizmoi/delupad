@@ -351,6 +351,26 @@ impl World {
             self.mirror.get_or_insert_default();
         }
         self.end();
+        // The rule, after every run nothing disturbed that left nothing to do.
+        if kill.is_none()
+            && meanwhile.is_empty()
+            && done.is_ok_and(|r| r.failed == 0 && r.kept == 0)
+        {
+            self.assert_same_text();
+        }
+    }
+
+    /// Every note has the same text on both sides.
+    fn assert_same_text(&self) {
+        let text = |files: &Files| -> BTreeMap<String, Vec<u32>> {
+            files
+                .iter()
+                .filter(|(k, _)| !is_temp(k))
+                .map(|(k, f)| (k.clone(), f.words.clone()))
+                .collect()
+        };
+        let mirror = self.mirror.as_ref().map(text).unwrap_or_default();
+        assert_eq!(mirror, text(&self.shared), "app and folder differ");
     }
 }
 
@@ -943,17 +963,97 @@ fn chosen_again_a_file_changed_on_both_sides_is_kept_twice() {
 }
 
 #[test]
-fn chosen_again_a_new_file_with_other_text_there_is_kept_twice() {
+fn chosen_again_a_new_file_with_other_text_there_takes_the_name() {
     let mut w = typed_without_access(&[B]);
     w.act(Act::Theirs(B));
     let (ours, theirs) = (in_mirror(&w, "b.md"), words(&w.shared, "b.md"));
     w.act(Act::ChooseAgain);
     settle(&mut w);
-    // Nothing says which is newer: each side keeps the name it had, and theirs is copied.
-    assert_eq!(in_mirror(&w, "b.md"), ours);
+    // Never agreed on: the folder's text keeps the name, ours is the copy, in the folder too.
     assert_eq!(words(&w.shared, "b.md"), theirs);
-    assert_eq!(w.mirror.as_ref().map(Files::len), Some(3));
     assert_eq!(w.shared.len(), 3);
+    assert!(shared_holds(&w, &ours));
+    w.assert_same_text();
+}
+
+#[test]
+fn chosen_again_a_file_changed_only_in_the_folder_comes_in() {
+    let mut w = picked(&[A, B]);
+    let old = in_mirror(&w, "b.md");
+    w.act(Act::AccessLost);
+    w.act(Act::Save(A));
+    w.write_back(None, &[]);
+    w.act(Act::Theirs(B));
+    let (ours, theirs) = (in_mirror(&w, "a.md"), words(&w.shared, "b.md"));
+    w.act(Act::ChooseAgain);
+    // Chosen twice before anything is read: still nothing typed here.
+    w.act(Act::ChooseAgain);
+    settle(&mut w);
+    assert_eq!(words(&w.shared, "a.md"), ours);
+    assert_eq!(in_mirror(&w, "b.md"), theirs);
+    assert_eq!(w.history, [old]);
+    assert_eq!(names(&w.shared), ["a.md", "b.md"]);
+}
+
+#[test]
+fn chosen_again_a_file_the_folder_lacks_is_sent() {
+    let mut w = picked(&[A, B]);
+    let b = in_mirror(&w, "b.md");
+    w.shared.remove("b.md");
+    w.act(Act::ChooseAgain);
+    settle(&mut w);
+    assert_eq!(words(&w.shared, "b.md"), b);
+}
+
+#[test]
+fn a_note_deleted_between_choosing_and_reading_is_not_removed_from_the_folder() {
+    let mut w = picked(&[A, B]);
+    w.act(Act::ChooseAgain);
+    w.act(Act::Delete(B));
+    w.write_back(None, &[]);
+    assert_eq!(names(&w.shared), ["a.md", "b.md"]);
+    w.rescan(None, &[]);
+    assert_eq!(in_mirror(&w, "b.md"), words(&w.shared, "b.md"));
+}
+
+#[test]
+fn a_library_an_older_build_left_differing_is_put_right() {
+    for chosen_again in [false, true] {
+        // What that build left: ours under the name, marked unsent; theirs under it in the
+        // folder, and as a copy on both sides.
+        let mut w = picked(&[A]);
+        let ours = in_mirror(&w, "a.md");
+        w.act(Act::Theirs(A));
+        let theirs = words(&w.shared, "a.md");
+        let copy = w.stamped(theirs.clone());
+        w.shared.insert("a (copy).md".to_owned(), copy);
+        let mine = w.mirror.as_ref().expect("a mirror")["a.md"].stamp;
+        let mut record = Manifest::default();
+        record.set_unsent("a.md", w.shared["a.md"].stamp, mine);
+        w.record = record.to_string();
+        w.rescan(None, &[]);
+        if chosen_again {
+            w.act(Act::ChooseAgain);
+        }
+        settle(&mut w);
+        w.assert_same_text();
+        assert_eq!(words(&w.shared, "a.md"), theirs);
+        assert!(shared_holds(&w, &ours));
+    }
+}
+
+#[test]
+fn ours_that_did_not_get_out_after_a_conflict_goes_at_the_next_run() {
+    let mut w = typed_without_access(&[A]);
+    w.act(Act::Theirs(A));
+    w.act(Act::ChooseAgain);
+    let ours = in_mirror(&w, "a.md");
+    w.full = true;
+    w.rescan(None, &[]);
+    w.full = false;
+    settle(&mut w);
+    assert_eq!(words(&w.shared, "a.md"), ours);
+    w.assert_same_text();
 }
 
 #[test]
@@ -1037,10 +1137,12 @@ proptest! {
             }
             prop_assert_eq!(w.lost(), Vec::<u32>::new(), "after step {} {:?}", n, op);
         }
-        for _ in 0..2 {
+        (w.full, w.lost_access, w.history_full) = (false, false, false);
+        for _ in 0..3 {
             w.rescan(None, &[]);
             w.write_back(None, &[]);
         }
         prop_assert_eq!(w.lost(), Vec::<u32>::new(), "once settled");
+        w.assert_same_text();
     }
 }
