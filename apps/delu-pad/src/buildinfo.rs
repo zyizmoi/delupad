@@ -47,6 +47,10 @@ pub(crate) fn stamp() -> String {
 
 /// What About and bug reports show: the raw stamp.
 pub(crate) fn display() -> String {
+    #[cfg(test)]
+    if let Some(shown) = TEST_DISPLAY.with(|c| c.borrow().clone()) {
+        return shown;
+    }
     stamp()
 }
 
@@ -65,6 +69,8 @@ pub(crate) fn user_agent() -> String {
 
 #[cfg(test)]
 thread_local! {
+    /// Test-only text for [`display`]: a page is tried with a long stamp whatever this build is.
+    static TEST_DISPLAY: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
     /// Test-only channel override (the gate/support pattern): the epoch
     /// tests pin Stable so a prerelease-baked test build (DELU_PRERELEASE
     /// exported, e.g. after `version.sh nightly-env`) still exercises the
@@ -80,6 +86,12 @@ thread_local! {
 #[cfg(test)]
 pub(crate) fn set_ships_demo_for_test(ships: Option<bool>) {
     TEST_SHIPS_DEMO.with(|c| c.set(ships));
+}
+
+/// Overrides what About shows as the version for one test thread. None restores this build's.
+#[cfg(test)]
+pub(crate) fn set_display_for_test(shown: Option<&str>) {
+    TEST_DISPLAY.with(|c| *c.borrow_mut() = shown.map(str::to_owned));
 }
 
 /// Overrides the format channel for one test thread. None restores the

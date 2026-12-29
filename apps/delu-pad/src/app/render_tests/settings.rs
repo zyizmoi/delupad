@@ -4454,6 +4454,8 @@ const TEXTS: &[&str] = &[
 
 #[gpui::test]
 fn settings_pages_fit_the_largest_text_size(cx: &mut TestAppContext) {
+    // the longest kind of version: a plain "0.4.0" fits any line and would prove nothing
+    crate::buildinfo::set_display_for_test(Some("0.5.0-alpha.1+20261230T041200Z.0123456789ab"));
     cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
     let (ws, cx) = open_with_note(cx);
     // the window stands for the text: half as wide at the usual text size is as much room per word
@@ -4510,6 +4512,7 @@ fn settings_pages_fit_the_largest_text_size(cx: &mut TestAppContext) {
         }
     }
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+    crate::buildinfo::set_display_for_test(None);
     assert!(over.is_empty(), "{}", over.join("\n"));
 }
 
