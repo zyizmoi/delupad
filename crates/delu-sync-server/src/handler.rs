@@ -1514,8 +1514,10 @@ fn unneeded<S: Store>(
         .iter()
         .map(|id| id.parse().map_err(|_| bad_request()))
         .collect::<ApiResult<Vec<BlobId>>>()?;
-    clearing::name(store, vault_id, &auth.record.fingerprint, ids, now_ms)
-        .map_err(|_| internal())?;
+    let device = &auth.record.fingerprint;
+    // Whoever asks is here, whether or not it names anything.
+    clearing::heard(store, vault_id, device, now_ms).map_err(|_| internal())?;
+    clearing::name(store, vault_id, device, ids, now_ms).map_err(|_| internal())?;
     let cleared = clearing::clear(store, vault_id, now_ms).map_err(|_| internal())?;
     Ok(Response::json(
         200,
