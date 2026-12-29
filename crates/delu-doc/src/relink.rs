@@ -1312,12 +1312,25 @@ impl Store {
                     (sources.contains(&at) && taken(&at)).then(|| self.copy_asset(&at, assets))?
                 });
                 let target = moved_to.unwrap_or(at);
-                // Written only where the address no longer leads there.
+                // Written only where the address no longer leads there, or where a page that
+                // arrived now goes out of its folder and back in to what is in it: the Graph
+                // follows no such address.
+                let around = job.copy_from.is_some()
+                    && here
+                    && crate::paths::portable_in(&target, &self.top_dir).is_some()
+                    && crate::paths::portable_in(&dir, &self.top_dir)
+                        .map_or_else(
+                            || layout::resolve("", &a.url),
+                            |d| layout::resolve(&d, &a.url),
+                        )
+                        .is_none();
                 let beside = layout::link_target(&dir, &a.url);
-                if beside.as_ref() == Some(&target)
-                    || (of_top
-                        && layout::link_target(&self.top_dir, &a.url).as_ref() == Some(&target)
-                        && beside.is_some_and(|p| !p.fs_exists()))
+                if !around
+                    && (beside.as_ref() == Some(&target)
+                        || (of_top
+                            && layout::link_target(&self.top_dir, &a.url).as_ref()
+                                == Some(&target)
+                            && beside.is_some_and(|p| !p.fs_exists())))
                 {
                     continue;
                 }

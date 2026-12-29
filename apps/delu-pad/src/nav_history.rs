@@ -381,6 +381,25 @@ impl NavHistory {
         false
     }
 
+    /// Notes and folders went to another main folder: the places that name them follow, so that
+    /// Back and Forward still reach them. `now` gives the new key of one that went.
+    pub(crate) fn follow(&mut self, now: &dyn Fn(&EntryKey) -> Option<EntryKey>) {
+        let follow = |place: &mut Place| {
+            if let Place::Note(key) | Place::Folder(key) | Place::Lines(key) = place
+                && let Some(new) = now(key)
+            {
+                *key = new;
+            }
+        };
+        let entries = self.back.iter_mut().chain(&mut self.forward);
+        entries
+            .chain(&mut self.at)
+            .for_each(|e| follow(&mut e.place));
+        if let Some(going) = &mut self.going {
+            follow(&mut going.to);
+        }
+    }
+
     fn take_seq(&mut self) -> u64 {
         self.next_seq += 1;
         self.next_seq

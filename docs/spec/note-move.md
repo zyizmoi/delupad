@@ -181,9 +181,12 @@ stayed. Only the link's own bytes change, and Undo brings `[[Plan]]` back.
 - `[[Plan|my words]]` keeps "my words" as the text; `[[Plan#Heading]]` keeps the heading as the address's anchor.
 - A link that led nowhere, or to a namesake that stays, is left. A move inside one folder changes nothing.
 - A vault set not to update links (`alwaysUpdateLinks`) is left alone.
-- What lists links reads addresses too: `delu links` and both "Linked here" lists count a link by path to a
-  note, wherever it was written from. The Graph is built for one main folder and draws no line to a note in
-  another.
+- A page that moved and now stands beside what it links to has a path that went out of the folder and back
+  in (`../Work/Trees.md` in `Work`) written the short way (`Trees.md`): the Graph follows no path that leaves
+  its folder. So two notes moved one after the other stay linked. Undo gives the line back.
+- What lists links reads addresses too: `delu links` and the Connections panel count a link by path to a
+  note, wherever it was written from. The Graph is built for one main folder;
+  a direct link to or from a note in another one is drawn to that note.
 - **Known limit.** A note's words change only where the result is the same link, still working. No ordinary
   link embeds a page, so `![[Plan]]` stays as written, as do `![[pic.png]]` and `[[file.pdf]]` whose file
   left with a folder (a page that moved has its own copies of its pictures). Links in front matter, such as

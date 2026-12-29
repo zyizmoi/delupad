@@ -2518,6 +2518,24 @@ impl Workspace {
         self.graph_open(cx);
     }
 
+    /// The open note is in another main folder now (a move, or its Undo): that folder comes to
+    /// the front, and the reader and the graph turn to its library, as when a note of it opens.
+    fn open_note_changed_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // the front library is every window's: only the one in use says which it is
+        if let Some(key) = self.open_note_key()
+            && window.is_window_active()
+            && self.store.set_active(&key)
+        {
+            cx.defer(crate::settings::top_switched);
+        }
+        self.reader_open(window, cx);
+        self.graph_open(cx);
+        // the Graph page has places for its notes only once asked
+        if self.view == View::Graph {
+            self.graph.update(cx, |g, cx| g.request_layout(false, cx));
+        }
+    }
+
     /// The listing that holds the open note's row landed after the note was opened (or after its
     /// row left the window's rows): the row is applied as for any open, and the reader is bound
     /// only when it is not already bound to this note (a late listing has nothing to re-sync, and
@@ -4838,6 +4856,16 @@ impl Workspace {
         });
     }
 
+    /// The places this window keeps follow what moved: `now` gives the new key of one that did.
+    pub(crate) fn follow_places(&mut self, now: &dyn Fn(&EntryKey) -> Option<EntryKey>) {
+        self.nav.follow(now);
+        if let Some(page) = &mut self.lines
+            && let Some(new) = now(&page.held)
+        {
+            page.held = new;
+        }
+    }
+
     pub(crate) fn entries_in(&self, folder: &str) -> Vec<Entry> {
         self.entries
             .iter()
@@ -6429,7 +6457,9 @@ impl Render for Workspace {
             self.land_from_graph(node, pre_cam, idea, window, cx);
         }
         if std::mem::take(&mut self.reader.changed_library) {
-            cx.defer_in(window, |w, window, cx| w.reader_open(window, cx));
+            cx.defer_in(window, |w, window, cx| {
+                w.open_note_changed_folder(window, cx)
+            });
         }
         // Android system Back enablement follows the UI state (delu 0151): the platform
         // callback is enabled exactly while Back has in-app work and the IME is down.

@@ -91,6 +91,8 @@ mod keyboard_ops;
 
 mod merge_recovery;
 
+mod moved_connections;
+
 mod menu_keys;
 
 mod names_and_moves;

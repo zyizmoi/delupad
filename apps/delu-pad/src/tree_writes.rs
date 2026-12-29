@@ -1031,7 +1031,20 @@ impl Workspace {
         // Those with edits first: the text handed over is taken once.
         notes.sort_by_key(|(_, unsaved)| !unsaved);
         let listed = self.entries_in(to);
-        let moved = crate::tree::Tree::new(&listed).subtree(moved.new_id(id));
+        let arrived = crate::tree::Tree::new(&listed).subtree(moved.new_id(id));
+        // Back, Forward and a lines page name what went by its main folder too.
+        let now = |k: &EntryKey| {
+            let new = moved.new_id(k.id());
+            let left = match went {
+                Some(went) => went.iter().any(|id| id == k.id()),
+                None => arrived.iter().any(|m| m == new),
+            };
+            (k.folder() == from && left).then(|| EntryKey::new(to, new))
+        };
+        for peer in Self::other_workspaces(cx) {
+            peer.update(cx, |w, _| w.follow_places(&now));
+        }
+        self.follow_places(&now);
         for (open, unsaved) in notes {
             // A namesake open in a third folder stays where it is.
             if open.folder() != from && open.folder() != to {
@@ -1042,7 +1055,7 @@ impl Workspace {
                 Some(went) => went.iter().any(|id| id == open),
                 None => {
                     let row = self.row_of_key(&EntryKey::new(to, open));
-                    moved.iter().any(|m| m == row.id())
+                    arrived.iter().any(|m| m == row.id())
                 }
             };
             if gone {
