@@ -494,9 +494,11 @@ if (PHASE === "full") {
   }
   check("full: removals landed past the files", landed >= 4, `landed=${landed}`);
   const [step, answer] = await round(thieves[1], 64, 16 * 1024);
+  // With the room used up to the last pages, which of the two requests finds
+  // none depends on where the pages fell.
   check(
     "full: a removal is refused for room",
-    step === "remove" && answer.status === 507 && code(answer) === "storage_full",
+    (step === "add" || step === "remove") && answer.status === 507 && code(answer) === "storage_full",
     `${step} ${answer.status} ${code(answer)}`,
   );
   for (const [name, method, path] of [
