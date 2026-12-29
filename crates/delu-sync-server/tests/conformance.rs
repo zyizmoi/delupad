@@ -3759,10 +3759,9 @@ fn recover_forgets_what_a_thief_named_impl<S: TestServer>() {
     assert_eq!(name(&mut h, &mut fresh, &[]), 1);
 }
 
-/// Clearing takes file bytes only: whatever else is named stays, however long
-/// ago, and the feed is as it was.
-fn only_file_contents_are_ever_cleared_impl<S: TestServer>() {
-    let (mut h, mut a, _) = library::<S>(0);
+/// Whoever names it, and however long ago: only file bytes go.
+fn no_list_summary_or_root_ever_goes_impl<S: TestServer>() {
+    let (mut h, mut a, mut others) = library::<S>(1);
     let gone = file(&mut h, &mut a, 1);
     let delta = list(&mut h, &mut a, 2);
     let summary = put_kind(&mut h, &mut a, 3, Kind::SnapshotManifest);
@@ -3770,13 +3769,10 @@ fn only_file_contents_are_ever_cleared_impl<S: TestServer>() {
     let landed = h.hold_root(&mut a, 200, 2);
     assert_eq!(remove(&mut h, &mut a, &epoch_body(2, &[], landed)).0, 201);
     let held = h.hold_root(&mut a, 201, 3);
-    let before = feed(&mut h, &mut a);
     let unknown = BlobId::from_bytes([123; 16]);
-    name(
-        &mut h,
-        &mut a,
-        &[gone, delta, summary, bundle, landed, held, unknown],
-    );
+    let all = [gone, delta, summary, bundle, landed, held, unknown];
+    name(&mut h, &mut a, &all);
+    name(&mut h, &mut others[0], &all);
     h.now_ms += 40 * DAY;
     assert_eq!(name(&mut h, &mut a, &[]), 1);
     assert!(!there(&mut h, &mut a, gone));
@@ -3788,13 +3784,27 @@ fn only_file_contents_are_ever_cleared_impl<S: TestServer>() {
     ] {
         assert!(there(&mut h, &mut a, blob), "{kind}");
     }
-    assert_eq!(feed(&mut h, &mut a), before, "a file keeps its number too");
     let records = h.vpath("/epochs?since=1");
     let req = a.signed_at("GET", &records, b"", h.now_ms);
     let page = json(&h.call(&req));
     assert_eq!(page["records"].as_array().map(Vec::len), Some(1), "{page}");
     // The held root is still there for its removal.
     assert_eq!(remove(&mut h, &mut a, &epoch_body(3, &[], held)).0, 201);
+}
+
+/// A device checks the rows it saw: a cleared file keeps its number.
+fn the_feed_keeps_every_row_impl<S: TestServer>() {
+    let (mut h, mut a, _) = library::<S>(0);
+    let x = file(&mut h, &mut a, 1);
+    let l = list(&mut h, &mut a, 2);
+    let y = file(&mut h, &mut a, 3);
+    let before = json(&h.changes(&mut a, "since=0"));
+    name(&mut h, &mut a, &[x, l, y]);
+    h.now_ms += 8 * DAY;
+    assert_eq!(name(&mut h, &mut a, &[]), 2);
+    let after = json(&h.changes(&mut a, "since=0"));
+    assert_eq!(after["changes"], before["changes"]);
+    assert_eq!(feed(&mut h, &mut a).len(), 3);
 }
 
 fn clearing_stops_at_500_objects_and_runs_once_an_hour_impl<S: TestServer>() {
@@ -3934,7 +3944,8 @@ conformance! {
     a_device_that_reads_the_feed_is_waited_for: a_device_that_reads_the_feed_is_waited_for_impl,
     a_device_that_never_named_anything_is_always_waited_for: a_device_that_never_named_anything_is_always_waited_for_impl,
     a_removed_devices_names_are_forgotten: a_removed_devices_names_are_forgotten_impl,
-    only_file_contents_are_ever_cleared: only_file_contents_are_ever_cleared_impl,
+    no_list_summary_or_root_ever_goes: no_list_summary_or_root_ever_goes_impl,
+    the_feed_keeps_every_row: the_feed_keeps_every_row_impl,
     recover_forgets_what_a_thief_named: recover_forgets_what_a_thief_named_impl,
     clearing_stops_at_500_objects_and_runs_once_an_hour: clearing_stops_at_500_objects_and_runs_once_an_hour_impl,
     a_clock_that_went_back_clears_nothing: a_clock_that_went_back_clears_nothing_impl,
