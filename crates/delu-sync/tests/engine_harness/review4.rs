@@ -126,7 +126,7 @@ fn a_summary_that_only_names_a_change_does_not_count_as_having_seen_it() {
 
 /// Checked and sound: a lying server stores the tablet's change, loses the
 /// reply, keeps it from the remover, then shows it to the tablet while refusing
-/// the resend. The round stops before anything is written and the line stays.
+/// the resend. That is no server that went back, and the line stays.
 #[test]
 fn a_resend_the_server_refuses_loses_no_line() {
     let mut w = World::new(3);
@@ -145,7 +145,12 @@ fn a_resend_the_server_refuses_loses_no_line() {
     w.h.server.lock().unwrap().hidden_rows.clear();
 
     w.h.refuse_manifests(Some((429, "rate_limited")));
-    assert!(matches!(w.round(2), Err(EngineError::Rollback)));
+    let refused = w.round(2);
+    assert!(
+        !matches!(refused, Err(EngineError::Rollback)),
+        "{refused:?}"
+    );
+    assert!(w.all_text(2).contains("from the tablet"), "line kept");
     w.h.refuse_manifests(None);
     w.round(2).expect("the old manifest is dropped, not resent");
     w.settle(&[2, 0]).expect("settles");

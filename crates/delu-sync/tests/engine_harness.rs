@@ -1950,6 +1950,8 @@ fn raw_put_status(
 }
 
 #[test]
+// Reason: one stopped round, then the same state with the pin gone.
+#[allow(clippy::too_many_lines)]
 fn unknown_manifest_version_stops_push_and_rollback_is_refused() {
     let h = Harness::new();
     let (secrets_a, secrets_b) = (MemorySecretStore::new(), MemorySecretStore::new());
@@ -2047,6 +2049,14 @@ fn unknown_manifest_version_stops_push_and_rollback_is_refused() {
         "Phone",
         session_b2,
     );
+    // Behind a change this app cannot read the pin may still be there: the
+    // round asks for the update, and sends nothing.
+    let report = futures::executor::block_on(eb2.sync_round()).expect("stops");
+    assert!(report.stopped_unknown_version, "{report:?}");
+    assert!(report.published.is_none());
+    assert_eq!(read_text(&vault_b, "mine.md"), "mine\n", "local edit kept");
+    // With everything read and the pin nowhere, the server has gone back.
+    h.server.lock().unwrap().hidden_rows.push(foreign_blob);
     assert!(matches!(
         futures::executor::block_on(eb2.sync_round()),
         Err(delu_sync::engine::EngineError::Rollback)
