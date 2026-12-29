@@ -384,6 +384,12 @@ fn sentence_around<'a>(text: &'a str, needle: &str) -> Option<&'a str> {
     line.get(start..end).map(str::trim)
 }
 
+/// The first paragraph of the note at `rel` under the folder `root`.
+pub(crate) fn opening_at(root: &Path, rel: &str) -> String {
+    super::library::read_note_head(root, rel, 4096)
+        .map_or_else(String::new, |text| first_paragraph(&text))
+}
+
 fn first_paragraph(text: &str) -> String {
     let body = match text.strip_prefix("---\n") {
         Some(rest) => rest.split_once("\n---").map_or("", |(_, after)| after),
@@ -1824,11 +1830,9 @@ impl GraphModel {
 
     /// The first paragraph of the note at `rel`, as a card's passage.
     pub(crate) fn opening(&self, rel: &str) -> String {
-        let Some(core) = &self.core else {
-            return String::new();
-        };
-        super::library::read_note_head(core.root(), rel, 4096)
-            .map_or_else(String::new, |text| first_paragraph(&text))
+        self.core
+            .as_ref()
+            .map_or_else(String::new, |core| opening_at(core.root(), rel))
     }
 
     /// The whole sentence of the note at `rel` around `quote`; `None` when it is not there.

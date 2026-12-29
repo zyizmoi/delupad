@@ -382,13 +382,26 @@ impl Workspace {
         if let Some(v) = self.gx.memo.borrow().openings.get(other.as_str()) {
             return v.clone();
         }
-        let v = plain_evidence(&self.graph.read(cx).opening(other.as_str()));
+        let v = plain_evidence(&self.gx_opening(other.as_str(), cx));
         self.gx
             .memo
             .borrow_mut()
             .openings
             .insert(other.as_str().to_owned(), v.clone());
         v
+    }
+
+    /// The opening of the note at `rel`, read in its own main folder when that is another one than
+    /// the Graph's.
+    fn gx_opening(&self, rel: &str, cx: &gpui::App) -> String {
+        if outside_place(rel).is_none() {
+            return self.graph.read(cx).opening(rel);
+        }
+        super::panel::entry_by_rel(&self.entries, self.working_top().as_deref(), rel)
+            .and_then(|e| Some((self.store.top_path(&e.top)?, &e.meta.rel)))
+            .map_or_else(String::new, |(root, rel)| {
+                crate::delu_graph::model::opening_at(&root, rel)
+            })
     }
 
     /// Where a card's relation comes from, said at the foot of its menu (§5.5). A mark of
