@@ -768,7 +768,7 @@ mod tests {
     }
 
     #[test]
-    fn only_a_change_list_is_padded_in_1_kib_steps() {
+    fn a_list_of_changes_is_padded_to_1_kib() {
         for (content, padded) in [(0, 1024), (1016, 1024), (1017, 2048), (20_000, 20 * 1024)] {
             assert_eq!(sealed_len(Kind::Manifest, content), padded, "{content}");
         }
@@ -785,7 +785,7 @@ mod tests {
     }
 
     #[test]
-    fn a_change_list_opens_at_two_lengths_and_no_other() {
+    fn any_other_length_is_refused() {
         let (key, vault, blob) = setup();
         let open_as = |kind: Kind, len: usize| {
             let body = body_with(3, b"abc", len);
@@ -801,14 +801,6 @@ mod tests {
                 "{len}"
             );
         }
-        for kind in [
-            Kind::DataBlob,
-            Kind::SnapshotManifest,
-            Kind::RootManifest,
-            Kind::ShareManifest,
-        ] {
-            assert_eq!(open_as(kind, 1024), Err(Error::BadPadding), "{kind:?}");
-        }
         let mut dirty = body_with(3, b"abc", 1024);
         dirty[1023] = 1;
         assert_eq!(
@@ -823,10 +815,28 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_file_or_summary_of_1_kib_is_refused() {
+        let (key, vault, blob) = setup();
+        for kind in [
+            Kind::DataBlob,
+            Kind::SnapshotManifest,
+            Kind::RootManifest,
+            Kind::ShareManifest,
+        ] {
+            let sealed = seal_raw(kind, &body_with(3, b"abc", 1024));
+            assert_eq!(
+                open(&key, kind, vault, blob, &sealed),
+                Err(Error::BadPadding),
+                "{kind:?}"
+            );
+        }
+    }
+
     /// The bytes written before the 1 KiB steps, which trial libraries hold:
     /// the hash and trailer are `signed_change_vector`'s as it was then.
     #[test]
-    fn a_change_list_padded_to_16_kib_still_opens_and_verifies() {
+    fn one_of_16_kib_still_opens() {
         const HASH: &str = "da67c04999c810e3f323315412505b65ce5b363304964f7fc5ffc6eb65bb44be";
         const TRAILER: &str = "ca93ac1705187071d67b83c7ff0efe8108e8ec4530575d7726879333dbdabe7ca9fa78984f98abb0c4ac3dc23954128a717f6839e504ad96b74b97175543b95b33cbbda388308903f3aed2267677a8489256944610da884a668a0dde59ab0800";
         let (key, vault, blob) = setup();
@@ -839,7 +849,7 @@ mod tests {
     }
 
     #[test]
-    fn a_cut_or_lengthened_change_list_is_refused() {
+    fn a_cut_or_lengthened_one_is_refused() {
         let (key, vault, blob) = setup();
         let mut rng = SequenceRandomSource::repeated(9);
         let content = vec![0x5Au8; 3000];

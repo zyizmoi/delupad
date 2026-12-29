@@ -45,7 +45,7 @@ const REQ_SIG: &str = "d77f09a4660605d1ac5525eb140f220fd6195d90ff4942daea5da0cc4
 const REQ_PUB: &str = "ca93ac1705187071d67b83c7ff0efe8108e8ec4530575d7726879333dbdabe7c";
 
 /// A list of changes padded to 1 KiB. The vector of the 16 KiB one, which is still read, is in
-/// `envelope.rs` (`a_change_list_padded_to_16_kib_still_opens_and_verifies`), where it can be written.
+/// `envelope.rs` (`one_of_16_kib_still_opens`), where it can be written.
 const CHANGE_HASH: &str = "1a22e55c7a75d082fa121600afa05ab8a0d821a63efdebd66f55179a7bb6db56";
 const CHANGE_TRAILER: &str = "ca93ac1705187071d67b83c7ff0efe8108e8ec4530575d7726879333dbdabe7c511a97c7f5490ba88fff6401812c60d66deefb0e1c44565377ec70235d5e80def3f9c4f6a2cf69625b4ef9d88b50d26d17fcc509e56c4ad615298b0d3e3fbb02";
 const WRAP_KEY_SIGNATURE: &str = "a2dcdd86f3a122474697afe0fb968240a73c9d889fc65e9bb28d88c84ca2162af4c880e07fdc9b73159b5181cfc5260933bf281e5571a466b7ecde4f1308f507";
