@@ -1133,6 +1133,155 @@ fn beta_first_run_creates_the_default_only_on_continue(cx: &mut TestAppContext) 
     crate::design::motion::set_test_level(None);
 }
 
+/// Screen 1 as a phone with no library draws it (`phone_notes`).
+fn open_phone_page(ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
+    open_flow(ws, cx, 1);
+    ws.update(cx, |w, cx| {
+        w.getting_started.awaiting_create = true;
+        w.getting_started.phone = Some(Default::default());
+        cx.notify();
+    });
+}
+
+#[gpui::test]
+fn a_phones_folder_page_has_three_answers_and_fits(cx: &mut TestAppContext) {
+    use crate::getting_started::PhoneState;
+    use crate::phone_notes::LinkError;
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_note(cx);
+    open_phone_page(&ws, cx);
+    for (size, text) in [
+        ((320., 640.), 1.0),
+        ((390., 844.), 1.0),
+        ((320., 640.), 1.6),
+    ] {
+        for state in [
+            PhoneState::Idle,
+            PhoneState::NoFolder,
+            PhoneState::Failed(LinkError::Unreadable),
+            PhoneState::Busy(Some(214)),
+        ] {
+            crate::themes::set_system_text_scale(text);
+            ws.update(cx, |w, cx| w.gs_phone_state(state, cx));
+            draw(cx, &ws, size);
+            let card = card(cx);
+            assert!(cx.debug_bounds("gs-skip").is_none(), "no fourth answer");
+            assert!(cx.debug_bounds("gs-files-sample").is_none());
+            let busy = matches!(state, PhoneState::Busy(_));
+            assert_eq!(cx.debug_bounds("gs-phone-opening").is_some(), busy);
+            assert_eq!(
+                cx.debug_bounds("gs-phone-problem").is_some(),
+                matches!(state, PhoneState::NoFolder | PhoneState::Failed(_))
+            );
+            for id in ["gs-folder-pick", "gs-folder-inside", "gs-next"] {
+                let Some(b) = cx.debug_bounds(id) else {
+                    assert!(busy && id != "gs-next", "{id} at {size:?}");
+                    continue;
+                };
+                assert!(
+                    b.left() >= card.left() && b.right() <= card.right(),
+                    "{id} at {size:?}, text {text}, {state:?}: {b:?} in {card:?}"
+                );
+            }
+        }
+    }
+    crate::themes::set_system_text_scale(1.0);
+    // While the notes are copied in, closing and Continue change nothing.
+    ws.update_in(cx, |w, window, cx| {
+        w.gs_end(window, cx);
+        w.gs_next(window, cx);
+        assert!(w.getting_started.open && w.getting_started.awaiting_create);
+    });
+    crate::design::motion::set_test_level(None);
+}
+
+#[gpui::test]
+fn backing_out_of_the_picker_keeps_the_page_and_makes_nothing(cx: &mut TestAppContext) {
+    use crate::getting_started::PhoneState;
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_note(cx);
+    let target = crate::store::Store::default_dir();
+    open_phone_page(&ws, cx);
+    draw(cx, &ws, (390., 844.));
+    click(cx, "gs-next");
+    cx.simulate_path_prompt_response(|options| {
+        assert!(options.directories && !options.files);
+        None
+    });
+    cx.run_until_parked();
+    let (page, step) = ws.read_with(cx, |w, _| (w.getting_started.phone, w.getting_started.step));
+    let page = page.expect("the phone page");
+    assert_eq!((page.state, step), (PhoneState::NoFolder, 1));
+    // A computer cannot make the phone's folder, so this is also the refusal: no path is
+    // promised from here on.
+    assert!(page.no_promise);
+    assert!(!target.exists());
+    crate::design::motion::set_test_level(None);
+}
+
+#[gpui::test]
+fn closing_a_phones_page_keeps_the_notes_inside_and_says_so(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_note(cx);
+    let target = crate::store::Store::default_dir();
+    open_phone_page(&ws, cx);
+    ws.update_in(cx, |w, window, cx| w.gs_end(window, cx));
+    cx.run_until_parked();
+    draw(cx, &ws, (320., 640.));
+    assert!(crate::store::Store::is_library(&target));
+    assert!(ws.read_with(cx, |w, _| w.inside_line));
+    assert!(cx.debug_bounds("folder-line").is_some());
+    click(cx, "folder-line-hide");
+    assert!(!ws.read_with(cx, |w, _| w.inside_line));
+    let _ = std::fs::remove_dir_all(target.parent().expect("a parent"));
+    crate::design::motion::set_test_level(None);
+}
+
+#[gpui::test]
+fn keeping_the_notes_inside_opens_page_two_without_the_line(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_note(cx);
+    let target = crate::store::Store::default_dir();
+    open_phone_page(&ws, cx);
+    draw(cx, &ws, (390., 844.));
+    click(cx, "gs-folder-inside");
+    cx.run_until_parked();
+    assert!(crate::store::Store::is_library(&target));
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.getting_started.step, 2);
+        assert!(!w.inside_line);
+    });
+    let _ = std::fs::remove_dir_all(target.parent().expect("a parent"));
+    crate::design::motion::set_test_level(None);
+}
+
+#[gpui::test]
+fn a_chosen_folder_joins_the_library_and_opens_page_two(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_note(cx);
+    let mirror = delu_doc::test_dir::test_dir("delu-gs-phone-mirror").join("notes");
+    let tour = crate::phone_notes::start_folder(&mirror, 0).expect("the tutorial goes in");
+    open_phone_page(&ws, cx);
+    ws.update_in(cx, |w, window, cx| {
+        let opened = crate::phone_notes::Opened {
+            mirror: mirror.clone(),
+            tour,
+        };
+        w.gs_phone_opened(Ok(opened), window, cx);
+    });
+    cx.run_until_parked();
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.getting_started.step, 2);
+        assert!(!w.getting_started.awaiting_create);
+        let open = w.entries.iter().find(|e| Some(&e.id) == w.current.as_ref());
+        assert_eq!(
+            open.map(|e| e.title.as_str()),
+            Some(delu_doc::welcome::TOUR)
+        );
+    });
+    crate::design::motion::set_test_level(None);
+}
+
 #[gpui::test]
 fn choose_another_place_creates_notes_under_the_parent(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));

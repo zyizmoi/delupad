@@ -214,6 +214,10 @@ public class MainActivity extends ImeActivity {
     }
 
     // The shared-folder bridge: Rust (src/android/saf.rs) calls these on the activity.
+    public boolean safMakeNotesFolder() { return Saf.makeNotesFolder(); }
+    public boolean safOldAndroid() { return Build.VERSION.SDK_INT < Build.VERSION_CODES.R; }
+    public boolean safReachable(String tree) { return Saf.reachable(this, tree); }
+    public void safStartAt(String uri) { pickerStart = uri; }
     public String safName(String tree) { return Saf.rootName(this, tree); }
     public String safList(String tree) { return Saf.list(this, tree); }
     public boolean safPull(String tree, String docId, String dest) { return Saf.pull(this, tree, docId, dest); }
@@ -227,6 +231,19 @@ public class MainActivity extends ImeActivity {
     public String safSave(String docUri, String src) { return Saf.save(this, docUri, src); }
     // A document the file picker answered with, copied to a file (Rust: src/android/saf.rs `stage`).
     public String safStage(String docUri, String dest, long max) { return Saf.stage(this, docUri, dest, max); }
+
+    // Where the next folder picker opens; the platform's own starting place otherwise.
+    private volatile String pickerStart;
+
+    @Override
+    public void startActivityForResult(Intent intent, int requestCode) {
+        String start = pickerStart;
+        if (start != null && Intent.ACTION_OPEN_DOCUMENT_TREE.equals(intent.getAction())) {
+            pickerStart = null;
+            intent.putExtra(android.provider.DocumentsContract.EXTRA_INITIAL_URI, android.net.Uri.parse(start));
+        }
+        super.startActivityForResult(intent, requestCode);
+    }
 
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {

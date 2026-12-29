@@ -47,6 +47,7 @@ No web release is hosted today: delupad.app serves the project site, whose inter
 
 ## Not a network call
 
+- Android's folder picker is told where to open with a `content://com.android.externalstorage.documents` address (`apps/delu-pad/src/phone_notes.rs`): the phone's own files. The name is in the allowlist, not in the web policy, because the check reads every address in the source.
 - Crash reporting: none. The app writes logs to a local folder only.
 - The "what's new" card (`apps/delu-pad/src/changelog.rs`) is compiled-in text.
 - Build time: cargo, the Android Gradle wrapper and scripts download dependencies on the developer's machine, not in the shipped app. The Linux release image resolves apt packages from `snapshot.ubuntu.com` at a fixed timestamp, and `just linux --distro-matrix` pulls pinned images through `registry-1.docker.io` and `auth.docker.io`. All three are build-time hosts in the allowlist and are never reachable from the product.

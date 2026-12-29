@@ -63,9 +63,84 @@ pub(crate) fn name(tree: &str) -> Result<String> {
     })
 }
 
+/// Makes `Documents/Delupad/notes` with no permission; false where the app may not.
+pub(crate) fn make_notes_folder() -> bool {
+    flag(jni_str!("safMakeNotesFolder"))
+}
+
+/// Android 8 to 10.
+pub(crate) fn old_android() -> bool {
+    flag(jni_str!("safOldAndroid"))
+}
+
+fn flag(method: &'static jni::strings::JNIStr) -> bool {
+    call(|env, act| {
+        Ok(env
+            .call_method(act, method, jni_sig!(() -> bool), &[])
+            .context("a folder question")?
+            .z()?)
+    })
+    .inspect_err(|e| log::warn!("android: {e:#}"))
+    .unwrap_or(false)
+}
+
+/// Where the next folder picker opens (`MainActivity.startActivityForResult`).
+pub(crate) fn start_picker_at(uri: &str) {
+    let done = call(|env, act| {
+        str_call(env, act, &[uri], |env, act, s| {
+            env.call_method(
+                act,
+                jni_str!("safStartAt"),
+                jni_sig!((uri: "java.lang.String") -> void),
+                &[JValue::Object(&s[0])],
+            )
+            .context("safStartAt")
+        })
+        .map(drop)
+    });
+    if let Err(e) = done {
+        log::warn!("android: {e:#}");
+    }
+}
+
+/// Whether the folder's own entry can still be asked for: false when access is gone or the
+/// folder was moved.
+pub(crate) fn reachable(tree: &str) -> bool {
+    call(|env, act| {
+        let r = str_call(env, act, &[tree], |env, act, s| {
+            env.call_method(
+                act,
+                jni_str!("safReachable"),
+                jni_sig!((tree: "java.lang.String") -> bool),
+                &[JValue::Object(&s[0])],
+            )
+            .context("safReachable")
+        })?;
+        Ok(r.z()?)
+    })
+    .unwrap_or(false)
+}
+
+/// The changes of the mirror the folder does not hold; `None` when the mirror cannot be read.
+pub(crate) fn pending(mirror: &Path) -> Option<usize> {
+    let local = scan_local(mirror).ok().flatten()?;
+    Some(read_manifest(mirror).pending(&local))
+}
+
+/// Drops the record of the last sync before a folder is chosen again (`Manifest::forgotten`).
+pub(crate) fn forget(mirror: &Path) -> Result<()> {
+    let record = mirror::record_path(mirror);
+    if !record.exists() {
+        return Ok(());
+    }
+    let local = scan_local(mirror)?.unwrap_or_default();
+    let next = read_manifest(mirror).forgotten(&local);
+    mirror::write_atomic(&record, next.to_string().as_bytes()).context("cannot keep the record")
+}
+
 /// The shared folder's files. An error when the provider could not be read (Java returns null),
 /// so a failed listing is never taken for an empty folder.
-fn list(tree: &str) -> Result<BTreeMap<String, Listed>> {
+pub(crate) fn list(tree: &str) -> Result<BTreeMap<String, Listed>> {
     let text = call(|env, act| {
         let r = str_call(env, act, &[tree], |env, act, s| {
             env.call_method(

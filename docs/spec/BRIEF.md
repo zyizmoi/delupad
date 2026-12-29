@@ -94,7 +94,7 @@ Conflict rules, the same for every method (details in [sync-protocol.md](sync-pr
 | Conflict copies from other tools | Syncthing and Dropbox conflict files are detected and offered the same merge view |
 | Other files | Keep both |
 
-Android cannot watch a shared folder, so it offers app storage synced by git, or a shared folder rescanned whenever the app opens.
+On Android a new person's notes are files in `Documents/Delupad/notes`, or in a folder they pick. Android cannot watch such a folder, so the app works on a mirror of it, writes each save out, and reads the folder again whenever the app opens ([android-notes-folder.md](android-notes-folder.md)). Notes can also be kept inside the app.
 
 ### 3.5 Relations between notes: graph files and frontmatter
 

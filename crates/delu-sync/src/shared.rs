@@ -573,6 +573,39 @@ impl Manifest {
         self.entries.contains_key(rel) && self.unsent.insert(rel.to_owned())
     }
 
+    /// The record to start from when the folder is chosen again: nothing is agreed on, so the next
+    /// rescan is a first sync, which joins the two sides and removes nothing. One thing is kept,
+    /// for each file the old record shows was written here and is not in the folder: what the
+    /// folder's file looked like. While the folder's still looks so, the text here simply goes
+    /// out; if it changed there too, both are kept and ours is sent.
+    #[must_use]
+    pub fn forgotten(&self, local: &BTreeMap<String, Stamp>) -> Self {
+        // A stamp no file has: ours reads as written here.
+        let never = Stamp::new(0, 0);
+        let mut next = Self::default();
+        for (rel, now) in local {
+            if let Some((remote, _)) = self.get(rel)
+                && self.unagreed(rel, *now)
+            {
+                next.set_unsent(rel.as_str(), remote, never);
+            }
+        }
+        next
+    }
+
+    /// How many changes of the mirror `local` the folder does not hold: files written, and files
+    /// removed, since the last sync.
+    pub fn pending(&self, local: &BTreeMap<String, Stamp>) -> usize {
+        let written = local.iter().filter(|(rel, now)| self.unagreed(rel, **now));
+        let removed = self.entries.keys().filter(|rel| !local.contains_key(*rel));
+        written.count() + removed.count()
+    }
+
+    /// Whether the mirror's `rel`, looking like `now`, is not what was agreed on.
+    fn unagreed(&self, rel: &str, now: Stamp) -> bool {
+        self.unsent.contains(rel) || self.get(rel).is_none_or(|(_, was)| was != now)
+    }
+
     fn retain(&mut self, keep: impl Fn(&str) -> bool) {
         self.entries.retain(|rel, _| keep(rel));
         self.unsent.retain(|rel| keep(rel));
@@ -744,6 +777,25 @@ mod tests {
                 Action::Push("c.md".into())
             ]
         );
+    }
+
+    #[test]
+    fn pending_counts_what_the_folder_does_not_hold() {
+        let mut m = synced(&[("same.md", 1, 1), ("edited.md", 1, 1), ("gone.md", 1, 1)]);
+        m.set_unsent("kept.md", s(2), s(2));
+        let local = map(&[
+            ("same.md", 1),
+            ("edited.md", 3),
+            ("kept.md", 2),
+            ("new.md", 4),
+        ]);
+        assert_eq!(m.pending(&local), 4);
+        assert_eq!(Manifest::default().pending(&BTreeMap::new()), 0);
+        // Forgotten, only what was written here is remembered, so nothing reads as deleted.
+        let next = m.forgotten(&local);
+        assert_eq!(next.len(), 2);
+        assert_eq!(next.get("edited.md"), Some((s(1), Stamp::new(0, 0))));
+        assert_eq!(next.get("kept.md"), Some((s(2), Stamp::new(0, 0))));
     }
 
     #[test]
