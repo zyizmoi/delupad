@@ -31,6 +31,10 @@ new device sends anything. Pairing is by typed digits, not by QR.
 - A server that has synced before and does not answer is said so ("Can't reach …") after one
   try. Only an address that no round has finished against is asked again for a minute: a new
   Cloudflare address can answer "not found" at first.
+- A round that moves 100 files or more, up or down, says how far it is on the same line:
+  "Syncing… 1,206 of 2,307 files". The line is drawn again about a hundred times in a round, not
+  for each file, nothing wakes to draw it, and no time left is guessed. A smaller round says only
+  "Syncing…".
 
 ## Words
 

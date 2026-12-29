@@ -478,7 +478,15 @@ impl Workspace {
         } else if p.delu_paused {
             "Paused on this device. Nothing is sent from here.".into()
         } else if n.delu_running || n.delu_waiting {
-            "Syncing\u{2026}".into()
+            match n.delu_shown {
+                Some(at) => format!(
+                    "Syncing\u{2026} {} of {} files",
+                    crate::loading::grouped(at.done),
+                    crate::loading::grouped(at.total)
+                )
+                .into(),
+                None => "Syncing\u{2026}".into(),
+            }
         } else if p.delu_last_sync_secs > 0 {
             super::model::synced_words(
                 &super::model::ago_secs(super::ui::now_secs_pub(), p.delu_last_sync_secs),

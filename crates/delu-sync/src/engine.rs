@@ -836,13 +836,13 @@ pub struct Refusal {
     pub retry_after_secs: Option<u64>,
 }
 
-/// How far a round's upload got. A later round counts the files an earlier
-/// one sent as done, so `done` of `total` goes on rather than starting again.
+/// How far a round has got in moving files, up or down. A later round counts the files an
+/// earlier one sent as done, so an upload goes on rather than starting again.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub struct UploadProgress {
-    /// Files on the server.
+pub struct FileProgress {
+    /// Files moved.
     pub done: usize,
-    /// Files this round set out to have there.
+    /// Files this round set out to move.
     pub total: usize,
 }
 
@@ -856,7 +856,7 @@ pub struct RoundReport {
     /// Change-feed rows processed this round.
     pub pulled: usize,
     /// The files this round set out to upload, when there were any.
-    pub upload: Option<UploadProgress>,
+    pub upload: Option<FileProgress>,
     /// The manifest this round published (or resent), when it published.
     pub published: Option<BlobId>,
     /// Conflicts from the merge planner.
@@ -1149,6 +1149,8 @@ pub struct SyncEngine<'a, V: Vault + Sync, R: RandomSource + Send, H: HistoryHoo
     listed: Vec<RosterEntry>,
     /// What the running round wrote, for [`RoundReport::written`].
     written: Vec<Written>,
+    /// Told how far the running round has got, after every file.
+    progress: Option<&'a (dyn Fn(FileProgress) + Send + Sync)>,
 }
 
 impl<'a, V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'a, V, R, H> {
@@ -1189,6 +1191,18 @@ impl<'a, V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'a,
             folder: None,
             listed: Vec::new(),
             written: Vec::new(),
+            progress: None,
+        }
+    }
+
+    /// Has `told` called as a round moves each file. It runs inside the round: keep it cheap.
+    pub fn set_on_progress(&mut self, told: &'a (dyn Fn(FileProgress) + Send + Sync)) {
+        self.progress = Some(told);
+    }
+
+    fn tell(&self, progress: FileProgress) {
+        if let Some(told) = self.progress {
+            told(progress);
         }
     }
 
@@ -5868,6 +5882,13 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             }
         }
         let mut commits_since_save = 0usize;
+        let mut arriving = FileProgress {
+            done: 0,
+            total: plans
+                .iter()
+                .filter(|plan| !matches!(plan.action, PlannedAction::KeepOurs))
+                .count(),
+        };
         for plan in &plans {
             let copy_path = match &plan.action {
                 PlannedAction::ConflictCopy { copy_path, .. }
@@ -5976,6 +5997,10 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                 copy_path
             };
             let writes = !matches!(plan.action, PlannedAction::KeepOurs);
+            if writes {
+                self.tell(arriving);
+                arriving.done += 1;
+            }
             if !resumed && writes {
                 // What the copy will hold: this device's note set aside,
                 // else the other side's.
@@ -6109,6 +6134,9 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                     .await?;
                 }
             }
+        }
+        if arriving.total > 0 {
+            self.tell(arriving);
         }
         // RC2/RI1: a path whose local hash equals the remote entry gets
         // the remote entry as its base, plan or no plan (the planner
@@ -6462,10 +6490,13 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                 false
             });
         }
-        report.upload = (!to_send.is_empty()).then_some(UploadProgress {
+        report.upload = (!to_send.is_empty()).then_some(FileProgress {
             done: 0,
             total: to_send.len(),
         });
+        if let Some(upload) = report.upload {
+            self.tell(upload);
+        }
         for path in to_send {
             let bytes = match self.local_bytes(path).await {
                 Ok(bytes) => bytes,
@@ -6503,6 +6534,8 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             changed.insert(path.clone(), entry);
             if let Some(upload) = &mut report.upload {
                 upload.done += 1;
+                let upload = *upload;
+                self.tell(upload);
             }
         }
         // A new spelling is published whole or not at all: it must never read as a delete, and

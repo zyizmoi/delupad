@@ -30,7 +30,7 @@ use delu_sync::client::{
     Client, ClientConfig, DeviceIdentity, PreparedVault, RemovedDevice, VaultSession,
 };
 use delu_sync::engine::{
-    HistoryHook, JoinPreview, LibraryDevices, NoopHistory, RoundReport, SyncEngine,
+    FileProgress, HistoryHook, JoinPreview, LibraryDevices, NoopHistory, RoundReport, SyncEngine,
 };
 use serde::{Deserialize, Serialize};
 #[cfg(any(target_family = "wasm", test))]
@@ -1891,6 +1891,17 @@ impl From<&RoundError> for DeluFailure {
     }
 }
 
+/// A round that moves fewer files than this says only "Syncing…": an ordinary one does not
+/// flicker.
+pub(crate) const MANY_FILES: usize = 100;
+
+/// Whether the line is worth drawing again at `at`: about a hundred times in a long round, and
+/// never for each file.
+pub(crate) fn worth_telling(at: FileProgress) -> bool {
+    at.total >= MANY_FILES
+        && (at.done.is_multiple_of((at.total / 100).max(10)) || at.done == at.total)
+}
+
 /// Only a server no round has finished against may be a Cloudflare address that is still
 /// starting. One that has worked and does not answer now is said so after one try.
 pub(crate) fn address_is_new() -> bool {
@@ -1908,6 +1919,7 @@ pub(crate) async fn run_round(
     root: &Path,
     vault_id: VaultId,
     allow_mass_deletes: bool,
+    told: &(dyn Fn(FileProgress) + Send + Sync),
 ) -> Result<RoundReport, RoundError> {
     let mut rng = platform_random();
     let config = client_config(prefs, None);
@@ -1947,6 +1959,7 @@ pub(crate) async fn run_round(
         false,
     );
     engine.set_allow_mass_delete(allow_mass_deletes);
+    engine.set_on_progress(told);
     let result = engine.sync_round().await;
     // Post-round pass (sync-removed-notes §2.3, R3-B1): only when the
     // round landed. An errored or paused round (MassDeletePaused,
@@ -3772,6 +3785,20 @@ mod flow_tests {
                 body: b"error code: 1042\n".to_vec(),
             })))
         }
+    }
+
+    /// The line is drawn again about a hundred times in a long round, and a short one never
+    /// shows a count.
+    #[test]
+    fn a_count_is_told_only_for_many_files_and_not_for_each() {
+        let told = |total| {
+            (0..=total)
+                .filter(|&done| super::worth_telling(super::FileProgress { done, total }))
+                .count()
+        };
+        assert_eq!(told(99), 0);
+        assert_eq!(told(100), 11);
+        assert!((99..=103).contains(&told(2_307)), "{}", told(2_307));
     }
 
     /// Only an address that has never answered is waited for: once a round has finished, a

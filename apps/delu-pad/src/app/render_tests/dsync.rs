@@ -1452,6 +1452,42 @@ mod restored_server {
         assert_eq!(progress, None);
     }
 
+    /// A round with many files says how far it has got, on the line that says "Syncing…", and
+    /// one with few says only that. The count never goes back.
+    #[gpui::test]
+    fn a_long_round_counts_its_files_where_syncing_is_said(cx: &mut TestAppContext) {
+        let _serial = serial_guard();
+        let mut app = App::open(cx);
+        let session = create(&app.http, &app.secrets);
+        app.bind(session.vault_id);
+        app.sync();
+        app.assert_synced();
+        for n in 0..120 {
+            app.write(&format!("Note {n}.md"), "a note\n");
+        }
+        // Every file is sent and the list is told to wait, so the round is held on screen.
+        app.http.server.lock().unwrap().refuse_manifests = Some((429, "rate_limited"));
+        app.sync();
+        let at = app.ws.read_with(app.cx, |w, _| w.sync.native.delu_shown);
+        let at = at.expect("a count");
+        assert!(at.total >= 120, "{at:?}");
+        assert_eq!(at.done, at.total);
+        app.ws.update(app.cx, |w, cx| {
+            w.open_settings(crate::settings::Page::Sync, cx)
+        });
+        listen(app.cx, &app.ws, (1100., TALL));
+        let line = format!("Syncing\u{2026} {} of {} files", at.done, at.total);
+        assert!(
+            said(app.cx).iter().any(|node| node.name.contains(&line)),
+            "{line}"
+        );
+        app.http.server.lock().unwrap().refuse_manifests = None;
+        app.sync();
+        app.assert_synced();
+        let after = app.ws.read_with(app.cx, |w, _| w.sync.native.delu_shown);
+        assert_eq!(after, None);
+    }
+
     /// Rounds that fail while the server cannot be reached, then the wait left
     /// before the next one, in ms.
     fn fail_offline(app: &mut App<'_>, rounds: u32) -> u64 {
