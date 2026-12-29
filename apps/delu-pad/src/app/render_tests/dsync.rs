@@ -1037,7 +1037,7 @@ mod restored_server {
         assert!(read.values().all(|times| *times == 1), "{read:?}");
 
         app.ws.update(app.cx, |w, cx| w.dsync_turn_off(cx));
-        delu_prefs(true, &app.root);
+        let _ = crate::delu_sync::prefs::update(|p| p.delu_enabled = true);
         app.sync();
         app.assert_synced();
         let again = keyring.read();
@@ -1113,11 +1113,13 @@ mod restored_server {
         let _serial = serial_guard();
         let mut app = App::open(cx);
         let session = create(&app.http, &app.secrets);
-        let _ = crate::delu_sync::prefs::update(|p| {
-            p.device = "Apple Virtual Machine 1 in the back room".into();
-        });
         app.bind(session.vault_id);
         app.sync();
+        let field = app.cx.update(|_, cx| cx.global::<SyncUi>().device.clone());
+        field.update(app.cx, |f, cx| {
+            f.set_text("Apple Virtual Machine 1 in the back room", cx);
+        });
+        draw(app.cx, &app.ws, (1100., TALL));
         let shortened = app.cx.debug_bounds("field-shortened").expect("shortened");
         app.cx
             .simulate_click(shortened.center(), gpui::Modifiers::none());
