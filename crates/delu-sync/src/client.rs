@@ -94,6 +94,10 @@ pub enum ClientError {
     /// The server answered outside the protocol (bad JSON, wrong shape).
     #[error("unexpected server response")]
     BadResponse,
+    /// A web page answered, not a sync server: the server was deleted, or
+    /// something in between, such as a hotel's sign-in page, took the request.
+    #[error("no sync server answered at this address")]
+    NoServer,
     /// The other side has not answered yet; poll again later.
     #[error("pairing is still waiting")]
     Pending,
@@ -857,11 +861,17 @@ impl<'a, R: RandomSource + Send> Client<'a, R> {
             let version = response.header("X-Delu-Sync-Version");
             return match version.map(str::parse::<u32>) {
                 Some(Ok(version)) if version >= MIN_SERVER_VERSION => Ok(response),
-                None if !could_be_a_server(&response.body) => Err(ClientError::BadResponse),
+                None if !could_be_a_server(&response.body) => Err(ClientError::NoServer),
                 _ => Err(ClientError::OldServer),
             };
         }
-        let code = refusal_code(response.status, &response.body).ok_or(ClientError::BadResponse)?;
+        let code = refusal_code(response.status, &response.body).ok_or_else(|| {
+            if could_be_a_server(&response.body) {
+                ClientError::BadResponse
+            } else {
+                ClientError::NoServer
+            }
+        })?;
         if code == "vault_deleting"
             && let Ok(body) = serde_json::from_slice::<serde_json::Value>(&response.body)
             && let Some(deleting) = Deleting::read(&body["error"])
@@ -2874,10 +2884,12 @@ mod tests {
             (429, "error code: 1015", Some("rate_limited")),
             (500, "error code: 1101", None),
             (502, "<h1>Bad gateway</h1>", None),
+            // The address of a deleted Worker.
+            (404, "<h1>There is nothing here yet</h1>", None),
         ] {
             let told = match asked(Page(status, page, None)) {
                 Err(ClientError::Rejected { code, .. }) => Some(code),
-                Err(ClientError::BadResponse) => None,
+                Err(ClientError::NoServer) => None,
                 other => panic!("{other:?}"),
             };
             assert_eq!(told.as_deref(), code, "{status} {page}");
@@ -2906,7 +2918,7 @@ mod tests {
     fn a_page_from_the_network_is_not_an_older_server() {
         for page in ["<html>Sign in to Hotel Wi-Fi</html>", "OK", "[1]", "  "] {
             let told = asked(Page(200, page, None));
-            assert!(matches!(told, Err(ClientError::BadResponse)), "{page:?}");
+            assert!(matches!(told, Err(ClientError::NoServer)), "{page:?}");
         }
         for older in ["", r#"{"seq":3}"#] {
             let told = asked(Page(200, older, None));
