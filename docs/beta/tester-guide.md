@@ -42,6 +42,8 @@ There is no in-app updater, so updating means installing the new build over the 
 - **Mac and Linux:** run the one-line installer again.
 - **Android:** download the new `.apk` and install it over the old one (see [Android](#android-experimental)). If Android refuses, [open an issue](https://github.com/zyizmoi/delupad/issues) and wait for an answer **before** you uninstall anything, because uninstalling deletes the notes kept inside the app.
 
+On a Mac, the first start after an update may ask for your password to use the keys Delupad saved. Enter it and press **Always Allow**: with **Allow**, macOS asks again and again.
+
 Then check the stamp in **Settings → About**.
 
 ## Install on macOS by hand (disk image)
