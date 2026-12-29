@@ -16,6 +16,9 @@ use crate::{Config, Http};
 
 /// Cloudflare's "confirm your e-mail first", as people report it; its pages do not list it.
 const UNCONFIRMED: u64 = 10034;
+/// "An account has exceeded the number of Workers allowed."
+/// <https://developers.cloudflare.com/workers/observability/errors/>
+const ACCOUNT_FULL: u64 = 10037;
 
 /// The names the server may take, in this order.
 const NAMES: [&str; 9] = [
@@ -401,6 +404,11 @@ pub(crate) fn page(response: &HttpResponse) -> Option<(Vec<Value>, u64)> {
         Value::Array(items) => Some((items, total.div_ceil(per_page))),
         _ => None,
     }
+}
+
+/// Whether the answer says that the account holds all the Workers it may.
+pub(crate) fn full(response: &HttpResponse) -> bool {
+    error_code(response) == Some(ACCOUNT_FULL)
 }
 
 /// Whether the answer says that the account's e-mail is not confirmed.

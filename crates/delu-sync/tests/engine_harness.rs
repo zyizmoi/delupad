@@ -1407,6 +1407,29 @@ fn the_apps_own_state_in_the_library_is_never_uploaded() {
     assert_eq!(round(&mut pair.a).published, None);
 }
 
+/// A round says how far it has got after every file it moves, sending or taking.
+#[test]
+fn a_round_counts_the_files_it_moves_up_and_down() {
+    let up = Mutex::new(Vec::new());
+    let down = Mutex::new(Vec::new());
+    let on_up = |p: delu_sync::engine::FileProgress| up.lock().unwrap().push((p.done, p.total));
+    let on_down = |p: delu_sync::engine::FileProgress| down.lock().unwrap().push((p.done, p.total));
+    let h = Harness::new();
+    let mut s = Stores::new();
+    let mut pair = synced_pair(&h, &mut s, &["a.md"]);
+    for path in &notes(3) {
+        seed(pair.vault_a, path, format!("the note {path}\n").as_bytes());
+    }
+    pair.a.set_on_progress(&on_up);
+    pair.b.set_on_progress(&on_down);
+    h.wait_a_minute();
+    round(&mut pair.a);
+    round(&mut pair.b);
+    let all = vec![(0, 3), (1, 3), (2, 3), (3, 3)];
+    assert_eq!(*up.lock().unwrap(), all);
+    assert_eq!(*down.lock().unwrap(), all);
+}
+
 /// A first upload larger than the server's per-minute limit: being told to slow
 /// down is a wait with a count that goes on, not a failed round.
 #[test]

@@ -113,21 +113,21 @@ A device that pulls a merge still has the bytes it is about to replace. For each
 | Found in this device's own earlier text | What it means | Label |
 |---|---|---|
 | Exactly one of the two | That one is yours | Yours has no label. The other: "Also from Pixel · 2 min ago" |
-| Both, or neither | Not known | "Two versions", with no device and no "yours" |
+| Both, or neither | Not known | "Different versions", with no device and no "yours" |
 
 - The name comes from the manifest that brought the merge. It already holds the writer's device name, encrypted. With two devices that is always the author of the other version.
-- With three or more, a device that wrote neither version finds neither and says "Two versions".
+- With three or more, a device that wrote neither version finds neither and says "Different versions".
 - A device that wrote one version, where the merge was made by a third, would name the merging device wrongly. So the name is shown only when the library has two devices; otherwise the label is "Also from another device".
 - What was found is kept in the local clash list (`clash-pairs.jsonl`), which only the merging device writes today. It is still never synced.
 - A person's own edit after the last sync is in those bytes too, so a dirty note works the same way.
 - The Git path does the same with the text it had before the merge.
 - "Version A" and "Version B" go, everywhere.
-- A deletion leaves no words to look for. A device whose earlier text does not hold the other version takes the deletion for its own ("You deleted this paragraph") only where the library has two devices and never had a third, a removed one counted. Otherwise it is not known: a wrong "you deleted" is worse than "Two versions" (24 December 2026).
+- A deletion leaves no words to look for. A device whose earlier text does not hold the other version takes the deletion for its own ("You deleted this paragraph") only where the library has two devices and never had a third, a removed one counted. Otherwise it is not known: a wrong "you deleted" is worse than "Different versions" (24 December 2026).
 - Git has no device list, and authors do not tell devices apart: one person may use one author on two computers, or two on one. The Git path says "Also from another device", and never takes a deletion for its own (24 December 2026).
-- A clash left open from a beta, whose list holds only snapshot lines, reads "Two versions". Sync has never been switched on in a release (24 December 2026).
-- Not known, the sheet on a phone is headed "Two versions" and quotes neither. Under "Keep the first" and "Keep the second", in the sheet and in the menu, stand the first words of that version, cut to one line (25 December 2026).
+- A clash left open from a beta, whose list holds only snapshot lines, reads "Different versions". Sync has never been switched on in a release (24 December 2026).
+- Not known, the sheet on a phone is headed "Different versions" and quotes neither. Under "Keep the first" and "Keep the second", in the sheet and in the menu, stand the first words of that version, cut to one line (25 December 2026).
 - Nobody chooses between versions they cannot see. A phone scrolls the pair up clear of its sheet as the sheet opens; a desktop menu opens below the pair where there is room, else under the label (25 December 2026).
-- The list keeps fingerprints of the two versions, so a version edited since, or one in which a rename rewrote a link, reads "Two versions".
+- The list keeps fingerprints of the two versions, so a version edited since, or one in which a rename rewrote a link, reads "Different versions".
 
 On the screen yours comes first, whatever the order in the file. If not known, the order is that of the file.
 

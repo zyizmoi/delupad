@@ -849,7 +849,7 @@ fn block(b: &Block, run: Run, index: usize, at: At<'_>, out: &mut Vec<Spoken>) {
 /// What a screen reader hears for a clash: both of its readings.
 pub(super) fn clash_called(clash: &delu_doc::clash::Clash) -> String {
     format!(
-        "Two versions. {} Or: {}",
+        "Different versions. {} Or: {}",
         clash.side(false),
         clash.side(true)
     )

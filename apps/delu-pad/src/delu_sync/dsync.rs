@@ -30,7 +30,7 @@ use delu_sync::client::{
     Client, ClientConfig, DeviceIdentity, PreparedVault, RemovedDevice, VaultSession,
 };
 use delu_sync::engine::{
-    HistoryHook, JoinPreview, LibraryDevices, NoopHistory, RoundReport, SyncEngine,
+    FileProgress, HistoryHook, JoinPreview, LibraryDevices, NoopHistory, RoundReport, SyncEngine,
 };
 use serde::{Deserialize, Serialize};
 #[cfg(any(target_family = "wasm", test))]
@@ -685,7 +685,7 @@ impl AppHistory {
     /// Records, for each clash pair `after` brought to the note at `path` which read `before`,
     /// which version was this device's (sync-clash-and-caret §2.4): the two versions' hashes and
     /// the other device's name, in the sidecar beside the note's snapshots, never synced.
-    /// Best-effort: without it the pair says "Two versions".
+    /// Best-effort: without it the pair says "Different versions".
     pub(crate) fn record_clash_versions(
         &self,
         path: &str,
@@ -1175,7 +1175,7 @@ pub(crate) struct Ports {
 impl Default for Ports {
     fn default() -> Self {
         #[cfg(not(target_family = "wasm"))]
-        let http = crate::delu_egress::sync_http();
+        let http = crate::delu_egress::sync_http(address_is_new);
         #[cfg(target_family = "wasm")]
         let http = crate::delu_egress::sync_http_web();
         Self {
@@ -1514,6 +1514,15 @@ impl DeluFailure {
                 "Your sync server ran over a Cloudflare limit. Your changes are saved on this device, and Delupad will try again."
                     .to_owned()
             }
+            // A server Delupad made is updated from the device that holds its record.
+            Self::OldServer
+                if host.ends_with(".workers.dev")
+                    && prefs::get().delu_made.as_ref().is_none_or(|made| {
+                        prefs::server_name(&made.address).as_deref() != Some(host)
+                    }) =>
+            {
+                "Your sync server is older than this app. Update it from the device that set it up. Your notes are unchanged.".to_owned()
+            }
             Self::OldServer => delu_sync::client::ClientError::OldServer.to_string(),
             Self::UncheckedKey => {
                 "This server sent a key that Delupad could not check, so syncing stopped. Your notes are unchanged. Check the server address, or ask whoever runs the server."
@@ -1826,6 +1835,7 @@ pub(crate) fn clear_dead_vault_binding(p: &mut prefs::SyncPrefs) {
     p.delu_root = String::new();
     p.delu_vault_origin = String::new();
     p.delu_line = None;
+    p.delu_last_sync_secs = 0;
 }
 
 /// Deletes every sync-state key belonging to `vault_id` (cursor, scan,
@@ -1890,6 +1900,23 @@ impl From<&RoundError> for DeluFailure {
     }
 }
 
+/// A round that moves fewer files than this says only "Syncing…": an ordinary one does not
+/// flicker.
+pub(crate) const MANY_FILES: usize = 100;
+
+/// Whether the line is worth drawing again at `at`: about a hundred times in a long round, and
+/// never for each file.
+pub(crate) fn worth_telling(at: FileProgress) -> bool {
+    at.total >= MANY_FILES
+        && (at.done.is_multiple_of((at.total / 100).max(10)) || at.done == at.total)
+}
+
+/// Only a server no round has finished against may be a Cloudflare address that is still
+/// starting. One that has worked and does not answer now is said so after one try.
+pub(crate) fn address_is_new() -> bool {
+    prefs::get().delu_last_sync_secs == 0
+}
+
 /// One sync round over the library at `root`: pull and merge under the
 /// section 4 rules, then push what changed. Blocking IO stays on the
 /// caller's background executor; the history hook snapshots first.
@@ -1901,6 +1928,7 @@ pub(crate) async fn run_round(
     root: &Path,
     vault_id: VaultId,
     allow_mass_deletes: bool,
+    told: &(dyn Fn(FileProgress) + Send + Sync),
 ) -> Result<RoundReport, RoundError> {
     let mut rng = platform_random();
     let config = client_config(prefs, None);
@@ -1940,6 +1968,7 @@ pub(crate) async fn run_round(
         false,
     );
     engine.set_allow_mass_delete(allow_mass_deletes);
+    engine.set_on_progress(told);
     let result = engine.sync_round().await;
     // Post-round pass (sync-removed-notes §2.3, R3-B1): only when the
     // round landed. An errored or paused round (MassDeletePaused,
@@ -3543,6 +3572,7 @@ pub(crate) mod test_server {
 mod flow_tests {
     use std::sync::{Arc, Mutex};
 
+    use crate::delu_sync::prefs;
     use delu_crypt::{
         PairContext, VaultId, b64_encode, canonical_request, device_fingerprint_text, nonce_text,
         sign_request,
@@ -3767,6 +3797,71 @@ mod flow_tests {
         }
     }
 
+    /// The line is drawn again about a hundred times in a long round, and a short one never
+    /// shows a count.
+    #[test]
+    fn a_count_is_told_only_for_many_files_and_not_for_each() {
+        let told = |total| {
+            (0..=total)
+                .filter(|&done| super::worth_telling(super::FileProgress { done, total }))
+                .count()
+        };
+        assert_eq!(told(99), 0);
+        assert_eq!(told(100), 11);
+        assert!((99..=103).contains(&told(2_307)), "{}", told(2_307));
+    }
+
+    /// An older server can be updated only from the device that holds the record of the
+    /// Cloudflare account it is in: another says so.
+    #[test]
+    fn an_older_server_says_which_device_updates_it() {
+        let host = "delupad-sync.mika.workers.dev";
+        let said = || DeluFailure::OldServer.sentence(host);
+        prefs::update(|p| p.delu_made = None).expect("save");
+        assert!(said().contains("Update it from the device that set it up."));
+        assert!(
+            DeluFailure::OldServer
+                .sentence("sync.example.com")
+                .contains("Update the server"),
+            "a server of one's own"
+        );
+        prefs::update(|p| {
+            p.delu_made = Some(prefs::Made {
+                address: format!("https://{host}"),
+                ..prefs::Made::default()
+            });
+        })
+        .expect("save");
+        assert!(said().contains("Update the server"), "{}", said());
+        prefs::update(|p| p.delu_made = None).expect("save");
+    }
+
+    /// Only an address that has never answered is waited for: once a round has finished, a
+    /// server that does not answer is asked once, and turning sync off or losing the copy makes
+    /// the next address new again.
+    #[test]
+    fn a_server_that_has_synced_here_is_not_waited_for() {
+        let h = Harness::new(CreationGate::Open);
+        let starting = Arc::new(StillStarting {
+            server: h.http.clone(),
+            asked: Mutex::new(0),
+        });
+        let http =
+            crate::delu_egress::waits_for_the_address(starting.clone(), super::address_is_new);
+        let ask = || {
+            *starting.asked.lock().unwrap() = 0;
+            let request = HttpRequest::new(delu_ports::HttpMethod::Get, "https://a.test/v1/x");
+            let answer = futures::executor::block_on(http.send(request)).expect("answer");
+            (answer.status, *starting.asked.lock().unwrap())
+        };
+        prefs::update(|p| p.delu_last_sync_secs = 0).expect("save");
+        assert_eq!(ask().1, 3, "a new address is asked again");
+        prefs::update(|p| p.delu_last_sync_secs = 1).expect("save");
+        assert_eq!(ask(), (404, 1), "one that has worked is asked once");
+        prefs::update(super::clear_dead_vault_binding).expect("save");
+        assert_eq!(ask().1, 3, "what follows it is a new one");
+    }
+
     /// What follows "Done" on a new server: the library is made, the first files go up and a
     /// second device joins.
     #[test]
@@ -3796,7 +3891,7 @@ mod flow_tests {
         assert_eq!(failure_of_client(&error, false), DeluFailure::Unreachable);
 
         // Through the app's wait, nothing fails.
-        let http = crate::delu_egress::waits_for_the_address(Arc::new(starting()));
+        let http = crate::delu_egress::waits_for_the_address(Arc::new(starting()), || true);
         let http = http.as_ref();
         {
             let mut client = a.client_via(http, &h.clock, &mut rng_a, None, "alpha");

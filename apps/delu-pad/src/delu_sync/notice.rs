@@ -161,8 +161,12 @@ impl Workspace {
         let stop = match waiting {
             _ if unknown_version => Some(DeluFailure::UpdateNeeded),
             Some(why) if why.needs_you() => Some(why),
-            // A passing refusal says nothing about a full server.
-            Some(_) if matches!(prefs::delu_stop(), Some(s) if s.why == DeluFailure::ServerFull) => {
+            // A passing refusal says nothing about a full server. A spent day does: nothing
+            // gets through until midnight, and a server still full says so again then.
+            Some(why)
+                if why != DeluFailure::DailyLimit
+                    && matches!(prefs::delu_stop(), Some(s) if s.why == DeluFailure::ServerFull) =>
+            {
                 return;
             }
             Some(DeluFailure::Unreachable) if self.dsync_long_silent() => {
@@ -181,6 +185,11 @@ impl Workspace {
             && self.dsync_long_silent();
         if why.needs_you() || silent {
             self.dsync_set_stop(Some(why.clone()), cx);
+        } else if *why == DeluFailure::DailyLimit
+            && matches!(prefs::delu_stop(), Some(s) if s.why == DeluFailure::ServerFull)
+        {
+            // The day's limit is what stops sync now.
+            self.dsync_set_stop(None, cx);
         }
     }
 

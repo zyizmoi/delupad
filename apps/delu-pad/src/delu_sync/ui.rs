@@ -900,9 +900,18 @@ impl Workspace {
         // Git writes this name into each commit. While Delu Sync lists its devices, the box is
         // in that list.
         if p.enabled && !self.dsync_names_device() {
+            // The box shows the model while it is empty; git is not told that.
+            let empty = prefs::SyncPrefs::default().git_device();
+            let said = if empty == prefs::default_device() {
+                "Git sync writes it into each commit.".to_owned()
+            } else {
+                format!(
+                    "Git sync writes it into each commit. Left empty, it writes \u{201c}{empty}\u{201d}."
+                )
+            };
             let name = box_row(
                 "This device's name",
-                "Git sync writes it into each commit.",
+                said,
                 super::dsync_ui::page_field(
                     "sync-device",
                     &device,
