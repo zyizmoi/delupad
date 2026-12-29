@@ -3460,6 +3460,35 @@ mod restored_server {
             assert!(after.contains(&fingerprint), "{after:#?}");
         }
 
+        /// The round that opening the app starts fetches the list before the Sync page
+        /// was ever drawn.
+        #[gpui::test]
+        fn a_list_fetched_before_the_page_was_drawn_is_on_it(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = App::open(cx);
+            let mut session = create(&app.http, &app.secrets);
+            app.bind(session.vault_id);
+            let phone_secrets = MemorySecretStore::new();
+            pair(
+                &app.http,
+                &app.secrets,
+                &mut session,
+                &phone_secrets,
+                "Pocket phone",
+            );
+            // A restart: the note on screen, and nothing the Sync page kept.
+            open_page(&app.ws, app.cx, "note", false);
+            app.cx.run_until_parked();
+            app.cx.update(|_, cx| {
+                cx.remove_global::<SyncUi>();
+            });
+            app.sync();
+            app.assert_synced();
+            open_page(&app.ws, app.cx, "sync", false);
+            let list = heard(&mut app);
+            assert!(list.iter().any(|name| name == "Pocket phone"), "{list:#?}");
+        }
+
         /// Each device in the list says its name and when it was added. Its safety
         /// code waits behind Show.
         #[gpui::test]
