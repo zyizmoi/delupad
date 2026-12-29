@@ -60,7 +60,7 @@ mod engine;
 #[cfg(not(target_family = "wasm"))]
 mod focus;
 #[cfg(not(target_family = "wasm"))]
-mod native;
+pub(crate) mod native;
 #[cfg(not(target_family = "wasm"))]
 mod scan;
 #[cfg(target_family = "wasm")]

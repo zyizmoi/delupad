@@ -1471,7 +1471,10 @@ impl Workspace {
         }
         // Git sync exists only natively; the browser's sync-now is Delu Sync.
         #[cfg(not(target_family = "wasm"))]
-        self.sync_run(cx);
+        {
+            Self::dsync_ask_again(cx);
+            self.sync_run(cx);
+        }
         #[cfg(target_family = "wasm")]
         self.dsync_run(cx);
     }

@@ -339,7 +339,7 @@ impl Workspace {
         let run = flow.run;
         let job = flow.job;
         let releaser = self.dsync_releaser(cx);
-        let secrets = self.dsync_secrets_arc(cx);
+        let secrets = self.dsync_secrets_asked(cx);
         let library = folder_name(self.sync_library_root().as_deref());
         let flow = cx.global_mut::<Flow>();
         let started = match job {
@@ -404,14 +404,14 @@ impl Workspace {
     /// "Try again" after the keychain refused: only saves.
     fn dsync_cf_save_again(&mut self, cx: &mut Context<Self>) {
         if matches!(cx.default_global::<Flow>().stage, Stage::Keeping { .. }) {
-            let secrets = self.dsync_secrets_arc(cx);
+            let secrets = self.dsync_secrets_asked(cx);
             keep(secrets, cx);
             cx.notify();
             return;
         }
         let ends = Ends {
             releaser: self.dsync_releaser(cx),
-            secrets: self.dsync_secrets_arc(cx),
+            secrets: self.dsync_secrets_asked(cx),
             library: String::new(),
         };
         save(ends, cx);

@@ -23,6 +23,7 @@ use super::watch::LibraryWatch;
 use super::{EmbedPhase, SimilarFiles};
 use crate::app::Workspace;
 use crate::delu_reader::bridge::drive;
+use crate::delu_settings::{KeptIn, Keychain};
 
 /// The soonest the timer comes back to a commit that is due but could not run (a save that
 /// failed, say): a retry every second, not a spin.
@@ -45,19 +46,20 @@ fn test_services() -> (&'static str, &'static str) {
 /// Where the access token lives: the system keychain (service `Delupad sync and git`,
 /// [`delu_native::SYNC_GIT_SERVICE`]; entries left under the legacy `app.delu.pad`
 /// service migrate on first read), or (with no keychain, and in every debug build) this
-/// session only.
+/// session only. The keychain is opened on the first use, and a refusal is held until the
+/// person presses something ([`Secrets::ask_again`]).
 #[derive(Clone)]
 pub(crate) struct Secrets {
     // Shared so a Delu Sync round on GPUI's background executor can hold the same
     // keychain store git sync reads synchronously on the UI thread.
     store: std::sync::Arc<dyn SecretStore + Send + Sync>,
-    /// False when there is no keychain and the token is kept in memory.
-    pub(crate) in_keychain: bool,
+    /// None when secrets are only ever kept in memory.
+    keychain: Option<std::sync::Arc<Keychain>>,
 }
 
 impl Secrets {
-    /// The keychain if there is one, else memory (and `in_keychain` says so). A debug build
-    /// never opens it: see `crate::delu_settings::SESSION_ONLY_DEV`.
+    /// The keychain if there is one, else memory. A debug build never opens it: see
+    /// `crate::delu_settings::SESSION_ONLY_DEV`. Opening touches nothing.
     pub(crate) fn open() -> Self {
         #[cfg(test)]
         let (service, legacy) = test_services();
@@ -66,23 +68,53 @@ impl Secrets {
             delu_native::SYNC_GIT_SERVICE,
             delu_native::SYNC_GIT_LEGACY_SERVICE,
         );
-        if !crate::delu_settings::session_only()
-            && let Ok(s) = delu_native::NativeSecretStore::open_migrating(service, legacy, None)
-        {
-            return Self {
-                store: std::sync::Arc::new(s),
-                in_keychain: true,
-            };
+        if crate::delu_settings::session_only() {
+            return Self::memory();
         }
-        Self::memory()
+        Self::over_keychain(Keychain::for_sync(service, legacy))
+    }
+
+    fn over_keychain(keychain: Keychain) -> Self {
+        let keychain = std::sync::Arc::new(keychain);
+        Self {
+            store: keychain.clone(),
+            keychain: Some(keychain),
+        }
     }
 
     /// Secrets kept in memory (tests, and machines without a keychain).
     pub(crate) fn memory() -> Self {
         Self {
             store: std::sync::Arc::new(MemorySecretStore::new()),
-            in_keychain: false,
+            keychain: None,
         }
+    }
+
+    /// The person pressed something that needs a secret: a refused keychain is asked again.
+    pub(crate) fn ask_again(&self) {
+        if let Some(keychain) = &self.keychain {
+            keychain.ask_again();
+        }
+    }
+
+    /// Where a secret is kept, as far as is known now.
+    pub(crate) fn kept_in(&self) -> KeptIn {
+        self.keychain
+            .as_ref()
+            .map_or(KeptIn::Session, |keychain| keychain.kept_in())
+    }
+
+    /// The look for whether the system has a keychain, when that is not known yet. It reads
+    /// no secret; it talks to the session bus, so it runs off the UI thread.
+    pub(crate) fn keyring_look(&self) -> Option<impl FnOnce() + Send + use<>> {
+        let keychain = self.keychain.clone().filter(|k| k.unsettled())?;
+        Some(move || keychain.look())
+    }
+
+    /// The app's secrets replaced by `keychain` for a test.
+    #[cfg(test)]
+    pub(crate) fn set_for_test(keychain: Keychain, cx: &mut App) {
+        cx.set_global(SharedSecrets(Self::over_keychain(keychain)));
     }
 }
 
@@ -118,6 +150,7 @@ impl Secrets {
         if super::recovery_page::holds_a_key(token) {
             return;
         }
+        self.ask_again();
         let key = delu_git::token_secret_key(remote);
         let _ = if token.is_empty() {
             drive(self.store.delete(&key))
@@ -134,6 +167,7 @@ impl Secrets {
 
     /// Keeps the key text the user chose (checked by `delu_git::check_ssh_key`) in the keychain.
     pub(crate) fn set_ssh_key(&self, remote: &str, pem: &str) {
+        self.ask_again();
         let _ = drive(
             self.store
                 .set(&delu_git::ssh_key_secret_key(remote), SecretValue::new(pem)),
@@ -720,7 +754,7 @@ impl Workspace {
         let next = if n.running || n.delu_running || (delu_on && n.delu_waiting) {
             Status::Syncing
         } else if delu_on && let Some(why) = &n.delu_failed {
-            Status::Failed(super::not_syncing::said(why, &n.delu_returned))
+            Status::Failed(super::not_syncing::said(why, &n.delu_returned, false))
         } else if !git_on && !delu_on {
             Status::Off
         } else if !git_on {
@@ -1229,7 +1263,7 @@ mod tests {
     #[test]
     fn the_token_is_kept_by_host_and_never_in_prefs() {
         let s = Secrets::memory();
-        assert!(!s.in_keychain && s.token("https://github.com/me/n.git").is_none());
+        assert!(s.kept_in() == KeptIn::Session && s.token("https://github.com/me/n.git").is_none());
         s.set_token("https://github.com/me/n.git", "ghp_x");
         assert_eq!(
             s.token("https://github.com/other/r.git").as_deref(),
@@ -1270,7 +1304,7 @@ mod tests {
     #[cfg(all(debug_assertions, not(feature = "personal")))]
     #[test]
     fn a_debug_build_opens_no_keychain() {
-        assert!(!Secrets::open().in_keychain);
+        assert!(Secrets::open().kept_in() == KeptIn::Session);
     }
 
     /// One app-wide sync store: a second window's handle is the same store, so a

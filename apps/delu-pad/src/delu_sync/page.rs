@@ -523,7 +523,11 @@ impl Workspace {
         switch: Option<bool>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let words = said(&why, &self.sync.native.delu_returned);
+        let words = said(
+            &why,
+            &self.sync.native.delu_returned,
+            Self::dsync_until_quit(cx),
+        );
         // On a full server a new copy is what clears it: the words say "Start".
         let full = why == DeluFailure::ServerFull;
         let buttons: Vec<AnyElement> = steps(&why)
@@ -601,17 +605,13 @@ impl Workspace {
     }
 
     fn dsync_step(&mut self, step: Step, cx: &mut Context<Self>) {
+        Self::dsync_ask_again(cx);
         match step {
             Step::TryNow | Step::TryAgain => self.dsync_run_now(cx),
-            Step::Join => {
-                self.dsync_turn_off(cx);
-                self.dsync_join_open(cx);
-            }
-            Step::UseKey => {
-                self.dsync_turn_off(cx);
-                self.dsync_recover_open(cx);
-            }
-            Step::OpenKey => self.dsync_recover_open(cx),
+            // Opening a sheet changes nothing: what stopped sync stands until a join or a
+            // restore goes through.
+            Step::Join => self.dsync_join_open(cx),
+            Step::UseKey | Step::OpenKey => self.dsync_recover_open(cx),
             Step::KeepCopy => self.dsync_cancel_delete(cx),
             Step::TurnOff => {
                 let removed = self.dsync_stop() == Some(DeluFailure::Revoked);

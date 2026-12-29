@@ -398,6 +398,40 @@ impl Workspace {
             .unwrap_or_else(|| std::sync::Arc::new(delu_ports::MemorySecretStore::new()))
     }
 
+    /// The person pressed something: a key store that refused may be asked again.
+    pub(crate) fn dsync_ask_again(cx: &App) {
+        #[cfg(not(target_family = "wasm"))]
+        if let Some(secrets) = super::native::shared_secrets_if_opened(cx) {
+            secrets.ask_again();
+        }
+        #[cfg(target_family = "wasm")]
+        let _ = cx;
+    }
+
+    /// The secrets for something the person pressed. What runs by itself takes
+    /// [`dsync_secrets_arc`](Self::dsync_secrets_arc), which leaves a refusal standing.
+    pub(super) fn dsync_secrets_asked(
+        &mut self,
+        cx: &mut App,
+    ) -> std::sync::Arc<dyn delu_ports::SecretStore + Send + Sync> {
+        Self::dsync_ask_again(cx);
+        self.dsync_secrets_arc(cx)
+    }
+
+    /// Whether keys here are kept only until the app quits.
+    pub(super) fn dsync_until_quit(cx: &App) -> bool {
+        #[cfg(not(target_family = "wasm"))]
+        {
+            super::native::shared_secrets_if_opened(cx)
+                .is_some_and(|s| s.kept_in() == crate::delu_settings::KeptIn::Session)
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            let _ = cx;
+            false
+        }
+    }
+
     /// Whether built-in git sync is running (never on the web, where it does
     /// not exist): Delu Sync rounds step aside for it natively.
     pub(super) fn git_running(&self) -> bool {
@@ -516,7 +550,11 @@ impl Workspace {
         let ui = cx.global::<SyncUi>();
         let err = ui.delu_error.clone().unwrap_or_default();
         let err_el = (!err.is_empty()).then(|| dim(err.clone()).into_any_element());
-        match ui.sheet {
+        let keeps_a_key = matches!(
+            ui.sheet,
+            DeluSheet::Server | DeluSheet::Cloudflare | DeluSheet::Join | DeluSheet::Recover
+        );
+        let content = match ui.sheet {
             DeluSheet::None => None,
             DeluSheet::Server => Some(self.dsync_server_sheet(cx)),
             DeluSheet::Cloudflare => self.dsync_cf_sheet(cx),
@@ -717,7 +755,17 @@ impl Workspace {
                     ),
                 })
             }
-        }
+        };
+        content.map(|mut content| {
+            if keeps_a_key && Self::dsync_until_quit(cx) {
+                let line = crate::delu_settings::until_quit_line("Sync key");
+                content.body.push(
+                    line.debug_selector(|| "sync-key-until-quit".into())
+                        .into_any_element(),
+                );
+            }
+            content
+        })
     }
     /// Whether a Delu Sync dialog is up (the workspace root's focus sync).
     pub(crate) fn dsync_sheet_is_open(&self, cx: &App) -> bool {
@@ -1128,6 +1176,7 @@ impl Workspace {
     }
 
     pub(super) fn dsync_toggle(&mut self, cx: &mut Context<Self>) {
+        Self::dsync_ask_again(cx);
         let root = self.sync_library_root();
         let p = prefs::get();
         let on = root.as_deref().is_some_and(|r| enabled_for_root(&p, r));
@@ -1175,6 +1224,7 @@ impl Workspace {
 
     /// "Resume": sync again after the person paused it for the folder's other sync.
     pub(super) fn dsync_resume(&mut self, cx: &mut Context<Self>) {
+        Self::dsync_ask_again(cx);
         let _ = prefs::update(|q| {
             q.delu_paused = false;
             q.delu_keep_both = true;
@@ -1187,11 +1237,12 @@ impl Workspace {
 
     /// "Sync now": a round at once.
     pub(super) fn dsync_run_now(&mut self, cx: &mut Context<Self>) {
-        // An unchecked key or copy stops the rounds Delupad starts itself; the person may have
-        // seen to the server.
+        Self::dsync_ask_again(cx);
+        // An unchecked key or copy, or a key store that did not open, stops the rounds Delupad
+        // starts itself; the person may have seen to it.
         if matches!(
             self.dsync_stop(),
-            Some(DeluFailure::UncheckedKey | DeluFailure::RootRefused)
+            Some(DeluFailure::UncheckedKey | DeluFailure::RootRefused | DeluFailure::KeyLocked)
         ) {
             self.sync.native.delu_stopped = false;
         }
@@ -1199,6 +1250,7 @@ impl Workspace {
     }
 
     pub(crate) fn dsync_turn_on_begin(&mut self, cx: &mut Context<Self>) {
+        Self::dsync_ask_again(cx);
         let Some(root) = self.sync_library_root() else {
             self.show_toast("Open a library first, then turn Delu Sync on", cx);
             return;
@@ -1601,7 +1653,7 @@ impl Workspace {
         ui.delu_error = None;
         let releaser = self.dsync_releaser(cx);
         let ports = self.dsync_ports();
-        let secrets = self.dsync_secrets_arc(cx);
+        let secrets = self.dsync_secrets_asked(cx);
         let config = ClientConfig {
             server_origin: half.server.clone(),
             device_name: prefs::get().device_name(),
@@ -1937,7 +1989,7 @@ impl Workspace {
             .filter(|id| half != Some(id.to_string()));
         let root = self.sync_library_root();
         let ports = self.dsync_ports();
-        let secrets = self.dsync_secrets_arc(cx);
+        let secrets = self.dsync_secrets_asked(cx);
         let config = self.dsync_config(None);
         cx.spawn(async move |this, cx| {
             let found = off_ui!(cx, async move {
@@ -2384,7 +2436,7 @@ impl Workspace {
         self.sync.native.delu_running = true;
         self.sync.status = Status::Syncing;
         let ports = self.dsync_ports();
-        let secrets = self.dsync_secrets_arc(cx);
+        let secrets = self.dsync_secrets_asked(cx);
         cx.notify();
         cx.spawn(async move |this, cx| {
             let restored = off_ui!(cx, async move {
@@ -2401,7 +2453,7 @@ impl Workspace {
                     crate::logging::write(&format!("Delu Sync restore failed: {e}"));
                     let f = super::dsync::failure_of_engine(&e);
                     w.sync.native.delu_running = false;
-                    w.sync.status = Status::Failed(said(&f, &[]));
+                    w.sync.status = Status::Failed(said(&f, &[], Self::dsync_until_quit(cx)));
                     w.sync.native.delu_failed = Some(f);
                     cx.notify();
                 }
@@ -2689,7 +2741,7 @@ impl Workspace {
                 if more || (held && !unknown) {
                     self.sync.status = Status::Syncing;
                 } else if let Some(why) = n.delu_failed.as_ref().filter(|_| told.is_some()) {
-                    self.sync.status = Status::Failed(said(why, &[]));
+                    self.sync.status = Status::Failed(said(why, &[], Self::dsync_until_quit(cx)));
                 } else if !unknown {
                     let _ = prefs::update(|q| {
                         q.delu_last_sync_secs = at;
@@ -2722,7 +2774,7 @@ impl Workspace {
                     n.delu_busy = 0;
                     n.delu_progress = None;
                     n.delu_shown = None;
-                    self.sync.status = Status::Failed(said(&f, &[]));
+                    self.sync.status = Status::Failed(said(&f, &[], Self::dsync_until_quit(cx)));
                     n.delu_failed = Some(f.clone());
                 }
                 // Before a dead vault's binding is cleared below.
@@ -2742,6 +2794,7 @@ impl Workspace {
                         | DeluFailure::LeftOut
                         | DeluFailure::NewSigner
                         | DeluFailure::KeyLost
+                        | DeluFailure::KeyLocked
                 ) {
                     n.delu_stopped = true;
                 }
@@ -2875,7 +2928,32 @@ impl Workspace {
             self.dsync_releaser(cx).release(owed, cx);
         }
         self.dsync_cf_check_version(cx);
+        self.dsync_look_for_keyring(cx);
         self.dsync_look(cx);
+    }
+
+    /// Finds out whether this system has a keyring, so the sheets can say before sync is
+    /// turned on that its key would last only until quit. Reads no secret.
+    fn dsync_look_for_keyring(&mut self, cx: &mut Context<Self>) {
+        #[cfg(not(target_family = "wasm"))]
+        {
+            // Elsewhere there is always a keychain, and opening this page must not make the
+            // store: the git rows read it once it exists.
+            let secrets = super::native::shared_secrets_if_opened(cx).or_else(|| {
+                crate::delu_settings::keychain_may_be_absent()
+                    .then(|| super::native::shared_secrets(cx))
+            });
+            let Some(look) = secrets.and_then(|secrets| secrets.keyring_look()) else {
+                return;
+            };
+            cx.spawn(async move |this, cx| {
+                cx.background_spawn(async move { look() }).await;
+                let _ = this.update(cx, |_, cx| cx.notify());
+            })
+            .detach();
+        }
+        #[cfg(target_family = "wasm")]
+        let _ = cx;
     }
 
     /// The person did something (a key, a press, a scroll, the Sync page opened): a window in
@@ -3069,7 +3147,7 @@ impl Workspace {
         };
         crate::logging::write("Delu Sync add-device tapped");
         let ports = self.dsync_ports();
-        let secrets = self.dsync_secrets_arc(cx);
+        let secrets = self.dsync_secrets_asked(cx);
         let config = self.dsync_config(None);
         let ui = cx.global_mut::<SyncUi>();
         if ui.busy {
@@ -3399,7 +3477,7 @@ impl Workspace {
         ui.delu_error = None;
         let stamp = ui.poll_gen;
         let ports = self.dsync_ports();
-        let secrets = self.dsync_secrets_arc(cx);
+        let secrets = self.dsync_secrets_asked(cx);
         let config = self.dsync_config(None);
         cx.spawn(async move |this, cx| {
             let result = off_ui!(cx, async move {
@@ -3791,7 +3869,7 @@ impl Workspace {
         let stamp = cx.global::<SyncUi>().poll_gen;
         let root = self.sync_library_root();
         let ports = self.dsync_ports();
-        let secrets = self.dsync_secrets_arc(cx);
+        let secrets = self.dsync_secrets_asked(cx);
         let config = self.dsync_config(None);
         let device_name = prefs::get().device_name();
         cx.spawn(async move |this, cx| {
@@ -3916,6 +3994,8 @@ impl Workspace {
                     Ok(session) => {
                         let vault_id = session.vault_id;
                         let _ = this.update(cx, |w, cx| {
+                            // What stopped the device this was is over.
+                            w.dsync_turn_off(cx);
                             // M5: bind the vault, then consent on this device
                             // before anything uploads (the first round waits
                             // for acceptance in dsync_consent_confirm).
@@ -4024,7 +4104,7 @@ impl Workspace {
         cx.global_mut::<SyncUi>().busy = true;
         let root = self.sync_library_root();
         let ports = self.dsync_ports();
-        let secrets = self.dsync_secrets_arc(cx);
+        let secrets = self.dsync_secrets_asked(cx);
         let config = self.dsync_config(None);
         cx.spawn(async move |this, cx| {
             let made = off_ui!(cx, async move {
@@ -4098,7 +4178,7 @@ impl Workspace {
             return;
         };
         let ports = self.dsync_ports();
-        let secrets = self.dsync_secrets_arc(cx);
+        let secrets = self.dsync_secrets_asked(cx);
         let gone = target.fingerprint.clone();
         cx.spawn(async move |this, cx| {
             let result = off_ui!(cx, async move {
@@ -4166,7 +4246,7 @@ impl Workspace {
         self.sync.native.delu_running = true;
         self.sync.status = Status::Syncing;
         let ports = self.dsync_ports();
-        let secrets = self.dsync_secrets_arc(cx);
+        let secrets = self.dsync_secrets_asked(cx);
         let at = super::ui::now_secs_pub();
         let chosen = target.fingerprint.clone();
         // The device asked for, and those the sheet named with it.
@@ -4248,7 +4328,7 @@ impl Workspace {
             return;
         };
         let ports = self.dsync_ports();
-        let secrets = self.dsync_secrets_arc(cx);
+        let secrets = self.dsync_secrets_asked(cx);
         let config = self.dsync_config(None);
         cx.spawn(async move |this, cx| {
             let date = off_ui!(cx, async move {
@@ -4288,7 +4368,7 @@ impl Workspace {
         };
         cx.global_mut::<SyncUi>().busy = true;
         let ports = self.dsync_ports();
-        let secrets = self.dsync_secrets_arc(cx);
+        let secrets = self.dsync_secrets_asked(cx);
         let config = self.dsync_config(None);
         cx.spawn(async move |this, cx| {
             let result = off_ui!(cx, async move {
@@ -4351,7 +4431,7 @@ impl Workspace {
             return;
         };
         let ports = self.dsync_ports();
-        let secrets = self.dsync_secrets_arc(cx);
+        let secrets = self.dsync_secrets_asked(cx);
         let config = self.dsync_config(None);
         cx.spawn(async move |this, cx| {
             let result = off_ui!(cx, async move {

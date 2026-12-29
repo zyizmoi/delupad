@@ -789,7 +789,10 @@ impl Workspace {
                 .is_some_and(|s| s.token(&p.remote).is_some());
             let keychain_note = if crate::delu_settings::SESSION_ONLY_DEV {
                 " This build keeps it until you quit; no keychain is used.".to_owned()
-            } else if secrets.as_ref().is_some_and(|s| !s.in_keychain) {
+            } else if secrets
+                .as_ref()
+                .is_some_and(|s| s.kept_in() == crate::delu_settings::KeptIn::Session)
+            {
                 " No keychain was found, so it is kept until you quit.".to_owned()
             } else {
                 format!(
@@ -884,7 +887,10 @@ impl Workspace {
                     .sized(ButtonSize::Sm)
                     .label(if busy { "Syncing\u{2026}" } else { "Sync now" })
                     .disabled(busy || p.remote.trim().is_empty())
-                    .on_click(cx.listener(|w, _, _, cx| w.sync_run(cx))),
+                    .on_click(cx.listener(|w, _, _, cx| {
+                        Self::dsync_ask_again(cx);
+                        w.sync_run(cx);
+                    })),
             ));
             let n = self.sync_items().len();
             if n > 0 {

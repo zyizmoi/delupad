@@ -494,7 +494,12 @@ fn keychain_error(err: keyring_core::Error) -> PortError {
         K::TooLong(what, max) => PortError::Io(format!(
             "keychain: {what} is longer than the limit of {max}"
         )),
-        K::NoStorageAccess(e) => PortError::Io(format!("keychain is locked or unreachable: {e}")),
+        // A cancelled or denied prompt arrives as either: the Secret Service says "no access",
+        // the macOS keychain a platform failure.
+        K::NoStorageAccess(e) => {
+            PortError::Locked(format!("keychain is locked or unreachable: {e}"))
+        }
+        K::PlatformFailure(e) => PortError::Locked(format!("keychain did not answer: {e}")),
         K::NotSupportedByStore(m) => PortError::Unsupported(format!("keychain: {m}")),
         other => PortError::Io(format!("keychain: {other}")),
     }
@@ -586,7 +591,7 @@ mod tests {
         cred.set_error(keyring_core::Error::NoStorageAccess("locked".into()));
         let err = block_on(s.get("k")).unwrap_err();
         assert!(
-            matches!(&err, PortError::Io(m) if m.contains("locked")),
+            matches!(&err, PortError::Locked(m) if m.contains("locked")),
             "{err}"
         );
     }

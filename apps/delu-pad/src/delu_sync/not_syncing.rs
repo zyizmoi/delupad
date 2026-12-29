@@ -9,6 +9,15 @@ use delu_sync::client::RemovedDevice;
 use super::dsync::{DeluFailure, UNREADABLE};
 use super::prefs;
 
+/// What this system calls the place it keeps keys in.
+pub(super) const KEY_STORE: &str = if cfg!(target_os = "macos") {
+    "keychain"
+} else if cfg!(target_os = "android") {
+    "key store"
+} else {
+    "keyring"
+};
+
 /// What there is to press on the row.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Step {
@@ -84,6 +93,7 @@ pub(super) fn steps(why: &DeluFailure) -> &'static [Step] {
         F::MassDeletePaused(_) => &[Step::Restore, Step::DeleteEverywhere],
         // The other ways back have rows of their own under "Get back in".
         F::KeyLost => &[Step::TryAgain],
+        F::KeyLocked => &[Step::TryNow],
         F::UpdateNeeded => &[],
         F::Gated
         | F::WrongRecoveryKey
@@ -174,6 +184,9 @@ fn words(why: &DeluFailure, host: &str, synced: Option<&str>, back: &[&str]) -> 
             "This device no longer has its key to the synced copy. Your notes here are unchanged."
                 .to_owned()
         }
+        F::KeyLocked => format!(
+            "Your {KEY_STORE} did not open, so sync is waiting. Your changes are saved here and go out after Try now."
+        ),
         // A wait passes by itself, so this is said only once it has outlasted a retry.
         F::RateLimited { .. } => {
             "Your server is busy. Your changes are kept here. Trying again within a minute."
@@ -198,8 +211,14 @@ fn words(why: &DeluFailure, host: &str, synced: Option<&str>, back: &[&str]) -> 
     }
 }
 
-/// [`words`] for this device as it stands.
-pub(super) fn said(why: &DeluFailure, back: &[RemovedDevice]) -> String {
+/// Why a device whose keys last only until it quits has none after a restart.
+const KEY_UNTIL_QUIT: &str = "This device had no keyring, so its sync key was kept only until you quit. Your notes here are unchanged.";
+
+/// [`words`] for this device as it stands. `until_quit`: keys here are kept only until quit.
+pub(super) fn said(why: &DeluFailure, back: &[RemovedDevice], until_quit: bool) -> String {
+    if until_quit && *why == DeluFailure::KeyLost {
+        return KEY_UNTIL_QUIT.to_owned();
+    }
     let p = prefs::get();
     let synced = (p.delu_last_sync_secs > 0)
         .then(|| super::model::ago_secs(super::ui::now_secs_pub(), p.delu_last_sync_secs));
@@ -219,7 +238,8 @@ mod tests {
     fn every_reason_has_a_sentence_and_the_tables_next_step() {
         use DeluFailure as F;
         use Step::*;
-        let table: [(F, &str, &[Step]); 32] = [
+        let table: [(F, &str, &[Step]); 33] = [
+            (F::KeyLocked, "Your ", &[TryNow]),
             (
                 F::DailyLimit,
                 "You\u{2019}ve reached Cloudflare\u{2019}s free daily limit.",

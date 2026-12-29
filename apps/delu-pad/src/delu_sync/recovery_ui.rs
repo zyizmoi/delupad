@@ -703,7 +703,7 @@ impl Workspace {
         ui.poll_gen += 1;
         let stamp = ui.poll_gen;
         let ports = self.dsync_ports();
-        let secrets = self.dsync_secrets_arc(cx);
+        let secrets = self.dsync_secrets_asked(cx);
         let config = self.dsync_config(None);
         cx.spawn(async move |this, cx| {
             let result = off_ui!(cx, async move {
@@ -801,7 +801,7 @@ impl Workspace {
             .filter_map(|device| device.entry.clone())
             .collect();
         let ports = self.dsync_ports();
-        let secrets = self.dsync_secrets_arc(cx);
+        let secrets = self.dsync_secrets_asked(cx);
         let config = self.dsync_config(None);
         cx.spawn(async move |this, cx| {
             let result = off_ui!(cx, async move {
@@ -818,6 +818,8 @@ impl Workspace {
             .await;
             let _ = this.update(cx, |w, cx| match result {
                 Ok(session) => {
+                    // What stopped the device this was is over.
+                    w.dsync_turn_off(cx);
                     // M5: bind the vault, then consent before the first round.
                     let recovery_f = {
                         let ui = cx.global_mut::<SyncUi>();
@@ -844,14 +846,11 @@ impl Workspace {
                         q.delu_delete_at = 0;
                         q.delu_delete_by_key = false;
                         q.delu_newer_missing = session.newer_missing;
-                        // What stopped the device this was is over.
-                        q.delu_stop = None;
                         half = super::setup_ui::end_half(q);
                     });
                     if let Some(half) = half {
                         releaser.release(half, cx);
                     }
-                    w.sync.native.delu_stopped = false;
                     w.dsync_ask_first_sync(2, cx);
                 }
                 Err(e) => {
@@ -885,7 +884,7 @@ impl Workspace {
         ui.delu_error = None;
         ui.delete_at = None;
         let ports = self.dsync_ports();
-        let secrets = self.dsync_secrets_arc(cx);
+        let secrets = self.dsync_secrets_asked(cx);
         let config = self.dsync_config(None);
         cx.spawn(async move |this, cx| {
             let result = off_ui!(cx, async move {
@@ -959,7 +958,7 @@ impl Workspace {
         ui.working_says = Some("Keeping the synced copy\u{2026}");
         ui.delu_error = None;
         let ports = self.dsync_ports();
-        let secrets = self.dsync_secrets_arc(cx);
+        let secrets = self.dsync_secrets_asked(cx);
         let config = self.dsync_config(None);
         cx.spawn(async move |this, cx| {
             let result = off_ui!(cx, async move {
@@ -1040,7 +1039,7 @@ impl Workspace {
         ui.busy = true;
         ui.delu_error = None;
         let ports = self.dsync_ports();
-        let secrets = self.dsync_secrets_arc(cx);
+        let secrets = self.dsync_secrets_asked(cx);
         let config = self.dsync_config(None);
         cx.spawn(async move |this, cx| {
             let result = off_ui!(cx, async move {

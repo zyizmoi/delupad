@@ -814,7 +814,7 @@ impl Workspace {
         ui.poll_gen += 1;
         let stamp = ui.poll_gen;
         let ports = self.dsync_ports();
-        let secrets = self.dsync_secrets_arc(cx);
+        let secrets = self.dsync_secrets_asked(cx);
         let tried = typed.is_some();
         cx.spawn(async move |this, cx| {
             let server = origin.clone();
