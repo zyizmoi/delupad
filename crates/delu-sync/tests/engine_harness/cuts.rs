@@ -938,3 +938,100 @@ fn notes_of_one_name_published_at_once_all_stay() {
         }
     }
 }
+
+// Review probes (throwaway).
+
+#[test]
+fn a_device_away_over_two_removals_syncs_again() {
+    let mut w = World::new(4);
+    w.write(0, "a.md", "one\n");
+    w.round(0).expect("sent");
+    w.round(1).expect("has it");
+    w.write(0, "a.md", "one\ntwo\n");
+    w.round(0).expect("sent");
+    w.remove(0, 2).expect("removed");
+    w.write(0, "a.md", "one\ntwo\nthree\n");
+    w.round(0).expect("sent");
+    w.remove(0, 3).expect("removed");
+    for _ in 0..3 {
+        w.round(1).expect("goes on");
+    }
+    assert_eq!(w.library(1), w.library(0));
+}
+
+#[test]
+fn a_device_that_only_missed_the_removal_syncs_again() {
+    let mut w = World::new(3);
+    w.write(0, "a.md", "one\n");
+    w.round(0).expect("sent");
+    w.round(1).expect("has it");
+    w.remove(0, 2).expect("removed");
+    for _ in 0..3 {
+        w.round(1).expect("goes on");
+    }
+    assert_eq!(w.library(1), w.library(0));
+}
+
+#[test]
+fn a_switch_of_history_cut_anywhere_is_taken_up_again() {
+    for stops in [false, true] {
+        for after in 0.. {
+            let mut w = World::new(3);
+            w.write(1, "a.md", "one\n");
+            w.round(1).expect("sent");
+            w.round(0).expect("has it");
+            w.remove(0, 2).expect("removed");
+            w.write(0, "a.md", "one\ntwo\n");
+            w.round(0).expect("sent");
+            let fuse = Fuse::after(after, stops);
+            let _ = cut_round(&mut w, 1, &fuse, None);
+            for _ in 0..3 {
+                w.round(1)
+                    .unwrap_or_else(|e| panic!("after {after}, stops {stops}: {e}"));
+            }
+            assert_eq!(w.library(1), w.library(0), "after {after}, stops {stops}");
+            if !fuse.blown.load(Ordering::SeqCst) {
+                break;
+            }
+        }
+    }
+}
+
+/// The last list was stored, its reply was lost, a device was removed, and
+/// sending it again is answered "busy".
+#[test]
+fn a_list_sent_without_an_answer_before_a_removal_is_no_rollback() {
+    let mut w = World::new(3);
+    w.write(1, "a.md", "one\n");
+    w.h.server.lock().unwrap().lose_manifest_reply = true;
+    let _ = w.round(1);
+    w.remove(0, 2).expect("removed");
+    w.h.refuse_manifests(Some((503, "unavailable")));
+    let first = w.round(1);
+    w.h.refuse_manifests(None);
+    let second = w.round(1);
+    let third = w.round(1);
+    assert!(
+        first.is_ok() && second.is_ok() && third.is_ok(),
+        "{first:?} {second:?} {third:?}"
+    );
+}
+
+/// An older app joining, where the feed has a change of a newer version
+/// before the head the adding device gave.
+#[test]
+fn a_new_device_that_meets_a_newer_change_first_asks_for_the_update() {
+    let mut w = World::new(2);
+    w.send_newer(1);
+    let newer = w.rows_after(0).last().expect("a row").1;
+    w.h.server.lock().unwrap().hidden_rows = vec![newer];
+    w.write(0, "a.md", "after\n");
+    w.round(0).expect("sent");
+    let added = w.add(0);
+    w.h.server.lock().unwrap().hidden_rows.clear();
+    let report = w.with(added, |e| futures::executor::block_on(e.sync_round()));
+    assert!(
+        matches!(&report, Ok(report) if report.stopped_unknown_version),
+        "{report:?}"
+    );
+}

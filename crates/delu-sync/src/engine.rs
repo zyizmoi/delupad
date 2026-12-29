@@ -5262,6 +5262,8 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             if let Ok(Some(bytes)) = self.state_store.get(&key).await
                 && let Ok(blob_id) = existing.parse::<BlobId>()
                 && let Ok(node) = self.decode_manifest(blob_id, &bytes)
+                // One of the history before a removal is left behind with it.
+                && node.epoch >= state.history
                 && let Ok((upserts, deletes)) = resent_delta(&graph, &node)
             {
                 apply_resent_delta(
@@ -5378,6 +5380,12 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         if let Some(pin) = &state.head
             && !reachable_from(&graph, &folded.heads).contains(pin)
         {
+            // Reading ended at a change of a newer app, so the pin may be past it: this app
+            // needs the update, and the server has not gone back.
+            if stopped {
+                report.stopped_unknown_version = true;
+                return Ok(report);
+            }
             return Err(EngineError::Rollback);
         }
         // A change this device's notes are built on is never left out: a server
