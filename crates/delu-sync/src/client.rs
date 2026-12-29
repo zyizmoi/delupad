@@ -570,6 +570,34 @@ impl VaultSession {
     }
 }
 
+/// Removes everything this device keeps in `secrets` for `vault_id`. Only for a synced copy that
+/// went with its server: what is deleted here cannot be made again. Every part is tried, and the
+/// first failure is returned.
+///
+/// # Errors
+/// [`ClientError::Transport`] on storage failure.
+pub async fn forget_device(
+    secrets: &(dyn SecretStore + Send + Sync),
+    vault_id: VaultId,
+) -> Result<(), ClientError> {
+    let mut failed = Ok(());
+    // Not "recovering": a restore of this library with another server writes it before this
+    // device is tied there.
+    for part in [
+        "identity",
+        "vault-key",
+        "roster",
+        "removed",
+        "head",
+        "pending",
+        "kept",
+    ] {
+        let deleted = secrets.delete(&secret_key(vault_id, part)).await;
+        failed = failed.and(deleted);
+    }
+    Ok(failed?)
+}
+
 /// The `vault-key` record in the secret store.
 #[derive(serde::Serialize, serde::Deserialize)]
 struct StoredKeys {

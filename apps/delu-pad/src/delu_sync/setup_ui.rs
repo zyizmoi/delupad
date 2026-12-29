@@ -449,9 +449,17 @@ impl Releaser {
         let password = prefs::server_name(address).map(|server| creation_secret_key(&server));
         let vault = vault.parse::<delu_crypt::VaultId>().ok();
         cx.spawn(async move |cx| {
+            // `vault` is set only where the device was tied to the removed server. Asked
+            // again as the keys go: a library tied since keeps them.
+            let keys = vault.filter(|vault| prefs::get().delu_vault_id != vault.to_string());
             off_ui!(cx, async move {
                 if let Some(key) = password {
                     let _ = secrets.delete(&key).await;
+                }
+                if let Some(vault) = keys
+                    && let Err(e) = delu_sync::client::forget_device(secrets.as_ref(), vault).await
+                {
+                    crate::logging::write(&format!("Delu Sync, keys of a removed server: {e}"));
                 }
                 if let Some(vault) = vault {
                     let store = super::dsync::platform_state_store();

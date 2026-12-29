@@ -3460,6 +3460,35 @@ mod restored_server {
             assert!(after.contains(&fingerprint), "{after:#?}");
         }
 
+        /// The round that opening the app starts fetches the list before the Sync page
+        /// was ever drawn.
+        #[gpui::test]
+        fn a_list_fetched_before_the_page_was_drawn_is_on_it(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = App::open(cx);
+            let mut session = create(&app.http, &app.secrets);
+            app.bind(session.vault_id);
+            let phone_secrets = MemorySecretStore::new();
+            pair(
+                &app.http,
+                &app.secrets,
+                &mut session,
+                &phone_secrets,
+                "Pocket phone",
+            );
+            // A restart: the note on screen, and nothing the Sync page kept.
+            open_page(&app.ws, app.cx, "note", false);
+            app.cx.run_until_parked();
+            app.cx.update(|_, cx| {
+                cx.remove_global::<SyncUi>();
+            });
+            app.sync();
+            app.assert_synced();
+            open_page(&app.ws, app.cx, "sync", false);
+            let list = heard(&mut app);
+            assert!(list.iter().any(|name| name == "Pocket phone"), "{list:#?}");
+        }
+
         /// Each device in the list says its name and when it was added. Its safety
         /// code waits behind Show.
         #[gpui::test]
@@ -6928,6 +6957,43 @@ mod restored_server {
             }
         }
     }
+}
+
+/// The page is left open: its times move on by themselves, and stand still with nobody looking.
+#[gpui::test]
+fn the_sync_pages_times_keep_up(cx: &mut TestAppContext) {
+    let _serial = serial_guard();
+    let (ws, cx) = on_the_sync_page(cx);
+    let _ = crate::delu_sync::prefs::update(|p| {
+        p.delu_last_sync_secs = crate::clock::unix_ms() / 1000;
+    });
+    listen(cx, &ws, (1100., TALL));
+    let says = |cx: &mut VisualTestContext, words: &str| {
+        let heard: Vec<String> = said(cx).into_iter().map(|node| node.name).collect();
+        assert!(
+            heard.iter().any(|name| name == words),
+            "{words}: {heard:#?}"
+        );
+    };
+    // Nothing is pressed or drawn from here on but what the page asks for itself.
+    let wait = |cx: &mut VisualTestContext, secs| {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(secs));
+        cx.run_until_parked();
+    };
+    says(cx, "Synced just now");
+    wait(cx, 60);
+    says(cx, "Synced 1 min ago");
+    wait(cx, 60);
+    says(cx, "Synced 2 min ago");
+
+    let window = cx.update(|window, _| window.window_handle());
+    cx.simulate_window_visibility_change(window, gpui::WindowVisibility::Hidden);
+    wait(cx, 600);
+    says(cx, "Synced 2 min ago");
+    cx.simulate_window_visibility_change(window, gpui::WindowVisibility::Visible);
+    cx.run_until_parked();
+    says(cx, "Synced 12 min ago");
 }
 
 /// Every sheet, by the number `dsync_show_for_test` knows it by.

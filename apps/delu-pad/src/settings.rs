@@ -4440,7 +4440,7 @@ impl Workspace {
             let body = match page {
                 Page::General => self.general_page(cx),
                 Page::Appearance => self.appearance_page(cx),
-                Page::Sync => self.sync_page(cx),
+                Page::Sync => self.sync_page(window, cx),
                 Page::Shortcuts => self.shortcut_settings(cx),
                 #[cfg(not(target_family = "wasm"))]
                 Page::Sharing => self.sharing_page(cx),

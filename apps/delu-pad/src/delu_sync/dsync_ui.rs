@@ -3009,10 +3009,10 @@ impl Workspace {
             })
             .await;
             let _ = this.update(cx, |_w, cx| {
-                // Settings may never have been opened this run (the round that
-                // triggered this refresh runs on app start): no SyncUi global
-                // exists yet, and the group creates it on first draw.
-                if !devices.is_empty() && still_tied(vault_id) && cx.has_global::<SyncUi>() {
+                // The round that opening the app starts gets here before the page was ever
+                // drawn: the list is kept for it.
+                if !devices.is_empty() && still_tied(vault_id) {
+                    super::ui::ensure_ui(cx);
                     cx.global_mut::<SyncUi>().devices = devices;
                 }
                 cx.notify();

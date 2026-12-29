@@ -594,6 +594,65 @@ pub(crate) fn now_secs_pub() -> u64 {
     now_secs()
 }
 
+/// The one wake-up of the Sync page's times. It is element state of the page: leaving the page
+/// drops it, and the timer with it.
+#[derive(Default)]
+struct TimesTick {
+    /// The Unix second it wakes at.
+    armed: Option<(u64, Task<()>)>,
+    _visibility: Option<Subscription>,
+}
+
+/// Draws the Sync page again when one of its times ("Synced 3 min ago", "Added yesterday") can
+/// say something else. A window nobody sees has no timer; coming back draws the page, so what it
+/// shows is right again, also after the computer slept.
+fn keep_times_right(window: &mut Window, cx: &mut Context<Workspace>) {
+    let tick = window.use_keyed_state("sync-times", cx, |window, cx: &mut Context<TimesTick>| {
+        let tick = cx.weak_entity();
+        let visibility = window.observe_window_visibility(move |_, _, cx| {
+            let _ = tick.update(cx, |tick, cx| {
+                tick.armed = None;
+                cx.notify();
+            });
+        });
+        TimesTick {
+            armed: None,
+            _visibility: Some(visibility),
+        }
+    });
+    let p = prefs::get();
+    let now_ms = crate::clock::unix_ms();
+    let now = now_ms / 1000;
+    let added = cx
+        .global::<SyncUi>()
+        .devices
+        .iter()
+        .filter_map(|d| d.added_ms);
+    let due = [p.delu_last_sync_secs, p.last_sync_secs]
+        .into_iter()
+        .chain(added.map(|ms| ms / 1000))
+        .filter_map(|then| crate::ui::when_changes_in(now, then))
+        .min()
+        .filter(|_| window.is_visible())
+        .map(|wait| now + wait);
+    tick.update(cx, |tick, cx| {
+        if tick.armed.as_ref().map(|(at, _)| *at) == due {
+            return;
+        }
+        tick.armed = due.map(|at| {
+            let wait = std::time::Duration::from_millis((at * 1000).saturating_sub(now_ms));
+            let task = cx.spawn(async move |tick, cx| {
+                cx.background_executor().timer(wait).await;
+                let _ = tick.update(cx, |tick, cx| {
+                    tick.armed = None;
+                    cx.notify();
+                });
+            });
+            (at, task)
+        });
+    });
+}
+
 /// Git sync's group on the Sync page, as design/mockup-sync-settings.html words it.
 pub(crate) const GIT_GROUP: &str = "With git instead";
 /// Its first row.
@@ -670,8 +729,9 @@ impl Workspace {
     }
 
     /// Settings › Sync: Delu Sync, then git sync as the last group.
-    pub(crate) fn sync_page(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn sync_page(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         ensure_ui(cx);
+        keep_times_right(window, cx);
         div()
             .w_full()
             .flex()

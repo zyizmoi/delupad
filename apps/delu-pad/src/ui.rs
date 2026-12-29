@@ -860,6 +860,35 @@ pub(crate) fn when_at(now: u64, then: u64) -> String {
     }
 }
 
+/// Seconds from `now` until [`when_at`] says something else for `then`: what a page that shows it
+/// waits before it draws again. `None` when the words are fixed.
+pub(crate) fn when_changes_in(now: u64, then: u64) -> Option<u64> {
+    if then == 0 {
+        return None;
+    }
+    if then > now {
+        return Some(then - now);
+    }
+    let age = now - then;
+    if age < 3600 {
+        return Some(60 - age % 60);
+    }
+    let (year, month, day, hour, minute) = civil(now);
+    let today = days_from_civil(year, month, day);
+    let midnight = 86_400 - (u64::from(hour) * 3600 + u64::from(minute) * 60 + now % 60);
+    let (then_year, then_month, then_day, _, _) = civil(then);
+    match today - days_from_civil(then_year, then_month, then_day) {
+        0 => Some(midnight.min(3600 - age % 3600)),
+        1..=6 => Some(midnight),
+        // A date without its year gets one at the new year.
+        _ if then_year == year => {
+            let days = days_from_civil(year + 1, 1, 1) - today;
+            Some(midnight + u64::try_from(days - 1).unwrap_or(0) * 86_400)
+        }
+        _ => None,
+    }
+}
+
 /// [`when_at`] with the process's clock, for callers that only hold a timestamp.
 pub(crate) fn when(then: u64) -> String {
     when_at(crate::time::now(), then)
@@ -1381,7 +1410,7 @@ pub fn header_icon(id: &'static str, name: &'static str) -> crate::design::Butto
 }
 #[cfg(test)]
 mod tests {
-    use super::when_at;
+    use super::{when_at, when_changes_in};
 
     /// F15: one short-date ladder for every list, header and phone row. Explicit local wall-clock
     /// times make the midnight cases stable; `civil` uses the process's local offset.
@@ -1413,6 +1442,29 @@ mod tests {
             "2 days ago"
         );
         assert_eq!(when_at(now, 0), "");
+    }
+
+    #[test]
+    fn when_changes_in_is_the_next_second_the_words_differ() {
+        let at = |y, m, d, h, mi| delu_doc::time::local_to_unix(y, m, d, h, mi) as u64;
+        let then = at(2026, 12, 10, 10, 0);
+        for now in [
+            then,
+            then + 61,
+            then + 59 * 60 + 30,
+            then + 5 * 3600 + 7,
+            at(2026, 12, 10, 23, 59) + 30,
+            at(2026, 12, 11, 8, 0),
+            at(2026, 12, 14, 8, 0),
+            at(2026, 12, 20, 8, 0),
+        ] {
+            let wait = when_changes_in(now, then).expect("the words change");
+            let said = when_at(now, then);
+            assert_eq!(when_at(now + wait - 1, then), said, "{said} at {now}");
+            assert_ne!(when_at(now + wait, then), said, "{said} at {now}");
+        }
+        assert_eq!(when_changes_in(at(2027, 1, 5, 8, 0), then), None);
+        assert_eq!(when_changes_in(then, 0), None);
     }
 }
 
