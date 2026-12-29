@@ -2298,6 +2298,23 @@ pub(crate) struct Keychain {
     fell_back: std::sync::atomic::AtomicBool,
     /// A keychain answered after the fall back and the key state has not been told yet.
     came_back: std::sync::atomic::AtomicBool,
+    /// Only the sync and git store holds a refusal (the AI keys' automatic callers hold
+    /// their own, in [`KeyState`]).
+    refusal: Option<Refusal>,
+}
+
+/// The one owner of "the key store refused or was cancelled" for the sync and git secrets.
+/// Once it has, the system is not asked again until the person presses something
+/// ([`Keychain::ask_again`]): a prompt that is cancelled must stay cancelled, whatever
+/// runs by itself (focus, leaving, a timer, quitting, news from the server).
+#[cfg(not(target_family = "wasm"))]
+#[derive(Default)]
+struct Refusal {
+    /// One question at a time: a second caller waits for the first answer instead of
+    /// putting a second prompt behind the first.
+    asking: std::sync::Mutex<()>,
+    /// Why the store last refused, until the person asks again.
+    why: std::sync::Mutex<Option<String>>,
 }
 
 /// [`Keychain::found`]: nothing has asked yet.
@@ -2328,7 +2345,75 @@ impl Keychain {
             holding: std::sync::atomic::AtomicBool::new(false),
             fell_back: std::sync::atomic::AtomicBool::new(false),
             came_back: std::sync::atomic::AtomicBool::new(false),
+            refusal: None,
         }
+    }
+
+    /// The keychain holding the sync and git secrets, under `service` (entries left under
+    /// `legacy` move on first read), which holds a refusal (see [`Refusal`]).
+    pub(crate) fn for_sync(service: &'static str, legacy: &'static str) -> Self {
+        Self::new(system_keychain(service, legacy), keychain_may_be_absent()).holding_refusals()
+    }
+
+    fn holding_refusals(mut self) -> Self {
+        self.refusal = Some(Refusal::default());
+        self
+    }
+
+    /// A refusing or counting `store` as the sync keychain, for the tests of what a
+    /// refusal stops.
+    #[cfg(test)]
+    pub(crate) fn for_sync_over(store: std::sync::Arc<dyn SecretStore + Send + Sync>) -> Self {
+        Self::new(Box::new(move || Ok(store.clone())), false).holding_refusals()
+    }
+
+    /// A desktop with no keyring service, for the tests of what is said there.
+    #[cfg(test)]
+    pub(crate) fn without_a_service() -> Self {
+        Self::new(Box::new(|| Err(OpenFailure::NoService)), true).holding_refusals()
+    }
+
+    /// The person pressed something that needs a secret: the system may be asked again.
+    pub(crate) fn ask_again(&self) {
+        if let Some(refusal) = &self.refusal {
+            *refusal
+                .why
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+        }
+    }
+
+    /// Runs `call` on the opened store unless a refusal is held, and holds one it answers
+    /// with. The system's stores answer on the first poll.
+    fn unless_refused<T>(
+        &self,
+        refusal: &Refusal,
+        saving: bool,
+        call: impl FnOnce(&(dyn SecretStore + Send + Sync)) -> Option<Result<T, delu_ports::PortError>>,
+    ) -> Result<T, delu_ports::PortError> {
+        use std::sync::PoisonError;
+        let _asking = refusal
+            .asking
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let held = || refusal.why.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(why) = held().clone() {
+            return Err(delu_ports::PortError::Locked(why));
+        }
+        let got = self.opened(saving).and_then(|opened| {
+            call(opened.store.as_ref())
+                .unwrap_or_else(|| Err(delu_ports::PortError::Io("keychain: no answer".into())))
+        });
+        if let Err(delu_ports::PortError::Locked(why)) = &got {
+            *held() = Some(why.clone());
+        }
+        got
+    }
+
+    /// Opens the keychain if nothing has, reading no secret. One that does not answer is
+    /// asked again at the next use.
+    pub(crate) fn look(&self) {
+        drop(self.opened(false));
     }
 
     /// The store to use, `saving` a key into it or not. One caller opens at a time, so a
@@ -2370,7 +2455,7 @@ impl Keychain {
                         self.came_back.store(true, SeqCst);
                     }
                     self.found.store(KEYCHAIN, SeqCst);
-                    return Err(delu_ports::PortError::Io(why));
+                    return Err(delu_ports::PortError::Locked(why));
                 }
             },
         };
@@ -2382,7 +2467,7 @@ impl Keychain {
     }
 
     /// Where keys are kept, as far as is known. Never waits for an open in progress.
-    fn kept_in(&self) -> KeptIn {
+    pub(crate) fn kept_in(&self) -> KeptIn {
         match self.found.load(std::sync::atomic::Ordering::SeqCst) {
             MEMORY => KeptIn::Session,
             UNASKED if self.may_be_absent => KeptIn::Unknown,
@@ -2392,7 +2477,7 @@ impl Keychain {
 
     /// Whether asking the system could change the answer: not asked yet, or no keychain and
     /// nothing held in memory. Only where a keychain can be absent at all.
-    fn unsettled(&self) -> bool {
+    pub(crate) fn unsettled(&self) -> bool {
         use std::sync::atomic::Ordering::SeqCst;
         self.may_be_absent
             && match self.found.load(SeqCst) {
@@ -2409,20 +2494,41 @@ impl SecretStore for Keychain {
         &'a self,
         key: &'a str,
     ) -> delu_ports::PortFuture<'a, Result<Option<SecretValue>, delu_ports::PortError>> {
-        Box::pin(async move { self.opened(false)?.store.get(key).await })
+        Box::pin(async move {
+            match &self.refusal {
+                Some(refusal) => self.unless_refused(refusal, false, |store| {
+                    crate::delu_reader::bridge::drive(store.get(key))
+                }),
+                None => self.opened(false)?.store.get(key).await,
+            }
+        })
     }
     fn set<'a>(
         &'a self,
         key: &'a str,
         value: SecretValue,
     ) -> delu_ports::PortFuture<'a, Result<(), delu_ports::PortError>> {
-        Box::pin(async move { self.opened(true)?.store.set(key, value).await })
+        Box::pin(async move {
+            match &self.refusal {
+                Some(refusal) => self.unless_refused(refusal, true, |store| {
+                    crate::delu_reader::bridge::drive(store.set(key, value))
+                }),
+                None => self.opened(true)?.store.set(key, value).await,
+            }
+        })
     }
     fn delete<'a>(
         &'a self,
         key: &'a str,
     ) -> delu_ports::PortFuture<'a, Result<(), delu_ports::PortError>> {
-        Box::pin(async move { self.opened(false)?.store.delete(key).await })
+        Box::pin(async move {
+            match &self.refusal {
+                Some(refusal) => self.unless_refused(refusal, false, |store| {
+                    crate::delu_reader::bridge::drive(store.delete(key))
+                }),
+                None => self.opened(false)?.store.delete(key).await,
+            }
+        })
     }
 }
 
@@ -2555,23 +2661,7 @@ impl Secrets {
                 delu_native::AI_KEYS_SERVICE,
                 delu_native::AI_KEYS_LEGACY_SERVICE,
             );
-            let open: OpenKeychain = Box::new(move || {
-                delu_native::NativeSecretStore::open_migrating(service, legacy, None)
-                    .map(|s| {
-                        std::sync::Arc::new(s) as std::sync::Arc<dyn SecretStore + Send + Sync>
-                    })
-                    .map_err(|e| {
-                        // Only a desktop Linux session without a Secret Service has no
-                        // keychain to ask. Anywhere else a failed open is a keychain that
-                        // did not answer, and is asked again.
-                        if e.is_no_keychain_service() && keychain_may_be_absent() {
-                            OpenFailure::NoService
-                        } else {
-                            OpenFailure::Unreachable(e.to_string())
-                        }
-                    })
-            });
-            return Self::native(open, keychain_may_be_absent());
+            return Self::native(system_keychain(service, legacy), keychain_may_be_absent());
         }
         Self::memory()
     }
@@ -2687,10 +2777,29 @@ impl Secrets {
     }
 }
 
+/// How the system keychain is opened for one pair of service names.
+#[cfg(not(target_family = "wasm"))]
+fn system_keychain(service: &'static str, legacy: &'static str) -> OpenKeychain {
+    Box::new(move || {
+        delu_native::NativeSecretStore::open_migrating(service, legacy, None)
+            .map(|s| std::sync::Arc::new(s) as std::sync::Arc<dyn SecretStore + Send + Sync>)
+            .map_err(|e| {
+                // Only a desktop Linux session without a Secret Service has no keychain to
+                // ask. Anywhere else a failed open is a keychain that did not answer, and is
+                // asked again.
+                if e.is_no_keychain_service() && keychain_may_be_absent() {
+                    OpenFailure::NoService
+                } else {
+                    OpenFailure::Unreachable(e.to_string())
+                }
+            })
+    })
+}
+
 /// Whether this platform may have no keychain service to talk to: a desktop Linux session
 /// without a Secret Service. Every other platform's keychain is always there.
 #[cfg(not(target_family = "wasm"))]
-fn keychain_may_be_absent() -> bool {
+pub(crate) fn keychain_may_be_absent() -> bool {
     cfg!(any(
         target_os = "linux",
         target_os = "freebsd",
@@ -4106,7 +4215,7 @@ fn ink(t: Token) -> Hsla {
 /// minimum, so a long sentence would stay on one line and run off the edge.
 /// The debug selector is the text itself: the QA probes find these lines by
 /// their words.
-fn until_quit_line(what: &str) -> Div {
+pub(crate) fn until_quit_line(what: &str) -> Div {
     row_text(format!("{what} kept until you quit"))
         .text_size(px(12.5))
         .line_height(px(18.))

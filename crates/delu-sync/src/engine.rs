@@ -91,9 +91,17 @@ fn keys_error(error: ClientError) -> EngineError {
     }
 }
 
+/// Whether `listed` still gives this device a name it no longer has.
+fn renamed(identity: &crate::client::DeviceIdentity, listed: &[RosterEntry], name: &str) -> bool {
+    let own = device_fingerprint_text(&identity.ed_pub());
+    listed
+        .iter()
+        .any(|entry| entry.fingerprint == own && entry.name != name)
+}
+
 /// Whether two device lists name the same devices with the same keys. Names
-/// may differ: a device renames itself. A changed key is put right by
-/// publishing the list again.
+/// may differ: a device renames only itself ([`renamed`]). A changed key is put
+/// right by publishing the list again.
 fn same_devices(a: &[RosterEntry], b: &[RosterEntry]) -> bool {
     a.len() == b.len()
         && a.iter().all(|x| {
@@ -4214,7 +4222,8 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
     }
 
     /// The device list this device would publish over `listed`: those, the
-    /// ones it approved itself and itself, without any that were removed.
+    /// ones it approved itself and itself, without any that were removed. A
+    /// device names itself: the name listed for another one stays.
     async fn list_to_publish(
         &mut self,
         listed: &[RosterEntry],
@@ -4228,7 +4237,13 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                 .iter_mut()
                 .find(|r| r.fingerprint == entry.fingerprint)
             {
-                Some(existing) => existing.replace_with(entry.clone()),
+                Some(existing) => {
+                    let listed_name = std::mem::take(&mut existing.name);
+                    existing.replace_with(entry.clone());
+                    if existing.fingerprint != own.fingerprint && !listed_name.is_empty() {
+                        existing.name = listed_name;
+                    }
+                }
                 None => roster.push(entry.clone()),
             }
         }
@@ -6739,11 +6754,17 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         // A device joined or was removed: only a snapshot carries the list.
         let roster = self.list_to_publish(&remote.roster).await?;
         let list_differs = !same_devices(&roster, &remote.roster);
+        let renamed = renamed(
+            &self.session.identity,
+            &remote.roster,
+            &self.config.device_name,
+        );
         if !delta_upserts.is_empty()
             || !delta_deletes.is_empty()
             || !names.is_empty()
             || merge_needed
             || list_differs
+            || renamed
         {
             let published = self
                 .publish_manifest(
@@ -6755,7 +6776,7 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                     &delta_upserts,
                     &delta_deletes,
                     (names, left_out),
-                    prune_stalled || list_differs,
+                    prune_stalled || list_differs || renamed,
                 )
                 .await;
             let (published, hash, roster, since) = match published {

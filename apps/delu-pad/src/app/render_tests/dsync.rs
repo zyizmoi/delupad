@@ -655,13 +655,16 @@ pub(super) fn press(cx: &mut VisualTestContext, ws: &Entity<Workspace>, name: &'
 /// The three presses of a restored server, each one clicked in the Settings
 /// page against the sync server in memory.
 mod restored_server {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
 
+    use crate::delu_settings::Keychain;
+    use crate::delu_sync::native::Secrets;
     use delu_crypt::{PairContext, VaultId};
     use delu_doc::editor::core::{Pos, Selection};
     use delu_ports::{
-        MemorySecretStore, MemorySyncStateStore, MemoryVault, SequenceRandomSource, Vault as _,
-        VaultPath,
+        MemorySecretStore, MemorySyncStateStore, MemoryVault, PortError, PortFuture, SecretStore,
+        SecretValue, SequenceRandomSource, Vault as _, VaultPath,
     };
     use delu_sync::client::{Client, ClientConfig, DeviceIdentity, VaultSession};
     use delu_sync::engine::{NoopHistory, SyncEngine};
@@ -850,6 +853,185 @@ mod restored_server {
         /// Clicks a button, scrolling the page to it first.
         fn press(&mut self, name: &'static str) {
             press(self.cx, &self.ws, name);
+        }
+    }
+
+    /// A key store that works until it is told to refuse, as a locked keyring whose
+    /// password prompt is cancelled. Every call that reaches it is one prompt.
+    #[derive(Default)]
+    struct Keyring {
+        held: MemorySecretStore,
+        refuses: AtomicBool,
+        asked: AtomicUsize,
+    }
+
+    impl Keyring {
+        fn asked(&self) -> usize {
+            self.asked.load(Ordering::SeqCst)
+        }
+
+        fn refuse(&self, on: bool) {
+            self.refuses.store(on, Ordering::SeqCst);
+        }
+
+        fn refused<T: 'static>(&self) -> Option<PortFuture<'static, Result<T, PortError>>> {
+            self.asked.fetch_add(1, Ordering::SeqCst);
+            self.refuses.load(Ordering::SeqCst).then(|| {
+                Box::pin(async { Err(PortError::Locked("prompt dismissed".into())) })
+                    as PortFuture<'static, _>
+            })
+        }
+    }
+
+    impl SecretStore for Keyring {
+        fn get<'a>(
+            &'a self,
+            key: &'a str,
+        ) -> PortFuture<'a, Result<Option<SecretValue>, PortError>> {
+            self.refused().unwrap_or_else(|| self.held.get(key))
+        }
+        fn set<'a>(
+            &'a self,
+            key: &'a str,
+            value: SecretValue,
+        ) -> PortFuture<'a, Result<(), PortError>> {
+            self.refused().unwrap_or_else(|| self.held.set(key, value))
+        }
+        fn delete<'a>(&'a self, key: &'a str) -> PortFuture<'a, Result<(), PortError>> {
+            self.refused().unwrap_or_else(|| self.held.delete(key))
+        }
+    }
+
+    /// The prompt that was cancelled stays cancelled: nothing that runs by itself reads
+    /// the key again, and one press asks once.
+    #[gpui::test]
+    fn a_cancelled_keyring_prompt_stays_cancelled(cx: &mut TestAppContext) {
+        let _serial = serial_guard();
+        let keyring = Arc::new(Keyring::default());
+        let mut app = App::open(cx);
+        let session = create(&app.http, &keyring.held);
+        let store = keyring.clone();
+        app.ws.update(app.cx, |w, cx| {
+            Secrets::set_for_test(Keychain::for_sync_over(store), cx);
+            w.sync.native.delu_secrets = None;
+        });
+        app.bind(session.vault_id);
+        app.sync();
+        app.assert_synced();
+        keyring.refuse(true);
+        let before = keyring.asked();
+        app.write("Other.md", "written while locked\n");
+        app.sync();
+        assert_eq!(keyring.asked(), before + 1, "one prompt");
+        let why = |app: &mut App<'_>| app.ws.read_with(app.cx, |w, _| w.dsync_stop());
+        assert_eq!(why(&mut app), Some(DeluFailure::KeyLocked));
+        listen(app.cx, &app.ws, (1100., TALL));
+        let tree = said(app.cx);
+        assert!(
+            tree.iter().any(|node| node.name.contains("did not open")),
+            "{tree:#?}"
+        );
+
+        // Focus, leaving, typing, timers, the page and quitting.
+        for _ in 0..3 {
+            app.ws.update(app.cx, |w, cx| {
+                w.sync_catch_up_on_focus(crate::time::now_ms(), cx);
+                w.dsync_leaving(cx);
+                w.dsync_refresh_devices(cx);
+                w.dsync_change_owed_key(cx);
+            });
+            app.cx.run_until_parked();
+            crate::clock::advance(std::time::Duration::from_secs(600));
+            app.cx
+                .executor()
+                .advance_clock(std::time::Duration::from_secs(600));
+            app.ws.update(app.cx, |w, cx| w.dsync_look(cx));
+            app.cx.run_until_parked();
+            open_page(&app.ws, app.cx, "sync", false);
+            app.cx.run_until_parked();
+            let quit = app.ws.update(app.cx, |w, cx| w.dsync_send_before_quit(cx));
+            drop(quit);
+            app.cx.run_until_parked();
+        }
+        assert_eq!(keyring.asked(), before + 1, "nothing asked by itself");
+        assert_eq!(why(&mut app), Some(DeluFailure::KeyLocked));
+
+        app.press("delu-sync-now");
+        assert_eq!(keyring.asked(), before + 2, "a press asks once");
+        assert_eq!(why(&mut app), Some(DeluFailure::KeyLocked));
+
+        keyring.refuse(false);
+        app.press("delu-sync-now");
+        app.assert_synced();
+        assert_eq!(why(&mut app), None);
+        assert!(
+            app.ws.read_with(app.cx, |w, _| !w.sync.native.delu_stopped),
+            "sync goes on by itself again"
+        );
+    }
+
+    /// Opening a way back and leaving it again changes nothing.
+    #[gpui::test]
+    fn cancelling_a_way_back_changes_nothing(cx: &mut TestAppContext) {
+        let _serial = serial_guard();
+        let mut app = App::open(cx);
+        let session = create(&app.http, &app.secrets);
+        app.bind(session.vault_id);
+        app.sync();
+        app.assert_synced();
+        app.ws.update(app.cx, |w, _| {
+            w.sync.native.delu_secrets = Some(Arc::new(MemorySecretStore::new()));
+        });
+        app.sync();
+        let prefs = crate::delu_sync::prefs::get;
+        let before = prefs();
+        assert!(before.delu_enabled && before.delu_stop.is_some());
+        for way in ["delu-add-again", "delu-lost-recover"] {
+            app.press(way);
+            app.ws.update(app.cx, |w, cx| w.dsync_dismiss(cx));
+            app.cx.run_until_parked();
+            assert_eq!(prefs().delu_enabled, before.delu_enabled, "{way}");
+            assert_eq!(prefs().delu_stop, before.delu_stop, "{way}");
+            app.assert_stopped();
+            draw(app.cx, &app.ws, (1100., TALL));
+            assert!(app.cx.debug_bounds(way).is_some(), "{way} is still offered");
+        }
+    }
+
+    /// With no keyring the sheets say so before anything is kept, and the page says why
+    /// after a restart.
+    #[gpui::test]
+    fn with_no_keyring_the_key_is_said_to_last_until_quit(cx: &mut TestAppContext) {
+        let _serial = serial_guard();
+        let mut app = App::open(cx);
+        app.ws.update(app.cx, |w, cx| {
+            Secrets::set_for_test(Keychain::without_a_service(), cx);
+            w.sync.native.delu_secrets = None;
+        });
+        // A vault this device is bound to and, as after a restart, holds no key of.
+        let session = create(&app.http, &MemorySecretStore::new());
+        app.bind(session.vault_id);
+        app.sync();
+        assert_eq!(
+            app.ws.read_with(app.cx, |w, _| w.dsync_stop()),
+            Some(DeluFailure::KeyLost)
+        );
+        listen(app.cx, &app.ws, (1100., TALL));
+        let tree = said(app.cx);
+        assert!(
+            tree.iter()
+                .any(|node| node.name.contains("kept only until you quit")),
+            "{tree:#?}"
+        );
+        for way in ["delu-add-again", "delu-lost-recover"] {
+            app.press(way);
+            draw(app.cx, &app.ws, (1100., TALL));
+            assert!(
+                app.cx.debug_bounds("sync-key-until-quit").is_some(),
+                "{way}"
+            );
+            app.ws.update(app.cx, |w, cx| w.dsync_dismiss(cx));
+            app.cx.run_until_parked();
         }
     }
 

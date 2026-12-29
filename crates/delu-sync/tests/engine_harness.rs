@@ -1306,6 +1306,69 @@ fn mass_delete_round_is_refused_until_intended_or_restored() {
 }
 
 /// Everything two paired devices keep between rounds, owned by the test.
+/// A new name travels with the next round, and the device that approved this one,
+/// which still holds the old name, does not put it back.
+#[test]
+fn a_new_device_name_reaches_the_others_at_the_next_round() {
+    let h = Harness::new();
+    let (secrets_a, secrets_b) = (MemorySecretStore::new(), MemorySecretStore::new());
+    let (state_a, state_b) = (MemorySyncStateStore::new(), MemorySyncStateStore::new());
+    let (vault_a, vault_b) = (MemoryVault::new(), MemoryVault::new());
+    let mut rng_a = LcgRandom::new(11);
+    let mut rng_b = LcgRandom::new(22);
+    seed(&vault_a, "a.md", b"the note\n");
+    let mut client_a = h.client(&secrets_a, &mut rng_a, "Laptop");
+    let mut created = create_sync(&mut client_a);
+    let session_b = pair_b(
+        &h,
+        &secrets_a,
+        &secrets_b,
+        &mut rng_a,
+        &mut rng_b,
+        &mut created.session,
+    );
+    let mut ea = engine(
+        &h,
+        &secrets_a,
+        &vault_a,
+        &state_a,
+        &mut rng_a,
+        RecordingHistory::default(),
+        "Laptop",
+        created.session,
+    );
+    round(&mut ea);
+    let vault_id = session_b.vault_id;
+    let mut eb = engine(
+        &h,
+        &secrets_b,
+        &vault_b,
+        &state_b,
+        &mut rng_b,
+        RecordingHistory::default(),
+        "Study phone",
+        session_b,
+    );
+    let names = |state: &MemorySyncStateStore| {
+        let mut names: Vec<String> =
+            futures::executor::block_on(delu_sync::engine::listed_devices(state, vault_id))
+                .expect("list")
+                .into_iter()
+                .map(|entry| entry.name)
+                .collect();
+        names.sort();
+        names
+    };
+    assert!(round(&mut eb).published.is_some(), "the name alone is sent");
+    round(&mut ea);
+    assert_eq!(names(&state_a), ["Laptop", "Study phone"]);
+    // A publishes its own change, and the name stays.
+    seed(&vault_a, "b.md", b"another\n");
+    round(&mut ea);
+    assert!(round(&mut eb).published.is_none(), "nothing left to send");
+    assert_eq!(names(&state_b), ["Laptop", "Study phone"]);
+}
+
 struct Stores {
     secrets_a: MemorySecretStore,
     secrets_b: MemorySecretStore,

@@ -33,7 +33,7 @@ Delupad saves your API keys and sign-ins in your system keyring: GNOME Keyring, 
 - **GNOME Keyring:** `sudo apt install gnome-keyring` (Debian, Ubuntu), `sudo dnf install gnome-keyring` (Fedora) or `sudo pacman -S gnome-keyring` (Arch), then log out and in again.
 - **KWallet:** on KDE, turn on **Use KWallet for the Secret Service interface** in **System Settings → KDE Wallet**.
 
-Without a keyring Delupad works as usual, but keeps keys and sign-ins only until you quit, and says so where you enter one. It never writes a key to a file. A key you pasted before the keyring started is also kept only until you quit: after a restart, add it again. And if Delupad once runs without your keyring, it forgets which keys were saved there: add them again.
+Without a keyring Delupad works as usual, but keeps keys and sign-ins only until you quit, and says so where you enter one. It never writes a key to a file. Sync keeps its key the same way, so without a keyring you join or restore again after every restart. A key you pasted before the keyring started is also kept only until you quit: after a restart, add it again. And if Delupad once runs without your keyring, it forgets which keys were saved there: add them again.
 
 ## Updating
 

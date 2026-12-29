@@ -1392,6 +1392,9 @@ pub(crate) enum DeluFailure {
     /// cannot be read. Only getting a key again helps: adding this device, or
     /// the recovery key.
     KeyLost,
+    /// The system's key store is locked, or the person cancelled or denied its prompt. The
+    /// key is not gone: nothing reads it again until the person asks.
+    KeyLocked,
     /// The vault is a newer version than this build understands.
     UpdateNeeded,
     /// Anything else, with a sentence safe to show.
@@ -1418,6 +1421,7 @@ impl DeluFailure {
             | Self::ClockSkew
             | Self::DamagedState
             | Self::KeyLost
+            | Self::KeyLocked
             | Self::UpdateNeeded
             | Self::UncheckedKey
             | Self::NothingReadable
@@ -1568,6 +1572,10 @@ impl DeluFailure {
                 "This device has lost its sync key, so nothing is syncing. Your notes are unchanged."
                     .to_owned()
             }
+            Self::KeyLocked => format!(
+                "Delupad couldn\u{2019}t open your {}. Try again to be asked for it.",
+                super::not_syncing::KEY_STORE
+            ),
             Self::UpdateNeeded => "Update this device to keep syncing.".to_owned(),
             Self::Other(why) => why.clone(),
         }
@@ -1670,6 +1678,7 @@ pub(crate) fn failure_of_client(
         ClientError::Crypto(delu_crypt::Error::Authentication) if recovering => {
             DeluFailure::WrongRecoveryKey
         }
+        ClientError::Transport(PortError::Locked(_)) => DeluFailure::KeyLocked,
         ClientError::Transport(_) | ClientError::NoServer => DeluFailure::Unreachable,
         ClientError::Crypto(_) if recovering => DeluFailure::WrongRecoveryKey,
         ClientError::Crypto(delu_crypt::Error::UnknownVersion(_))
@@ -1704,6 +1713,7 @@ pub(crate) fn failure_of_engine(error: &delu_sync::engine::EngineError) -> DeluF
             status: 401, code, ..
         }) if code == "bad_signature" => DeluFailure::UnknownDevice,
         EngineError::Client(e) => failure_of_client(e, false),
+        EngineError::Port(PortError::Locked(_)) => DeluFailure::KeyLocked,
         EngineError::Port(_) => DeluFailure::Unreachable,
         EngineError::BadState => DeluFailure::DamagedState,
         EngineError::Rollback => DeluFailure::ServerWentBack,
@@ -1790,6 +1800,7 @@ pub(crate) fn retry_edit_at(
         | DeluFailure::LeftOut
         | DeluFailure::NewSigner
         | DeluFailure::KeyLost
+        | DeluFailure::KeyLocked
         | DeluFailure::UpdateNeeded
         | DeluFailure::MassDeletePaused(_) => (None, failures_before),
         DeluFailure::RateLimited { retry_after_secs } => {
@@ -2013,7 +2024,7 @@ pub(crate) async fn has_unsent(
     prefs: &prefs::SyncPrefs,
     root: &Path,
     vault_id: VaultId,
-) -> Result<bool, delu_sync::engine::EngineError> {
+) -> Result<bool, RoundError> {
     let mut rng = platform_random();
     let config = client_config(prefs, None);
     let mut client = Client::try_new(
@@ -2025,10 +2036,8 @@ pub(crate) async fn has_unsent(
     )?;
     let session = client
         .load_session(vault_id)
-        .await
-        .ok()
-        .flatten()
-        .ok_or(delu_sync::engine::EngineError::BadState)?;
+        .await?
+        .ok_or(RoundError::KeyLost)?;
     #[cfg(not(target_family = "wasm"))]
     let vault = FsVault::open(root)
         .map_err(|e| delu_sync::engine::EngineError::Port(PortError::Io(e.to_string())))?;
@@ -2047,7 +2056,7 @@ pub(crate) async fn has_unsent(
         session,
         false,
     );
-    engine.has_unsent().await
+    Ok(engine.has_unsent().await?)
 }
 
 /// The notes this library shares with the synced copy, for the sheet that asks before a
@@ -2071,9 +2080,7 @@ pub(crate) async fn join_preview(
     )?;
     let session = client
         .load_session(vault_id)
-        .await
-        .ok()
-        .flatten()
+        .await?
         .ok_or(delu_sync::engine::EngineError::BadState)?;
     #[cfg(not(target_family = "wasm"))]
     let vault = FsVault::open(root)
@@ -2116,9 +2123,7 @@ pub(crate) async fn restore_base_copy(
     )?;
     let session = client
         .load_session(vault_id)
-        .await
-        .ok()
-        .flatten()
+        .await?
         .ok_or(delu_sync::engine::EngineError::BadState)?;
     #[cfg(not(target_family = "wasm"))]
     let vault = EditorLockedVault::new(
@@ -2184,9 +2189,7 @@ pub(crate) async fn engine_call(
     )?;
     let session = client
         .load_session(vault_id)
-        .await
-        .ok()
-        .flatten()
+        .await?
         .ok_or(delu_sync::engine::EngineError::BadState)?;
     #[cfg(not(target_family = "wasm"))]
     let vault = FsVault::open(root)
