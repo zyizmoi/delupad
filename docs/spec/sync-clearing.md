@@ -1,6 +1,6 @@
 # Clearing old versions, and a new server that does not double a note
 
-Status: design, second round, 29 December 2026. Not built, but for the server's side, which is under way. It adds to [sync-protocol.md](sync-protocol.md) §7. What a stolen device can do is in [sync-hostile-device.md](sync-hostile-device.md).
+Status: design, second round, 29 December 2026. The server's side (slice 1) is built; the app does not call it yet, and the server still says version 1. Nothing else here is built. It adds to [sync-protocol.md](sync-protocol.md) §7. What a stolen device can do is in [sync-hostile-device.md](sync-hostile-device.md).
 
 **Content**: the encrypted bytes of a file. **List**: a manifest, the encrypted note of what changed. **Summary**: a snapshot manifest, the whole list of files, sent once in 100 changes. **Root**: the first list after a removal. **Old**: replaced or deleted before the newest summary.
 
@@ -137,7 +137,7 @@ That is good enough. A library that does fill up moves to a new copy, and slice 
 
 - **Content waiting to go** is 6, 11 and 30 MB at 10, 30 and 100 syncs a day.
 - **Reading all lists when joining** grows for good: a year at 30 syncs a day is 13 MB, at 100 it is 42 MB (today 180 and 600 MB). Slice 4 ends it.
-- **Rows:** clearing content writes 3, about 600 for 100 syncs. 500 objects an hour is at most 36,000 a day of the free 100,000 ([deletes count](https://developers.cloudflare.com/durable-objects/platform/pricing/)).
+- **Rows:** clearing content writes 2 (measured in local workerd, one for each table), about 400 for 100 syncs. 500 objects an hour is at most 24,000 a day of the free 100,000 ([deletes count](https://developers.cloudflare.com/durable-objects/platform/pricing/)).
 - **Is the space given back?** For our limit, yes: `databaseSize` [leaves out free pages](https://github.com/cloudflare/workerd/blob/main/src/workerd/api/sql.c%2B%2B). Not known: whether Cloudflare's own count for the account shrinks. The first real try looks at the dashboard.
 
 ## 8. A new server does not double a note
@@ -196,7 +196,7 @@ Tests come first and are shown failing.
 - `a_list_of_changes_is_padded_to_1_kib`, `one_of_16_kib_still_opens`, `any_other_length_is_refused`, `a_cut_or_lengthened_one_is_refused`, `a_file_or_summary_of_1_kib_is_refused`
 - `a_new_device_is_not_shown_a_state_from_before_it_was_added`, with and without a removal; `a_round_between_invite_and_approval_does_not_stop_it`
 
-**1. The server can clear** (`delu-sync-server`, being built). Against what was asked for first:
+**1. The server can clear** (`delu-sync-server`, built; `SERVER_VERSION` is raised to 2 by slice 2). Against what was asked for first:
 - `may_go` is true for `Kind::DataBlob` only. Out go: the list branch of the 30 days, the rule for the newest row, the rule for roots and each sender's newest summary, `from_feed` in `drop_object`, and their tests.
 - New: `no_list_summary_or_root_ever_goes`, whoever names it, and `the_feed_keeps_every_row`.
 - The rest stays: route, two tables, 7 and 30 days, 500 an hour, version 2, both stores and workerd.
