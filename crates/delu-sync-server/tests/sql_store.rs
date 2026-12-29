@@ -1694,6 +1694,7 @@ fn naming_is_taken_up_to_980_mb() {
         assert_eq!(h.call_at(&req, NOW).status, status);
     }
     // A read still answers there, and writes nothing about who read.
+    h.exec.exec("DELETE FROM heard", &[]).unwrap();
     let req = a.signed_at("GET", &h.vpath("/changes?since=0"), b"", NOW);
     assert_eq!(h.call_at(&req, NOW).status, 200);
     assert_eq!(count(&h.exec, "heard"), 0);
