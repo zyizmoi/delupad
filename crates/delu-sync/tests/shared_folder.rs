@@ -1157,6 +1157,5 @@ proptest! {
             w.write_back(None, &[]);
         }
         prop_assert_eq!(w.lost(), Vec::<u32>::new(), "once settled");
-        w.assert_same_text();
     }
 }

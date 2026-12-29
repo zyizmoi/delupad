@@ -518,18 +518,15 @@ fn keep_ours(
         return false;
     }
     rep.conflicts += 1;
-    // A kill on the way leaves a record that already does not call ours agreed on.
-    manifest.set_unsent(rel, shared, mine);
+    // Ours is still to be sent, should it not get out now, and a kill on the way leaves a record
+    // that already does not call it agreed on.
+    manifest.set_unsent(rel, shared, NEVER);
     // Theirs is in the folder under the copy's name before ours takes its place.
     let Some(kept) = phone.stamp(copy) else {
         return false;
     };
-    if !send_and_record(phone, manifest, rep, copy, None, kept) {
-        return false;
-    }
-    // Should ours not get out now, it is still to be sent.
-    manifest.set_unsent(rel, shared, NEVER);
-    send_and_record(phone, manifest, rep, rel, Some(shared), mine)
+    send_and_record(phone, manifest, rep, copy, None, kept)
+        && send_and_record(phone, manifest, rep, rel, Some(shared), mine)
 }
 
 /// Other text on both sides that was never agreed on: the folder's (fetched to `theirs`) takes the
@@ -897,7 +894,8 @@ mod tests {
         // The folder is not known to hold any of them, forgotten once or twice.
         assert_eq!(next.pending(&local), 4);
         assert_eq!(next.forgotten(&local), next);
-        assert_eq!(next.pending(&BTreeMap::new()), 0);
+        // Only those the folder was seen to hold read as removed.
+        assert_eq!(next.pending(&BTreeMap::new()), 2);
     }
 
     #[test]
