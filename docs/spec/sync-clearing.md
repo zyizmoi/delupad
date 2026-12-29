@@ -1,214 +1,223 @@
 # Clearing old versions, and a new server that does not double a note
 
-Status: design, 29 December 2026. Nothing here is built. It adds to [sync-protocol.md](sync-protocol.md) §7. What a stolen device can do is in [sync-hostile-device.md](sync-hostile-device.md). "Read" means found in the code and not run; numbers marked "counted" come from the table definitions.
+Status: design, second round, 29 December 2026. Not built, but for the server's side, which is under way. It adds to [sync-protocol.md](sync-protocol.md) §7. What a stolen device can do is in [sync-hostile-device.md](sync-hostile-device.md).
 
-**Content**: the encrypted bytes of a file. **List**: a manifest, the encrypted note of what changed. **Summary**: a snapshot manifest, the whole list of files, sent once in 100 changes. **Old**: replaced or deleted before the newest summary.
+**Content**: the encrypted bytes of a file. **List**: a manifest, the encrypted note of what changed. **Summary**: a snapshot manifest, the whole list of files, sent once in 100 changes. **Root**: the first list after a removal. **Old**: replaced or deleted before the newest summary.
 
-## 1. Before sync is on for beta users
+**The rule in one line: the server clears old content, and keeps every list, summary and root for good.** The first design cleared lists too. That broke joining, removals and the recovery key (section 4), and it saves little once a list is small.
 
-**Nothing here has to be in first. No format, id or server record has to change now to make this possible later.**
+## 1. Before the first beta with sync
 
-| Could it be too late afterwards? | Answer |
+**One small format change has to go in first: a list is padded to 1 KiB, not 16.** An app refuses any other padding (`open_as` in `envelope.rs`), so once a beta is out, lists could not shrink while one such app is in use. A list usually holds about 0.6 KB.
+
+- Only the list of changes (`Kind::Manifest`). Files, summaries and roots keep 16 KiB.
+- A reader takes both sizes for that kind, for the trial libraries we have. A writer uses 1 KiB. The server checks no size.
+- A cut or lengthened list is refused as before: the encryption tag and the signature cover every byte. The length check only allows one way to pad.
+- **What the server learns:** roughly how many files a change names, in steps of about five. It already sees how many files were sent just before, and by whom. New is the size of a rename or a delete of many notes.
+
+**Good to have at the same time, no format change:** the approving device gives its current head (section 5).
+
+Everything else can follow:
+
+| Case | With this design |
 |---|---|
-| Format of lists and files | No. Clearing needs no new field. The fix for doubled notes adds one optional field, which older apps carry along or ignore (`extra` in `manifest.rs`) |
-| Ids | No. Content ids are random and never used again. A list only ever names content from the list just read, or content just sent (`engine.rs`, `to_send` and `upload_file`) |
-| What the server records | No. It keeps no dates today. A date that is missing is read as "keep" |
-| Apps of the first beta that are never updated | No. A device that has never said "I do not need this" is always waited for (rule 3), so nothing is cleared under it |
-| Old versions sent before clearing exists | No. The first contact with a server that can clear reads the history once from the start and names them all |
+| A phone on the first beta joins a library that newer apps have cleared | It joins. It reads lists and current content, and both are there |
+| A phone on the first beta adds a newer device | It joins. The first head it hands over is still on the server |
+| A phone on the first beta never says what it does not need | It is always waited for, so nothing is cleared while it is added |
 
-**Recommended:** do not hold the beta for this. Build slices 1 and 2 next, and put them in the first beta if they are ready. Two reasons, neither about safety: a forgotten device that has only ever run the first beta holds clearing up until it is removed, and the fewer servers there are, the easier the first real update is.
-
-**The latest date** is about three months after sync is on. The measured worst case fills a server in about five.
-
-**May follow at any time:** slice 3 (doubled notes) and slice 4 (which device holds things up). Until slice 3, a new server can double a note that differs, as today. No text is lost.
+Old versions sent before clearing exists are named at the first contact with a server that can clear.
 
 ## 2. What is wrong
 
-**A. Nothing is ever deleted.** The server drops content only with a refused root or a deleted library (`sql_store.rs`, `drop_unsent_blob`, `purge_vault`). One sync of a short note leaves three objects of 16 KB, the smallest size there is.
+**A. Nothing is ever deleted,** but with a refused root or a deleted library. One sync of a short note leaves three objects of 16 KB.
 
-**B. The common text is thrown away.** When a server or synced copy goes, the app deletes everything it remembered of it, the last synced texts too (`dsync_forget_state` in `dsync_ui.rs`, `clear_vault_state` in `dsync.rs`). In the new copy every note is then "added on both sides", and one that differs keeps both whole texts. The same happens to a device that was merely behind: every note it had not yet received comes in twice, edited there or not (read).
+**B. The common text is thrown away.** When a server or synced copy goes, the app deletes all it remembered of it, the last synced texts too (`dsync_forget_state`, `clear_vault_state`). In the new copy every note is then "added on both sides", and one that differs keeps both whole texts. So does a device that was merely behind.
 
 ## 3. Clearing: the rule
 
-> The server deletes an object when every device has said it does not need it, and seven days have passed since the last of them said so. For **content**, a device not heard from for 30 days is not waited for. For **lists**, every device is waited for, however long.
+> The server deletes content when every device has said it does not need it, and seven days have passed since the last of them said so. A device not heard from for 30 days is not waited for.
 
-1. **A device names what it no longer needs.** It does this where it already drops its own copies of old lists: behind a summary that everything else is built on (`engine.rs`, "Prune sealed manifests", rules 1 to 3). It names those lists, and the content they name, except content that is
+The owner decided both numbers, and that no device is ever removed by itself. Safety needs neither to be longer.
+
+1. **A device names old content** where it drops its own copies of old lists: behind a summary that everything else is built on (the prune step of the round). It names the content in those lists, except what is
    - in the summary, or in any list it keeps,
    - in its own last synced list or its upload journal,
    - a version named as left out (§7.2 "What cannot be read").
 2. **It names before it drops**, so a lost request is made again. It names nothing while a list of its own is unsent, while it only reads, or before it has moved to the history of the newest key.
 3. **The 30 days hold only for a device that has named something before.** One that never has is always waited for.
-4. **The server's clock counts**, for the 7 and the 30 days. No device's clock is used.
-5. **Removing a device deletes what it named.** So does Recover, for each device it signs out.
-
-Only explicit names count. "Delete all that is not in this list" would be shorter, but it would take a file that another device is uploading right now.
+4. **The server's clock counts.**
+5. **Removing a device forgets what it named.** So does Recover, for each device it signs out.
+6. **What was old never becomes current again.** Two places could do that today, and slice 2 changes them:
+   - A removal's root puts the last good version of a file back when the newest one is missing on the server (`server_copy`). It sends that text again under a new id. Without a text to send, it names the version as left out.
+   - A list that was never acknowledged is sent again as it was, before anything is read. If the server has any list this device has not read, and not this one, the waiting list is dropped and made again from the files, as is done today for one that is outdated here.
+7. **An old version that is not there is no missing file.** The card "is missing on your sync server" is for current content only. Today every failed read of content leads to it (`fetch_entry_text`).
 
 ### On the server
 
-- `POST /v1/vaults/{id}/unneeded` with `{ids}`, at most 2,000. It is signed like any call, and counts against the limit of 30 for calls that change the library. Ids the server does not hold are ignored. It is taken up to 980 MB, so a full library can still clear.
+- `POST /v1/vaults/{id}/unneeded` with `{ids}`, at most 2,000, signed, inside the limit of 30 for calls that change the library. Ids the server does not hold, **and ids of anything but content, are ignored**. It is taken up to 980 MB, so a full library can still clear.
 - Table `unneeded`: device, time, ids packed in one row for each request. Table `heard`: device, day; written once a day, at a device's first read of the feed.
-- **Clearing** runs inside such a request, at most once an hour and at most 500 objects. It takes the ids that every device waited for named more than 7 days ago, and deletes them in one transaction. Two devices at once are two requests in a row: the object handles one at a time.
-- **Content** loses its bytes and its row; its number stays in the change feed (about 100 bytes), which clients pass over already. **A list** loses its feed row too, so a new device does not ask for it.
-- The version becomes 2. A server of version 1 answers 404, and the app drops its own copies as it does today.
-
-### The cases asked about
-
-| Case | What happens |
-|---|---|
-| Offline for months | It keeps the last synced text of every note itself (`base_text`), so it needs no old content. It does need the chain of lists, to prove that the new state grew from its own. Those are kept for it. Its edits merge as usual |
-| In the middle of a download | It has named nothing, so nothing goes. If it stays away for 30 days in the middle, a file can be gone; its next round reads a newer list |
-| A half-finished upload | No list names it, so nobody can. It stays: a small leak, accepted |
-| Two devices clear at once | See above. The order makes no difference |
-| A wrong clock | A device's clock has no effect. If the server's jumps ahead, waiting ends early, but only for what honest devices named |
-| A removed device | It is not waited for, and what it named is forgotten |
-| Joined after a removal | It reads the older lists on its way (`behind`) and names them, so it does not hold up what is older than itself |
-| The recovery key | It reads the newest summary, what follows it, and the key records. None of these is ever old. Key records are never cleared |
-| A server restored from a backup | Merge and sync reads from the start, so everything is named again |
+- **Clearing** runs inside such a request, at most once an hour and 500 objects, in one transaction.
+- Content loses its bytes and its row. Its number stays in the change feed, so every row a device remembers is still there.
+- The version becomes 2. A server of version 1 answers 404, and nothing is named.
 
 ### A stolen device
 
-A thief can name what others need. That does nothing while one honest device has been heard from in the last 30 days. If the thief removes the other devices first, the seven days are left, as with deleting the library, and Recover in that time forgets what the thief named. A thief who does it, unnoticed, for longer can make the server lose content. The person's devices keep their files. That is no more than a thief can do today by emptying the notes.
+A thief can name what others need. That does nothing while one honest device was heard from in the last 30 days. If the thief removes the others first, seven days are left, as with deleting the library. **A thief can never have a list deleted,** so nobody can use "that was cleared" to explain a gap in the history.
 
-A thief who names nothing keeps old versions from being cleared until removed. They can fill the server today as well.
+## 4. Every use of the past
 
-## 4. What a person loses
+Read from the code, one call at a time: every read by id or number in `engine.rs`, `own_words.rs`, `rotation.rs` and `client.rs`. "Breaks" says what clearing lists would have done.
 
-**Nothing they can reach today.** No screen reads an old version from the server. Version history is on each device and is not touched.
+**Lists**
 
-The engine reads old content in four places (`fetch_entry_text`):
+| Who reads | What it needs | If lists were cleared |
+|---|---|---|
+| A round (`pull_feed`, `take_change`) | Each new list; from the first one when joining | Breaks through the pin, below |
+| The pin (`round`) | The chain of lists from the pin to the newest | **Breaks:** "rollback", nobody joins |
+| `start_history` | The root of the newest removal | **Breaks:** refused; or, if only the root is kept, it is a second head and deleted notes come back |
+| `follow_once`, `fetch_list`: a new key, Recover, `look` | Summaries that name who signed each removal, back to the first | **Breaks:** the recovery key opens the library only in part |
+| `unseen_by`, `held_unseen`: following a removal | Lists back from the root and from this device's last one | **Breaks:** own words are not put back, every note is joined without a base |
+| `load_graph`, `refetch_manifests`: a lost local copy, a fork, a resend | A list by id, back to where two versions parted | Breaks for a device that lost its copies |
+| `versions_since`: naming a version left out | The lists back to the last good version | Names too little |
+| `merge`: Merge and sync | All lists, and the newest one both have held | Finds an older common state or none: doubled text |
+| `join_preview`, a refold | All lists from the first | Breaks as joining does |
+| `verify_seen`, `verify_head`, `feed_has` | One row, or one list, that was there before | "Rollback" for a row that is gone |
+| `holds_first_snapshot`: finishing a new library after a lost reply | The very first summary | **Breaks:** creating it looks failed |
 
-| Use | After clearing |
-|---|---|
-| A merge base that is missing on this device | Both texts are kept, as today when it cannot be read |
-| A merge of two versions that crossed on the server | Their common text is newer than the summary, so it is there. One exception is tested in slice 2 |
-| Restoring files after "many files were deleted" | Notes come from this device. A picture replaced elsewhere more than 30 days ago may not |
-| Putting back own words after a removal that was not seen | Those words may be in History only. This is already limit 5 of §7.2 |
+**Content**
 
-Said plainly: someone who loses every device and has only the recovery key gets the newest state, as today. They get no history.
+| Who reads | What it needs | May the old go? |
+|---|---|---|
+| Writing and joining files (`take_theirs`, `commit_remote_base`, conflict copies) | Current content | It is never old |
+| Joining two heads (`resolve_entry_conflict`) | Both versions and their common one | Yes, with rule 6. Naming waits until all heads are joined |
+| The base of a merge (`round`) | The last synced text | Yes. Notes keep it on the device. Other text files do not; it is in the device's own last list, so it goes only after 30 days away |
+| `restore_from_base` | The last synced version | Yes. The next round brings the newer one |
+| Own words after a removal (`old_text`) | An older version this device wrote | Yes. Limit 5 of §7.2 already says so |
+| A removal's check (`server_copy`) | Current content | It is never old, with rule 6 |
+| An upload tried twice (`upload_file`) | What it has just sent | No list names it, so nobody can |
 
-## 5. Size and cost
+**Neither:** pairing itself reads messages and key records. Share links are copies in a folder of their own. A server restored from a backup has the lists, the content and the names of one moment.
 
-Counted from three objects of 16 KB for each sync, on Cloudflare:
+The first design missed three, and more stand in the table. With lists kept, none has to be made safe one by one.
 
-| Syncs a day | Today, a year | With clearing | One forgotten device in the list |
-|---|---|---|---|
-| 30 | 550 MB | about 15 MB of old versions at any time | 15 MB, and 180 MB a year |
-| 100 | 1,800 MB | about 40 MB | 40 MB, and 600 MB a year |
+## 5. The pin
 
-- **Requests:** one for each device in 100 changes.
-- **Rows:** sending a file writes 6. Clearing content writes 3 and a list 4 (counted; [deletes count as writes](https://developers.cloudflare.com/durable-objects/platform/pricing/)). For 100 changes that is about 1,000 beside the 1,800 for sending. 500 objects an hour is at most about 45,000 rows a day, under half of the free 100,000.
-- **Is the space given back?** For our limit, yes. `databaseSize`, which the 900 MB is measured by, [leaves out free pages](https://github.com/cloudflare/workerd/blob/main/src/workerd/api/sql.c%2B%2B) (`getDatabaseSize`), and SQLite fills them again. When full, [a DELETE still works](https://developers.cloudflare.com/durable-objects/platform/limits/). **Not found:** whether Cloudflare's own count for the account (5 GB) shrinks too. The first real try should look at the dashboard.
-- **The whole list once in 100 changes:** 475 KB in the large library, about 5 KB a sync. It stays as it is. It is what makes clearing possible, and old ones are cleared with the lists.
+**What it is for.** A server, or a removed device or thief with its help, can show an old state or one cut short. A device that has seen more is protected by the last row it saw. A new device has seen nothing. It has only the head the approving device gives it, and must find that head behind the newest list.
 
-**The self-hosted server** follows the same rule. Its files go after the transaction, as for a dropped root (`take_dropped`).
+**The rule stays: a pin is met only by following names, each with its hash, from the newest lists back to it.** A summary never stands for what is before it. As the server deletes no list, a missing one is always a fault.
 
-## 6. Three uploads for one typed change
+**What is weak today.** The approving device gives the first head it ever had (`keep_anchor` sets it once). A server can show a new device any state since then. Two changes, both only in the app:
 
-| Upload | Why |
-|---|---|
-| The note | Its new text |
-| The list | Says that it changed |
-| `.delu/library/meta/<device>/<nn>.json` | The app stamps the note's `modified` time in its own file (`meta.rs`, `KNOWN`). A change made by another program does not, so it costs two |
+1. **Give the current head.** `approver_head` reads the pin of the saved sync state, and the first one only where nothing was synced yet. The head is taken once, when the invite is made, and used again at the approval: the new device refuses a wrap whose head is not the one it was shown.
+2. **Keep it across a removal.** `switch_history` sets the pin to the root, also when the given head is newer. It keeps the head where the new history has it.
 
-**It can be fewer without a change to the protocol:** hold the app's own file back while only that time changed. **Not now.** The folder would then always have something unsent, so leaving the app would start a round each time (`has_unsent`), and the other device would sort by an old time. With clearing it saves requests and no lasting space.
+Turned down: a summary that stands for all before it (the first proposal for the fault). Any device still added can sign a summary of an old state, and with a dishonest server a new device could not tell.
 
-## 7. A new server does not double a note
+## 6. What a person loses
+
+**Nothing they can reach today.** No screen reads an old version from the server. Version history is on each device and is not touched. Someone who has only the recovery key gets the newest state, as today, and no history.
+
+After more than 30 days away, a text file that is not a note, changed on both sides, keeps both texts.
+
+## 7. Size and cost
+
+Counted by filling the server's tables in SQLite with the real row shapes; not measured on Cloudflare. One sync, a note and the app's own file, leaves 51.6 KB for good today. With content cleared it is 17.4 KB with lists of 16 KiB, 5.1 with 4, 4.6 with 2 and **2.1 KB with lists of 1 KiB**. (2 KiB is no better than 4: one row fits on a page of the database.)
+
+**Summaries stay too, and in a large library they weigh more than the lists:** 49 KB with 200 files, 458 KB with 2,500. One in 100 changes is 167 MB a year at 100 syncs a day. So they are sent less often there: **when the lists since the last summary take as much room as the summary would, and never before 100 changes.** Then summaries at most double what the lists take, however large the library. No format says when, so this can come later (slice 5).
+
+Years until the server is full (900 MB), all devices together, with short notes and no pictures:
+
+| Syncs a day | 200 files, today | 200 files, new | 2,500 files, today | 2,500 files, new | 2,500 files, summary each 100 |
+|---|---|---|---|---|---|
+| 10 | 4.7 | over 50 | 4 | over 50 | 34 |
+| 30 | 1.6 | 31 | 1.4 | 18 | 11 |
+| 100 | under 0.5 | 9 | under 0.5 | 5 | 3.4 |
+
+That is good enough. A library that does fill up moves to a new copy, and slice 3 makes that harmless. Old summaries are not cleared: they are links of the chain, and the recovery key reads them.
+
+- **Content waiting to go** is 6, 11 and 30 MB at 10, 30 and 100 syncs a day.
+- **Reading all lists when joining** grows for good: a year at 30 syncs a day is 13 MB, at 100 it is 42 MB (today 180 and 600 MB). Slice 4 ends it.
+- **Rows:** clearing content writes 3, about 600 for 100 syncs. 500 objects an hour is at most 36,000 a day of the free 100,000 ([deletes count](https://developers.cloudflare.com/durable-objects/platform/pricing/)).
+- **Is the space given back?** For our limit, yes: `databaseSize` [leaves out free pages](https://github.com/cloudflare/workerd/blob/main/src/workerd/api/sql.c%2B%2B). Not known: whether Cloudflare's own count for the account shrinks. The first real try looks at the dashboard.
+
+## 8. A new server does not double a note
 
 **When is an old text surely the common one?** When both sides say that what they have grew from it. Each device knows this of itself: its file is its last synced text plus its own edits.
 
-1. **Keep it.** When a synced copy goes, the device keeps its record of it (list, texts, lists since the last summary) until the first round with the next copy has finished. Then it is deleted. It is deleted at once when the person turns sync off for good. It counts only for the same folder (`is_this_folder`).
-2. **Say it.** The device that sends its files to a new copy puts `grew_from` in the list that first names them: the id of the old copy and, for each note, the hashes of the texts it knows its own grew from. Those are its last synced text and the earlier ones in the lists it still holds, about the last 100 changes. Versions named as left out are not among them. The field is encrypted like everything in a list, is sent once and is not carried on.
+1. **Keep it.** When a synced copy goes, the device keeps its record of it (list, texts, lists since the last summary) until the first round with the next copy has finished. It is deleted at once when the person turns sync off for good. It counts only for the same folder (`is_this_folder`).
+2. **Say it.** The device that sends its files to a new copy puts `grew_from` in the list that first names them: the id of the old copy and, for each note, the hashes of the texts it knows its own grew from. Those are its last synced text and the earlier ones in the lists it still holds. Versions named as left out are not among them. The field is optional and encrypted, is sent once and is not carried on. An older app ignores it.
 3. **Use it.** A joining device takes its own last synced text as the base of a note only if **all** of these hold: it comes from the same old copy; the note is at the same path; the hash is among those named; the text it kept still has that hash. The usual merge follows.
 4. **Otherwise as today:** both whole texts, marked.
 
-Why it is safe: the new copy's text grew from T, because its sender says so of its own file. This device's file grew from T, because T is what it last synced. So T is an ancestor of both, which is all a three-way merge asks. Two texts that merely look alike prove nothing, and are not used.
+It is safe because the text named is an ancestor of both files, which is all a three-way merge asks. Two texts that merely look alike prove nothing. A device that was behind is covered too: its old text is among the hashes.
 
-This also covers a device that was behind: its old text is among the hashes, so an unedited note just takes the newer text.
+**A false `grew_from`** can come only from an added device and can do no more than an edit by it.
 
-**A false `grew_from`** can come only from an added device, since lists are signed. It can do what an edit by that device can do, and History keeps the text before.
+**What stays:** a device behind more than those lists, a note renamed in between, or a second new copy made before this device joined keeps both texts. A note deleted in between comes back, as when joining.
 
-**What stays:** a device more than about 100 changes behind, a note renamed in between, or a second new copy made before this device joined keeps both texts. A note deleted in between comes back, as when joining. The sync-protocol rule (§4, "Which note a file on this disk is") stays: across a history nobody has seen, there is no base. `grew_from` is how it is seen, note by note.
-
-## 8. Servers and apps already there
-
-Only ours, from 28 December. Sync is locked in every beta.
+## 9. Servers and apps already there
 
 | | Server 1 | Server 2 |
 |---|---|---|
-| App of 28 December | as today | syncs; nothing is cleared while it is added |
+| App of the first beta | as today | syncs; nothing is cleared while it is added |
 | App with clearing | syncs; nothing is cleared | clears |
 
-So the least version an app needs stays 1 (`MIN_SERVER_VERSION`), and nobody is forced to update. `SERVER_VERSION` becomes 2 in `delu-sync-server` and `delu-cloudflare`, which shows the Update row. This is its first real use.
+`MIN_SERVER_VERSION` stays 1. `SERVER_VERSION` becomes 2 in `delu-sync-server` and `delu-cloudflare`, which shows the Update row. This is its first real use. **Before a beta brings it:**
 
-**Before a beta brings it:**
-
-- Update a real server of version 1 from the app itself, with notes in it; every file is the same after, and both devices go on. So far only a test program has done this on Cloudflare.
-- An app updated in place then updates its server, in one go. This was not seen yet.
-- A database made by version 1 opens in version 2 and gets the two tables (as `RECOVERING_TABLE` does).
-- Stopping half way leaves version 1 or version 2 working. This was seen against the stand-in.
-- Quitting in the middle gives the permission back at the next start, or the page says it has not been given back.
+- Update a real server of version 1 from the app itself, with notes in it; every file is the same after, and both devices go on. An app updated in place then updates its server.
+- A database of version 1 opens in version 2 and gets the two tables.
+- Stopping half way leaves version 1 or 2 working. Quitting in the middle gives the permission back, or the page says it has not.
 - The row says that only the device that made the server can update it.
 
-## 9. How others do it
+## 10. How others do it
 
 | System | What it does | What we take |
 |---|---|---|
-| [Git](https://git-scm.com/docs/git-gc) | Deletes only what nothing refers to, and only when it is two weeks old. Its manual says running beside a writer still has some risk | A waiting time. We add the devices' word, because a waiting time alone is a guess |
-| [CouchDB](https://docs.couchdb.org/en/stable/maintenance/compaction.html) | Drops old texts and keeps small records of the old revisions, to settle conflicts later | Exactly our split: content goes early, lists stay for whoever is behind |
-| [Cassandra](https://cassandra.apache.org/doc/latest/cassandra/managing/operating/compaction/tombstones.html) | Forgets a delete after ten days. A node away for longer brings the data back | The warning: never drop lists by time alone |
-| [restic](https://restic.readthedocs.io/en/stable/060_forget.html) | Locks the store while it prunes | Nothing. Devices that are offline cannot be locked out |
-| [Obsidian Sync](https://obsidian.md/help/sync/version-history) | Keeps old notes 1 or 12 months by plan, attachments two weeks, then deletes for good | Old versions on a server may end. Ours are not offered to anyone, so they can end sooner |
-| [Automerge](https://github.com/automerge/beelay/blob/main/docs/sedimentree.md) | Keeps the whole history and packs it | Nothing. Our files are whole, so there is little to pack |
+| [Certificate Transparency](https://www.rfc-editor.org/rfc/rfc9162.html) | The log only grows. Whoever holds an old head can have it proved that the new one contains it | The pin, and the reason to keep every list: the chain is our proof |
+| [TUF](https://theupdateframework.github.io/specification/latest/) | A client remembers the newest state it trusted and refuses an older one | Give a new device the newest head, not the first |
+| [Git, shallow](https://git-scm.com/docs/shallow) | Cuts history by pretending some commits have no parents | The warning: a cut root is what brought deleted notes back |
+| [CouchDB](https://docs.couchdb.org/en/stable/maintenance/compaction.html) | Drops old texts and keeps small records of the old revisions, to settle conflicts | Exactly our split |
 
-We found nothing on Syncthing's clean-up that is current enough to cite.
+## 11. Turned down
 
-## 10. Turned down
+- **Clearing lists,** with a summary as the new start: sections 4 and 5.
+- **Clearing lists but for roots and each sender's newest summary.** It mends the recovery key, not joining.
+- **Time alone.** The server cannot tell an old version from a note nobody has touched for a year.
+- **One device decides.** One fault or one thief deletes what everybody needs.
+- **The server is told which content is current.** It deletes a running upload, and learns which files belong together.
 
-- **Time alone** (delete after 90 days). One rule and no names. But the server cannot tell an old version from a note nobody has touched for a year, and a device away for longer would double its notes.
-- **One device decides.** Half the traffic. But a thief, or one fault in one device, deletes what everybody needs.
-- **A new history every so often, as after a removal.** It is built already. But a device that was away has not seen it, and gets both texts of every changed note.
-- **The server is told which content is current.** Simple for the server. But it deletes a running upload, and tells the server which files belong together.
-- **Notes inside the list, one upload for each change.** A third of the size. But it is a new format, and then content cannot go while the list stays.
-- **A trail of earlier hashes on every note, for good.** It would cover a device any time behind. But it makes every list larger, for a server that is replaced once in years.
+**Left out:** cleaning up uploads that were never finished; a button "clear now"; a history on the server.
 
-**Left out:** cleaning up uploads that were never finished; a button "clear now"; a setting for the days; a history on the server; packing the feed's numbers.
+## 12. Slices
 
-## 11. Slices
+Tests come first and are shown failing.
 
-Each is about half a day for one builder. Tests come first and are shown failing.
+**0. Before the beta** (`delu-crypt`; the head in `delu-sync` and the app).
+- `a_list_of_changes_is_padded_to_1_kib`, `one_of_16_kib_still_opens`, `any_other_length_is_refused`, `a_cut_or_lengthened_one_is_refused`, `a_file_or_summary_of_1_kib_is_refused`
+- `a_new_device_is_not_shown_a_state_from_before_it_was_added`, with and without a removal; `a_round_between_invite_and_approval_does_not_stop_it`
 
-**1. The server can clear** (`delu-sync-server`). The route, two tables, version 2, both stores and workerd.
-- `nothing_goes_until_every_device_named_it`, `and_not_before_seven_days`
-- `content_does_not_wait_for_a_device_away_for_30_days_and_a_list_does`
-- `a_device_that_never_named_anything_is_always_waited_for`
-- `a_removed_devices_names_are_forgotten`, `recover_forgets_what_a_thief_named`
-- `a_cleared_list_leaves_the_feed_and_the_last_row_seen_stays`
-- `a_full_library_clears_and_takes_files_again`, `clearing_stops_at_500_objects`
-- `a_database_of_version_1_opens`
-- Accepted when the database is smaller after clearing, in workerd too.
+**1. The server can clear** (`delu-sync-server`, being built). Against what was asked for first:
+- `may_go` is true for `Kind::DataBlob` only. Out go: the list branch of the 30 days, the rule for the newest row, the rule for roots and each sender's newest summary, `from_feed` in `drop_object`, and their tests.
+- New: `no_list_summary_or_root_ever_goes`, whoever names it, and `the_feed_keeps_every_row`.
+- The rest stays: route, two tables, 7 and 30 days, 500 an hour, version 2, both stores and workerd.
 
-**2. The app names what it does not need** (`delu-sync`). One step before the existing prune, and one full read at the first contact with version 2.
-- **Random model test** `clearing_loses_no_text`, built on the runner in `slice4_invariants.rs` (`prop_sync`). Two to four devices edit, rename, delete, go away for up to 60 days, stop at any write, join, are removed; the clock moves by days. The same steps run twice, with clearing and without. After every device has synced: the folders are the same on all, every line somebody typed and nobody deleted is in a note, and **the two runs end with the same lines in the same notes, each as often**. (Not byte for byte: the extra requests use up random numbers, and ids decide which version stands first.)
-- A second run of it has one hostile device that names everything. No honest device loses a file or a line.
-- `a_device_away_for_a_year_merges_its_edit`: no doubled text
-- `a_new_device_joins_after_clearing`, `the_recovery_key_opens_after_clearing`, `joined_after_a_removal_it_holds_nothing_up`
-- `an_unsent_list_from_before_30_days_doubles_nothing`: a list that was never acknowledged is sent before anything is read, so its common text can be gone. If it fails, such a list counts as outdated when the feed has anything newer. It is then made again from the files, as is done today for one that is outdated here.
-- `a_server_of_version_1_is_asked_once_a_session`
-- Accepted when 1,000 syncs of one note, on two devices over 30 days, leave less than 60 MB on the server.
+**2. The app names old content** (`delu-sync`), rules 1 to 7.
+- **Random model test** `clearing_loses_no_text`, on the runner of `slice4_invariants.rs`. Two to four devices edit, rename, delete, go away for up to 60 days, stop at any write; the clock moves by days. Steps that must occur in every run: **a device joins, the recovery key opens the library, a device is removed, the server is restored from a backup, each of them after everything that may go has gone**. The same steps run twice, with clearing and without. At the end the folders are the same on all devices, no deleted note is back, every line somebody typed and nobody deleted is in a note, and both runs have the same lines in the same notes, each as often. A device away for over 30 days may have both texts of a file that is no note.
+- A second run has one hostile device that names everything, lists too. A third has a device of the first beta, which names nothing.
+- `a_server_that_went_back_is_still_caught`: for an old device and for a new one, after clearing
+- `a_root_never_names_old_content_again`, `an_unsent_list_from_before_30_days_doubles_nothing`, `an_old_version_that_is_gone_is_not_said_to_be_missing`, `a_server_of_version_1_is_asked_once_a_session`
+- Accepted when 1,000 syncs of one note, on two devices over 30 days, leave less than 20 MB on the server.
 
 **3. A new server does not double a note** (`delu-sync`, then the calls to `dsync_forget_state`).
-- `one_line_on_each_side_merges_after_a_new_server`: the case that was seen
-- `a_device_that_was_behind_takes_the_newer_text`
-- `the_same_after_a_new_synced_copy_of_a_full_server`
-- `no_base_without_proof`: another old copy, another folder, a hash not named, a kept text that was changed, a version left out. Both texts are kept each time
-- Random: the model test above, with "the server goes, one device makes a new one" as a step. No line is lost, and a text is merged only where the model knows the common one.
+- `one_line_on_each_side_merges_after_a_new_server`, `a_device_that_was_behind_takes_the_newer_text`, `the_same_after_a_new_synced_copy_of_a_full_server`
+- `no_base_without_proof`: another old copy, another folder, a hash not named, a kept text that was changed, a version left out
+- The model test with "the server goes, one device makes a new one" as a step.
 - `the_old_record_is_deleted_after_the_first_round`, `a_quit_before_that_keeps_it`
 
-**4. Who holds things up** (app, small; drawn first). The device list says when each device last synced, which also tells two called "Mac" apart. On a server more than half full, a device away for over 30 days gets one line: "Old versions are kept for this device. Remove it if you no longer use it."
+**4. Joining reads from the newest summary.** Only reading changes: the newest summary and what follows, then older lists by id until the pin is met and every fork is settled. Measure first, with 10,000 and 40,000 lists; build it when that is slow.
 
-**Then the real try** of section 8, with the owner's sign-in.
+**5. Summaries by weight** (section 7). `the_summaries_never_outweigh_the_lists` in a library of 2,500 files; a device that counts to 100 and one that weighs work together.
 
-## 12. For the owner
+**6. Who holds things up** (app, small; drawn first). The device list says when each device last synced. On a server more than half full, a device away for over 30 days that never named anything gets one line: "Old versions are kept for this device. Remove it if you no longer use it."
 
-1. **30 and 7 days?** Recommended. Shorter saves little: at 100 syncs a day, a week is about 35 MB.
-2. **Never remove a device by ourselves,** however long it is away? Recommended. A person does it, and slice 4 shows which one.
+**Then the real try** of section 9, with the owner's sign-in.
