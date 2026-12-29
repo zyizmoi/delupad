@@ -281,6 +281,35 @@ pub(crate) struct Flow {
     /// Creating the notes folder failed (screen 1's error note); the flow stays up
     /// on Try again / Choose another place instead of stranding the app library-less.
     pub create_error: Option<String>,
+    /// Screen 1 on a phone with no library yet (`phone_notes`): its three choices.
+    pub phone: Option<PhonePage>,
+}
+
+/// Screen 1 on a phone.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PhonePage {
+    /// The app cannot make the folder itself (Android 8 to 10, or the system refused): no
+    /// path is promised.
+    pub no_promise: bool,
+    pub state: PhoneState,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PhoneState {
+    #[default]
+    Idle,
+    /// Backed out of the picker.
+    NoFolder,
+    /// The chosen folder could not be read or taken.
+    Failed(crate::phone_notes::LinkError),
+    /// The picker is up, or its folder is being read; with the number of notes once listed.
+    Busy(Option<usize>),
+}
+
+impl PhonePage {
+    pub(crate) fn busy(self) -> bool {
+        matches!(self.state, PhoneState::Busy(_))
+    }
 }
 
 impl Flow {
@@ -304,6 +333,7 @@ impl Flow {
         self.materializing = false;
         self.pending_parent = None;
         self.create_error = None;
+        self.phone = None;
         self.folder_will_be = false;
         self.prev_step = None;
         self.prev_at = None;
@@ -691,7 +721,9 @@ impl Workspace {
             f.folder_path = short_dir(&target, home.as_deref());
             f.folder_will_be = true;
         } else {
-            f.folder_path = short_dir(&crate::store::Store::active_dir(), home.as_deref());
+            let dir = crate::store::Store::active_dir();
+            f.folder_path = crate::phone_notes::platform::folder_place(&dir)
+                .unwrap_or_else(|| short_dir(&dir, home.as_deref()));
             f.folder_will_be = false;
         }
     }
@@ -737,6 +769,12 @@ impl Workspace {
     fn gs_open_without_library(&mut self, cx: &mut Context<Self>) {
         self.gs_open_at(0, true, cx);
         self.getting_started.awaiting_create = true;
+        if crate::phone_notes::on_phone() {
+            self.getting_started.phone = Some(PhonePage {
+                no_promise: crate::phone_notes::platform::old_android(),
+                state: PhoneState::Idle,
+            });
+        }
         self.gs_refresh_folder_line();
         cx.notify();
     }
@@ -787,12 +825,19 @@ impl Workspace {
         if !self.getting_started.open {
             return;
         }
+        // Notes are being copied in: the page stays until they are.
+        if self.getting_started.phone.is_some_and(PhonePage::busy) {
+            return;
+        }
+        let inside = self.getting_started.awaiting_create && self.getting_started.phone.is_some();
         if self.getting_started.awaiting_create
             && !self.getting_started.materializing
             && !self.gs_materialize(window, cx)
         {
             return;
         }
+        // Closed without a choice: say once where the notes went.
+        self.inside_line |= inside;
         Self::clear_reader_typed_key(cx);
         let at = self.getting_started.step;
         self.getting_started.end();
@@ -968,9 +1013,14 @@ impl Workspace {
         if SCREENS[self.getting_started.step].id == ScreenId::Welcome
             && self.getting_started.awaiting_create
             && !self.getting_started.materializing
-            && !self.gs_materialize(window, cx)
         {
-            return;
+            if self.getting_started.phone.is_some() {
+                self.gs_phone_continue(window, cx);
+                return;
+            }
+            if !self.gs_materialize(window, cx) {
+                return;
+            }
         }
         // No connected-skip (spec §5.5): the AI screen is last and always
         // shown; when a provider is already connected it draws its sample
@@ -983,6 +1033,109 @@ impl Workspace {
             }
             cx.notify();
         }
+    }
+
+    /// Continue on a phone: make `Documents/Delupad/notes` and open the picker in it, or at
+    /// Documents where the app cannot make it. Nothing is made before this.
+    fn gs_phone_continue(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::phone_notes::{DOCUMENTS_START, NOTES_START, platform};
+        let Some(page) = self.getting_started.phone.as_mut() else {
+            return;
+        };
+        if page.busy() {
+            return;
+        }
+        page.no_promise |= !platform::make_notes_folder();
+        let start = if page.no_promise {
+            DOCUMENTS_START
+        } else {
+            NOTES_START
+        };
+        self.gs_phone_ask(start, window, cx);
+    }
+
+    /// Opens the folder picker at `start` and takes what it answers with.
+    fn gs_phone_ask(&mut self, start: &str, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::phone_notes::{platform, tree_of};
+        if self.still_loading(cx) || self.getting_started.phone.is_some_and(PhonePage::busy) {
+            return;
+        }
+        self.gs_phone_state(PhoneState::Busy(None), cx);
+        platform::start_picker_at(start);
+        let asked = crate::phone_notes::pick_tree(cx);
+        let bg = cx.background_executor().clone();
+        cx.spawn_in(window, async move |this, cx| {
+            let picked = asked.await;
+            let Some(tree) = picked.as_ref().and_then(tree_of) else {
+                let _ = this.update(cx, |w, cx| {
+                    if let Some(problem) = picked.and_then(|p| p.problem()) {
+                        w.show_toast_kind(crate::ui::ToastKind::Error, &problem, cx);
+                    }
+                    w.gs_phone_state(PhoneState::NoFolder, cx);
+                });
+                return;
+            };
+            let (listed, count) = futures::channel::oneshot::channel();
+            let work = bg.spawn(async move {
+                platform::open(&tree, |notes| {
+                    let _ = listed.send(notes);
+                })
+            });
+            if let Ok(notes) = count.await
+                && notes > 0
+            {
+                let _ = this.update(cx, |w, cx| {
+                    w.gs_phone_state(PhoneState::Busy(Some(notes)), cx);
+                });
+            }
+            let opened = work.await;
+            let _ = this.update_in(cx, |w, window, cx| w.gs_phone_opened(opened, window, cx));
+        })
+        .detach();
+    }
+
+    pub(crate) fn gs_phone_state(&mut self, state: PhoneState, cx: &mut Context<Self>) {
+        if let Some(page) = self.getting_started.phone.as_mut() {
+            page.state = state;
+            cx.notify();
+        }
+    }
+
+    /// The chosen folder is in its mirror: the library joins the sidebar and page 2 opens.
+    pub(crate) fn gs_phone_opened(
+        &mut self,
+        opened: Result<crate::phone_notes::Opened, crate::phone_notes::LinkError>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let opened = match opened {
+            Ok(opened) => opened,
+            Err(e) => return self.gs_phone_state(PhoneState::Failed(e), cx),
+        };
+        self.gs_phone_state(PhoneState::Idle, cx);
+        let key = match self.store.add_folder(&opened.mirror) {
+            Ok(key) | Err(delu_doc::top_folders::AddError::Open(key)) => key,
+            Err(e) => {
+                self.getting_started.create_error = Some(e.to_string());
+                cx.notify();
+                return;
+            }
+        };
+        self.folder_added(&key, window, cx);
+        self.getting_started.awaiting_create = false;
+        self.getting_started.materializing = true;
+        self.gs_open_in(Some(&key), opened.tour.as_deref(), window, cx);
+        self.gs_next(window, cx);
+    }
+
+    /// "Keep notes inside Delupad": a library in the app's own storage, then page 2.
+    pub(crate) fn gs_phone_keep_inside(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.getting_started.phone.is_none_or(PhonePage::busy)
+            || !self.gs_materialize(window, cx)
+        {
+            return;
+        }
+        self.gs_next(window, cx);
     }
 
     /// Back one screen.
@@ -1238,6 +1391,9 @@ impl Workspace {
         self.getting_started.materializing = true;
         let root = match &self.getting_started.pending_parent {
             Some(parent) => crate::store::Store::notes_in(parent),
+            None if self.getting_started.phone.is_some() => {
+                crate::phone_notes::platform::inside_library()
+            }
             None => crate::store::Store::default_dir(),
         };
         #[cfg(not(target_family = "wasm"))]
@@ -1497,6 +1653,56 @@ fn gs_button(
         .on_click(cx.listener(move |w, _, window, cx| act(w, window, cx)))
         .child(btn);
     crate::design::focus::touch_target_close(hit).into_any_element()
+}
+
+/// Screen 1's folder part, ruled off from what is above.
+fn folder_block() -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(8.))
+        .mt(px(16.))
+        .pt(px(16.))
+        .border_t_1()
+        .border_color(c(Token::Rule))
+}
+
+/// "Your notes are saved in" and the folder's place.
+fn folder_path_row(prefix: &'static str, path: &str) -> Div {
+    div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap(px(6.))
+        .text_size(px(15.))
+        .line_height(px(21.))
+        .text_color(c(Token::Ink))
+        .child(prefix)
+        .child(
+            mono_chip(path, true)
+                .flex_shrink_1()
+                .min_w_0()
+                .max_w_full()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis_middle(),
+        )
+}
+
+fn folder_words(words: &'static str) -> Div {
+    div()
+        .text_size(px(15.))
+        .line_height(px(21.))
+        .text_color(c(Token::Ink))
+        .child(words)
+}
+
+fn folder_small(words: &'static str) -> Div {
+    div()
+        .text_size(px(13.))
+        .line_height(px(18.))
+        .text_color(c(Token::Ink3))
+        .child(words)
 }
 
 /// The mono chip the mockup draws for `#` and `/`.
@@ -2944,6 +3150,11 @@ impl Workspace {
         } else {
             tr("继续", "Continue")
         };
+        // A phone's choice of folder has three answers on the screen; Skip would be a fourth
+        // that does what Continue does.
+        let choosing = SCREENS[step].id == ScreenId::Welcome
+            && self.getting_started.awaiting_create
+            && self.getting_started.phone.is_some();
         div()
             .flex()
             .flex_none()
@@ -2951,18 +3162,20 @@ impl Workspace {
             .gap(px(8.))
             .mt(px(if btn_h >= 48. { 16. } else { 24. }))
             .child(dots)
-            .child(gs_button(
-                cx,
-                "gs-skip",
-                tr("跳过", "Skip"),
-                1,
-                btn_h,
-                false,
-                false,
-                false,
-                live,
-                |w, window, cx| w.gs_skip(window, cx),
-            ))
+            .when(!choosing, |d| {
+                d.child(gs_button(
+                    cx,
+                    "gs-skip",
+                    tr("跳过", "Skip"),
+                    1,
+                    btn_h,
+                    false,
+                    false,
+                    false,
+                    live,
+                    |w, window, cx| w.gs_skip(window, cx),
+                ))
+            })
             .child(gs_button(
                 cx,
                 "gs-back",
@@ -3218,6 +3431,17 @@ impl Workspace {
                 "一款写作应用。你的笔记是放在自选文件夹中的纯文本文件。",
                 "A writing app. Your notes are plain files in a folder you choose.",
             ));
+        // A phone with no library yet: the folder and its three choices, without the sample,
+        // so that they are on screen. The outgoing screen keeps the face it had.
+        if let Some(page) = self.getting_started.phone
+            && (self.getting_started.awaiting_create || !live)
+        {
+            return div()
+                .flex()
+                .flex_col()
+                .child(line)
+                .child(self.gs_phone_folder(page, compact, live, cx));
+        }
         // The folder, shown as the sidebar draws it: notes as plain files.
         let mut files = div()
             .when(live, |d| d.debug_selector(|| "gs-files-sample".into()))
@@ -3266,40 +3490,13 @@ impl Workspace {
         }
         let grid = files;
         // Where notes live: one plain line, one link-style button, no gate on Begin.
-        let mut folder = div()
-            .flex()
-            .flex_col()
-            .gap(px(8.))
-            .mt(px(16.))
-            .pt(px(16.))
-            .border_t_1()
-            .border_color(c(Token::Rule));
-        let path_text = self.getting_started.folder_path.clone();
+        let mut folder = folder_block();
         let prefix = if self.getting_started.folder_will_be {
             tr("你的笔记将保存在", "Your notes will be saved in")
         } else {
             tr("你的笔记保存在", "Your notes are saved in")
         };
-        folder = folder.child(
-            div()
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .gap(px(6.))
-                .text_size(px(15.))
-                .line_height(px(21.))
-                .text_color(c(Token::Ink))
-                .child(prefix)
-                .child(
-                    mono_chip(&path_text, true)
-                        .flex_shrink_1()
-                        .min_w_0()
-                        .max_w_full()
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_ellipsis_middle(),
-                ),
-        );
+        folder = folder.child(folder_path_row(prefix, &self.getting_started.folder_path));
         if live {
             let mut buttons = div().flex().flex_row().flex_wrap().gap(px(8.));
             if self.getting_started.awaiting_create {
@@ -3330,24 +3527,21 @@ impl Workspace {
             ));
             folder = folder.child(buttons);
         }
-        folder = folder.child(
-            div()
-                .text_size(px(13.))
-                .line_height(px(18.))
-                .text_color(c(Token::Ink3))
-                .child(tr(
-                    if self.getting_started.awaiting_create {
-                        "Delupad 会在你继续时创建文件夹，或打开你选择的文件夹；不会复制任何内容。"
-                    } else {
-                        "Delupad 会原位打开你选择的文件夹；不会复制任何内容。"
-                    },
-                    if self.getting_started.awaiting_create {
-                        "Delupad creates it when you continue, or opens a folder you pick; nothing is copied."
-                    } else {
-                        "Delupad opens a folder you pick where it is; nothing is copied."
-                    },
-                )),
-        );
+        // A phone copies a picked folder into the app, so only a computer says this.
+        if !crate::phone_notes::on_phone() {
+            folder = folder.child(folder_small(tr(
+                if self.getting_started.awaiting_create {
+                    "Delupad 会在你继续时创建文件夹，或打开你选择的文件夹；不会复制任何内容。"
+                } else {
+                    "Delupad 会原位打开你选择的文件夹；不会复制任何内容。"
+                },
+                if self.getting_started.awaiting_create {
+                    "Delupad creates it when you continue, or opens a folder you pick; nothing is copied."
+                } else {
+                    "Delupad opens a folder you pick where it is; nothing is copied."
+                },
+            )));
+        }
         if live && let Some(detail) = &self.getting_started.create_error {
             let detail = detail.clone();
             folder = folder.child(
@@ -3472,6 +3666,111 @@ impl Workspace {
             .child(line)
             .child(grid)
             .child(folder)
+    }
+
+    /// Screen 1's folder part on a phone (docs/spec/android-notes-folder.md, section 1).
+    /// Continue, in the footer, is the main action.
+    fn gs_phone_folder(
+        &self,
+        page: PhonePage,
+        compact: bool,
+        live: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let height = if compact { 48. } else { 36. };
+        let mut folder = folder_block();
+        if page.no_promise {
+            folder = folder.child(folder_words(tr(
+                "Android 会先征求同意：在“文档”中新建一个文件夹，打开它并允许访问。",
+                "Android asks first: make a folder in Documents, open it and allow it.",
+            )));
+        } else {
+            folder = folder
+                .child(folder_path_row(
+                    tr("你的笔记将保存在", "Your notes will be saved in"),
+                    "Documents/Delupad/notes",
+                ))
+                .child(folder_words(tr(
+                    "移除 Delupad 后它们仍在。Android 会先征求同意：点按“使用此文件夹”，再点“允许”。",
+                    "They stay there if you remove Delupad. Android asks first: tap Use this folder, then Allow.",
+                )));
+        }
+        let problem = match page.state {
+            PhoneState::NoFolder => Some(tr("尚未选择文件夹。", "No folder chosen yet.")),
+            PhoneState::Failed(e) => Some(e.words()),
+            PhoneState::Idle | PhoneState::Busy(_) => None,
+        };
+        if live && let Some(problem) = problem {
+            folder = folder.child(
+                div()
+                    .debug_selector(|| "gs-phone-problem".into())
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
+                    .p(px(12.))
+                    .rounded(px(10.))
+                    .border_1()
+                    .border_color(c(Token::Rule2))
+                    .bg(c(Token::Well))
+                    .child(folder_words(problem).font_weight(FontWeight(650.)))
+                    .child(folder_small(tr(
+                        "请再试一次，或把笔记保存在 Delupad 内。",
+                        "Try again, or keep your notes inside Delupad.",
+                    ))),
+            );
+        }
+        if let PhoneState::Busy(Some(notes)) = page.state {
+            let opening = if notes == 1 {
+                tr("正在打开 1 篇笔记…", "Opening 1 note…").to_owned()
+            } else {
+                crate::localized_format!("正在打开 {} 篇笔记…", "Opening {} notes…", notes)
+            };
+            return folder.child(
+                folder_words("")
+                    .debug_selector(|| "gs-phone-opening".into())
+                    .child(opening),
+            );
+        }
+        if !live {
+            return folder;
+        }
+        folder
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_start()
+                    .child(gs_button(
+                        cx,
+                        "gs-folder-pick",
+                        tr("使用已有文件夹…", "Use a folder I already have…"),
+                        2,
+                        height,
+                        false,
+                        false,
+                        true,
+                        true,
+                        |w, window, cx| {
+                            w.gs_phone_ask(crate::phone_notes::DOCUMENTS_START, window, cx);
+                        },
+                    ))
+                    .child(gs_button(
+                        cx,
+                        "gs-folder-inside",
+                        tr("笔记保存在 Delupad 内", "Keep notes inside Delupad"),
+                        2,
+                        height,
+                        false,
+                        false,
+                        true,
+                        true,
+                        |w, window, cx| w.gs_phone_keep_inside(window, cx),
+                    )),
+            )
+            .child(folder_small(tr(
+                "那样只有 Delupad 能打开它们，移除应用会一并删除。",
+                "Only Delupad can open them there, and removing it deletes them.",
+            )))
     }
 
     /// Screen 2: `#` and `/` are the doors. The chips re-draw the sample.

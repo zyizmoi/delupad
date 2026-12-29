@@ -206,6 +206,7 @@ mod key_state;
 mod loading;
 mod local_files;
 mod local_folders;
+mod phone_notes;
 mod script_fonts;
 mod seed;
 mod settings;

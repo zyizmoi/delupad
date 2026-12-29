@@ -1,14 +1,12 @@
 //! The Android build: the same GPUI app in an Android activity (platforms/android, scripts/android-build.sh).
 //!
 //! `android_main` is the entry point GameActivity's glue calls on a thread of its own. There is
-//! no desktop, so the library lives in the app's private storage (`files/Demo`), seeded on the
-//! first launch: from the demo bundle in the APK's assets (`demo.qmdb`, the same seed the desktop
-//! first launch unpacks: apps/delu-pad/demo, src/welcome.rs) on builds that ship the demo (alpha
-//! and dev), and from the tutorial note on the others (beta and release; owner, 14 Dec 2026).
-//! Every other path the app
-//! derives from the home directory (preferences, logs, caches) is pointed into that storage too.
-//! Opening a folder of the user's own through the Storage Access Framework and syncing it come
-//! later.
+//! no desktop: every path the app derives from the home directory (preferences, logs, caches) is
+//! pointed into its private storage. A new person's notes are files in a folder they choose on
+//! the first page (`phone`, docs/spec/android-notes-folder.md), worked on in a mirror here.
+//! Builds that ship the demo (alpha and dev) fill `files/Demo` from the APK's assets
+//! (`demo.qmdb`, the same seed the desktop first launch unpacks: apps/delu-pad/demo,
+//! src/welcome.rs), and someone who has that library keeps it as before.
 #![allow(
     unsafe_code,
     reason = "JNI and the NDK glue: the activity entry point and the Java bridges are C ABI calls"
@@ -23,14 +21,12 @@ pub(crate) mod a11y;
 pub(crate) mod bars;
 pub(crate) mod link;
 mod mirror;
+pub(crate) mod phone;
 pub(crate) mod power;
 mod probe;
 mod saf;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
-
-/// The library's folder name under the app's files directory: the Demo library the app ships.
-const LIBRARY: &str = "Demo";
 
 /// The first launch's library at `root`, unless it holds one already: the demo bundle from the
 /// APK's assets when this build ships the demo (alpha and dev), the tutorial note otherwise
@@ -98,7 +94,7 @@ pub(crate) fn leave_app() {
 }
 
 /// Points the environment the app reads at the private storage, before any thread starts.
-fn set_environment(files: &Path, cache: &Path, library: &Path) {
+fn set_environment(files: &Path, cache: &Path, library: Option<&Path>) {
     // SAFETY: called first thing in android_main, before this process starts any thread of its own.
     unsafe {
         std::env::set_var("HOME", files);
@@ -107,9 +103,11 @@ fn set_environment(files: &Path, cache: &Path, library: &Path) {
         std::env::set_var("XDG_CONFIG_HOME", files.join("config"));
         std::env::set_var("XDG_CACHE_HOME", cache);
         // One fixed library, nothing remembered outside it (the same switch the tests use).
-        std::env::set_var("DELU_HOME", library);
+        if let Some(library) = library {
+            std::env::set_var("DELU_HOME", library);
+        }
         // The folders the user opens (a shared folder's mirror) are remembered in this list, the
-        // app's own library first.
+        // app's own library first where there is one.
         std::env::set_var("DELU_FOLDERS", files.join("config").join("folders.json"));
         // A picked folder's mirror lives under here and keeps its name.
         std::env::set_var("DELU_SHARED_MIRRORS", files.join("shared"));
@@ -204,42 +202,74 @@ fn saved_trees() -> Vec<mirror::Entry> {
     trees
 }
 
-fn save_trees(trees: &[mirror::Entry]) {
-    if let Some(file) = trees_file()
-        && let Err(e) = mirror::write_atomic(&file, mirror::format_trees(trees).as_bytes())
-    {
-        log::warn!("android: cannot save the shared folder list: {e}");
-    }
+fn save_trees(trees: &[mirror::Entry]) -> bool {
+    let Some(file) = trees_file() else {
+        return false;
+    };
+    mirror::write_atomic(&file, mirror::format_trees(trees).as_bytes())
+        .inspect_err(|e| log::warn!("android: cannot save the shared folder list: {e}"))
+        .is_ok()
 }
 
 fn files_dir() -> PathBuf {
     std::env::var_os("HOME").map_or_else(|| PathBuf::from("/data/local/tmp"), PathBuf::from)
 }
 
-/// One rescan at a time across the lifecycle rescans and a folder just picked: two runs on one
-/// mirror would pull twice and lose a record write.
+/// One run over a mirror at a time, across the lifecycle rescans, the writes and a folder just
+/// picked: two runs on one mirror would pull twice and lose a record write.
 static SCAN: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+fn scan_lock() -> std::sync::MutexGuard<'static, ()> {
+    SCAN.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// What the folder of `e` is told as: its place on the phone, else the mirror's name.
+fn place_of(e: &mirror::Entry) -> String {
+    crate::phone_notes::tree_words(&e.tree).unwrap_or_else(|| {
+        e.mirror
+            .file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
+    })
+}
+
+/// Tells the app what a run came to. `reached` is `None` when nothing was asked of the folder.
+fn tell(e: &mirror::Entry, reached: Option<bool>, failed: usize) {
+    // A mirror that cannot be read is not counted as holding nothing.
+    let Some(pending) = saf::pending(&e.mirror) else {
+        return;
+    };
+    crate::phone_notes::report(&e.mirror, &place_of(e), reached, failed, pending);
+}
+
+/// A full rescan of one mirror, and what it came to. The caller holds `SCAN`.
 fn rescan_one(e: &mirror::Entry) -> anyhow::Result<saf::Report> {
-    let _held = SCAN
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    saf::rescan(&e.tree, &e.mirror)
+    let done = saf::rescan(&e.tree, &e.mirror);
+    match &done {
+        Ok(r) => tell(e, Some(true), r.failed),
+        Err(_) => tell(e, Some(saf::reachable(&e.tree)), 1),
+    }
+    done
 }
 
 /// Brings every shared folder and its mirror together (BRIEF section 4: rescanned when the app
 /// opens, and written back when it leaves). One run at a time; runs off the UI thread.
 pub(crate) fn rescan_shared() {
     static RUNNING: AtomicBool = AtomicBool::new(false);
-    let trees = saved_trees();
-    if trees.is_empty() || RUNNING.swap(true, Ordering::AcqRel) {
+    if saved_trees().is_empty() || RUNNING.swap(true, Ordering::AcqRel) {
         return;
     }
     std::thread::spawn(move || {
         // Logs name no folder, tree or path (CONSTITUTION Article 6): only counts and times.
-        for (i, entry) in trees.iter().enumerate() {
+        for i in 0.. {
+            let _held = scan_lock();
+            // Read under the lock: a folder chosen meanwhile has its new tree, and the old one
+            // must not be read against the new record.
+            let Some(entry) = saved_trees().into_iter().nth(i) else {
+                break;
+            };
             let started = std::time::Instant::now();
-            match rescan_one(entry) {
+            match rescan_one(&entry) {
                 Ok(r) => log::info!(
                     "android: shared folder {i} rescanned in {} ms: {r:?}",
                     started.elapsed().as_millis()
@@ -260,19 +290,21 @@ pub(crate) fn write_back() {
         return;
     }
     std::thread::spawn(|| {
-        let _held = SCAN
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _held = scan_lock();
         // What changes from here on is for the next call.
         WAITING.store(false, Ordering::Release);
         for (i, e) in saved_trees().iter().enumerate() {
             let started = std::time::Instant::now();
             match saf::write_back(&e.tree, &e.mirror) {
-                Ok(r) if r == saf::Report::default() => {}
-                Ok(r) => log::info!(
-                    "android: shared folder {i} written back in {} ms: {r:?}",
-                    started.elapsed().as_millis()
-                ),
+                Ok(r) if r == saf::Report::default() => tell(e, None, 0),
+                Ok(r) => {
+                    log::info!(
+                        "android: shared folder {i} written back in {} ms: {r:?}",
+                        started.elapsed().as_millis()
+                    );
+                    let reached = r.failed == 0 || saf::reachable(&e.tree);
+                    tell(e, Some(reached), r.failed);
+                }
                 Err(e) => log::warn!("android: shared folder {i}: {e:#}"),
             }
         }
@@ -307,29 +339,10 @@ pub(crate) fn resolve_picked(paths: Vec<PathBuf>) -> Vec<PathBuf> {
             out.push(p);
             continue;
         };
-        let mut trees = saved_trees();
-        let entry = match trees.iter().find(|e| e.tree == tree) {
-            Some(e) => e.clone(),
-            None => {
-                let name = saf::name(&tree).unwrap_or_else(|_| "Shared folder".to_owned());
-                mirror::Entry {
-                    tree: tree.clone(),
-                    mirror: mirror::mirror_path(&files_dir(), &tree, &name),
-                }
-            }
-        };
-        match rescan_one(&entry) {
-            Ok(r) => log::info!("android: picked a shared folder: {r:?}"),
-            Err(e) => {
-                log::warn!("android: cannot read the picked folder: {e:#}");
-                continue;
-            }
+        match phone::take(&tree, false, |_| {}) {
+            Ok(taken) => out.push(taken.mirror),
+            Err(e) => log::warn!("android: cannot take the picked folder: {e:?}"),
         }
-        if !trees.iter().any(|e| e.tree == tree) {
-            trees.push(entry.clone());
-            save_trees(&trees);
-        }
-        out.push(entry.mirror);
     }
     out
 }
@@ -401,13 +414,15 @@ fn android_main(app: AndroidApp) {
         .external_data_path()
         .map(|p| p.join("cache"))
         .unwrap_or_else(|| files.join("cache"));
-    let library = files.join(LIBRARY);
+    let library = crate::phone_notes::first_library(&files, crate::buildinfo::ships_demo());
     for dir in [&cache, &files.join("data"), &files.join("config")] {
         let _ = std::fs::create_dir_all(dir);
     }
-    set_environment(&files, &cache, &library);
+    set_environment(&files, &cache, library.as_deref());
     trust_system_cas();
-    seed_library(&app, &library);
+    if let Some(library) = &library {
+        seed_library(&app, library);
+    }
     // Off the start-up path: the first Keystore use generates a key.
     std::thread::spawn(probe_keystore);
     probe::run_if_requested(&files, &cache);
@@ -424,6 +439,14 @@ fn android_main(app: AndroidApp) {
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
                 cx.quit();
+            }
+        })
+        .detach();
+        // The line about a folder is drawn when a run off the UI thread changes it.
+        let mut changes = crate::phone_notes::changes();
+        cx.spawn(async move |cx| {
+            while futures::StreamExt::next(&mut changes).await.is_some() {
+                cx.update(|cx| cx.refresh_windows());
             }
         })
         .detach();

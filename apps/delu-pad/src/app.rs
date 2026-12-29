@@ -1649,6 +1649,9 @@ pub struct Workspace {
     pub(crate) voice: crate::voice::Voice,
     /// Phone and tablet touch layer (src/delu_mobile/).
     pub(crate) mobile: crate::delu_mobile::MobileUi,
+    /// The page was closed on a phone with no folder chosen: the line above the note says where
+    /// the notes are, once.
+    pub(crate) inside_line: bool,
     /// Built-in git sync, the folder watcher and earlier-note search (src/delu_sync/).
     #[cfg_attr(target_family = "wasm", allow(dead_code))]
     // reason: sync is not available in the browser
@@ -2329,6 +2332,7 @@ impl Workspace {
             refused_ro: None,
             voice: Default::default(),
             mobile: Default::default(),
+            inside_line: false,
             sync: Default::default(),
             start_later: start_later && document.is_none() && !quick,
             load_cover: false,
@@ -6479,6 +6483,7 @@ impl Workspace {
         let permission = self.consent_banner(cx);
         self.render_history_banner(window, cx)
             .or(sync)
+            .or_else(|| self.folder_line(cx))
             .or_else(|| self.old_format_line(cx))
             .or(permission)
             .or_else(|| self.skip_notice(cx))

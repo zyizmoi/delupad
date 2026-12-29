@@ -48,6 +48,12 @@ enum Act {
     TheyRewrite(usize),
     /// The folder's volume fills up, or has room again.
     Full,
+    /// The app's access to the folder is gone, or back.
+    AccessLost,
+    /// The person chooses the same folder again.
+    ChooseAgain,
+    /// The person chooses another folder; the one before stays where it is.
+    ChooseOther,
     /// The mirror is no longer where the list says (an older build let the folder be renamed).
     FolderGone,
 }
@@ -80,6 +86,10 @@ struct World {
     overwrote: bool,
     /// Nothing more can be written to the folder.
     full: bool,
+    /// The folder can be neither listed nor changed.
+    lost_access: bool,
+    /// The folder not chosen just now: what it holds is still on the phone.
+    other: Files,
     /// The record of the last sync, as on disk.
     record: String,
     words: u32,
@@ -126,6 +136,7 @@ impl World {
         let history = self.history.iter().filter(|_| self.overwrote).flatten();
         self.shared
             .values()
+            .chain(self.other.values())
             .chain(mirror.map(|(_, f)| f))
             .flat_map(|f| f.words.iter())
             .chain(&self.trash)
@@ -241,6 +252,12 @@ impl World {
                 self.they_wrote_over(old);
             }
             Act::Full => self.full = !self.full,
+            Act::AccessLost => self.lost_access = !self.lost_access,
+            Act::ChooseAgain => self.choose(),
+            Act::ChooseOther => {
+                std::mem::swap(&mut self.shared, &mut self.other);
+                self.choose();
+            }
             Act::FolderGone => {
                 // The record is in the mirror and goes with it.
                 self.record.clear();
@@ -249,6 +266,13 @@ impl World {
                 }
             }
         }
+    }
+
+    /// `android::link`: the record is forgotten before anything reads the folder.
+    fn choose(&mut self) {
+        self.lost_access = false;
+        let local = self.scan().unwrap_or_default();
+        self.record = Manifest::parse(&self.record).forgotten(&local).to_string();
     }
 
     /// A call from the app: what happens meanwhile happens first.
@@ -310,6 +334,10 @@ impl World {
 
     /// `saf::rescan`.
     fn rescan(&mut self, kill: Option<u8>, meanwhile: &[(u8, Act)]) {
+        // The listing fails, so nothing else happens.
+        if self.lost_access {
+            return;
+        }
         let remote = self
             .shared
             .iter()
@@ -335,7 +363,7 @@ impl SharedFolder for World {
         // The phone's storage takes two cases of a name for one file: a second one does not
         // get the name it asks for.
         let twin = |k: &String| k != rel && k.eq_ignore_ascii_case(rel);
-        if self.full || self.shared.keys().any(twin) {
+        if self.full || self.lost_access || self.shared.keys().any(twin) {
             return Sent::Failed;
         }
         let Some(words) = self
@@ -367,7 +395,7 @@ impl SharedFolder for World {
 
     fn remove(&mut self, rel: &str, over: Stamp) -> bool {
         self.call();
-        if self.shared.get(rel).is_some_and(|f| f.stamp != over) {
+        if self.lost_access || self.shared.get(rel).is_some_and(|f| f.stamp != over) {
             return false;
         }
         if !self.step() {
@@ -396,6 +424,9 @@ impl Phone for World {
         self.call();
         // A long name must still have room for the name it arrives under.
         assert!(to.len() <= rel.len() + ".delu-part".len(), "{to}");
+        if self.lost_access {
+            return None;
+        }
         let words = self.shared.get(rel)?.words.clone();
         if !self.step() {
             return None;
@@ -867,6 +898,77 @@ fn files_past_the_count_are_left_in_the_folder() {
     assert_eq!(w.mirror.as_ref().map(Files::len), Some(PULL_COUNT_LIMIT));
 }
 
+/// Words typed while the folder could not be reached.
+fn typed_without_access(names: &[usize]) -> World {
+    let mut w = picked(&[A]);
+    w.act(Act::AccessLost);
+    for &n in names {
+        w.act(Act::Save(n));
+    }
+    w.write_back(None, &[]);
+    w.rescan(None, &[]);
+    assert_eq!(w.shared.len(), 1, "nothing reached the folder");
+    w
+}
+
+fn settle(w: &mut World) {
+    for _ in 0..2 {
+        w.rescan(None, &[]);
+        w.write_back(None, &[]);
+    }
+    assert_eq!(w.lost(), [0u32; 0]);
+    assert_eq!(w.trash, [] as [u32; 0]);
+}
+
+#[test]
+fn chosen_again_the_newer_text_here_goes_out_without_a_copy() {
+    let mut w = typed_without_access(&[A]);
+    let ours = in_mirror(&w, "a.md");
+    w.act(Act::ChooseAgain);
+    settle(&mut w);
+    assert_eq!(words(&w.shared, "a.md"), ours);
+    assert_eq!(names(&w.shared), ["a.md"]);
+}
+
+#[test]
+fn chosen_again_a_file_changed_on_both_sides_is_kept_twice() {
+    let mut w = typed_without_access(&[A]);
+    w.act(Act::Theirs(A));
+    let (ours, theirs) = (in_mirror(&w, "a.md"), words(&w.shared, "a.md"));
+    w.act(Act::ChooseAgain);
+    settle(&mut w);
+    assert_eq!(words(&w.shared, "a.md"), ours);
+    assert_eq!(w.shared.len(), 2);
+    assert!(shared_holds(&w, &theirs));
+}
+
+#[test]
+fn chosen_again_a_new_file_with_other_text_there_is_kept_twice() {
+    let mut w = typed_without_access(&[B]);
+    w.act(Act::Theirs(B));
+    let (ours, theirs) = (in_mirror(&w, "b.md"), words(&w.shared, "b.md"));
+    w.act(Act::ChooseAgain);
+    settle(&mut w);
+    // Nothing says which is newer: each side keeps the name it had, and theirs is copied.
+    assert_eq!(in_mirror(&w, "b.md"), ours);
+    assert_eq!(words(&w.shared, "b.md"), theirs);
+    assert_eq!(w.mirror.as_ref().map(Files::len), Some(3));
+    assert_eq!(w.shared.len(), 3);
+}
+
+#[test]
+fn another_folder_chosen_takes_everything_and_trashes_nothing() {
+    let mut w = picked(&[A, B]);
+    let (a, b) = (in_mirror(&w, "a.md"), in_mirror(&w, "b.md"));
+    // A folder that holds one file of its own.
+    let theirs = w.write(Vec::new());
+    w.other.insert("d/c.md".to_owned(), theirs);
+    w.act(Act::ChooseOther);
+    settle(&mut w);
+    assert_eq!(names(&w.shared), ["a.md", "b.md", "d/c.md"]);
+    assert_eq!((words(&w.shared, "a.md"), words(&w.shared, "b.md")), (a, b));
+}
+
 #[derive(Debug, Clone)]
 enum Op {
     Act(Act),
@@ -889,6 +991,9 @@ fn act() -> impl Strategy<Value = Act> {
         1 => i.prop_map(Act::TheyRewrite),
         1 => Just(Act::Full),
         1 => Just(Act::FolderGone),
+        1 => Just(Act::AccessLost),
+        1 => Just(Act::ChooseAgain),
+        1 => Just(Act::ChooseOther),
     ]
 }
 
