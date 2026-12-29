@@ -385,15 +385,16 @@ fn kind_support(provider: &ProviderKind) -> KindSupport {
             session_key: true,
         },
         // The compatible gateway takes a schema where the server offers it
-        // (Ollama's and LM Studio's /v1 both do); a server that refuses it
+        // (Google's, Ollama's and LM Studio's all do); a server that refuses it
         // gets one schema-less retry, remembered (see `RigClient::complete`).
-        ProviderKind::Ollama | ProviderKind::LmStudio | ProviderKind::OpenAiCompatible { .. } => {
-            KindSupport {
-                cache: false,
-                schema: true,
-                session_key: false,
-            }
-        }
+        ProviderKind::Google
+        | ProviderKind::Ollama
+        | ProviderKind::LmStudio
+        | ProviderKind::OpenAiCompatible { .. } => KindSupport {
+            cache: false,
+            schema: true,
+            session_key: false,
+        },
         // Any kind added later supports nothing until its dialect is known.
         _ => KindSupport {
             cache: false,
@@ -576,6 +577,24 @@ mod tests {
         );
         r.system_cache = Some(CacheTtl::OneHour);
         r
+    }
+
+    /// Without it Gemini names a contradiction's source in a shape of its own,
+    /// and the contradiction is lost.
+    #[test]
+    fn every_provider_people_can_pick_is_sent_the_answer_schema() {
+        for provider in [
+            ProviderKind::OpenAi,
+            ProviderKind::Anthropic,
+            ProviderKind::Google,
+            ProviderKind::OpenRouter,
+            ProviderKind::OpenCode,
+            ProviderKind::OpenCodeGo,
+            ProviderKind::Ollama,
+            ProviderKind::LmStudio,
+        ] {
+            assert!(kind_support(&provider).schema, "{provider:?}");
+        }
     }
 
     #[test]
