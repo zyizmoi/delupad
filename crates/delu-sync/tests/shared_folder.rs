@@ -479,6 +479,20 @@ impl Phone for World {
         true
     }
 
+    fn copy(&mut self, rel: &str, to: &str) -> Option<Stamp> {
+        self.call();
+        let words = self.mirror.as_ref()?.get(rel)?.words.clone();
+        if self.mirror.as_ref()?.contains_key(to) || !self.step() {
+            return None;
+        }
+        let file = self.stamped(words);
+        let stamp = file.stamp;
+        self.mirror
+            .get_or_insert_default()
+            .insert(to.to_owned(), file);
+        Some(stamp)
+    }
+
     fn remember(&mut self, rel: &str) -> bool {
         self.call();
         if self.history_full || !self.step() {
@@ -774,23 +788,23 @@ fn a_rename_keeps_the_old_name_until_the_new_one_is_written() {
 }
 
 #[test]
-fn a_rename_onto_a_name_the_other_app_made_keeps_the_old_one() {
+fn a_rename_onto_a_name_the_other_app_made_leaves_ours_beside_it() {
     let mut w = picked(&[A]);
     let ours = in_mirror(&w, "a.md");
     rename(&mut w, "a.md", "b.md");
     w.act(Act::Theirs(B));
-    // Ours is not sent at the conflict, so the old name stays: also at the write-back the
-    // copy brings, and at the next rescan.
-    w.rescan(None, &[]);
-    w.write_back(None, &[]);
+    let theirs = words(&w.shared, "b.md");
+    // Ours cannot get out: the old name stays.
+    w.full = true;
     w.rescan(None, &[]);
     assert_eq!(words(&w.shared, "a.md"), ours);
-    assert_eq!(in_mirror(&w, "b.md"), ours);
-    // Typed into again, it is sent, and the old name goes.
-    w.act(Act::Save(B));
-    w.write_back(None, &[]);
+    w.full = false;
+    // Once the folder has ours under the copy's name, the old name goes.
+    w.rescan(None, &[]);
+    assert_eq!(words(&w.shared, "b.md"), theirs);
     assert!(!w.shared.contains_key("a.md"));
-    assert_eq!(words(&w.shared, "b.md"), in_mirror(&w, "b.md"));
+    assert!(shared_holds(&w, &ours));
+    w.assert_same_text();
 }
 
 #[test]

@@ -220,6 +220,23 @@ pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     })
 }
 
+/// Copies `from` to `to`, where there is no file, whole or not at all: the bytes go beside it
+/// under a name the mirror scan skips, short whatever the note's is, and are renamed to it.
+pub(crate) fn copy_new(from: &Path, to: &Path) -> std::io::Result<()> {
+    if to.exists() {
+        return Err(std::io::ErrorKind::AlreadyExists.into());
+    }
+    let tmp = to.with_file_name(".delu-tmp-copy");
+    let copy = || -> std::io::Result<()> {
+        std::fs::copy(from, &tmp)?;
+        std::fs::File::open(&tmp)?.sync_all()?;
+        std::fs::rename(&tmp, to)
+    };
+    copy().inspect_err(|_| {
+        let _ = std::fs::remove_file(&tmp);
+    })
+}
+
 /// Today's date (UTC) as `YYYY-MM-DD`, for conflict copy names.
 pub(crate) fn today() -> String {
     let secs = std::time::SystemTime::now()
@@ -339,6 +356,19 @@ mod tests {
         .unwrap();
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].mirror, listed.mirror);
+    }
+
+    #[test]
+    fn a_copy_takes_only_a_free_name() {
+        let dir = delu_doc::test_dir::test_dir("delu-mirror-copy");
+        let (from, to) = (dir.join("a.md"), dir.join("b.md"));
+        std::fs::write(&from, "ours").unwrap();
+        copy_new(&from, &to).unwrap();
+        assert_eq!(std::fs::read(&to).unwrap(), b"ours");
+        std::fs::write(&from, "newer").unwrap();
+        assert!(copy_new(&from, &to).is_err());
+        assert_eq!(std::fs::read(&to).unwrap(), b"ours");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
     }
 
     #[test]

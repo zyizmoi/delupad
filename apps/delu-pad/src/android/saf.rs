@@ -3,9 +3,9 @@
 //! folder is read when the app opens and when it comes and goes (`rescan`); the mirror can be, so
 //! what changes in it is copied out as it changes (`write_back`). Java does the content-resolver work
 //! (platforms/android/.../Saf.java, called through MainActivity); `delu_sync::shared` decides what
-//! to copy and carries it out; this file is the phone it does that on. Nothing is overwritten
-//! when both sides changed: the shared version lands beside the note as a conflict copy, and a
-//! note another app deleted goes to Delupad's Trash.
+//! to copy and carries it out; this file is the phone it does that on. Where both sides hold other
+//! text, one of them lands beside the note as a conflict copy, and a note another app deleted goes
+//! to Delupad's Trash.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -400,6 +400,14 @@ impl Phone for Tree<'_> {
         };
         // Looked at right before the rename: a save may have landed since the scan.
         stamp_of(&at) == over && std::fs::rename(from, at).is_ok()
+    }
+
+    fn copy(&mut self, rel: &str, to: &str) -> Option<Stamp> {
+        let (from, at) = (confined(self.mirror, rel)?, confined(self.mirror, to)?);
+        mirror::copy_new(&from, &at)
+            .inspect_err(|e| log::warn!("android: cannot copy a note: {e}"))
+            .ok()?;
+        stamp_of(&at)
     }
 
     fn remember(&mut self, rel: &str) -> bool {
