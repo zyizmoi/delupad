@@ -494,12 +494,15 @@ fn keychain_error(err: keyring_core::Error) -> PortError {
         K::TooLong(what, max) => PortError::Io(format!(
             "keychain: {what} is longer than the limit of {max}"
         )),
-        // A cancelled or denied prompt arrives as either: the Secret Service says "no access",
-        // the macOS keychain a platform failure.
+        // A cancelled prompt of the Secret Service is "no access". The macOS keychain has no
+        // case of its own for one: it is among the platform failures, which elsewhere may pass
+        // by themselves and are tried again.
         K::NoStorageAccess(e) => {
             PortError::Locked(format!("keychain is locked or unreachable: {e}"))
         }
-        K::PlatformFailure(e) => PortError::Locked(format!("keychain did not answer: {e}")),
+        K::PlatformFailure(e) if cfg!(target_os = "macos") => {
+            PortError::Locked(format!("keychain did not answer: {e}"))
+        }
         K::NotSupportedByStore(m) => PortError::Unsupported(format!("keychain: {m}")),
         other => PortError::Io(format!("keychain: {other}")),
     }
