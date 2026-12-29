@@ -3795,11 +3795,11 @@ fn no_list_summary_or_root_ever_goes_impl<S: TestServer>() {
 /// A device checks the rows it saw: a cleared file keeps its number.
 fn the_feed_keeps_every_row_impl<S: TestServer>() {
     let (mut h, mut a, _) = library::<S>(0);
-    let x = file(&mut h, &mut a, 1);
-    let l = list(&mut h, &mut a, 2);
-    let y = file(&mut h, &mut a, 3);
+    let first = file(&mut h, &mut a, 1);
+    let between = list(&mut h, &mut a, 2);
+    let last = file(&mut h, &mut a, 3);
     let before = json(&h.changes(&mut a, "since=0"));
-    name(&mut h, &mut a, &[x, l, y]);
+    name(&mut h, &mut a, &[first, between, last]);
     h.now_ms += 8 * DAY;
     assert_eq!(name(&mut h, &mut a, &[]), 2);
     let after = json(&h.changes(&mut a, "since=0"));
