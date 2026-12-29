@@ -36,6 +36,15 @@ new device sends anything. Pairing is by typed digits, not by QR.
   for each file, nothing wakes to draw it, and no time left is guessed. A smaller round says only
   "Syncing…".
 
+## A device's name
+
+A device nobody named is called by its hardware model ("MacBook Air", "Mac mini", "Pixel 7"),
+so that a list of them can be told apart, else by its kind ("Mac", "Windows PC"). Never by the
+computer's own name, which often holds its owner's. Sync sends it sealed. Git sync writes a
+name into each commit where the git host reads it: there it is the typed name, else the kind,
+never the model. One exception: a conflict copy's file name holds a device's name, so where git
+and Delu Sync are both kept on for one folder, the git host reads it there.
+
 ## Words
 
 "Synced copy", "added", "invite", "8 digits", "safety code", "setup password", "recovery key".
