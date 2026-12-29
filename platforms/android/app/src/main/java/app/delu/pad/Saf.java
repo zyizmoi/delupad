@@ -56,10 +56,32 @@ final class Saf {
         try {
             Uri tree = Uri.parse(treeUri);
             Uri doc = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree));
-            return stat(c.getContentResolver(), doc) != null;
+            try (Cursor q = c.getContentResolver().query(doc, COLS, null, null, null)) {
+                if (q != null && q.moveToFirst()) return true;
+                why(c, tree, "check", q == null ? "no cursor" : "no row");
+            }
         } catch (RuntimeException e) {
-            return false;
+            why(c, Uri.parse(treeUri), "check", e.getClass().getSimpleName());
         }
+        return false;
+    }
+
+    /**
+     * Why a folder did not answer, for the log: whether the permission kept for it is still held,
+     * and how many are. No name and no path (an exception's message may hold one).
+     */
+    private static void why(Context c, Uri tree, String asked, String answer) {
+        boolean read = false;
+        boolean write = false;
+        List<android.content.UriPermission> kept = c.getContentResolver().getPersistedUriPermissions();
+        for (android.content.UriPermission p : kept) {
+            if (p.getUri().equals(tree)) {
+                read = p.isReadPermission();
+                write = p.isWritePermission();
+            }
+        }
+        android.util.Log.w("delu", "folder " + asked + " failed: " + answer + "; kept read=" + read
+            + " write=" + write + " of " + kept.size());
     }
 
     /** Keeps access to the picked tree across restarts (read and write). */
@@ -95,6 +117,7 @@ final class Saf {
             walk(c.getContentResolver(), tree, DocumentsContract.getTreeDocumentId(tree), "", out);
             return out.toString();
         } catch (Exception e) {
+            why(c, Uri.parse(treeUri), "listing", e.getClass().getSimpleName());
             return null;
         }
     }

@@ -95,7 +95,7 @@ B is not offered as a second choice either: two ways to store notes means two se
 | Android 8 to 10 | The second line reads: "Android asks first: make a folder in Documents, open it and allow it." The picker opens at Documents |
 | **Back or Cancel in the picker** | The page stays, with: "**No folder chosen yet.** Try again, or keep your notes inside Delupad." |
 | **Keep notes inside Delupad** | A library in private storage, as today, then page 2 |
-| **× on the page** | The same, and once: "Your notes are inside Delupad. Removing the app deletes them." with **Choose a folder** |
+| **× on the page**, or Android's Back on it | The same, and once: "Your notes are inside Delupad. Removing the app deletes them." with **Choose a folder** |
 
 Nothing is created before one of these. The app never opens the picker by itself.
 
@@ -158,7 +158,11 @@ sides are joined line by line, never kept twice.
 - **A save is on disk in the mirror before the folder is touched.** No failure of the folder can lose it.
 - A failed write is tried at the next save, at the next open and when **Try again** is pressed. No timer.
 - A folder that cannot be listed is never read as empty, so nothing goes to the Trash. This holds today.
-- **Choosing the folder again** keeps the mirror and drops the record of the last sync. So it is a first sync: both sides are joined and nothing is deleted. Kept, the record would read an empty new folder as "all deleted". The price: a note deleted elsewhere in that time comes back.
+- **Choosing the folder again** keeps the mirror and forgets what the folder held: both sides are joined and nothing is deleted. Remembered, it would read an empty new folder as "all deleted". The price: a note deleted elsewhere in that time comes back. The record keeps only which files were written here since the last sync:
+  - A file not written here takes the folder's text, and the text it had goes to History.
+  - A file written here goes out. If the folder's changed too, the folder's is kept beside it as a conflict copy.
+- **Other text on both sides that was never synced** (a new note written while the folder was away, or a first sync): the folder's text keeps the name, with the links that go by it, and ours is kept beside it as a conflict copy, which goes to the folder. Comments stay with the `delu-id` in the text that carries it. An open note changes as it does for any change from outside.
+- **After a run with nothing failed, every note has the same text on both sides** (files past the size and count limits aside).
 - **Delu Sync and git** need no change. They work on the mirror, and what they bring goes out as a save does. With the app closed, nothing moves in either direction.
 
 ## 5. Slices

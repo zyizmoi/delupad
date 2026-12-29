@@ -84,6 +84,9 @@ struct World {
     their_buffer: BTreeMap<String, Vec<u32>>,
     /// The other app has written over text with something that does not hold it.
     overwrote: bool,
+    /// Words the other app deleted while the app's mirror still held them: once a folder with an
+    /// older text is chosen, that text takes the name and these are in History.
+    deleted_under_us: BTreeSet<u32>,
     /// Nothing more can be written to the folder.
     full: bool,
     /// The folder can be neither listed nor changed.
@@ -133,7 +136,11 @@ impl World {
         // A half-arrived copy is hidden: its words are not counted as kept.
         let mirror = self.mirror.iter().flatten().filter(|(k, _)| !is_temp(k));
         // What the other app saved over is in History once it is pulled.
-        let history = self.history.iter().filter(|_| self.overwrote).flatten();
+        let history = self
+            .history
+            .iter()
+            .flatten()
+            .filter(|w| self.overwrote || self.deleted_under_us.contains(w));
         self.shared
             .values()
             .chain(self.other.values())
@@ -212,6 +219,7 @@ impl World {
                 let present = self.present();
                 let gone = f.words.iter().filter(|w| !present.contains(w));
                 self.gone_by_them.extend(gone);
+                self.deleted_under_us.extend(&f.words);
                 self.their_bin.insert(name, f.words);
             }
             Act::TheyRename(i) => {
@@ -283,6 +291,9 @@ impl World {
             .iter()
             .filter(|(at, _)| *at == self.calls)
             .map(|(_, a)| *a)
+            // A folder is chosen under the same lock as a run (`android::scan_lock`): never
+            // in the middle of one.
+            .filter(|a| !matches!(a, Act::ChooseAgain | Act::ChooseOther))
             .collect();
         for act in due {
             self.act(act);
@@ -351,6 +362,26 @@ impl World {
             self.mirror.get_or_insert_default();
         }
         self.end();
+        // The rule, after every run nothing disturbed that left nothing to do.
+        if kill.is_none()
+            && meanwhile.is_empty()
+            && done.is_ok_and(|r| r.failed == 0 && r.kept == 0)
+        {
+            self.assert_same_text();
+        }
+    }
+
+    /// Every note has the same text on both sides.
+    fn assert_same_text(&self) {
+        let text = |files: &Files| -> BTreeMap<String, Vec<u32>> {
+            files
+                .iter()
+                .filter(|(k, _)| !is_temp(k))
+                .map(|(k, f)| (k.clone(), f.words.clone()))
+                .collect()
+        };
+        let mirror = self.mirror.as_ref().map_or_default(text);
+        assert_eq!(mirror, text(&self.shared), "app and folder differ");
     }
 }
 
@@ -457,6 +488,20 @@ impl Phone for World {
         };
         mirror.insert(to.to_owned(), f);
         true
+    }
+
+    fn copy(&mut self, rel: &str, to: &str) -> Option<Stamp> {
+        self.call();
+        let words = self.mirror.as_ref()?.get(rel)?.words.clone();
+        if self.mirror.as_ref()?.contains_key(to) || !self.step() {
+            return None;
+        }
+        let file = self.stamped(words);
+        let stamp = file.stamp;
+        self.mirror
+            .get_or_insert_default()
+            .insert(to.to_owned(), file);
+        Some(stamp)
     }
 
     fn remember(&mut self, rel: &str) -> bool {
@@ -754,23 +799,23 @@ fn a_rename_keeps_the_old_name_until_the_new_one_is_written() {
 }
 
 #[test]
-fn a_rename_onto_a_name_the_other_app_made_keeps_the_old_one() {
+fn a_rename_onto_a_name_the_other_app_made_leaves_ours_beside_it() {
     let mut w = picked(&[A]);
     let ours = in_mirror(&w, "a.md");
     rename(&mut w, "a.md", "b.md");
     w.act(Act::Theirs(B));
-    // Ours is not sent at the conflict, so the old name stays: also at the write-back the
-    // copy brings, and at the next rescan.
-    w.rescan(None, &[]);
-    w.write_back(None, &[]);
+    let theirs = words(&w.shared, "b.md");
+    // Ours cannot get out: the old name stays.
+    w.full = true;
     w.rescan(None, &[]);
     assert_eq!(words(&w.shared, "a.md"), ours);
-    assert_eq!(in_mirror(&w, "b.md"), ours);
-    // Typed into again, it is sent, and the old name goes.
-    w.act(Act::Save(B));
-    w.write_back(None, &[]);
+    w.full = false;
+    // Once the folder has ours under the copy's name, the old name goes.
+    w.rescan(None, &[]);
+    assert_eq!(words(&w.shared, "b.md"), theirs);
     assert!(!w.shared.contains_key("a.md"));
-    assert_eq!(words(&w.shared, "b.md"), in_mirror(&w, "b.md"));
+    assert!(shared_holds(&w, &ours));
+    w.assert_same_text();
 }
 
 #[test]
@@ -943,17 +988,97 @@ fn chosen_again_a_file_changed_on_both_sides_is_kept_twice() {
 }
 
 #[test]
-fn chosen_again_a_new_file_with_other_text_there_is_kept_twice() {
+fn chosen_again_a_new_file_with_other_text_there_takes_the_name() {
     let mut w = typed_without_access(&[B]);
     w.act(Act::Theirs(B));
     let (ours, theirs) = (in_mirror(&w, "b.md"), words(&w.shared, "b.md"));
     w.act(Act::ChooseAgain);
     settle(&mut w);
-    // Nothing says which is newer: each side keeps the name it had, and theirs is copied.
-    assert_eq!(in_mirror(&w, "b.md"), ours);
+    // Never agreed on: the folder's text keeps the name, ours is the copy, in the folder too.
     assert_eq!(words(&w.shared, "b.md"), theirs);
-    assert_eq!(w.mirror.as_ref().map(Files::len), Some(3));
     assert_eq!(w.shared.len(), 3);
+    assert!(shared_holds(&w, &ours));
+    w.assert_same_text();
+}
+
+#[test]
+fn chosen_again_a_file_changed_only_in_the_folder_comes_in() {
+    let mut w = picked(&[A, B]);
+    let old = in_mirror(&w, "b.md");
+    w.act(Act::AccessLost);
+    w.act(Act::Save(A));
+    w.write_back(None, &[]);
+    w.act(Act::Theirs(B));
+    let (ours, theirs) = (in_mirror(&w, "a.md"), words(&w.shared, "b.md"));
+    w.act(Act::ChooseAgain);
+    // Chosen twice before anything is read: still nothing typed here.
+    w.act(Act::ChooseAgain);
+    settle(&mut w);
+    assert_eq!(words(&w.shared, "a.md"), ours);
+    assert_eq!(in_mirror(&w, "b.md"), theirs);
+    assert_eq!(w.history, [old]);
+    assert_eq!(names(&w.shared), ["a.md", "b.md"]);
+}
+
+#[test]
+fn chosen_again_a_file_the_folder_lacks_is_sent() {
+    let mut w = picked(&[A, B]);
+    let b = in_mirror(&w, "b.md");
+    w.shared.remove("b.md");
+    w.act(Act::ChooseAgain);
+    settle(&mut w);
+    assert_eq!(words(&w.shared, "b.md"), b);
+}
+
+#[test]
+fn a_note_deleted_between_choosing_and_reading_is_not_removed_from_the_folder() {
+    let mut w = picked(&[A, B]);
+    w.act(Act::ChooseAgain);
+    w.act(Act::Delete(B));
+    w.write_back(None, &[]);
+    assert_eq!(names(&w.shared), ["a.md", "b.md"]);
+    w.rescan(None, &[]);
+    assert_eq!(in_mirror(&w, "b.md"), words(&w.shared, "b.md"));
+}
+
+#[test]
+fn a_library_an_older_build_left_differing_is_put_right() {
+    for chosen_again in [false, true] {
+        // What that build left: ours under the name, marked unsent; theirs under it in the
+        // folder, and as a copy on both sides.
+        let mut w = picked(&[A]);
+        let ours = in_mirror(&w, "a.md");
+        w.act(Act::Theirs(A));
+        let theirs = words(&w.shared, "a.md");
+        let copy = w.stamped(theirs.clone());
+        w.shared.insert("a (copy).md".to_owned(), copy);
+        let mine = w.mirror.as_ref().expect("a mirror")["a.md"].stamp;
+        let mut record = Manifest::default();
+        record.set_unsent("a.md", w.shared["a.md"].stamp, mine);
+        w.record = record.to_string();
+        w.rescan(None, &[]);
+        if chosen_again {
+            w.act(Act::ChooseAgain);
+        }
+        settle(&mut w);
+        w.assert_same_text();
+        assert_eq!(words(&w.shared, "a.md"), theirs);
+        assert!(shared_holds(&w, &ours));
+    }
+}
+
+#[test]
+fn ours_that_did_not_get_out_after_a_conflict_goes_at_the_next_run() {
+    let mut w = typed_without_access(&[A]);
+    w.act(Act::Theirs(A));
+    w.act(Act::ChooseAgain);
+    let ours = in_mirror(&w, "a.md");
+    w.full = true;
+    w.rescan(None, &[]);
+    w.full = false;
+    settle(&mut w);
+    assert_eq!(words(&w.shared, "a.md"), ours);
+    w.assert_same_text();
 }
 
 #[test]
@@ -1037,7 +1162,8 @@ proptest! {
             }
             prop_assert_eq!(w.lost(), Vec::<u32>::new(), "after step {} {:?}", n, op);
         }
-        for _ in 0..2 {
+        (w.full, w.lost_access, w.history_full) = (false, false, false);
+        for _ in 0..3 {
             w.rescan(None, &[]);
             w.write_back(None, &[]);
         }

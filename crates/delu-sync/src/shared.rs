@@ -124,10 +124,8 @@ pub fn write_back(
         .map(|(rel, now)| (rel, *now))
         .collect();
     let gone: Vec<(String, Stamp)> = manifest
-        .entries
-        .iter()
-        .filter(|(rel, _)| !local.contains_key(*rel))
-        .map(|(rel, (shared, _))| (rel.clone(), *shared))
+        .removed(local)
+        .map(|(rel, shared)| (rel.clone(), shared))
         .collect();
     let (first, last): (Vec<_>, Vec<_>) = gone
         .into_iter()
@@ -230,6 +228,9 @@ pub trait Phone: SharedFolder {
     /// Renames the mirror's `from` to `to`, only while `to` looks like `over`, or with no `over`
     /// while there is no such file.
     fn place(&mut self, from: &str, to: &str, over: Option<Stamp>) -> bool;
+    /// Copies the mirror's `rel` to `to`, where there is no file, whole or not at all, and says
+    /// what the copy looks like.
+    fn copy(&mut self, rel: &str, to: &str) -> Option<Stamp>;
     /// Keeps the text of the mirror's `rel` in History, before the shared folder's takes its
     /// place. False when it could not be kept.
     fn remember(&mut self, rel: &str) -> bool;
@@ -350,9 +351,14 @@ pub fn rescan(
                     rep.failed += 1;
                     continue;
                 };
-                // What is replaced stays in History: the other app may have saved an old text
-                // over the one sent to it.
-                if !new && !phone.same(&copy, &rel) && !phone.remember(&rel) {
+                // The text is here already (a folder chosen again): the note is not touched.
+                let held_already = local.get(&rel).filter(|_| phone.same(&copy, &rel));
+                if let Some(mine) = held_already {
+                    phone.discard(&copy);
+                    manifest.set(rel, *shared, *mine);
+                } else if !new && !phone.remember(&rel) {
+                    // What is replaced stays in History: the other app may have saved an old
+                    // text over the one sent to it.
                     phone.discard(&copy);
                     rep.failed += 1;
                 } else if phone.place(&copy, &rel, local.get(&rel).copied()) {
@@ -410,27 +416,30 @@ pub fn rescan(
                     manifest.set(rel, *shared, *mine);
                     continue;
                 }
-                // Only where the record shows ours changed: at a first sync it may be old text
-                // nobody typed, which must not go back over theirs.
-                let ours_changed = manifest
-                    .get(&rel)
-                    .is_some_and(|(_, was)| was != *mine || manifest.unsent.contains(&rel));
+                // Ours was changed here only where the record shows it. Where the two were
+                // never agreed on, at a first sync, it may be old text nobody typed, which
+                // must not go back over theirs.
+                let ours_changed = manifest.get(&rel).is_some_and(|(_, was)| was != *mine);
                 let copy = unused_copy(phone, remote, local, &rel, date);
-                if !phone.place(&theirs, &copy, None) {
-                    phone.discard(&theirs);
-                    rep.failed += 1;
-                    all_landed = false;
-                    continue;
-                }
-                rep.conflicts += 1;
-                manifest.set_unsent(rel.as_str(), *shared, *mine);
-                // Theirs is in the folder under the copy's name before ours takes its place. A
-                // kill on the way leaves a record that already does not call ours agreed on.
-                all_landed &= ours_changed
-                    && phone.stamp(&copy).is_some_and(|kept| {
-                        send_and_record(phone, manifest, &mut rep, &copy, None, kept)
-                    })
-                    && send_and_record(phone, manifest, &mut rep, &rel, Some(*shared), *mine);
+                all_landed &= if ours_changed {
+                    keep_ours(
+                        phone,
+                        manifest,
+                        &mut rep,
+                        (&rel, *shared, *mine),
+                        &theirs,
+                        &copy,
+                    )
+                } else {
+                    keep_theirs(
+                        phone,
+                        manifest,
+                        &mut rep,
+                        (&rel, *shared, *mine),
+                        &theirs,
+                        &copy,
+                    )
+                };
             }
         }
     }
@@ -492,6 +501,69 @@ fn send_and_record(
     false
 }
 
+/// Both sides changed since they were agreed on: ours stays under `rel` and goes out, the folder's
+/// text (fetched to `theirs`) is kept in `copy`. False when something did not land.
+fn keep_ours(
+    phone: &mut impl Phone,
+    manifest: &mut Manifest,
+    rep: &mut Report,
+    (rel, shared, mine): (&str, Stamp, Stamp),
+    theirs: &str,
+    copy: &str,
+) -> bool {
+    if !phone.place(theirs, copy, None) {
+        phone.discard(theirs);
+        rep.failed += 1;
+        return false;
+    }
+    rep.conflicts += 1;
+    // Ours is still to be sent, should it not get out now, and a kill on the way leaves a record
+    // that already does not call it agreed on.
+    manifest.set_unsent(rel, shared, NEVER);
+    // Theirs is in the folder under the copy's name before ours takes its place.
+    let Some(kept) = phone.stamp(copy) else {
+        return false;
+    };
+    send_and_record(phone, manifest, rep, copy, None, kept)
+        && send_and_record(phone, manifest, rep, rel, Some(shared), mine)
+}
+
+/// Other text on both sides that was never agreed on: the folder's (fetched to `theirs`) takes the
+/// name, and ours is kept in `copy` and sent. False when something did not land.
+fn keep_theirs(
+    phone: &mut impl Phone,
+    manifest: &mut Manifest,
+    rep: &mut Report,
+    (rel, shared, mine): (&str, Stamp, Stamp),
+    theirs: &str,
+    copy: &str,
+) -> bool {
+    // Ours is in the copy before theirs takes its place, so there is no moment with neither,
+    // and none with no note under the name.
+    // Saved here since the scan: the next rescan looks at that text.
+    if phone.stamp(rel) != Some(mine) {
+        phone.discard(theirs);
+        rep.kept += 1;
+        return false;
+    }
+    let kept = phone.copy(rel, copy);
+    let landed = phone.stamp(theirs);
+    let (Some(kept), Some(landed)) = (kept, landed) else {
+        phone.discard(theirs);
+        rep.failed += 1;
+        return false;
+    };
+    if !phone.place(theirs, rel, Some(mine)) {
+        // Saved in this very moment. The copy stays: it is a note now, and may be typed into.
+        phone.discard(theirs);
+        rep.kept += 1;
+        return false;
+    }
+    rep.conflicts += 1;
+    manifest.set(rel, shared, landed);
+    send_and_record(phone, manifest, rep, copy, None, kept)
+}
+
 /// Where the shared file `rel` arrives before it takes a name: a file [`is_temp`] knows, so it
 /// is never taken for a note or sent back.
 fn incoming(rel: &str) -> String {
@@ -529,10 +601,15 @@ pub enum Action {
     DeleteLocal(String),
     /// The mirror's file was removed and the shared copy is unchanged: remove it from the shared folder.
     DeleteRemote(String),
-    /// Both sides changed: keep the mirror's file and save the shared one beside it as a copy.
-    /// Where the record shows the mirror's file changed, it is then sent over the shared one.
+    /// The two sides hold, or may hold, different text and neither is known to be the older.
+    /// Where the record shows the mirror's file changed, it keeps the name and is sent, and the
+    /// shared one is saved beside it as a copy. Otherwise the shared one takes the name, and the
+    /// mirror's is saved as the copy and sent.
     Conflict(String),
 }
+
+/// The stamp recorded for a shared file that was never seen: no file has it.
+const NEVER: Stamp = Stamp::new(u64::MAX, u64::MAX);
 
 /// Both sides' stamps at the last sync, per relative path.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -552,9 +629,8 @@ impl Manifest {
         self.entries.insert(rel, (remote, local));
     }
 
-    /// Records a conflict: `rel` looked like `remote` in the shared folder, whose text is kept
-    /// in a copy, and like `local` in the mirror, whose text was not sent. It is sent with the
-    /// next save; until then another change there is a conflict again.
+    /// Records that the two sides of `rel` may differ: it looked like `remote` in the shared
+    /// folder and like `local` in the mirror, and ours was not sent. The next rescan settles it.
     pub fn set_unsent(&mut self, rel: impl Into<String>, remote: Stamp, local: Stamp) {
         let rel = rel.into();
         self.unsent.insert(rel.clone());
@@ -573,21 +649,25 @@ impl Manifest {
         self.entries.contains_key(rel) && self.unsent.insert(rel.to_owned())
     }
 
-    /// The record to start from when the folder is chosen again: nothing is agreed on, so the next
-    /// rescan is a first sync, which joins the two sides and removes nothing. One thing is kept,
-    /// for each file the old record shows was written here and is not in the folder: what the
-    /// folder's file looked like. While the folder's still looks so, the text here simply goes
-    /// out; if it changed there too, both are kept and ours is sent.
+    /// The record to start from when the folder is chosen again: nothing is known of the folder's
+    /// files, so the next rescan joins the two sides and removes nothing. What is kept is which
+    /// files were written here. One that was not takes the folder's text, and is sent if the
+    /// folder lacks it. One that was goes out while the folder's still looks as last seen; if
+    /// that changed there too, both are kept and ours is sent.
     #[must_use]
     pub fn forgotten(&self, local: &BTreeMap<String, Stamp>) -> Self {
-        // A stamp no file has: ours reads as written here.
-        let never = Stamp::new(0, 0);
         let mut next = Self::default();
         for (rel, now) in local {
-            if let Some((remote, _)) = self.get(rel)
-                && self.unagreed(rel, *now)
-            {
-                next.set_unsent(rel.as_str(), remote, never);
+            let Some((remote, was)) = self.get(rel) else {
+                continue;
+            };
+            if was != *now {
+                // A stamp no file has: ours reads as written here.
+                next.set_unsent(rel.as_str(), remote, NEVER);
+            } else if self.unsent.contains(rel) {
+                next.set_unsent(rel.as_str(), remote, was);
+            } else {
+                next.set(rel.as_str(), NEVER, was);
             }
         }
         next
@@ -597,13 +677,27 @@ impl Manifest {
     /// removed, since the last sync.
     pub fn pending(&self, local: &BTreeMap<String, Stamp>) -> usize {
         let written = local.iter().filter(|(rel, now)| self.unagreed(rel, **now));
-        let removed = self.entries.keys().filter(|rel| !local.contains_key(*rel));
+        let removed = self.removed(local);
         written.count() + removed.count()
+    }
+
+    /// The files of the folder, as last seen, that the mirror `local` no longer has.
+    fn removed<'a>(
+        &'a self,
+        local: &'a BTreeMap<String, Stamp>,
+    ) -> impl Iterator<Item = (&'a String, Stamp)> {
+        self.entries
+            .iter()
+            .filter(|(rel, (shared, _))| !local.contains_key(*rel) && *shared != NEVER)
+            .map(|(rel, (shared, _))| (rel, *shared))
     }
 
     /// Whether the mirror's `rel`, looking like `now`, is not what was agreed on.
     fn unagreed(&self, rel: &str, now: Stamp) -> bool {
-        self.unsent.contains(rel) || self.get(rel).is_none_or(|(_, was)| was != now)
+        self.unsent.contains(rel)
+            || self
+                .get(rel)
+                .is_none_or(|(shared, was)| shared == NEVER || was != now)
     }
 
     fn retain(&mut self, keep: impl Fn(&str) -> bool) {
@@ -688,16 +782,20 @@ pub fn plan(
         let (r, l, m) = (remote.get(rel), local.get(rel), manifest.entries.get(rel));
         let r_changed = m.is_none_or(|m| r != Some(&m.0));
         // Text never sent counts as changed once the folder's changes under it.
-        let l_changed = m.is_none_or(|m| l != Some(&m.1))
-            || (r_changed && manifest.unsent.contains(rel.as_str()));
+        let unsent = manifest.unsent.contains(rel.as_str());
+        let l_changed = m.is_none_or(|m| l != Some(&m.1)) || (r_changed && unsent);
+        // Whether the folder's copy was ever seen: not for a folder chosen again.
+        let seen = m.is_some_and(|m| m.0 != NEVER);
         let rel = rel.clone();
         match (r, l) {
             (Some(_), None) if m.is_none() || r_changed => out.push(Action::Pull(rel)),
             (Some(_), None) => out.push(Action::DeleteRemote(rel)),
-            (None, Some(_)) if m.is_none() || l_changed => out.push(Action::Push(rel)),
+            (None, Some(_)) if !seen || l_changed => out.push(Action::Push(rel)),
             (None, Some(_)) => out.push(Action::DeleteLocal(rel)),
             (Some(rv), Some(lv)) if m.is_none() && rv == lv => {}
             (Some(_), Some(_)) => match (r_changed, l_changed) {
+                // Left differing by an older build, or by a send that did not go through.
+                (false, false) if unsent => out.push(Action::Conflict(rel)),
                 (false, false) => {}
                 (true, false) => out.push(Action::Pull(rel)),
                 (false, true) => out.push(Action::Push(rel)),
@@ -791,11 +889,17 @@ mod tests {
         ]);
         assert_eq!(m.pending(&local), 4);
         assert_eq!(Manifest::default().pending(&BTreeMap::new()), 0);
-        // Forgotten, only what was written here is remembered, so nothing reads as deleted.
+        // Forgotten, nothing reads as deleted, and what was written here is told apart.
         let next = m.forgotten(&local);
-        assert_eq!(next.len(), 2);
-        assert_eq!(next.get("edited.md"), Some((s(1), Stamp::new(0, 0))));
-        assert_eq!(next.get("kept.md"), Some((s(2), Stamp::new(0, 0))));
+        assert_eq!(next.len(), 3);
+        assert_eq!(next.get("same.md"), Some((NEVER, s(1))));
+        assert_eq!(next.get("edited.md"), Some((s(1), NEVER)));
+        assert_eq!(next.get("kept.md"), Some((s(2), s(2))));
+        // The folder is not known to hold any of them, forgotten once or twice.
+        assert_eq!(next.pending(&local), 4);
+        assert_eq!(next.forgotten(&local), next);
+        // Only those the folder was seen to hold read as removed.
+        assert_eq!(next.pending(&BTreeMap::new()), 2);
     }
 
     #[test]

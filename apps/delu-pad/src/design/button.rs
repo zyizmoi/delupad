@@ -115,6 +115,7 @@ pub struct Button {
     debug: Option<&'static str>,
     report: bool,
     pointer_only: bool,
+    wrap: bool,
 }
 element!(Button, parent);
 
@@ -138,6 +139,7 @@ impl Button {
             debug: None,
             report: false,
             pointer_only: false,
+            wrap: false,
         }
     }
     pub fn primary(id: impl Into<ElementId>) -> Self {
@@ -223,6 +225,12 @@ impl Button {
         self.pointer_only = true;
         self
     }
+    /// The label goes onto more lines, and the button grows, where one line does not fit the
+    /// width it has (a sheet's answers at a large text size).
+    pub fn wrap(mut self) -> Self {
+        self.wrap = true;
+        self
+    }
     /// Report this button's painted bounds under its focus handle for scroll-into-view
     /// (`focus::bounds_of`): a scroll container scrolls the focused button into view.
     pub fn report_bounds(mut self) -> Self {
@@ -272,6 +280,7 @@ impl RenderOnce for Button {
             self.editor,
             self.has_popup,
         );
+        let wrap = self.wrap;
         let (optical, autofocus, kbd, debug, report, pointer_only) = (
             self.optical,
             self.autofocus,
@@ -306,6 +315,13 @@ impl RenderOnce for Button {
                 }))
                 .text_color(fg)
                 .whitespace_nowrap()
+                .when(wrap, |d| {
+                    d.whitespace_normal()
+                        .flex_shrink_1()
+                        .min_w_0()
+                        .max_w_full()
+                        .py(px(6.))
+                })
                 .when(square, |d| d.w(px(sz.h())))
                 // a link is text, not a box; on touch it is still a thumb wide
                 .when(v == ButtonVariant::Link, |d| {
@@ -407,11 +423,8 @@ impl RenderOnce for Button {
                 })
             })
             .when_some(label_s, |d, s| {
-                d.child(if optical {
-                    label(s).optical()
-                } else {
-                    label(s)
-                })
+                let text = if wrap { label(s).wrap() } else { label(s) };
+                d.child(if optical { text.optical() } else { text })
             })
             .when_some(icon_r, |d, n| d.child(icon(&n, sz.icon(square), fg)))
             .when_some(kbd, |d, k| {
