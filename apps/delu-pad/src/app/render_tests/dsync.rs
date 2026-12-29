@@ -1465,6 +1465,7 @@ mod restored_server {
         for n in 0..120 {
             app.write(&format!("Note {n}.md"), "a note\n");
         }
+        app.http.server.lock().unwrap().config.limits.put_per_min = 10_000;
         // Every file is sent and the list is told to wait, so the round is held on screen.
         app.http.server.lock().unwrap().refuse_manifests = Some((429, "rate_limited"));
         app.sync();
