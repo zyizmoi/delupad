@@ -44,8 +44,10 @@ const CANONICAL: &str = "delu-sync-v1\nPUT\nhttps://sync.example\n/v1/vaults/v/b
 const REQ_SIG: &str = "d77f09a4660605d1ac5525eb140f220fd6195d90ff4942daea5da0cc43ff3819fc7f06b3028c7f6c5352196e71b3c6b01a89a0865a33993555fc729ab4f0a005";
 const REQ_PUB: &str = "ca93ac1705187071d67b83c7ff0efe8108e8ec4530575d7726879333dbdabe7c";
 
-const CHANGE_HASH: &str = "da67c04999c810e3f323315412505b65ce5b363304964f7fc5ffc6eb65bb44be";
-const CHANGE_TRAILER: &str = "ca93ac1705187071d67b83c7ff0efe8108e8ec4530575d7726879333dbdabe7ca9fa78984f98abb0c4ac3dc23954128a717f6839e504ad96b74b97175543b95b33cbbda388308903f3aed2267677a8489256944610da884a668a0dde59ab0800";
+/// A list of changes padded to 1 KiB. The vector of the 16 KiB one, which is still read, is in
+/// `envelope.rs` (`one_of_16_kib_still_opens`), where it can be written.
+const CHANGE_HASH: &str = "1a22e55c7a75d082fa121600afa05ab8a0d821a63efdebd66f55179a7bb6db56";
+const CHANGE_TRAILER: &str = "ca93ac1705187071d67b83c7ff0efe8108e8ec4530575d7726879333dbdabe7c511a97c7f5490ba88fff6401812c60d66deefb0e1c44565377ec70235d5e80def3f9c4f6a2cf69625b4ef9d88b50d26d17fcc509e56c4ad615298b0d3e3fbb02";
 const WRAP_KEY_SIGNATURE: &str = "a2dcdd86f3a122474697afe0fb968240a73c9d889fc65e9bb28d88c84ca2162af4c880e07fdc9b73159b5181cfc5260933bf281e5571a466b7ecde4f1308f507";
 const RECORD_SHA256: &str = "1ba5dcd709c502d9bd432620ca2fb7fc8896b46ef7edd78cf03cd9d153876a72";
 
@@ -390,6 +392,7 @@ fn signed_change_vector() {
     let device = generate_signing_key(&mut SequenceRandomSource::repeated(4)).unwrap();
     let mut rng = SequenceRandomSource::new(vec![9u8; 24]);
     let envelope = seal(&mut rng, &[7u8; 32], Kind::Manifest, 1, vault, blob, b"{}").unwrap();
+    assert_eq!(envelope.len(), 28 + 1024 + 16);
     let (stored, hash) = sign_change(&device, vault, blob, envelope.clone()).unwrap();
     assert_eq!(stored.len(), envelope.len() + CHANGE_TRAILER_LEN);
     assert_eq!(hex_of(&hash), CHANGE_HASH);

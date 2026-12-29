@@ -3659,6 +3659,14 @@ impl Store {
                 m.opened = m.opened.max(*t);
             }
         }
+        // Our clock and the file's own birth may fall on either side of a second.
+        for (id, m) in &mut fresh {
+            if let Some(held) = self.index.get(id)
+                && held.created.abs_diff(m.created) <= 1
+            {
+                m.created = held.created;
+            }
+        }
         let shape = |index: &HashMap<String, Meta>| {
             let key = |m: &Meta| {
                 if m.folder.is_some() {
