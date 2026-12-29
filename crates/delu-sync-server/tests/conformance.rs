@@ -3806,6 +3806,73 @@ fn only_files_and_lists_ever_go_impl<S: TestServer>() {
     assert_eq!(remove(&mut h, &mut a, &body).0, 201);
 }
 
+/// Puts a summary or a list sealed under the key of `epoch`.
+fn sent_under<S: TestServer>(
+    h: &mut Harness<S>,
+    client: &mut Client,
+    id: u8,
+    kind: Kind,
+    epoch: u16,
+) -> BlobId {
+    let (blob, _, resp) = put_at(h, client, id, kind, epoch);
+    assert_eq!(resp.status, 201, "{}", error_code(&resp));
+    blob
+}
+
+fn no_root_goes_and_older_histories_keep_each_senders_newest_summary_impl<S: TestServer>() {
+    let (mut h, mut a, mut others) = library::<S>(1);
+    let mut b = others.remove(0);
+    let summary = Kind::SnapshotManifest;
+    // The first history: two devices send summaries, then a removal.
+    let first_a = sent_under(&mut h, &mut a, 1, summary, 1);
+    let first_b = sent_under(&mut h, &mut b, 2, summary, 1);
+    let second_a = sent_under(&mut h, &mut a, 3, summary, 1);
+    let first_root = h.hold_root(&mut a, 201, 2);
+    assert_eq!(
+        remove(&mut h, &mut a, &epoch_body(2, &[], first_root)).0,
+        201
+    );
+    // The second: one device, two summaries, then another removal.
+    let old = sent_under(&mut h, &mut a, 4, summary, 2);
+    let kept = sent_under(&mut h, &mut a, 5, summary, 2);
+    let second_root = h.hold_root(&mut a, 202, 3);
+    assert_eq!(
+        remove(&mut h, &mut a, &epoch_body(3, &[], second_root)).0,
+        201
+    );
+    // The current one.
+    let early = sent_under(&mut h, &mut a, 6, summary, 3);
+    let later = sent_under(&mut h, &mut a, 7, summary, 3);
+    sent_under(&mut h, &mut a, 8, Kind::Manifest, 3);
+    let all = [
+        first_a,
+        first_b,
+        second_a,
+        first_root,
+        old,
+        kept,
+        second_root,
+        early,
+        later,
+    ];
+    name(&mut h, &mut a, &all);
+    name(&mut h, &mut b, &all);
+    h.now_ms += 8 * DAY;
+    assert_eq!(name(&mut h, &mut a, &[]), 4);
+    for (blob, what) in [
+        (first_root, "a root a newer one replaced"),
+        (second_root, "the newest root"),
+        (first_b, "the newest of the second device"),
+        (second_a, "the newest of the first device"),
+        (kept, "the newest of the second history"),
+    ] {
+        assert!(there(&mut h, &mut a, blob), "{what}");
+    }
+    for gone in [first_a, old, early, later] {
+        assert!(!there(&mut h, &mut a, gone));
+    }
+}
+
 fn clearing_stops_at_500_objects_and_runs_once_an_hour_impl<S: TestServer>() {
     let mut h = Harness::<S>::new(CreationGate::Open);
     h.config.limits.put_per_min = 10_000;
@@ -3943,6 +4010,7 @@ conformance! {
     a_device_that_reads_the_feed_is_waited_for: a_device_that_reads_the_feed_is_waited_for_impl,
     a_device_that_never_named_anything_is_always_waited_for: a_device_that_never_named_anything_is_always_waited_for_impl,
     a_removed_devices_names_are_forgotten: a_removed_devices_names_are_forgotten_impl,
+    no_root_goes_and_older_histories_keep_each_senders_newest_summary: no_root_goes_and_older_histories_keep_each_senders_newest_summary_impl,
     recover_forgets_what_a_thief_named: recover_forgets_what_a_thief_named_impl,
     a_cleared_list_leaves_the_feed_and_the_last_row_seen_stays: a_cleared_list_leaves_the_feed_and_the_last_row_seen_stays_impl,
     only_files_and_lists_ever_go: only_files_and_lists_ever_go_impl,
