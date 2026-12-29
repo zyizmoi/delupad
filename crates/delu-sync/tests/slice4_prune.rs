@@ -4509,7 +4509,7 @@ fn x14_late_delta_same_anchor_edit_clash_exact() {
 /// round. Fetched ids persist in ONE batched save (plus the round's
 /// normal saves), never one full-state save per fetched manifest
 /// (the pre-fix shape added a state save per fetch on top of the
-/// inherent ~16 KiB sealed-envelope put per fetched manifest).
+/// inherent sealed-envelope put per fetched manifest).
 #[test]
 #[allow(clippy::too_many_lines, clippy::cast_possible_truncation)]
 fn frontier_walk_batches_saves_within_budget() {
@@ -4649,7 +4649,7 @@ fn frontier_walk_batches_saves_within_budget() {
     );
     assert!(
         walk_bytes <= 6 * 1024 * 1024,
-        "walk writes bounded (bytes={walk_bytes}; sealed envelope puts are ~16 KiB per fetched manifest inherent, per-fetch state saves are gone)"
+        "walk writes bounded (bytes={walk_bytes}; a sealed envelope put per fetched manifest is inherent, per-fetch state saves are gone)"
     );
     assert!(
         walk_gets <= 750,

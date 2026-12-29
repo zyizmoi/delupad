@@ -302,7 +302,7 @@ Optional end-to-end encrypted sync of **whole encrypted files**. It carries the 
 
 File contents and file names stay confidential and tamper-evident against everyone except a device enrolled in the vault, and every change says which device made it (§7.2 "Who a change counts from"). A server that rolls history back, reorders it or swaps blobs is detected by an up-to-date device (the manifest parent chain, a locally pinned head, and the last change-feed row the device saw, §7.6). That is detection and not prevention: a malicious server can withhold or delete data. It does not protect against a compromised device or OS, against the host that serves the web build (which serves the code that runs in the tab), or against a server that refuses to serve.
 
-The server sees blob sizes (padded to a multiple of 16 KiB; files over 1 MiB are fixed 1 MiB chunks), request times and counts, a `vault_id`, device public keys and fingerprints, and client IP addresses. It never sees file names, text, or the manifest. Uploads happen on the existing edit debounce, on background and on quit, never per keystroke.
+The server sees blob sizes (padded to a multiple of 16 KiB, a list of changes to one of 1 KiB; files over 1 MiB are fixed 1 MiB chunks), request times and counts, a `vault_id`, device public keys and fingerprints, and client IP addresses. It never sees file names, text, or the manifest. The 1 KiB step tells it roughly how many files one change names, in steps of about five: it already saw the files sent just before the list, their sizes and the sender, so what is new is the size of a change that sends no file (a rename, a move or a delete of many notes). Uploads happen on the existing edit debounce, on background and on quit, never per keystroke.
 
 ### 7.2 Keys, pairing, recovery
 
@@ -400,11 +400,11 @@ A reader checks each signature as the bytes arrive. A change with no signature t
 
 ### 7.3 Envelope
 
-Every stored object holds one envelope: a 28-byte plaintext header (version, kind, epoch, a 24-byte nonce; the epoch says which `VK` opens it) then XChaCha20-Poly1305 ciphertext with a 16-byte tag, the plaintext padded to a multiple of 16 KiB. The header is authenticated, and the kinds (data blob, manifest, snapshot manifest, root of a new history, and the share kinds) are one registry in `delu-crypt`, with a different AAD label per domain so objects cannot be confused. Ids are 128 random bits in Crockford base32, not ULIDs. The crates are pure and build for wasm.
+Every stored object holds one envelope: a 28-byte plaintext header (version, kind, epoch, a 24-byte nonce; the epoch says which `VK` opens it) then XChaCha20-Poly1305 ciphertext with a 16-byte tag, the plaintext padded with zeros to a multiple of 16 KiB. A list of changes (kind 2, delta or merge manifest) is padded to a multiple of 1 KiB instead: every sync writes one of about 0.6 KB and the server keeps it for good (decided 29 December 2026). A reader takes that kind at either length, since libraries synced on 28 December hold 16 KiB ones, and takes every other kind at 16 KiB only; no third length is taken. The header is authenticated, and the kinds (data blob, manifest, snapshot manifest, root of a new history, and the share kinds) are one registry in `delu-crypt`, with a different AAD label per domain so objects cannot be confused. Ids are 128 random bits in Crockford base32, not ULIDs. The crates are pure and build for wasm.
 
 A manifest (delta or snapshot) is stored as `envelope || signer (32) || signature (64)`: the signer's Ed25519 public key and its signature over `"delu-sync-change-v1" || vault_id || blob_id || kind (u8) || epoch (u16 BE) || SHA-256(envelope)`. A device's wrap key is signed as `"delu-sync-wrap-key-v1" || x25519 public key`. Test vectors for both, the key record and the join message are in `crates/delu-crypt/tests/vectors.rs`.
 
-These formats replaced earlier ones while Delu Sync was switched off in every build given out, so there is no migration and no old form is read: a library synced by a build from source before them is started again.
+Apart from the 16 KiB lists of changes, these formats replaced earlier ones while Delu Sync was switched off in every build given out, so there is no migration and no old form is read: a library synced by a build from source before them is started again.
 
 ### 7.4 Data model
 

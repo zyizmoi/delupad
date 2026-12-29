@@ -10,7 +10,8 @@
 //! per epoch. The AAD is `domain_label || vault_id || blob_id || header[0..4]`,
 //! so a transplanted, relabelled or cross-epoch blob fails authentication.
 //! The plaintext fed to the cipher is `original_length u64 LE || content ||
-//! zero padding to a multiple of 16 KiB`.
+//! zero padding`, to a multiple of 16 KiB, or of 1 KiB for a list of changes
+//! ([`Kind::Manifest`]).
 //!
 //! Sealing is **seal-once**: [`seal`] draws a fresh nonce from the caller's
 //! [`RandomSource`] and takes no nonce argument, so a nonce can never be
@@ -37,8 +38,12 @@ pub const HEADER_LEN: usize = 28;
 pub const NONCE_LEN: usize = 24;
 /// Poly1305 tag length appended to the ciphertext.
 pub const TAG_LEN: usize = 16;
-/// Plaintext padding bucket: padded plaintext is a multiple of this (§7.3).
+/// Plaintext padding bucket: padded plaintext is a multiple of this (§7.3),
+/// except in a list of changes.
 pub const PAD_BUCKET_LEN: usize = 16 * 1024;
+/// The bucket of a list of changes ([`Kind::Manifest`]). One is written for
+/// every sync, holds well under 1 KiB and is kept by the server for good.
+const CHANGE_LIST_BUCKET_LEN: usize = 1024;
 /// AAD/domain label for vault objects (§7.3 registry).
 pub const SYNC_LABEL: &[u8] = b"delu-sync-blob-v1";
 /// AAD/domain label for share objects (§7.3 registry).
@@ -208,10 +213,17 @@ fn cipher(key: &[u8; 32]) -> Result<XChaCha20Poly1305, Error> {
     XChaCha20Poly1305::new_from_slice(key.as_slice()).map_err(|_| Error::Authentication)
 }
 
-fn padded_len(content_len: usize) -> Option<usize> {
+/// The bucket a writer of `kind` pads to.
+const fn bucket_len(kind: Kind) -> usize {
+    match kind {
+        Kind::Manifest => CHANGE_LIST_BUCKET_LEN,
+        _ => PAD_BUCKET_LEN,
+    }
+}
+
+fn padded_len(content_len: usize, bucket: usize) -> Option<usize> {
     let total = content_len.checked_add(8)?;
-    let rounded = total.div_ceil(PAD_BUCKET_LEN).checked_mul(PAD_BUCKET_LEN)?;
-    Some(rounded.max(PAD_BUCKET_LEN))
+    total.div_ceil(bucket).checked_mul(bucket)
 }
 
 fn seal_with_nonce(
@@ -227,7 +239,7 @@ fn seal_with_nonce(
     let cipher = cipher(&key)?;
     drop(key);
     let orig_len = u64::try_from(plaintext.len()).map_err(|_| Error::LengthOutOfRange)?;
-    let padded = padded_len(plaintext.len()).ok_or(Error::LengthOutOfRange)?;
+    let padded = padded_len(plaintext.len(), bucket_len(kind)).ok_or(Error::LengthOutOfRange)?;
     let total = HEADER_LEN
         .checked_add(padded)
         .and_then(|n| n.checked_add(TAG_LEN))
@@ -373,9 +385,6 @@ fn open_as(
             &tag,
         )
         .map_err(|_| Error::Authentication)?;
-    if body.len() < PAD_BUCKET_LEN || body.len() % PAD_BUCKET_LEN != 0 {
-        return Err(Error::BadPadding);
-    }
     let mut len_bytes = [0u8; 8];
     len_bytes.copy_from_slice(body.get(..8).ok_or(Error::BadPadding)?);
     let orig_len =
@@ -386,7 +395,12 @@ fn open_as(
     if content_end > body.len() {
         return Err(Error::LengthOutOfRange);
     }
-    if padded_len(orig_len) != Some(body.len()) {
+    // The kind's own bucket, or 16 KiB: lists of changes were written that way
+    // before theirs was finer, and a server keeps them.
+    if ![bucket_len(kind), PAD_BUCKET_LEN]
+        .iter()
+        .any(|&bucket| padded_len(orig_len, bucket) == Some(body.len()))
+    {
         return Err(Error::BadPadding);
     }
     if body
@@ -720,6 +734,129 @@ mod tests {
         assert_eq!(open_raw(&ragged), Err(Error::BadPadding));
         let short = body_with(3, b"abc", 64);
         assert_eq!(open_raw(&short), Err(Error::BadPadding));
+    }
+
+    /// Seals `body` as `kind` by hand, with the inputs of `signed_change_vector`.
+    fn seal_raw(kind: Kind, body: &[u8]) -> Vec<u8> {
+        use chacha20poly1305::aead::{Aead, Payload};
+        let (key, vault, blob) = setup();
+        let nonce = [9u8; NONCE_LEN];
+        let mut out = vec![ENVELOPE_VERSION, kind.byte()];
+        out.extend_from_slice(&1u16.to_be_bytes());
+        out.extend_from_slice(&nonce);
+        let aad = aad(kind, vault, blob, &out[..4]);
+        let cipher = cipher(&subkey(&key, kind, 1).expect("subkey")).expect("cipher");
+        let ct = cipher
+            .encrypt(
+                &x_nonce(&nonce).expect("nonce"),
+                Payload {
+                    msg: body,
+                    aad: &aad,
+                },
+            )
+            .expect("encrypt");
+        out.extend_from_slice(&ct);
+        out
+    }
+
+    fn sealed_len(kind: Kind, content_len: usize) -> usize {
+        let (key, vault, blob) = setup();
+        let mut rng = SequenceRandomSource::repeated(9);
+        let content = vec![0x5Au8; content_len];
+        let sealed = seal(&mut rng, &key, kind, 1, vault, blob, &content).expect("seal");
+        sealed.len() - HEADER_LEN - TAG_LEN
+    }
+
+    #[test]
+    fn only_a_change_list_is_padded_in_1_kib_steps() {
+        for (content, padded) in [(0, 1024), (1016, 1024), (1017, 2048), (20_000, 20 * 1024)] {
+            assert_eq!(sealed_len(Kind::Manifest, content), padded, "{content}");
+        }
+        for kind in [
+            Kind::DataBlob,
+            Kind::SnapshotManifest,
+            Kind::SecretBundle,
+            Kind::RootManifest,
+            Kind::ShareData,
+            Kind::ShareManifest,
+        ] {
+            assert_eq!(sealed_len(kind, 2), 16 * 1024, "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn a_change_list_opens_at_two_lengths_and_no_other() {
+        let (key, vault, blob) = setup();
+        let open_as = |kind: Kind, len: usize| {
+            let body = body_with(3, b"abc", len);
+            open(&key, kind, vault, blob, &seal_raw(kind, &body)).map(|o| o.plaintext.to_vec())
+        };
+        for len in [1024, 16 * 1024] {
+            assert_eq!(open_as(Kind::Manifest, len), Ok(b"abc".to_vec()), "{len}");
+        }
+        for len in [512, 1025, 2048, 15 * 1024, 17 * 1024, 32 * 1024] {
+            assert_eq!(
+                open_as(Kind::Manifest, len),
+                Err(Error::BadPadding),
+                "{len}"
+            );
+        }
+        for kind in [
+            Kind::DataBlob,
+            Kind::SnapshotManifest,
+            Kind::RootManifest,
+            Kind::ShareManifest,
+        ] {
+            assert_eq!(open_as(kind, 1024), Err(Error::BadPadding), "{kind:?}");
+        }
+        let mut dirty = body_with(3, b"abc", 1024);
+        dirty[1023] = 1;
+        assert_eq!(
+            open(
+                &key,
+                Kind::Manifest,
+                vault,
+                blob,
+                &seal_raw(Kind::Manifest, &dirty)
+            ),
+            Err(Error::BadPadding)
+        );
+    }
+
+    /// The bytes written before the 1 KiB steps, which trial libraries hold:
+    /// the hash and trailer are `signed_change_vector`'s as it was then.
+    #[test]
+    fn a_change_list_padded_to_16_kib_still_opens_and_verifies() {
+        const HASH: &str = "da67c04999c810e3f323315412505b65ce5b363304964f7fc5ffc6eb65bb44be";
+        const TRAILER: &str = "ca93ac1705187071d67b83c7ff0efe8108e8ec4530575d7726879333dbdabe7ca9fa78984f98abb0c4ac3dc23954128a717f6839e504ad96b74b97175543b95b33cbbda388308903f3aed2267677a8489256944610da884a668a0dde59ab0800";
+        let (key, vault, blob) = setup();
+        let mut stored = seal_raw(Kind::Manifest, &body_with(2, b"{}", 16 * 1024));
+        assert_eq!(crate::hash::content_hash(&stored).to_string(), HASH);
+        let opened = open(&key, Kind::Manifest, vault, blob, &stored).expect("open");
+        assert_eq!(opened.plaintext.as_slice(), b"{}");
+        stored.extend(crate::hash::hex_decode(TRAILER).expect("hex"));
+        crate::change::verify_change(&stored, vault, blob).expect("signature");
+    }
+
+    #[test]
+    fn a_cut_or_lengthened_change_list_is_refused() {
+        let (key, vault, blob) = setup();
+        let mut rng = SequenceRandomSource::repeated(9);
+        let content = vec![0x5Au8; 3000];
+        let sealed = seal(&mut rng, &key, Kind::Manifest, 1, vault, blob, &content).expect("seal");
+        assert_eq!(sealed.len(), HEADER_LEN + 3 * 1024 + TAG_LEN);
+        let refused = |bytes: &[u8]| open(&key, Kind::Manifest, vault, blob, bytes).is_err();
+        for len in 0..sealed.len() {
+            assert!(refused(&sealed[..len]), "cut to {len} opened");
+        }
+        for extra in [1, 1024, 13 * 1024] {
+            let mut longer = sealed.clone();
+            longer.resize(sealed.len() + extra, 0);
+            assert!(refused(&longer), "{extra} longer opened");
+        }
+        // An old one cut down to a length that would now be allowed.
+        let old = seal_raw(Kind::Manifest, &body_with(2, b"{}", 16 * 1024));
+        assert!(refused(&old[..HEADER_LEN + 1024 + TAG_LEN]));
     }
 
     #[test]
