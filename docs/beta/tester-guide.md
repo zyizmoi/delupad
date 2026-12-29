@@ -89,7 +89,7 @@ On a new install the first page asks where your notes live. In `Documents/Delupa
 
 Delu Sync keeps your notes the same on your devices. They are encrypted on your device first. It is off until you turn it on, and it is in beta: **keep a backup of your notes** while you try it.
 
-It has been tried on a Mac and on a Pixel.
+It has been tried on a Mac, on a Pixel and on Linux (Linux with a server of our own, not with Cloudflare).
 
 **What it costs:** nothing on Cloudflare's free plan, and no card is needed. You can also [run your own server](../sync-server.md#your-own-server).
 
