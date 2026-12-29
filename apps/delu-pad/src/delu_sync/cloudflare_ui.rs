@@ -79,6 +79,7 @@ enum Problem {
     PortBusy,
     NoAccount,
     NoWorkersName,
+    AccountFull,
     NameTaken,
     NeverAnswered,
     Offline,
@@ -119,6 +120,9 @@ impl Problem {
             Self::Offline => {
                 "Delupad couldn\u{2019}t reach Cloudflare. Check your internet connection, then continue."
             }
+            Self::AccountFull => {
+                "Your Cloudflare account already has as many Workers (Cloudflare\u{2019}s servers) as its plan allows. Delete one you don\u{2019}t use, then continue."
+            }
             Self::Failed => "Cloudflare couldn\u{2019}t create the server. Nothing was charged.",
             Self::ChangeCancelled => "Cancelled. Your server wasn\u{2019}t changed.",
             Self::Unconfirmed => {
@@ -153,6 +157,7 @@ impl Problem {
             Why::Gone => Self::Gone,
             Why::NotOurs => Self::NotOurs,
             Why::EmailNotConfirmed => Self::Email,
+            Why::AccountFull => Self::AccountFull,
             Why::TimedOut => Self::TimedOut,
             Why::PortBusy => Self::PortBusy,
             Why::NoAccount => Self::NoAccount,
@@ -860,7 +865,9 @@ impl Workspace {
                 sheet
                     .body
                     .extend(said.map(|words| alert(words.into(), None).into_any_element()));
-                if left_behind.is_some() || problem == Problem::NoWorkersName {
+                if left_behind.is_some()
+                    || matches!(problem, Problem::NoWorkersName | Problem::AccountFull)
+                {
                     sheet.body.push(
                         div()
                             .flex()

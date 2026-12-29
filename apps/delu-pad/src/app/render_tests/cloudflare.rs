@@ -518,6 +518,7 @@ fn every_ending_says_why_and_offers_its_button(cx: &mut TestAppContext) {
     const FAILED: &str = "Cloudflare couldn\u{2019}t create the server. Nothing was charged.";
     let all = [
         Why::EmailNotConfirmed,
+        Why::AccountFull,
         Why::Cancelled,
         Why::Refused,
         Why::TimedOut,
@@ -539,6 +540,9 @@ fn every_ending_says_why_and_offers_its_button(cx: &mut TestAppContext) {
             let sentence = match why {
                 Why::EmailNotConfirmed => {
                     "Cloudflare can\u{2019}t create a server until you confirm your email. Open the link it sent you, then continue."
+                }
+                Why::AccountFull => {
+                    "Your Cloudflare account already has as many Workers (Cloudflare\u{2019}s servers) as its plan allows. Delete one you don\u{2019}t use, then continue."
                 }
                 // Cancelled here with nothing left: the sheet goes away.
                 Why::Cancelled => "",
@@ -599,7 +603,7 @@ fn every_ending_says_why_and_offers_its_button(cx: &mut TestAppContext) {
             if left.is_some() {
                 words.push(LEFT);
             }
-            if left.is_some() || why == Why::NoWorkersName {
+            if left.is_some() || matches!(why, Why::NoWorkersName | Why::AccountFull) {
                 words.push(WORKERS);
             }
             says(&heard, &words);

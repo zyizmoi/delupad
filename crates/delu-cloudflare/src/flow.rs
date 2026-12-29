@@ -799,6 +799,8 @@ fn good(answer: Result<HttpResponse, Lost>) -> Result<Value, Why> {
 fn refused(response: &HttpResponse) -> Why {
     if api::unconfirmed(response) {
         Why::EmailNotConfirmed
+    } else if api::full(response) {
+        Why::AccountFull
     } else {
         Why::Failed
     }

@@ -76,6 +76,8 @@ pub struct World {
     pub cut_claim: bool,
     /// The e-mail is not confirmed: this call is refused with 10034.
     pub unconfirmed: Option<&'static str>,
+    /// The account holds all the Workers it may: this call is refused with 10037.
+    pub full: Option<&'static str>,
     /// The Workers this set-up claimed, with their tag.
     pub claimed: Vec<(String, String)>,
     /// The version the new address says on its own answers; `None`: not a Delupad server.
@@ -329,6 +331,9 @@ fn answer(
     let (_, rest) = path.split_once("/workers/").expect("a Workers call");
     if world.unconfirmed == Some(format!("{method} {rest}").as_str()) {
         return no(403, 10034);
+    }
+    if world.full == Some(format!("{method} {rest}").as_str()) {
+        return no(403, 10037);
     }
     let worker = rest
         .strip_prefix("scripts/")
