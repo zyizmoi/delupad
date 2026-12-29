@@ -44,6 +44,10 @@ fn added(device: &ServerDevice) -> Option<SharedString> {
 
 /// One device: its name, when it was added, its safety code while codes are shown, and what
 /// there is to do with it.
+/// The box for this device's name: wide enough for "Apple Virtual Machine 1". A longer
+/// name ends in "…".
+const NAME_BOX: f32 = 200.;
+
 fn device_row(
     title: impl Into<SharedString>,
     device: Option<&ServerDevice>,
@@ -722,13 +726,13 @@ impl Workspace {
         let name = super::dsync_ui::page_field(
             "delu-device",
             &ui.device,
-            150.,
+            NAME_BOX,
             ui.sheet == DeluSheet::Join,
             cx,
         );
-        // 150 wide on a phone too, beside its words.
+        // As wide on a phone too, beside its words.
         let name = div()
-            .w(px(150.))
+            .w(px(NAME_BOX))
             .a11y_field("Name of this device")
             .child(name);
         let own = devices.iter().find(|d| d.is_own);

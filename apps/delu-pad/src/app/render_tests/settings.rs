@@ -2456,6 +2456,33 @@ impl crate::remove_data::Credentials for NoCredentials {
     }
 }
 
+/// Removing the data empties the keychain past the sync store: what that store had read
+/// goes too.
+#[gpui::test]
+fn remove_data_drops_the_sync_keys_read(cx: &mut TestAppContext) {
+    use delu_ports::{MemorySecretStore, SecretStore as _, SecretValue};
+    let (ws, cx) = open_with_note(cx);
+    let store = std::sync::Arc::new(MemorySecretStore::new());
+    futures::executor::block_on(store.set("sync/a", SecretValue::new("one"))).expect("set");
+    let under = store.clone();
+    cx.update(|_, cx| {
+        crate::delu_sync::native::Secrets::set_for_test(
+            crate::delu_settings::Keychain::for_sync_over(under),
+            cx,
+        );
+    });
+    let secrets = cx.update(|_, cx| crate::delu_sync::native::shared_secrets(cx).store_arc());
+    let held = futures::executor::block_on(secrets.get("sync/a")).expect("get");
+    assert!(held.is_some());
+    futures::executor::block_on(store.delete("sync/a")).expect("emptied");
+    let ask = ws.update(cx, |w, _| {
+        crate::remove_data::Ask::new(w.remove_data_plan())
+    });
+    assert!(ws.update(cx, |w, cx| w.remove_data_now(ask, &NoCredentials, cx)));
+    let held = futures::executor::block_on(secrets.get("sync/a")).expect("get");
+    assert!(held.is_none(), "a removed key is still held");
+}
+
 /// Removing the data flushes first (the open note beside itself, with the
 /// `.delu` option on), so the quit-time writers afterwards have nothing to
 /// write: the data folder and the `.delu` folder stay gone.

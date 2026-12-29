@@ -5660,6 +5660,8 @@ impl Workspace {
         // while the sheet was open is protected at its new place.
         let plan = self.remove_data_plan();
         let report = crate::remove_data::remove(&plan, ask.sidecars, creds);
+        // The keychain was emptied past the sync store: what it read goes too.
+        Self::dsync_forget_keys(cx);
         if report.ok() {
             true
         } else {

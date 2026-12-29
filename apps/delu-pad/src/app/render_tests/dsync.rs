@@ -860,12 +860,18 @@ mod restored_server {
     /// password prompt is cancelled. Every call that reaches it is one prompt.
     #[derive(Default)]
     struct Keyring {
-        held: MemorySecretStore,
+        held: Arc<MemorySecretStore>,
         refuses: AtomicBool,
         asked: AtomicUsize,
+        /// Reads of each entry that is there: on a Mac, each is a question after an update.
+        read: Mutex<std::collections::BTreeMap<String, usize>>,
     }
 
     impl Keyring {
+        fn read(&self) -> std::collections::BTreeMap<String, usize> {
+            self.read.lock().unwrap().clone()
+        }
+
         fn asked(&self) -> usize {
             self.asked.load(Ordering::SeqCst)
         }
@@ -888,7 +894,12 @@ mod restored_server {
             &'a self,
             key: &'a str,
         ) -> PortFuture<'a, Result<Option<SecretValue>, PortError>> {
-            self.refused().unwrap_or_else(|| self.held.get(key))
+            self.refused().unwrap_or_else(|| {
+                if block_on(self.held.get(key)).is_ok_and(|value| value.is_some()) {
+                    *self.read.lock().unwrap().entry(key.to_owned()).or_default() += 1;
+                }
+                self.held.get(key)
+            })
         }
         fn set<'a>(
             &'a self,
@@ -968,6 +979,150 @@ mod restored_server {
             app.ws.read_with(app.cx, |w, _| !w.sync.native.delu_stopped),
             "sync goes on by itself again"
         );
+    }
+
+    /// Everything that reads a key, by itself or on a press.
+    fn use_sync_every_way(app: &mut App<'_>, round: usize) {
+        app.write("Again.md", &format!("round {round}\n"));
+        app.sync();
+        app.ws.update(app.cx, |w, cx| {
+            w.sync_catch_up_on_focus(crate::time::now_ms(), cx);
+            w.dsync_leaving(cx);
+            w.dsync_refresh_devices(cx);
+            w.dsync_change_owed_key(cx);
+        });
+        app.cx.run_until_parked();
+        later(app, 600);
+        app.ws.update(app.cx, |w, cx| w.dsync_look(cx));
+        app.cx.run_until_parked();
+        open_page(&app.ws, app.cx, "sync", false);
+        app.cx.run_until_parked();
+        let quit = app.ws.update(app.cx, |w, cx| w.dsync_send_before_quit(cx));
+        drop(quit);
+        app.cx.run_until_parked();
+    }
+
+    /// The app's sync keys in `keyring`, which holds what `app.secrets` does.
+    fn keep_keys_in(app: &mut App<'_>, keyring: &Arc<Keyring>) {
+        let store = keyring.clone();
+        app.ws.update(app.cx, |w, cx| {
+            Secrets::set_for_test(Keychain::for_sync_over(store), cx);
+            w.sync.native.delu_secrets = None;
+        });
+    }
+
+    fn keyring_of(app: &App<'_>) -> Arc<Keyring> {
+        Arc::new(Keyring {
+            held: app.secrets.clone(),
+            ..Keyring::default()
+        })
+    }
+
+    /// A Mac asks for each entry at every read after an update: each is read once, whatever
+    /// runs, until sync is turned off.
+    #[gpui::test]
+    fn each_stored_key_is_read_once(cx: &mut TestAppContext) {
+        let _serial = serial_guard();
+        let mut app = App::open(cx);
+        let session = create(&app.http, &app.secrets);
+        let keyring = keyring_of(&app);
+        keep_keys_in(&mut app, &keyring);
+        app.bind(session.vault_id);
+        for round in 0..5 {
+            use_sync_every_way(&mut app, round);
+        }
+        app.assert_synced();
+        let read = keyring.read();
+        assert!(read.len() >= 3, "{read:?}");
+        assert!(read.values().all(|times| *times == 1), "{read:?}");
+
+        app.ws.update(app.cx, |w, cx| w.dsync_turn_off(cx));
+        delu_prefs(true, &app.root);
+        app.sync();
+        app.assert_synced();
+        let again = keyring.read();
+        for (name, times) in &read {
+            assert_eq!(
+                again.get(name),
+                Some(&(times + 1)),
+                "{name} after off and on"
+            );
+        }
+    }
+
+    /// Another device removes this one: what was read for the copy is dropped.
+    #[gpui::test]
+    fn a_removed_device_drops_the_keys_it_read(cx: &mut TestAppContext) {
+        let _serial = serial_guard();
+        let (mut app, peer) = synced_pair(cx);
+        let keyring = keyring_of(&app);
+        keep_keys_in(&mut app, &keyring);
+        app.sync();
+        app.assert_synced();
+        let own = with_client(&app.http, &app.secrets, "Laptop", |c| {
+            block_on(c.load_session(peer.vault))
+                .expect("load")
+                .expect("session")
+        });
+        peer.remove(delu_crypt::device_fingerprint_text(&own.identity.ed_pub()));
+        app.write("After.md", "written after the removal\n");
+        app.sync();
+        assert_eq!(
+            app.ws.read_with(app.cx, |w, _| w.dsync_stop()),
+            Some(DeluFailure::Revoked)
+        );
+        let read = keyring.read();
+        app.ws.update(app.cx, |w, cx| w.dsync_refresh_devices(cx));
+        app.cx.run_until_parked();
+        let identity = |read: &std::collections::BTreeMap<String, usize>| {
+            read.iter()
+                .find(|(name, _)| name.contains("identity"))
+                .map(|(_, times)| *times)
+        };
+        assert_eq!(identity(&keyring.read()), identity(&read).map(|n| n + 1));
+    }
+
+    /// With the server away at start, the page lists the devices as last synced, and asks the
+    /// server for no list.
+    #[gpui::test]
+    fn the_last_known_devices_are_listed_with_the_server_away(cx: &mut TestAppContext) {
+        let _serial = serial_guard();
+        let (mut app, _peer) = synced_pair(cx);
+        app.cx
+            .update(|_, cx| cx.global_mut::<SyncUi>().devices.clear());
+        let asked = |app: &App<'_>| {
+            let server = app.http.server.lock().unwrap();
+            let asked = server.net.asked.iter();
+            asked.filter(|r| r.ends_with("/devices")).count()
+        };
+        let before = asked(&app);
+        app.http.server.lock().unwrap().net.offline = true;
+        app.sync();
+        let names = app.cx.update(|_, cx| {
+            let devices = cx.global::<SyncUi>().devices.iter();
+            devices.map(|d| d.name.clone()).collect::<Vec<_>>()
+        });
+        assert_eq!(names.len(), 2, "{names:?}");
+        assert!(names.iter().any(|name| name == "Phone"), "{names:?}");
+        assert_eq!(asked(&app), before);
+    }
+
+    /// A device name too long for its box ends in "…" until the box is pressed.
+    #[gpui::test]
+    fn a_long_device_name_is_shortened_until_it_is_edited(cx: &mut TestAppContext) {
+        let _serial = serial_guard();
+        let mut app = App::open(cx);
+        let session = create(&app.http, &app.secrets);
+        let _ = crate::delu_sync::prefs::update(|p| {
+            p.device = "Apple Virtual Machine 1 in the back room".into();
+        });
+        app.bind(session.vault_id);
+        app.sync();
+        let shortened = app.cx.debug_bounds("field-shortened").expect("shortened");
+        app.cx
+            .simulate_click(shortened.center(), gpui::Modifiers::none());
+        app.cx.run_until_parked();
+        assert!(app.cx.debug_bounds("field-shortened").is_none());
     }
 
     /// Opening a way back and leaving it again changes nothing.
@@ -1782,6 +1937,34 @@ mod restored_server {
             };
             peer.round();
             peer
+        }
+
+        /// Removes the device with `fingerprint`, as the Remove sheet does.
+        fn remove(&self, fingerprint: String) {
+            let session = with_client(&self.http, &self.secrets, "Phone", |c| {
+                block_on(c.load_session(self.vault))
+                    .expect("load")
+                    .expect("session")
+            });
+            let clock = PlatformClock::default();
+            let mut rng = platform_random();
+            let mut engine = SyncEngine::new(
+                &self.http,
+                &self.secrets,
+                &self.notes,
+                &self.state,
+                &clock,
+                &mut rng,
+                NoopHistory,
+                config("Phone"),
+                session,
+                false,
+            );
+            let gone = delu_sync::client::RemovedDevice {
+                fingerprint,
+                name: String::new(),
+            };
+            block_on(engine.remove_devices(&[gone])).expect("removed");
         }
 
         fn round(&self) {
@@ -5057,6 +5240,24 @@ mod restored_server {
             assert!(!prefs::get().delu_vault_id.is_empty(), "no copy is bound");
             assert!(prefs::get().delu_half.is_none());
             assert!(!cx.cx.update(|cx| cx.global::<SyncUi>().busy), "still busy");
+        }
+
+        /// The first sync's count stands at the top of the page, so the page goes there.
+        #[gpui::test]
+        fn turn_on_sync_goes_to_the_top_of_the_page(cx: &mut TestAppContext) {
+            let _serial = serial_guard();
+            let mut app = unset(cx);
+            ask(&mut app, ORIGIN);
+            keep(&mut app);
+            app.ws.update(app.cx, |w, _| {
+                w.settings_scroll.set_offset(gpui::point(px(0.), px(-200.)));
+            });
+            app.ws.update(app.cx, |w, cx| w.dsync_recovery_finish(cx));
+            app.cx.run_until_parked();
+            assert!(!prefs::get().delu_vault_id.is_empty(), "no copy is bound");
+            app.ws.read_with(app.cx, |w, _| {
+                assert_eq!(w.settings_scroll.offset().y, px(0.));
+            });
         }
 
         /// The save panel does not hold the window: a file picked for the old key does not
