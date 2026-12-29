@@ -132,6 +132,9 @@ pub struct TextField {
     pub align: Align,
     /// Wrap long text onto more lines instead of scrolling it.
     pub wrap: bool,
+    /// While it has no keys, a single line too long for the box ends in "…" instead of being
+    /// cut off.
+    pub ellipsis: bool,
     /// Enter and pasted newlines insert line breaks; Up/Down move by line.
     pub multiline: bool,
     /// Keyboard assistance (autocorrect, suggestions, sentence capitals) for this field:
@@ -356,6 +359,7 @@ impl TextField {
             color: Theme::text,
             align: Align::Left,
             wrap: false,
+            ellipsis: false,
             multiline: false,
             suggestions: true,
             mono: false,
@@ -876,12 +880,18 @@ impl TextField {
     }
 
     fn on_down(&mut self, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // A shortened line was drawn without the text's layout: the press goes to its end.
+        let shortened = self.ellipsis && !self.focus.is_focused(window) && !self.text.is_empty();
         window.focus(&self.focus, cx);
         // A tap in a field is an editing gesture: a keyboard the system Back or the toolbar put
         // down has left the field focused with no IME, and repainting alone must not bring it
         // back (`gpui::EntityInputHandler`). The editor's own tap asks the same; desktop backends
         // make it a no-op.
         window.request_virtual_keyboard();
+        if shortened {
+            self.move_to(self.text.len(), cx);
+            return;
+        }
         let i = self.index_for(ev.position);
         // double click: the word under the pointer (as in any text field); triple: everything
         if ev.click_count >= 3 {
@@ -1391,7 +1401,19 @@ impl Render for TextField {
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_up))
             .text_color(self.ink())
-            .child(el)
+            .map(|d| {
+                if !self.ellipsis || focused || self.text.is_empty() {
+                    return d.child(el);
+                }
+                d.child(
+                    div()
+                        .debug_selector(|| "field-shortened".into())
+                        .truncate()
+                        .text_size(px(self.size))
+                        .line_height(px(self.line_height))
+                        .child(self.text.clone()),
+                )
+            })
             .child(
                 canvas(
                     |_, _, _| (),

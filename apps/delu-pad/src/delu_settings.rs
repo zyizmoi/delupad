@@ -2298,23 +2298,53 @@ pub(crate) struct Keychain {
     fell_back: std::sync::atomic::AtomicBool,
     /// A keychain answered after the fall back and the key state has not been told yet.
     came_back: std::sync::atomic::AtomicBool,
-    /// Only the sync and git store holds a refusal (the AI keys' automatic callers hold
-    /// their own, in [`KeyState`]).
-    refusal: Option<Refusal>,
+    /// Only for the sync and git store (the AI keys are remembered by [`Cached`] and their
+    /// refusals held by [`KeyState`]).
+    sync: Option<SyncMemory>,
 }
 
-/// The one owner of "the key store refused or was cancelled" for the sync and git secrets.
-/// Once it has, the system is not asked again until the person presses something
-/// ([`Keychain::ask_again`]): a prompt that is cancelled must stay cancelled, whatever
-/// runs by itself (focus, leaving, a timer, quitting, news from the server).
+/// What the sync and git store remembers: the one owner of what was read and of "the key
+/// store refused or was cancelled".
+///
+/// A read value is held until the app quits or [`Keychain::forget`], so each entry is asked
+/// for once: macOS's plain "Allow" is good for one read, and a sync round reads four. An
+/// entry that is not there is not remembered: asking for it prompts nobody, and another
+/// build of the app may write it.
+///
+/// Once the store has refused, the system is not asked again until the person presses
+/// something ([`Keychain::ask_again`]): a prompt that is cancelled must stay cancelled,
+/// whatever runs by itself (focus, leaving, a timer, quitting, news from the server).
 #[cfg(not(target_family = "wasm"))]
 #[derive(Default)]
-struct Refusal {
+struct SyncMemory {
+    /// By name. [`SecretValue`] wipes each one as it is dropped.
+    read: std::sync::Mutex<std::collections::HashMap<String, SecretValue>>,
     /// One question at a time: a second caller waits for the first answer instead of
     /// putting a second prompt behind the first.
     asking: std::sync::Mutex<()>,
     /// Why the store last refused, until the person asks again.
     why: std::sync::Mutex<Option<String>>,
+}
+
+#[cfg(not(target_family = "wasm"))]
+impl SyncMemory {
+    fn read(&self) -> std::sync::MutexGuard<'_, std::collections::HashMap<String, SecretValue>> {
+        self.read
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn held(&self, key: &str) -> Option<SecretValue> {
+        self.read().get(key).cloned()
+    }
+
+    fn hold(&self, key: &str, value: SecretValue) {
+        self.read().insert(key.to_owned(), value);
+    }
+
+    fn drop_held(&self, key: &str) {
+        self.read().remove(key);
+    }
 }
 
 /// [`Keychain::found`]: nothing has asked yet.
@@ -2345,38 +2375,46 @@ impl Keychain {
             holding: std::sync::atomic::AtomicBool::new(false),
             fell_back: std::sync::atomic::AtomicBool::new(false),
             came_back: std::sync::atomic::AtomicBool::new(false),
-            refusal: None,
+            sync: None,
         }
     }
 
     /// The keychain holding the sync and git secrets, under `service` (entries left under
-    /// `legacy` move on first read), which holds a refusal (see [`Refusal`]).
+    /// `legacy` move on first read), which remembers (see [`SyncMemory`]).
     pub(crate) fn for_sync(service: &'static str, legacy: &'static str) -> Self {
-        Self::new(system_keychain(service, legacy), keychain_may_be_absent()).holding_refusals()
+        Self::new(system_keychain(service, legacy), keychain_may_be_absent()).remembering()
     }
 
-    fn holding_refusals(mut self) -> Self {
-        self.refusal = Some(Refusal::default());
+    fn remembering(mut self) -> Self {
+        self.sync = Some(SyncMemory::default());
         self
+    }
+
+    /// Drops every value read, so the next use reads the system again: sync was turned off,
+    /// this device was removed, or Delupad's data was.
+    pub(crate) fn forget(&self) {
+        if let Some(sync) = &self.sync {
+            sync.read().clear();
+        }
     }
 
     /// A refusing or counting `store` as the sync keychain, for the tests of what a
     /// refusal stops.
     #[cfg(test)]
     pub(crate) fn for_sync_over(store: std::sync::Arc<dyn SecretStore + Send + Sync>) -> Self {
-        Self::new(Box::new(move || Ok(store.clone())), false).holding_refusals()
+        Self::new(Box::new(move || Ok(store.clone())), false).remembering()
     }
 
     /// A desktop with no keyring service, for the tests of what is said there.
     #[cfg(test)]
     pub(crate) fn without_a_service() -> Self {
-        Self::new(Box::new(|| Err(OpenFailure::NoService)), true).holding_refusals()
+        Self::new(Box::new(|| Err(OpenFailure::NoService)), true).remembering()
     }
 
     /// The person pressed something that needs a secret: the system may be asked again.
     pub(crate) fn ask_again(&self) {
-        if let Some(refusal) = &self.refusal {
-            *refusal
+        if let Some(sync) = &self.sync {
+            *sync
                 .why
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
@@ -2387,16 +2425,13 @@ impl Keychain {
     /// with. The system's stores answer on the first poll.
     fn unless_refused<T>(
         &self,
-        refusal: &Refusal,
+        sync: &SyncMemory,
         saving: bool,
         call: impl FnOnce(&(dyn SecretStore + Send + Sync)) -> Option<Result<T, delu_ports::PortError>>,
     ) -> Result<T, delu_ports::PortError> {
         use std::sync::PoisonError;
-        let _asking = refusal
-            .asking
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        let held = || refusal.why.lock().unwrap_or_else(PoisonError::into_inner);
+        let _asking = sync.asking.lock().unwrap_or_else(PoisonError::into_inner);
+        let held = || sync.why.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(why) = held().clone() {
             return Err(delu_ports::PortError::Locked(why));
         }
@@ -2495,12 +2530,24 @@ impl SecretStore for Keychain {
         key: &'a str,
     ) -> delu_ports::PortFuture<'a, Result<Option<SecretValue>, delu_ports::PortError>> {
         Box::pin(async move {
-            match &self.refusal {
-                Some(refusal) => self.unless_refused(refusal, false, |store| {
-                    crate::delu_reader::bridge::drive(store.get(key))
-                }),
-                None => self.opened(false)?.store.get(key).await,
+            let Some(sync) = &self.sync else {
+                return self.opened(false)?.store.get(key).await;
+            };
+            // Without waiting for a question another read has on screen.
+            if let Some(value) = sync.held(key) {
+                return Ok(Some(value));
             }
+            self.unless_refused(sync, false, |store| {
+                // A caller that waited behind the first takes its answer.
+                if let Some(value) = sync.held(key) {
+                    return Some(Ok(Some(value)));
+                }
+                let got = crate::delu_reader::bridge::drive(store.get(key));
+                if let Some(Ok(Some(value))) = &got {
+                    sync.hold(key, value.clone());
+                }
+                got
+            })
         })
     }
     fn set<'a>(
@@ -2509,12 +2556,21 @@ impl SecretStore for Keychain {
         value: SecretValue,
     ) -> delu_ports::PortFuture<'a, Result<(), delu_ports::PortError>> {
         Box::pin(async move {
-            match &self.refusal {
-                Some(refusal) => self.unless_refused(refusal, true, |store| {
-                    crate::delu_reader::bridge::drive(store.set(key, value))
-                }),
-                None => self.opened(true)?.store.set(key, value).await,
+            let Some(sync) = &self.sync else {
+                return self.opened(true)?.store.set(key, value).await;
+            };
+            let done = self.unless_refused(sync, true, |store| {
+                let done = crate::delu_reader::bridge::drive(store.set(key, value.clone()));
+                if let Some(Ok(())) = &done {
+                    sync.hold(key, value);
+                }
+                done
+            });
+            // What the store holds now is not known: the next read asks it.
+            if done.is_err() {
+                sync.drop_held(key);
             }
+            done
         })
     }
     fn delete<'a>(
@@ -2522,12 +2578,17 @@ impl SecretStore for Keychain {
         key: &'a str,
     ) -> delu_ports::PortFuture<'a, Result<(), delu_ports::PortError>> {
         Box::pin(async move {
-            match &self.refusal {
-                Some(refusal) => self.unless_refused(refusal, false, |store| {
-                    crate::delu_reader::bridge::drive(store.delete(key))
-                }),
-                None => self.opened(false)?.store.delete(key).await,
-            }
+            let Some(sync) = &self.sync else {
+                return self.opened(false)?.store.delete(key).await;
+            };
+            let done = self.unless_refused(sync, false, |store| {
+                // Under the same lock as a read, which would hold the value again.
+                sync.drop_held(key);
+                crate::delu_reader::bridge::drive(store.delete(key))
+            });
+            // A delete that did not happen was still meant: nothing keeps the value.
+            sync.drop_held(key);
+            done
         })
     }
 }
@@ -11074,6 +11135,133 @@ mod tests {
             got.map(|k| k.expose().to_owned()).as_deref(),
             Some("sk-test-000000000000")
         );
+    }
+
+    /// A memory store that counts its reads and can refuse, as a cancelled prompt.
+    #[cfg(not(target_family = "wasm"))]
+    #[derive(Default)]
+    struct Prompted {
+        held: MemorySecretStore,
+        reads: std::sync::atomic::AtomicUsize,
+        refuses: std::sync::atomic::AtomicBool,
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    impl Prompted {
+        fn reads(&self) -> usize {
+            self.reads.load(std::sync::atomic::Ordering::SeqCst)
+        }
+
+        fn refuse(&self, on: bool) {
+            self.refuses.store(on, std::sync::atomic::Ordering::SeqCst);
+        }
+
+        fn refused<T: 'static>(
+            &self,
+        ) -> Option<delu_ports::PortFuture<'static, Result<T, delu_ports::PortError>>> {
+            self.refuses
+                .load(std::sync::atomic::Ordering::SeqCst)
+                .then(|| {
+                    Box::pin(async { Err(delu_ports::PortError::Locked("dismissed".into())) })
+                        as delu_ports::PortFuture<'static, _>
+                })
+        }
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    impl SecretStore for Prompted {
+        fn get<'a>(
+            &'a self,
+            key: &'a str,
+        ) -> delu_ports::PortFuture<'a, Result<Option<SecretValue>, delu_ports::PortError>>
+        {
+            self.reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.refused().unwrap_or_else(|| self.held.get(key))
+        }
+        fn set<'a>(
+            &'a self,
+            key: &'a str,
+            value: SecretValue,
+        ) -> delu_ports::PortFuture<'a, Result<(), delu_ports::PortError>> {
+            self.refused().unwrap_or_else(|| self.held.set(key, value))
+        }
+        fn delete<'a>(
+            &'a self,
+            key: &'a str,
+        ) -> delu_ports::PortFuture<'a, Result<(), delu_ports::PortError>> {
+            self.refused().unwrap_or_else(|| self.held.delete(key))
+        }
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    fn read_text(store: &Keychain, key: &str) -> Result<Option<String>, delu_ports::PortError> {
+        crate::delu_reader::bridge::drive(store.get(key))
+            .expect("answers at once")
+            .map(|value| value.map(|v| v.expose().to_owned()))
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn the_sync_keychain_reads_an_entry_once_and_follows_its_own_writes() {
+        use crate::delu_reader::bridge::drive;
+        let under = std::sync::Arc::new(Prompted::default());
+        let keys = Keychain::for_sync_over(under.clone());
+        drive(under.held.set("identity/a", SecretValue::new("a")));
+        drive(under.held.set("identity/b", SecretValue::new("b")));
+        for _ in 0..3 {
+            assert_eq!(read_text(&keys, "identity/a"), Ok(Some("a".into())));
+        }
+        assert_eq!(under.reads(), 1);
+        // Two libraries never mix.
+        assert_eq!(read_text(&keys, "identity/b"), Ok(Some("b".into())));
+        assert_eq!(under.reads(), 2);
+
+        // What is not there is asked again: something else may write it.
+        assert_eq!(read_text(&keys, "head/a"), Ok(None));
+        drive(under.held.set("head/a", SecretValue::new("h")));
+        assert_eq!(read_text(&keys, "head/a"), Ok(Some("h".into())));
+        assert_eq!(under.reads(), 4);
+
+        // A new key, Join and Restore write; a removed server deletes.
+        drive(keys.set("identity/a", SecretValue::new("new")));
+        assert_eq!(read_text(&keys, "identity/a"), Ok(Some("new".into())));
+        assert_eq!(under.reads(), 4, "a write is held");
+        drive(delu_sync::client::forget_device(
+            &keys,
+            delu_crypt::VaultId::from_bytes([1; 16]),
+        ));
+        drive(keys.delete("identity/a"));
+        assert_eq!(read_text(&keys, "identity/a"), Ok(None));
+
+        keys.forget();
+        assert_eq!(read_text(&keys, "identity/b"), Ok(Some("b".into())));
+        assert_eq!(under.reads(), 6, "a forgotten value is read again");
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn the_sync_keychain_holds_no_refusal_as_a_value_and_drops_a_refused_delete() {
+        use crate::delu_reader::bridge::drive;
+        let under = std::sync::Arc::new(Prompted::default());
+        let keys = Keychain::for_sync_over(under.clone());
+        drive(under.held.set("identity/a", SecretValue::new("a")));
+        under.refuse(true);
+        assert!(read_text(&keys, "identity/a").is_err());
+        under.refuse(false);
+        keys.ask_again();
+        assert_eq!(read_text(&keys, "identity/a"), Ok(Some("a".into())));
+
+        // Held values answer without asking, refusal or not; a delete meant but refused
+        // drops the value.
+        under.refuse(true);
+        assert_eq!(read_text(&keys, "identity/a"), Ok(Some("a".into())));
+        assert!(matches!(drive(keys.delete("identity/a")), Some(Err(_))));
+        assert!(read_text(&keys, "identity/a").is_err());
+        under.refuse(false);
+        keys.ask_again();
+        let before = under.reads();
+        assert_eq!(read_text(&keys, "identity/a"), Ok(Some("a".into())));
+        assert_eq!(under.reads(), before + 1);
     }
 
     /// Before the first read a desktop Linux session may have no keychain: the text does not

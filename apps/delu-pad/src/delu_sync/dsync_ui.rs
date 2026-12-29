@@ -408,6 +408,16 @@ impl Workspace {
         let _ = cx;
     }
 
+    /// This device's hold on a copy ended: the keys read for it are dropped from memory.
+    pub(crate) fn dsync_forget_keys(cx: &App) {
+        #[cfg(not(target_family = "wasm"))]
+        if let Some(secrets) = super::native::shared_secrets_if_opened(cx) {
+            secrets.forget();
+        }
+        #[cfg(target_family = "wasm")]
+        let _ = cx;
+    }
+
     /// The secrets for something the person pressed. What runs by itself takes
     /// [`dsync_secrets_arc`](Self::dsync_secrets_arc), which leaves a refusal standing.
     pub(super) fn dsync_secrets_asked(
@@ -1203,6 +1213,7 @@ impl Workspace {
         self.sync.native.delu_skip_tries = 0;
         self.sync.native.delu_failures = 0;
         self.sync.native.delu_debounce = delu_ports::CommitDebounce::default();
+        Self::dsync_forget_keys(cx);
         let ui = cx.global_mut::<SyncUi>();
         ui.sheet = DeluSheet::None;
         ui.consent_return = 0;
@@ -1534,6 +1545,7 @@ impl Workspace {
         if let Ok(vault_id) = p.delu_vault_id.parse::<VaultId>() {
             Self::dsync_forget_state(vault_id, cx);
         }
+        Self::dsync_forget_keys(cx);
         self.sync.native.delu_failed = None;
         cx.refresh_windows();
         true
@@ -1741,7 +1753,11 @@ impl Workspace {
                             (!half.library.is_empty()).then(|| PathBuf::from(&half.library));
                         let old = bind_copy(vault_id, half.server.clone(), library.as_deref());
                         // With no window left, the next one reads the settings.
-                        let _ = window.update(cx, |w, cx| w.dsync_bound(cx));
+                        let _ = window.update(cx, |w, cx| {
+                            // The first sync's count stands at the top of the page.
+                            w.settings_scroll.set_offset(point(px(0.), px(0.)));
+                            w.dsync_bound(cx);
+                        });
                         if let Some(old) = old {
                             releaser.release(old, cx);
                         }
@@ -2779,6 +2795,21 @@ impl Workspace {
                 }
                 // Before a dead vault's binding is cleared below.
                 self.dsync_after_failed_round(&f, cx);
+                // With the server away, the devices as last synced.
+                if f == DeluFailure::Unreachable {
+                    self.dsync_list_known_devices(cx);
+                }
+                // Removed, gone, or no usable key: what was read is of no use, and the next
+                // try reads what is stored.
+                if matches!(
+                    f,
+                    DeluFailure::Revoked
+                        | DeluFailure::VaultGone
+                        | DeluFailure::UnknownDevice
+                        | DeluFailure::KeyLost
+                ) {
+                    Self::dsync_forget_keys(cx);
+                }
                 let n = &mut self.sync.native;
                 // M2 + rate-limit advice: terminal failures never re-arm,
                 // 429 holds the backoff and retries at Retry-After, other
@@ -3089,6 +3120,20 @@ impl Workspace {
     }
 
     pub(crate) fn dsync_refresh_devices(&mut self, cx: &mut Context<Self>) {
+        self.dsync_load_devices(true, cx);
+    }
+
+    /// The devices as last synced, asking the server nothing, for a page that has no list yet.
+    fn dsync_list_known_devices(&mut self, cx: &mut Context<Self>) {
+        if cx
+            .try_global::<SyncUi>()
+            .is_none_or(|ui| ui.devices.is_empty())
+        {
+            self.dsync_load_devices(false, cx);
+        }
+    }
+
+    fn dsync_load_devices(&mut self, ask_server: bool, cx: &mut Context<Self>) {
         let p = prefs::get();
         let Ok(vault_id) = p.delu_vault_id.parse::<VaultId>() else {
             return;
@@ -3117,10 +3162,13 @@ impl Workspace {
                         .await
                         .unwrap_or_default();
                     known.extend(session.roster.iter().cloned());
-                    let server =
+                    let server = if ask_server {
                         super::dsync::list_devices(&ports, &session.identity, &config, vault_id)
                             .await
-                            .ok();
+                            .ok()
+                    } else {
+                        None
+                    };
                     rows =
                         super::dsync::device_rows(server, &known, (&own_fp, &config.device_name));
                 }

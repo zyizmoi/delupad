@@ -97,6 +97,13 @@ impl Secrets {
         }
     }
 
+    /// Drops what was read from the keychain (see [`Keychain::forget`]).
+    pub(crate) fn forget(&self) {
+        if let Some(keychain) = &self.keychain {
+            keychain.forget();
+        }
+    }
+
     /// Where a secret is kept, as far as is known now.
     pub(crate) fn kept_in(&self) -> KeptIn {
         self.keychain
