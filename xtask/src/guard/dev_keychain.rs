@@ -12,9 +12,10 @@
 //! binary that predates it.
 //!
 //! The check is textual, like `guard brand`: every `NativeSecretStore::open` in the app's
-//! sources must be in one of the three gated stores below, behind the session-only gate
+//! sources must be in one of the gated files below, behind the session-only gate
 //! (`SESSION_ONLY_DEV` or `session_only`) earlier in the same file, and each gated store must
-//! still hold its open (a missing open means the guard proves nothing). Remove-data's
+//! still hold its open (a missing open means the guard proves nothing). The sync store opens
+//! through `Keychain::for_sync` and is held to the same rule. Remove-data's
 //! keychain delete must sit behind the forced-memory switch. One rule for launches:
 //! only `tools/app_launch.py` may start the app; any other file under `tools/`,
 //! `scripts/` that names the app binary or bundle on a launch line fails,
@@ -26,13 +27,16 @@ use anyhow::Result;
 
 /// The native open every gated store reaches only past the session-only gate.
 const NEEDLE: &str = "NativeSecretStore::open";
+/// The sync store's open: it makes the keychain of `delu_settings.rs` that holds a refusal.
+const SYNC_OPEN: &str = "Keychain::for_sync(";
+/// The one file that may hold [`SYNC_OPEN`].
+const SYNC_STORE: &str = "apps/delu-pad/src/delu_sync/native.rs";
 /// The gate constant (`apps/delu-pad/src/delu_settings.rs`).
 const GATE: &str = "SESSION_ONLY_DEV";
 /// The only app sources that may open the system keychain, each behind [`GATE`].
 const ALLOWED: &[&str] = &[
     "apps/delu-pad/src/android.rs",
     "apps/delu-pad/src/delu_settings.rs",
-    "apps/delu-pad/src/delu_sync/native.rs",
 ];
 
 /// True when every native open in `source` comes after a session-only gate mention
@@ -73,6 +77,11 @@ pub fn run() -> Result<()> {
             continue;
         }
         let source = util::read(&file)?;
+        if source.contains(SYNC_OPEN) && file != SYNC_STORE {
+            report.bad(format!(
+                "{file}: opens the sync keychain outside {SYNC_STORE}, past its session-only gate"
+            ));
+        }
         if !source.contains(NEEDLE) {
             continue;
         }
@@ -104,12 +113,17 @@ pub fn run() -> Result<()> {
         "fn secrets_forced_memory",
         "no forced-memory switch; a scripted release-profile run would open the real keychain",
     );
-    required(
-        &mut report,
-        "apps/delu-pad/src/delu_sync/native.rs",
-        "session_only()",
-        "the sync store open is not behind the session-only gate",
-    );
+    match util::read(SYNC_STORE) {
+        Ok(source)
+            if before(
+                &source,
+                "if crate::delu_settings::session_only()",
+                SYNC_OPEN,
+            ) => {}
+        _ => report.bad(format!(
+            "{SYNC_STORE}: the sync store open is not behind the session-only gate"
+        )),
+    }
     match util::read("apps/delu-pad/src/remove_data.rs") {
         Ok(source)
             if before(
