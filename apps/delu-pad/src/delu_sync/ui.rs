@@ -280,6 +280,7 @@ pub(crate) fn ensure_ui(cx: &mut Context<Workspace>) {
         false,
         cx,
     );
+    device.update(cx, |f, _| f.ellipsis = true);
     let token = make("Paste an access token", "", true, true, cx);
     let delu_server_own = make(
         "https://sync.example.com",
