@@ -336,7 +336,7 @@ impl Workspace {
         let root = self.sync_root()?;
         (!p.remote.trim().is_empty()).then(|| Target {
             root,
-            device: p.device_name(),
+            device: p.git_device(),
             remote: p.remote.trim().to_owned(),
         })
     }
@@ -858,7 +858,7 @@ impl Workspace {
             let p = prefs::get();
             self.sync_root().map(|root| Target {
                 root,
-                device: p.device_name(),
+                device: p.git_device(),
                 remote: String::new(),
             })
         }) else {

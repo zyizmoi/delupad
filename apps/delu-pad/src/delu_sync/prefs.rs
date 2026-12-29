@@ -163,6 +163,8 @@ pub(crate) struct Made {
     pub(crate) worker: String,
     /// The server was there already, and this device took it over: others may sync with it.
     pub(crate) adopted: bool,
+    /// The folders this device has synced with it. Never sent.
+    pub(crate) libraries: Vec<String>,
 }
 
 impl std::fmt::Debug for Made {
@@ -257,14 +259,16 @@ impl SyncPrefs {
         clean
     }
 
-    /// The device name conflict copies carry.
+    /// The device name sync carries: in the device list and on conflict copies. It leaves
+    /// the device sealed.
     pub(crate) fn device_name(&self) -> String {
-        let d = self.device.trim();
-        if d.is_empty() {
-            default_device()
-        } else {
-            d.to_owned()
-        }
+        named(&self.device, model().as_deref())
+    }
+
+    /// The name git sync writes into each commit, where the git host reads it: a typed name,
+    /// else the kind of device. Never the model.
+    pub(crate) fn git_device(&self) -> String {
+        in_the_clear(&self.device, model().as_deref())
     }
 
     /// The user name sent with the token.
@@ -298,6 +302,18 @@ impl SyncPrefs {
             .filter(|made| made.address.trim_end_matches('/') == address)
     }
 
+    /// Keeps, on the record of a server Delupad made, that the bound folder syncs with it.
+    pub(crate) fn note_library_of_the_server(&mut self) {
+        let origin = self.delu_server_origin();
+        let root = self.delu_root.clone();
+        if let Some(made) = self.delu_made.as_mut()
+            && made.address.trim_end_matches('/') == origin
+            && !made.libraries.contains(&root)
+        {
+            made.libraries.push(root);
+        }
+    }
+
     /// Whether a server is set up: a bound vault's, or one the person typed.
     pub(crate) fn delu_has_server(&self) -> bool {
         !self.delu_server_origin().is_empty()
@@ -320,9 +336,113 @@ pub(crate) fn server_name(url: &str) -> Option<String> {
     (!name.is_empty()).then(|| name.to_ascii_lowercase())
 }
 
-/// A device name when the person has not given one: a plain word for the kind
-/// of device, never the computer's own name, which may hold its owner's.
+/// A device name when the person has not given one: the hardware model ("MacBook Air",
+/// "Pixel 7"), else a plain word for the kind of device. Never the computer's own name, which
+/// may hold its owner's.
 pub(crate) fn default_device() -> String {
+    named("", model().as_deref())
+}
+
+/// `typed`, else `model`, else the kind of device.
+fn named(typed: &str, model: Option<&str>) -> String {
+    match typed.trim() {
+        "" => model.map_or_else(kind_of_device, str::to_owned),
+        typed => typed.to_owned(),
+    }
+}
+
+/// [`named`] for where others read it unencrypted. The model is left out also where it
+/// stands as typed: the join sheet puts it in the box.
+fn in_the_clear(typed: &str, model: Option<&str>) -> String {
+    match typed.trim() {
+        typed if typed.is_empty() || Some(typed) == model => kind_of_device(),
+        typed => typed.to_owned(),
+    }
+}
+
+/// This device's model as the system says it, read once. Tests have none, so that they do
+/// not depend on the computer they run on.
+fn model() -> Option<String> {
+    static MODEL: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    if cfg!(test) {
+        return None;
+    }
+    MODEL.get_or_init(read_model).clone()
+}
+
+/// `product-name` of the device tree, which Apple silicon has: "MacBook Air (13-inch, M4,
+/// 2025)". An Intel Mac has none.
+#[cfg(target_os = "macos")]
+#[allow(
+    unsafe_code,
+    reason = "IOKit, which no crate in the build has a safe binding for"
+)]
+fn read_model() -> Option<String> {
+    use core_foundation::base::{CFAllocatorRef, CFType, CFTypeRef, TCFType as _};
+    use core_foundation::data::CFData;
+    use core_foundation::string::{CFString, CFStringRef};
+
+    #[link(name = "IOKit", kind = "framework")]
+    unsafe extern "C" {
+        fn IORegistryEntryFromPath(port: u32, path: *const std::ffi::c_char) -> u32;
+        fn IORegistryEntryCreateCFProperty(
+            entry: u32,
+            key: CFStringRef,
+            allocator: CFAllocatorRef,
+            options: u32,
+        ) -> CFTypeRef;
+        fn IOObjectRelease(object: u32) -> i32;
+    }
+
+    let key = CFString::from_static_string("product-name");
+    // SAFETY: the path is a C string and port 0 is the default one. The entry is released
+    // once, and the property comes back owned (the create rule) or null.
+    let value = unsafe {
+        let entry = IORegistryEntryFromPath(0, c"IODeviceTree:/product".as_ptr());
+        if entry == 0 {
+            return None;
+        }
+        let value =
+            IORegistryEntryCreateCFProperty(entry, key.as_concrete_TypeRef(), std::ptr::null(), 0);
+        IOObjectRelease(entry);
+        if value.is_null() {
+            return None;
+        }
+        CFType::wrap_under_create_rule(value)
+    };
+    model_from(value.downcast::<CFData>()?.bytes())
+}
+
+/// The model's name out of the device tree's bytes: up to the NUL, without the bracket.
+#[cfg(any(target_os = "macos", test))]
+fn model_from(bytes: &[u8]) -> Option<String> {
+    let text = std::str::from_utf8(bytes.split(|&b| b == 0).next()?).ok()?;
+    let name = text.split('(').next()?.trim();
+    (!name.is_empty()).then(|| name.to_owned())
+}
+
+/// `Build.MODEL`.
+#[cfg(target_os = "android")]
+fn read_model() -> Option<String> {
+    use gpui_platform_android::{android_app, java_string_to_rust, with_activity};
+    use jni::{jni_sig, jni_str};
+
+    let read = with_activity(&android_app()?, |env, _| {
+        let build = env.find_class(jni_str!("android/os/Build"))?;
+        let model = env
+            .get_static_field(&build, jni_str!("MODEL"), jni_sig!(java.lang.String))?
+            .l()?;
+        java_string_to_rust(env, model)
+    });
+    read.ok().filter(|name| !name.trim().is_empty())
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "android")))]
+fn read_model() -> Option<String> {
+    None
+}
+
+fn kind_of_device() -> String {
     if cfg!(target_family = "wasm") {
         "Browser"
     } else if cfg!(target_os = "macos") {
@@ -517,6 +637,27 @@ mod tests {
         p.device = "  laptop ".into();
         p.user = "me".into();
         assert_eq!((p.device_name().as_str(), p.user_name()), ("laptop", "me"));
+    }
+
+    #[test]
+    fn a_device_is_named_after_its_model_and_git_never_learns_it() {
+        let tree = b"MacBook Air (13-inch, M4, 2025)\0";
+        let model = model_from(tree);
+        assert_eq!(model.as_deref(), Some("MacBook Air"));
+        assert_eq!(model_from(b"\0"), None);
+        let model = model.as_deref();
+        let kind = kind_of_device();
+        assert_eq!(named("", model), "MacBook Air");
+        assert_eq!(named(" Desk ", model), "Desk");
+        assert_eq!(named("", None), kind);
+        // What git writes into a commit.
+        assert_eq!(in_the_clear("", model), kind);
+        assert_eq!(
+            in_the_clear("MacBook Air", model),
+            kind,
+            "put there by the app"
+        );
+        assert_eq!(in_the_clear("Desk", model), "Desk", "typed by the person");
     }
 
     #[test]

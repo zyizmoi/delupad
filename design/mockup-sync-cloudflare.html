@@ -433,7 +433,7 @@ const okRow=grp('',[row('Sync this library','Synced just now',btn('Sync now')+sw
 const stop=(h,b)=>grp('',[row(i('alert')+'Not syncing',h,b+sw(1),'stop')])+devices(0)+server(0)+git;
 const pOn=(first,newer)=>okRow+devices(first)+server(newer)+git;
 const pFirst=okRow+'<div class="lead">'+path(3,btn('Add…','pri','','add'))+'</div>'+grp('Devices',[row('This device','Added just now',fld('Mika’s laptop','Name of this device','name'))])+grp('',[row('Your sync server','Address, setup password and removal.',btn('Show'))])+git;
-const pIn='<div class="lead">'+scene('in')+row('<b>Pixel 9 is connected</b>','Your notes now sync between both devices.')+'</div>'+pOn(0,0).replace('Added 21 Dec','Added just now').replace('Added yesterday','Added just now');
+const pIn='<div class="lead">'+scene('in')+row('<b>Pixel 9 is connected</b>','Your notes now sync between your devices.')+'</div>'+pOn(0,0).replace('Added 21 Dec','Added just now').replace('Added yesterday','Added just now');
 
 const cancel=(to='off')=>btn('Cancel','','data-esc',to);
 const open3=(lead,to='web',back='off')=>({b:lead+cfpic,pin:PERM,ft:cancel(back)+btn('Continue to Cloudflare','pri','',to)});

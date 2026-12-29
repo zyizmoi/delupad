@@ -241,7 +241,9 @@ pub(crate) struct Native {
     pub(crate) delu_waiting: bool,
     /// While it waits: how many files of how many are uploaded, when the
     /// pause came during an upload.
-    pub(crate) delu_progress: Option<delu_sync::engine::UploadProgress>,
+    pub(crate) delu_progress: Option<delu_sync::engine::FileProgress>,
+    /// The count the "Syncing…" line shows: a long round's files, as they move.
+    pub(crate) delu_shown: Option<delu_sync::engine::FileProgress>,
     /// The ports a Delu Sync round reuses (built on first use).
     pub(crate) delu_ports: Option<dsync::Ports>,
     /// The library Delu Sync already opened a round for this run.

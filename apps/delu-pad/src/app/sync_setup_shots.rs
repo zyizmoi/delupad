@@ -190,6 +190,7 @@ fn picture(screen: &str, (w, h): (f32, f32), look: &str, to: &std::path::Path) {
             worker: "delupad-sync".into(),
             worker_id: "abc123".into(),
             adopted: false,
+            libraries: Vec::new(),
         });
         p.delu_last_sync_secs = now / 1000 - 180;
         p.delu_paused = false;

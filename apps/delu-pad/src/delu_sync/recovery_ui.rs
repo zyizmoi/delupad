@@ -836,6 +836,7 @@ impl Workspace {
                         }
                         q.delu_vault_id = session.vault_id.to_string();
                         q.delu_vault_origin = origin;
+                        q.delu_last_sync_secs = 0;
                         q.delu_enabled = false;
                         q.delu_consent_pending = 2;
                         q.delu_starting_over.clear();

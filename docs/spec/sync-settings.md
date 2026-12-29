@@ -26,6 +26,35 @@ new device sends anything. Pairing is by typed digits, not by QR.
 | Lost key | The same row, then Join, Use key or Turn off |
 | Remove, turn off, delete | What stops, what stays. Deleting can be undone for 7 days |
 
+## While sync runs
+
+- A server that has synced before and does not answer is said so ("Can't reach …") after one
+  try. Only an address that no round has finished against is asked again for a minute: a new
+  Cloudflare address can answer "not found" at first.
+- A round that moves 100 files or more, up or down, says how far it is on the same line:
+  "Syncing… 1,206 of 2,307 files". The line is drawn again about a hundred times in a round, not
+  for each file, nothing wakes to draw it, and no time left is guessed. A smaller round says only
+  "Syncing…".
+
+## Words that depend on where you stand
+
+- A clash whose texts have no known writer reads "Different versions": there may be three.
+- A second device in reads "Your notes now sync between your devices."
+- A server Delupad made that is older than the app: a device that holds no record of it says
+  "Update it from the device that set it up", because only that one has the Update button.
+- Removing a server names the other folders of this device that have synced with it.
+- A spent daily limit takes over from "Your server is full": it is what stops sync until
+  midnight, and a server still full says so again then.
+
+## A device's name
+
+A device nobody named is called by its hardware model ("MacBook Air", "Mac mini", "Pixel 7"),
+so that a list of them can be told apart, else by its kind ("Mac", "Windows PC"). Never by the
+computer's own name, which often holds its owner's. Sync sends it sealed. Git sync writes a
+name into each commit where the git host reads it: there it is the typed name, else the kind,
+never the model. One exception: a conflict copy's file name holds a device's name, so where git
+and Delu Sync are both kept on for one folder, the git host reads it there.
+
 ## Words
 
 "Synced copy", "added", "invite", "8 digits", "safety code", "setup password", "recovery key".

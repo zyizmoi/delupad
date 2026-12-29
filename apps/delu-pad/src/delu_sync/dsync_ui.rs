@@ -13,6 +13,9 @@ use crate::window_frame::RoundWindow as _;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use delu_sync::engine::FileProgress;
+use futures::StreamExt as _;
+
 use super::dsync::platform_random;
 use super::not_syncing::{Step, steps};
 use delu_crypt::{PairContext, RecoveryKey, VaultId, device_fingerprint};
@@ -161,6 +164,7 @@ fn bind_copy(
         }
         q.delu_vault_id = vault_id.to_string();
         q.delu_vault_origin = origin;
+        q.delu_last_sync_secs = 0;
         half = super::setup_ui::end_half(q);
     });
     half
@@ -178,6 +182,7 @@ pub(super) fn unbind(q: &mut prefs::SyncPrefs) {
     q.delu_vault_id = String::new();
     q.delu_root = String::new();
     q.delu_vault_origin = String::new();
+    q.delu_last_sync_secs = 0;
 }
 
 /// A server the sheet is for and the person cannot change.
@@ -2268,12 +2273,33 @@ impl Workspace {
         let secrets = self.dsync_secrets_arc(cx);
         let at = super::ui::now_secs_pub();
         cx.notify();
+        let (moved, mut moving) = futures::channel::mpsc::unbounded();
         cx.spawn(async move |this, cx| {
-            let result = off_ui!(cx, async move {
-                super::dsync::run_round(&ports, secrets.as_ref(), &p, &root, vault_id, allow_mass)
-                    .await
-            })
-            .await;
+            let round = off_ui!(cx, async move {
+                // Held here, so that the listener ends with the round.
+                let moved = moved;
+                let told = |at| {
+                    if super::dsync::worth_telling(at) {
+                        let _ = moved.unbounded_send(at);
+                    }
+                };
+                super::dsync::run_round(
+                    &ports,
+                    secrets.as_ref(),
+                    &p,
+                    &root,
+                    vault_id,
+                    allow_mass,
+                    &told,
+                )
+                .await
+            });
+            let shown = async {
+                while let Some(at) = moving.next().await {
+                    let _ = this.update(cx, |w, cx| w.dsync_moved(at, cx));
+                }
+            };
+            let (result, ()) = futures::join!(round, shown);
             let _ = this.update(cx, |w, cx| {
                 if still_tied(vault_id) {
                     w.dsync_round_done(result, at, cx);
@@ -2287,6 +2313,16 @@ impl Workspace {
             });
         })
         .detach();
+    }
+
+    /// A long round has moved more files. A round that starts over counts from the start what
+    /// an earlier one sent, so the count on screen never goes back.
+    fn dsync_moved(&mut self, at: FileProgress, cx: &mut Context<Self>) {
+        let shown = &mut self.sync.native.delu_shown;
+        if shown.is_none_or(|was| was.total != at.total || was.done < at.done) {
+            *shown = Some(at);
+            cx.notify();
+        }
     }
 
     /// At launch: makes the key change a Recover still owes. A quit before the
@@ -2599,6 +2635,7 @@ impl Workspace {
                 // A resend that is told to wait has no count: the last one stands.
                 let sent = n.delu_progress.map(|p| p.done);
                 n.delu_progress = held.then(|| report.upload.or(n.delu_progress)).flatten();
+                n.delu_shown = n.delu_shown.filter(|_| held);
                 // Said once the wait has outlasted a retry that sent nothing more.
                 n.delu_busy = match held {
                     false => 0,
@@ -2654,7 +2691,10 @@ impl Workspace {
                 } else if let Some(why) = n.delu_failed.as_ref().filter(|_| told.is_some()) {
                     self.sync.status = Status::Failed(said(why, &[]));
                 } else if !unknown {
-                    let _ = prefs::update(|q| q.delu_last_sync_secs = at);
+                    let _ = prefs::update(|q| {
+                        q.delu_last_sync_secs = at;
+                        q.note_library_of_the_server();
+                    });
                     self.sync.status = Status::Synced(at, n.delu_skips.len());
                 }
                 self.dsync_after_round(unknown, told, cx);
@@ -2681,6 +2721,7 @@ impl Workspace {
                 } else {
                     n.delu_busy = 0;
                     n.delu_progress = None;
+                    n.delu_shown = None;
                     self.sync.status = Status::Failed(said(&f, &[]));
                     n.delu_failed = Some(f.clone());
                 }
@@ -3884,6 +3925,7 @@ impl Workspace {
                                 }
                                 q.delu_vault_id = vault_id.to_string();
                                 q.delu_vault_origin = origin;
+                                q.delu_last_sync_secs = 0;
                                 q.delu_enabled = false;
                                 q.delu_consent_pending = 1;
                                 q.delu_starting_over.clear();
@@ -4141,9 +4183,16 @@ impl Workspace {
                 // A round first: it publishes the device list the others
                 // check the removal against. One that cannot finish does not
                 // stop the removal.
-                let round =
-                    super::dsync::run_round(&ports, secrets.as_ref(), &p, &root, vault_id, false)
-                        .await;
+                let round = super::dsync::run_round(
+                    &ports,
+                    secrets.as_ref(),
+                    &p,
+                    &root,
+                    vault_id,
+                    false,
+                    &|_| {},
+                )
+                .await;
                 let state = super::dsync::platform_state_store();
                 let removed = super::dsync::engine_call(
                     &ports,

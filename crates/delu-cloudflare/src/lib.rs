@@ -244,6 +244,9 @@ pub enum Why {
     /// Cloudflare takes no Worker from an account whose e-mail is not confirmed: the
     /// person presses the link in Cloudflare's mail, then tries again.
     EmailNotConfirmed,
+    /// The account has all the Workers its plan allows (error 10037): one has to go before
+    /// another can be made.
+    AccountFull,
     /// The person cancelled here.
     Cancelled,
     /// The account the server is in was not ticked.

@@ -522,6 +522,18 @@ fn an_unconfirmed_e_mail_has_its_own_end_and_leaves_nothing() {
 }
 
 #[test]
+fn a_full_account_has_its_own_end_and_leaves_nothing() {
+    for call in ["POST workers", "PUT scripts/delupad-sync"] {
+        let fake = Fake::new(|w| w.full = Some(call));
+        let states = run(&fake);
+        assert_eq!(ended(&states).why, Why::AccountFull, "{call}");
+        assert_eq!(ended(&states).left_behind, None);
+        assert_eq!(fake.workers(), ["personal-site"]);
+        assert!(fake.given_back());
+    }
+}
+
+#[test]
 fn a_404_that_does_not_say_no_name_makes_none() {
     let fake = Fake::new(|w| w.odd_name_read = true);
     assert_eq!(ended(&run(&fake)).why, Why::Failed);
