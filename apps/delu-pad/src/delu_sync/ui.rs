@@ -222,13 +222,27 @@ pub(crate) struct SyncUi {
 
 impl Global for SyncUi {}
 
-/// The line under the Sync page's heading: once there is a synced copy, through what.
+/// The line under the Sync page's heading: once there is a synced copy, through what; and
+/// while Delu Sync is in beta, to keep a backup.
 pub(crate) fn sync_intro() -> &'static str {
-    if prefs::get().delu_vault_id.trim().is_empty() {
-        crate::settings::Page::Sync.intro_en()
-    } else {
-        "The same notes on all your devices, through your own server."
+    if super::gate::dsync_off() {
+        return crate::settings::Page::Sync.intro_en();
     }
+    if prefs::get().delu_vault_id.trim().is_empty() {
+        "The same notes on all your devices. Keep a backup of your notes while sync is in beta."
+    } else {
+        "The same notes on all your devices, through your own server. Keep a backup of your notes while sync is in beta."
+    }
+}
+
+/// The mark beside the Sync page's title while Delu Sync is in beta.
+pub(crate) fn beta_mark() -> Option<AnyElement> {
+    (!super::gate::dsync_off()).then(|| {
+        div()
+            .debug_selector(|| "sync-beta".to_owned())
+            .child(Badge::outline("Beta").text_color(crate::design::color::muted_foreground()))
+            .into_any_element()
+    })
 }
 
 pub(crate) fn ensure_ui(cx: &mut Context<Workspace>) {
@@ -746,7 +760,7 @@ impl Workspace {
     #[cfg(not(target_family = "wasm"))]
     pub(crate) fn git_sync_groups(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         ensure_ui(cx);
-        if super::gate::sync_off() {
+        if super::gate::git_off() {
             return self.git_sync_groups_off();
         }
         let ui = cx.global::<SyncUi>();

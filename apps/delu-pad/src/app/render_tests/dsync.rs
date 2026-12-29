@@ -7218,6 +7218,79 @@ fn with_sync_off_the_sync_page_shows_git_sync_and_coming_soon(cx: &mut TestAppCo
     crate::delu_sync::gate::set_for_test(None);
 }
 
+/// While Delu Sync is on in a build, the Sync page is marked Beta beside its title, in wide and
+/// narrow windows, and says to keep a backup. Where it is off there is neither.
+#[gpui::test]
+fn the_sync_page_is_marked_beta_where_delu_sync_runs(cx: &mut TestAppContext) {
+    let _serial = serial_guard();
+    let (ws, cx) = on_the_sync_page(cx);
+    let backup = "Keep a backup of your notes while sync is in beta.";
+    for off in [false, true] {
+        crate::delu_sync::gate::set_for_test(Some(off));
+        ws.update(cx, |_, cx| cx.notify());
+        for names in names_at_both_sizes(cx, &ws) {
+            assert_eq!(names.iter().any(|n| n == "Beta"), !off, "{names:#?}");
+            assert_eq!(
+                names.iter().any(|n| n.ends_with(backup)),
+                !off,
+                "{names:#?}"
+            );
+        }
+        for width in [1100., 390.] {
+            draw(cx, &ws, (width, TALL));
+            assert_eq!(drawn(cx, "sync-beta"), usize::from(!off), "at {width}");
+            if off {
+                continue;
+            }
+            let title = bounds(cx, "settings-title-text");
+            let mark = bounds(cx, "sync-beta");
+            assert!(
+                mark.left() > title.right() && mark.top() < title.bottom(),
+                "at {width}: {mark:?} beside {title:?}"
+            );
+        }
+    }
+    crate::delu_sync::gate::set_for_test(None);
+}
+
+/// With the build's own gate, a beta's too: a server's address alone, with nothing turned on,
+/// sends nothing, at the start, on the Sync page or later.
+#[gpui::test]
+fn with_nothing_turned_on_nothing_is_sent(cx: &mut TestAppContext) {
+    let _serial = serial_guard();
+    crate::delu_sync::gate::set_for_test(None);
+    let (ws, cx) = open_files(cx, &[("Plan".to_owned(), "# Plan\n\nWords.\n".to_owned())]);
+    let http = restored_server::server();
+    let server = http.server.clone();
+    ws.update(cx, |w: &mut Workspace, _| {
+        w.sync.native.delu_ports = Some(crate::delu_sync::dsync::Ports {
+            http: std::sync::Arc::new(http),
+            clock: crate::delu_sync::dsync::PlatformClock::default(),
+        });
+        w.sync.native.delu_secrets =
+            Some(std::sync::Arc::new(delu_ports::MemorySecretStore::new()));
+    });
+    let _ = crate::delu_sync::prefs::update(|p| {
+        p.delu_server_own = crate::delu_sync::dsync::test_server::ORIGIN.into();
+    });
+    open_page(&ws, cx, "sync", false);
+    for _ in 0..3 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(600));
+        ws.update(cx, |w, cx| {
+            w.sync_poke();
+            cx.notify();
+        });
+        cx.run_until_parked();
+    }
+    ws.update(cx, |w, _| {
+        assert_eq!(w.dsync_effective_root(), None);
+        assert_eq!(w.sync.status, crate::delu_sync::model::Status::Off);
+    });
+    let asked = server.lock().expect("the server").net.asked.clone();
+    assert!(asked.is_empty(), "{asked:#?}");
+}
+
 /// Slice 1: what leads to sync's settings leads to the new page: the sign beside a note,
 /// and on the web the page's address.
 #[gpui::test]

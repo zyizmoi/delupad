@@ -83,7 +83,7 @@ When a note opens, stored offsets are used if the file is unchanged. Otherwise o
 |---|---|
 | External | Any folder sync: Syncthing, iCloud, Dropbox, OneDrive, or git you run. The app watches the folder and handles conflicts |
 | Built-in git | An optional switch on desktop and Android: commit after 2 minutes idle and on quit, then pull and push to a remote you choose. No git terms reach the user |
-| Delu Sync | Optional end-to-end encrypted sync with an open protocol and a self-hostable server, specified in [sync-protocol.md](sync-protocol.md). Off in the web build and greyed out in the beta. Delupad runs no server of its own |
+| Delu Sync | Optional end-to-end encrypted sync with an open protocol and a self-hostable server, specified in [sync-protocol.md](sync-protocol.md). Off in the web build, marked Beta in the app (git sync is greyed out in beta builds). Delupad runs no server of its own |
 
 Conflict rules, the same for every method (details in [sync-protocol.md](sync-protocol.md)):
 

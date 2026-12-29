@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Beta macOS package: the dist build with the `beta` Cargo feature (sync greyed out,
-# "Coming soon"; no sync round can start), packed by scripts/release.sh as an ad-hoc signed,
+# Beta macOS package: the dist build with the `beta` Cargo feature (git sync locked,
+# "Coming soon"; Delu Sync on, marked Beta), packed by scripts/release.sh as an ad-hoc signed,
 # unnotarized .dmg (and the updater .zip from the same bundle) for the tester guide in
 # docs/beta/. One run is one build, made by scripts/release.sh; the artefacts land in a dist-release.*
 # folder in the repo root (git-ignored), named by scripts/version.sh with the -unsigned marker.

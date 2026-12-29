@@ -131,7 +131,7 @@ This also covers a device that was behind: its old text is among the hashes, so 
 
 ## 8. Servers and apps already there
 
-Only ours, from 28 December. Sync is locked in every beta.
+Only ours, from 28 December. Sync was locked in every beta up to 0.3.0-beta.1.
 
 | | Server 1 | Server 2 |
 |---|---|---|

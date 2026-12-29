@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Beta Linux package: the dist build with the `beta` Cargo feature (sync greyed out,
-# "Coming soon"; no sync round can start), packed by scripts/linux-build.sh as a tarball and
+# Beta Linux package: the dist build with the `beta` Cargo feature (git sync locked,
+# "Coming soon"; Delu Sync on, marked Beta), packed by scripts/linux-build.sh as a tarball and
 # an AppImage for the tester guide in docs/beta/. Arguments pass through (--arch aarch64,
 # --profile test, --smoke, --preflight); one run is one container build.
 #

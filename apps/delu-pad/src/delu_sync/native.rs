@@ -322,7 +322,7 @@ impl Workspace {
 
     /// The folder that is synced, when sync is on and set up.
     fn sync_root(&self) -> Option<PathBuf> {
-        if super::gate::sync_off() {
+        if super::gate::git_off() {
             return None;
         }
         let p = prefs::get();
@@ -711,6 +711,8 @@ impl Workspace {
 
     fn sync_status_refresh(&mut self, now_ms: u64) {
         let p = prefs::get();
+        // A saved "on" for git says nothing in a build that does not run it.
+        let git_on = p.enabled && !super::gate::git_off();
         let n = &self.sync.native;
         let delu_on = self.dsync_effective_root().is_some();
         // One status line for both syncs (section 7.6): a running round wins, then
@@ -719,9 +721,9 @@ impl Workspace {
             Status::Syncing
         } else if delu_on && let Some(why) = &n.delu_failed {
             Status::Failed(super::not_syncing::said(why, &n.delu_returned))
-        } else if !p.enabled && !delu_on {
+        } else if !git_on && !delu_on {
             Status::Off
-        } else if !p.enabled {
+        } else if !git_on {
             if n.delu_debounce.pending() {
                 Status::Waiting
             } else if p.delu_last_sync_secs > 0 {

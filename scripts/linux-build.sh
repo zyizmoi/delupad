@@ -5,7 +5,7 @@
 #
 #   scripts/linux-build.sh                     x86_64 tarball and AppImage (the release download)
 #   scripts/linux-build.sh --arch aarch64      the same for arm64 Linux (native on this Mac)
-# A numbered beta (X.Y.Z-beta.N) is built with the app's `beta` feature (sync greyed out) unless
+# A numbered beta (X.Y.Z-beta.N) is built with the app's `beta` feature (git sync locked) unless
 # DELU_APP_FEATURES says otherwise (scripts/lib/channel.sh).
 #   scripts/linux-build.sh --profile test      fast no-LTO build; artefacts carry -test, never release
 #   scripts/linux-build.sh --preflight         image, free space and a cargo check; no artefacts
@@ -212,11 +212,11 @@ build_number=$("$root/scripts/version.sh" build-number)
 
 mode=build
 (( preflight )) && mode=check
-# The finished sync server for Set up with Cloudflare, unless this is a beta. The image has no tools for
+# The finished sync server for Set up with Cloudflare. The image has no tools for
 # it, and the files are the same for every system: built here (or handed in), mounted read-only.
 server_args=()
 if [ "$mode" = build ]; then
-  delu_sync_server "$root" "${DELU_APP_FEATURES:-}" || die "no sync server to pack"
+  delu_sync_server "$root" || die "no sync server to pack"
   if [ -n "${DELU_SYNC_SERVER_DIR:-}" ]; then
     server_args=(-v "$DELU_SYNC_SERVER_DIR:/sync-server:ro" -e DELU_SYNC_SERVER_DIR=/sync-server)
   fi
@@ -227,7 +227,7 @@ feature_args=()
 if [ -n "${DELU_APP_FEATURES:-}" ]; then
   feature_args=(-e "DELU_APP_FEATURES=$DELU_APP_FEATURES")
   case $DELU_APP_FEATURES in
-    beta) echo "linux-build: DELU_APP_FEATURES=beta (beta package: sync greyed out)" ;;
+    beta) echo "linux-build: DELU_APP_FEATURES=beta (beta package: git sync locked)" ;;
     *) echo "linux-build: DELU_APP_FEATURES=$DELU_APP_FEATURES (a dev-feature variant, never a release artefact)" ;;
   esac
 fi

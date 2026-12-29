@@ -107,7 +107,7 @@ if (( reuse )); then
   done | head -1 || true)
   [ -n "$tarball" ] && [ -f "$tarball" ] \
     || die "no tarball of this build under $out, like $want (run without --reuse-binary)"
-  # A numbered beta ships with sync greyed out; package-linux.sh records the features it built with.
+  # A numbered beta ships with git sync locked; package-linux.sh records the features it built with.
   if [ "$mode" != personal ] && numbered_beta "$root"; then
     name=${tarball##*/}
     tar -xzOf "$tarball" "${name%.tar.gz}/share/applications/app.delu.pad.desktop" 2>/dev/null \

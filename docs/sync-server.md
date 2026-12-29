@@ -2,7 +2,7 @@
 
 Delu Sync copies your library between your devices through a server that is yours. Notes are encrypted on your device first: the server holds scrambled files, sizes and times, never names or words. Delupad has no account and runs no server for you.
 
-**Delu Sync is switched off in the beta builds and the web build**, where Settings shows it as coming soon. No shipped build offers either way below yet.
+**Delu Sync is in beta: keep a backup of your notes.** It is in the macOS, Linux and Android builds, off until you turn it on. It is not in the web build.
 
 There are two ways to get a server:
 
@@ -11,7 +11,7 @@ There are two ways to get a server:
 
 ## With Cloudflare
 
-This needs a build that carries the server Delupad puts in your account. The desktop packaging scripts add it to builds that are not betas; a plain `cargo build` does not, and offers only your own server. It is on computers only; a phone joins with an invite.
+This needs a build that carries the server Delupad puts in your account. The desktop packaging scripts add it; a plain `cargo build` does not, and offers only your own server. It is on computers only; a phone joins with an invite.
 
 ### What you need
 
