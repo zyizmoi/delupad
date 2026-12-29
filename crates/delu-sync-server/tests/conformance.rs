@@ -3563,7 +3563,395 @@ macro_rules! conformance {
     )*};
 }
 
+// Clearing old versions (docs/spec/sync-clearing.md section 3). Days and counts
+// are written out: they are what the design promises.
+
+const HOUR: i64 = 60 * 60 * 1000;
+const DAY: i64 = 24 * HOUR;
+
+fn unneeded<S: TestServer>(h: &mut Harness<S>, client: &mut Client, ids: &[BlobId]) -> Response {
+    let ids: Vec<String> = ids.iter().map(ToString::to_string).collect();
+    let body = serde_json::json!({ "ids": ids }).to_string();
+    let path = h.vpath("/unneeded");
+    let req = client.signed_at("POST", &path, body.as_bytes(), h.now_ms);
+    h.call(&req)
+}
+
+/// Names `ids`, and returns how many objects the request cleared.
+fn name<S: TestServer>(h: &mut Harness<S>, client: &mut Client, ids: &[BlobId]) -> u64 {
+    let resp = unneeded(h, client, ids);
+    assert_eq!(resp.status, 200, "{}", String::from_utf8_lossy(&resp.body));
+    json(&resp)["cleared"].as_u64().expect("cleared")
+}
+
+fn put_kind<S: TestServer>(h: &mut Harness<S>, client: &mut Client, id: u32, kind: Kind) -> BlobId {
+    let mut bytes = [0xee; 16];
+    bytes[..4].copy_from_slice(&id.to_be_bytes());
+    let blob = BlobId::from_bytes(bytes);
+    let sealed = h.seal_blob(blob, kind, &bytes);
+    assert_eq!(h.put(client, blob, &sealed).status, 201);
+    blob
+}
+
+fn file<S: TestServer>(h: &mut Harness<S>, client: &mut Client, id: u32) -> BlobId {
+    put_kind(h, client, id, Kind::DataBlob)
+}
+
+fn list<S: TestServer>(h: &mut Harness<S>, client: &mut Client, id: u32) -> BlobId {
+    put_kind(h, client, id, Kind::Manifest)
+}
+
+fn there<S: TestServer>(h: &mut Harness<S>, client: &mut Client, blob: BlobId) -> bool {
+    h.get_blob(client, blob).status == 200
+}
+
+/// A library with its creator and `others` added to it.
+fn library<S: TestServer>(others: u8) -> (Harness<S>, Client, Vec<Client>) {
+    let mut h = Harness::<S>::new(CreationGate::Open);
+    let mut a = Client::new(1);
+    h.create_open(&mut a);
+    let others: Vec<Client> = (0..others).map(|n| Client::new(2 + n)).collect();
+    for other in &others {
+        enrol(&mut h, &mut a, other);
+    }
+    (h, a, others)
+}
+
+fn nothing_goes_until_every_device_named_it_impl<S: TestServer>() {
+    let (mut h, mut a, mut others) = library::<S>(2);
+    let x = file(&mut h, &mut a, 1);
+    let y = file(&mut h, &mut a, 2);
+    name(&mut h, &mut a, &[x, y]);
+    h.now_ms += 8 * DAY;
+    assert_eq!(name(&mut h, &mut a, &[]), 0);
+    name(&mut h, &mut others[0], &[x, y]);
+    h.now_ms += 8 * DAY;
+    assert_eq!(name(&mut h, &mut a, &[]), 0, "the third has not said");
+    assert!(there(&mut h, &mut a, x) && there(&mut h, &mut a, y));
+    name(&mut h, &mut others[1], &[x, y]);
+    h.now_ms += 8 * DAY;
+    assert_eq!(name(&mut h, &mut a, &[]), 2);
+    assert!(!there(&mut h, &mut a, x) && !there(&mut h, &mut a, y));
+}
+
+fn and_not_before_seven_days_impl<S: TestServer>() {
+    let (mut h, mut a, mut others) = library::<S>(1);
+    let x = file(&mut h, &mut a, 1);
+    name(&mut h, &mut a, &[x]);
+    h.now_ms += 5 * DAY;
+    // The last to say so starts the seven days.
+    name(&mut h, &mut others[0], &[x]);
+    let last = h.now_ms;
+    h.now_ms = last + 7 * DAY - 1;
+    assert_eq!(name(&mut h, &mut a, &[]), 0);
+    assert!(there(&mut h, &mut a, x));
+    h.now_ms += HOUR;
+    assert_eq!(name(&mut h, &mut a, &[]), 1);
+    assert!(!there(&mut h, &mut a, x));
+}
+
+fn naming_again_does_not_start_the_seven_days_again_impl<S: TestServer>() {
+    let (mut h, mut a, _) = library::<S>(0);
+    let x = file(&mut h, &mut a, 1);
+    name(&mut h, &mut a, &[x]);
+    h.now_ms += 6 * DAY;
+    name(&mut h, &mut a, &[x]);
+    h.now_ms += DAY;
+    assert_eq!(name(&mut h, &mut a, &[]), 1);
+}
+
+fn content_does_not_wait_for_a_device_away_for_30_days_impl<S: TestServer>() {
+    let (mut h, mut a, mut others) = library::<S>(1);
+    let early = file(&mut h, &mut a, 1);
+    // It has named something before, and is then not heard from.
+    name(&mut h, &mut others[0], &[early]);
+    let x = file(&mut h, &mut a, 2);
+    name(&mut h, &mut a, &[x]);
+    h.now_ms += 29 * DAY;
+    assert_eq!(name(&mut h, &mut a, &[]), 0);
+    assert!(there(&mut h, &mut a, x));
+    h.now_ms += 2 * DAY;
+    assert_eq!(name(&mut h, &mut a, &[]), 1);
+    assert!(!there(&mut h, &mut a, x));
+    assert!(
+        there(&mut h, &mut a, early),
+        "nobody but the absent one named it"
+    );
+}
+
+fn a_device_that_reads_the_feed_is_waited_for_impl<S: TestServer>() {
+    let (mut h, mut a, mut others) = library::<S>(1);
+    let early = file(&mut h, &mut a, 1);
+    name(&mut h, &mut others[0], &[early]);
+    let x = file(&mut h, &mut a, 2);
+    name(&mut h, &mut a, &[x]);
+    h.now_ms += 20 * DAY;
+    assert_eq!(h.changes(&mut others[0], "since=0").status, 200);
+    h.now_ms += 20 * DAY;
+    assert_eq!(name(&mut h, &mut a, &[]), 0, "read 20 days ago");
+    assert!(there(&mut h, &mut a, x));
+    h.now_ms += 12 * DAY;
+    assert_eq!(name(&mut h, &mut a, &[]), 1, "read 32 days ago");
+}
+
+fn a_device_that_never_named_anything_is_always_waited_for_impl<S: TestServer>() {
+    let (mut h, mut a, mut others) = library::<S>(1);
+    let x = file(&mut h, &mut a, 1);
+    assert_eq!(h.changes(&mut others[0], "since=0").status, 200);
+    name(&mut h, &mut a, &[x]);
+    h.now_ms += 400 * DAY;
+    assert_eq!(name(&mut h, &mut a, &[]), 0);
+    assert!(there(&mut h, &mut a, x));
+    // One added after the names is one such.
+    let late = Client::new(9);
+    name(&mut h, &mut others[0], &[x]);
+    enrol(&mut h, &mut a, &late);
+    h.now_ms += 8 * DAY;
+    assert_eq!(name(&mut h, &mut a, &[]), 0);
+    assert!(there(&mut h, &mut a, x));
+}
+
+fn a_removed_devices_names_are_forgotten_impl<S: TestServer>() {
+    let (mut h, mut a, mut others) = library::<S>(1);
+    let x = file(&mut h, &mut a, 1);
+    let y = file(&mut h, &mut a, 2);
+    name(&mut h, &mut a, &[x]);
+    h.now_ms += 6 * DAY;
+    // Its word would start the seven days again, and `y` waits for it.
+    name(&mut h, &mut others[0], &[x]);
+    name(&mut h, &mut a, &[y]);
+    let root = h.hold_root(&mut a, 200, 2);
+    let body = epoch_body(2, &[&others[0]], root);
+    assert_eq!(remove(&mut h, &mut a, &body).0, 201);
+    let refused = unneeded(&mut h, &mut others[0], &[y]);
+    assert_eq!(
+        (refused.status, error_code(&refused).as_str()),
+        (403, "revoked")
+    );
+    h.now_ms += DAY;
+    assert_eq!(name(&mut h, &mut a, &[]), 1);
+    assert!(!there(&mut h, &mut a, x));
+    h.now_ms += 6 * DAY;
+    assert_eq!(name(&mut h, &mut a, &[]), 1, "it is not waited for");
+    assert!(!there(&mut h, &mut a, y));
+}
+
+fn recover_forgets_what_a_thief_named_impl<S: TestServer>() {
+    let (mut h, mut a, mut others) = library::<S>(1);
+    let x = file(&mut h, &mut a, 1);
+    let mut thief = others.remove(0);
+    // The thief removes the person's device, then names what it needs.
+    let root = h.hold_root(&mut thief, 200, 2);
+    let body = epoch_body(2, &[&a], root);
+    assert_eq!(remove(&mut h, &mut thief, &body).0, 201);
+    name(&mut h, &mut thief, &[x]);
+    h.now_ms += 6 * DAY;
+    let mut fresh = Client::new(7);
+    assert_eq!(recover(&mut h, &fresh).status, 201);
+    h.now_ms += 2 * DAY;
+    assert_eq!(name(&mut h, &mut fresh, &[]), 0);
+    assert!(there(&mut h, &mut fresh, x));
+    // Only this device's own word counts, from when it gives it.
+    name(&mut h, &mut fresh, &[x]);
+    h.now_ms += 6 * DAY;
+    assert_eq!(name(&mut h, &mut fresh, &[]), 0);
+    h.now_ms += DAY;
+    assert_eq!(name(&mut h, &mut fresh, &[]), 1);
+}
+
+/// Whoever names it, and however long ago: only file bytes go.
+fn no_list_summary_or_root_ever_goes_impl<S: TestServer>() {
+    let (mut h, mut a, mut others) = library::<S>(1);
+    let gone = file(&mut h, &mut a, 1);
+    let delta = list(&mut h, &mut a, 2);
+    let summary = put_kind(&mut h, &mut a, 3, Kind::SnapshotManifest);
+    let bundle = put_kind(&mut h, &mut a, 4, Kind::SecretBundle);
+    let landed = h.hold_root(&mut a, 200, 2);
+    assert_eq!(remove(&mut h, &mut a, &epoch_body(2, &[], landed)).0, 201);
+    let held = h.hold_root(&mut a, 201, 3);
+    let unknown = BlobId::from_bytes([123; 16]);
+    let all = [gone, delta, summary, bundle, landed, held, unknown];
+    name(&mut h, &mut a, &all);
+    name(&mut h, &mut others[0], &all);
+    h.now_ms += 40 * DAY;
+    assert_eq!(name(&mut h, &mut a, &[]), 1);
+    assert!(!there(&mut h, &mut a, gone));
+    for (blob, kind) in [
+        (delta, "a list"),
+        (summary, "a summary"),
+        (bundle, "a secret bundle"),
+        (landed, "a root"),
+    ] {
+        assert!(there(&mut h, &mut a, blob), "{kind}");
+    }
+    let records = h.vpath("/epochs?since=1");
+    let req = a.signed_at("GET", &records, b"", h.now_ms);
+    let page = json(&h.call(&req));
+    assert_eq!(page["records"].as_array().map(Vec::len), Some(1), "{page}");
+    // The held root is still there for its removal.
+    assert_eq!(remove(&mut h, &mut a, &epoch_body(3, &[], held)).0, 201);
+}
+
+/// A device checks the rows it saw: a cleared file keeps its number.
+fn the_feed_keeps_every_row_impl<S: TestServer>() {
+    let (mut h, mut a, _) = library::<S>(0);
+    let first = file(&mut h, &mut a, 1);
+    let between = list(&mut h, &mut a, 2);
+    let last = file(&mut h, &mut a, 3);
+    let before = json(&h.changes(&mut a, "since=0"));
+    name(&mut h, &mut a, &[first, between, last]);
+    h.now_ms += 8 * DAY;
+    assert_eq!(name(&mut h, &mut a, &[]), 2);
+    let after = json(&h.changes(&mut a, "since=0"));
+    assert_eq!(after["changes"], before["changes"]);
+    assert_eq!(feed(&mut h, &mut a).len(), 3);
+}
+
+fn clearing_stops_at_500_objects_and_runs_once_an_hour_impl<S: TestServer>() {
+    let mut h = Harness::<S>::new(CreationGate::Open);
+    h.config.limits.put_per_min = 10_000;
+    let mut a = Client::new(1);
+    h.create_open(&mut a);
+    let files: Vec<BlobId> = (0..510).map(|n| file(&mut h, &mut a, n)).collect();
+    name(&mut h, &mut a, &files);
+    h.now_ms += 8 * DAY;
+    assert_eq!(name(&mut h, &mut a, &[]), 500);
+    h.now_ms += HOUR - 1;
+    assert_eq!(name(&mut h, &mut a, &[]), 0);
+    h.now_ms += 1;
+    assert_eq!(name(&mut h, &mut a, &[]), 10);
+    assert!(files.iter().all(|x| !there(&mut h, &mut a, *x)));
+}
+
+fn a_clock_that_went_back_clears_nothing_impl<S: TestServer>() {
+    let (mut h, mut a, _) = library::<S>(0);
+    let x = file(&mut h, &mut a, 1);
+    h.now_ms += 100 * DAY;
+    name(&mut h, &mut a, &[x]);
+    h.now_ms = NOW;
+    assert_eq!(name(&mut h, &mut a, &[]), 0);
+    assert!(there(&mut h, &mut a, x));
+    // A run the clock was ahead for does not put off the next one for good.
+    h.now_ms = NOW + 200 * DAY;
+    assert_eq!(name(&mut h, &mut a, &[]), 1);
+    h.now_ms = NOW + 10 * DAY;
+    let y = file(&mut h, &mut a, 2);
+    // The first request after it only notes the time, and waiting starts there.
+    name(&mut h, &mut a, &[y]);
+    h.now_ms += 8 * DAY;
+    assert_eq!(name(&mut h, &mut a, &[]), 1);
+}
+
+fn ids_of_another_library_name_nothing_impl<S: TestServer>() {
+    let (mut h, mut a, _) = library::<S>(0);
+    let mine = h.vault_id;
+    h.vault_id = VaultId::from_bytes([2; 16]);
+    let mut other = Client::new(8);
+    h.create_open(&mut other);
+    let theirs = file(&mut h, &mut other, 1);
+    h.vault_id = mine;
+    name(&mut h, &mut a, &[theirs]);
+    h.now_ms += 8 * DAY;
+    assert_eq!(name(&mut h, &mut a, &[theirs]), 0);
+    h.vault_id = VaultId::from_bytes([2; 16]);
+    assert!(there(&mut h, &mut other, theirs));
+    // Nor did that count as their own device's word.
+    h.now_ms += HOUR;
+    assert_eq!(name(&mut h, &mut other, &[]), 0);
+}
+
+fn a_malformed_or_unwelcome_naming_is_refused_impl<S: TestServer>() {
+    let (mut h, mut a, _) = library::<S>(0);
+    let x = file(&mut h, &mut a, 1);
+    let many = |n: usize| vec![x; n];
+    assert_eq!(unneeded(&mut h, &mut a, &many(2000)).status, 200);
+    let over = unneeded(&mut h, &mut a, &many(2001));
+    assert_eq!(
+        (over.status, error_code(&over).as_str()),
+        (400, "bad_request")
+    );
+    let path = h.vpath("/unneeded");
+    for body in [&br#"{"ids":["nonsense"]}"#[..], b"{}", b"[]"] {
+        let req = a.signed_at("POST", &path, body, h.now_ms);
+        assert_eq!(h.call(&req).status, 400);
+    }
+    // Taken once.
+    let req = a.signed_at("POST", &path, br#"{"ids":[]}"#, h.now_ms);
+    assert_eq!(h.call(&req).status, 200);
+    let again = h.call(&req);
+    assert_eq!((again.status, error_code(&again).as_str()), (401, "replay"));
+    // The recovery key writes nothing here.
+    let mut key = key_client(&h, 9);
+    let keyed = unneeded(&mut h, &mut key, &[x]);
+    assert_eq!(
+        (keyed.status, error_code(&keyed).as_str()),
+        (403, "wrong_scope")
+    );
+    // Nothing is cleared while the library is being deleted.
+    h.now_ms += 8 * DAY;
+    assert_eq!(delete(&mut h, &mut a).status, 200);
+    assert_eq!(unneeded(&mut h, &mut a, &[]).status, 410);
+}
+
+fn two_devices_at_the_same_moment_clear_each_object_once_impl<S: TestServer>() {
+    let (mut h, mut a, mut others) = library::<S>(1);
+    let x = file(&mut h, &mut a, 1);
+    name(&mut h, &mut a, &[x]);
+    name(&mut h, &mut others[0], &[x]);
+    h.now_ms += 8 * DAY;
+    assert_eq!(name(&mut h, &mut a, &[x]), 1);
+    assert_eq!(name(&mut h, &mut others[0], &[x]), 0);
+}
+
+/// The same two, sent together to the server over HTTP.
+#[cfg(feature = "axum")]
+#[test]
+fn two_requests_sent_together_clear_each_object_once() {
+    let (mut h, mut a, mut others) = library::<Served>(1);
+    let files: Vec<BlobId> = (0..20).map(|n| file(&mut h, &mut a, n)).collect();
+    name(&mut h, &mut a, &files);
+    name(&mut h, &mut others[0], &files);
+    h.now_ms += 8 * DAY;
+    h.server.clock.store(h.now_ms, Ordering::SeqCst);
+    let addr = h.server.listening.as_ref().expect("listening").1;
+    let path = h.vpath("/unneeded");
+    let requests = [&mut a, &mut others[0]].map(|client| {
+        let mut req = client.signed_at("POST", &path, br#"{"ids":[]}"#, h.now_ms);
+        req.headers
+            .push(("X-Forwarded-For".into(), "10.9.9.9".into()));
+        req
+    });
+    let mut cleared: Vec<u64> = std::thread::scope(|scope| {
+        let sent = requests
+            .each_ref()
+            .map(|req| scope.spawn(move || common::try_http(addr, req).expect("http")));
+        sent.map(|thread| {
+            let resp = thread.join().expect("thread");
+            assert_eq!(resp.status, 200);
+            json(&resp)["cleared"].as_u64().expect("cleared")
+        })
+        .to_vec()
+    });
+    cleared.sort_unstable();
+    assert_eq!(cleared, [0, 20]);
+}
+
 conformance! {
+    nothing_goes_until_every_device_named_it: nothing_goes_until_every_device_named_it_impl,
+    and_not_before_seven_days: and_not_before_seven_days_impl,
+    naming_again_does_not_start_the_seven_days_again: naming_again_does_not_start_the_seven_days_again_impl,
+    content_does_not_wait_for_a_device_away_for_30_days: content_does_not_wait_for_a_device_away_for_30_days_impl,
+    a_device_that_reads_the_feed_is_waited_for: a_device_that_reads_the_feed_is_waited_for_impl,
+    a_device_that_never_named_anything_is_always_waited_for: a_device_that_never_named_anything_is_always_waited_for_impl,
+    a_removed_devices_names_are_forgotten: a_removed_devices_names_are_forgotten_impl,
+    no_list_summary_or_root_ever_goes: no_list_summary_or_root_ever_goes_impl,
+    the_feed_keeps_every_row: the_feed_keeps_every_row_impl,
+    recover_forgets_what_a_thief_named: recover_forgets_what_a_thief_named_impl,
+    clearing_stops_at_500_objects_and_runs_once_an_hour: clearing_stops_at_500_objects_and_runs_once_an_hour_impl,
+    a_clock_that_went_back_clears_nothing: a_clock_that_went_back_clears_nothing_impl,
+    ids_of_another_library_name_nothing: ids_of_another_library_name_nothing_impl,
+    a_malformed_or_unwelcome_naming_is_refused: a_malformed_or_unwelcome_naming_is_refused_impl,
+    two_devices_at_the_same_moment_clear_each_object_once: two_devices_at_the_same_moment_clear_each_object_once_impl,
     no_device_is_added_or_removed_while_a_recover_waits: no_device_is_added_or_removed_while_a_recover_waits_impl,
     a_later_recover_takes_over_the_wait: a_later_recover_takes_over_the_wait_impl,
     a_delete_is_not_held_by_a_waiting_recover: a_delete_is_not_held_by_a_waiting_recover_impl,

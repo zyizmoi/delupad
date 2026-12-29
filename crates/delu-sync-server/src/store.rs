@@ -21,7 +21,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use delu_crypt::{BlobId, PairingId, VaultId, content_hash};
+use delu_crypt::{BlobId, Kind, PairingId, VaultId, content_hash};
 
 /// Why a store operation failed. The handler maps these to protocol codes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -395,6 +395,54 @@ pub trait Store {
         blob_id: &BlobId,
         sender: &[u8; 16],
     ) -> Option<u64>;
+    // Clearing old versions. The rule is in `clearing.rs`; these keep and drop.
+
+    /// Keeps that `device` named `ids` as no longer needed at `at_ms`.
+    ///
+    /// # Errors
+    /// [`StoreError`] if it was not written.
+    fn add_naming(
+        &mut self,
+        vault_id: &VaultId,
+        device: &[u8; 16],
+        at_ms: i64,
+        ids: &[BlobId],
+    ) -> Result<(), StoreError>;
+    /// What every device named, oldest first.
+    fn namings(&self, vault_id: &VaultId) -> Vec<Naming>;
+    /// Forgets one naming by its key.
+    ///
+    /// # Errors
+    /// [`StoreError`] if it was not written.
+    fn delete_naming(&mut self, vault_id: &VaultId, key: i64) -> Result<(), StoreError>;
+    /// Keeps `day` (days since 1970) as the last one `device` was heard from,
+    /// writing only when it is later than the one kept.
+    ///
+    /// # Errors
+    /// [`StoreError`] if it was not written.
+    fn set_heard(
+        &mut self,
+        vault_id: &VaultId,
+        device: &[u8; 16],
+        day: i64,
+    ) -> Result<(), StoreError>;
+    /// The last day each device was heard from.
+    fn heard_days(&self, vault_id: &VaultId) -> Vec<([u8; 16], i64)>;
+    /// When clearing last ran.
+    fn cleared_at(&self, vault_id: &VaultId) -> Option<i64>;
+    /// Sets when clearing last ran.
+    ///
+    /// # Errors
+    /// [`StoreError`] if it was not written.
+    fn set_cleared_at(&mut self, vault_id: &VaultId, at_ms: i64) -> Result<(), StoreError>;
+    /// The id of every stored object that is a file's bytes, oldest first.
+    fn stored_files(&self, vault_id: &VaultId) -> Vec<BlobId>;
+    /// Deletes one file's bytes. Its row in the feed stays.
+    ///
+    /// # Errors
+    /// [`StoreError`] if it was not written.
+    fn drop_file(&mut self, vault_id: &VaultId, blob_id: BlobId) -> Result<(), StoreError>;
+
     /// Whether any store operation recorded a storage failure during
     /// this request. Adapters roll the whole request back and answer
     /// 500 when true — a storage fault must never read as a protocol
@@ -495,6 +543,19 @@ pub trait Store {
     // callers is the adapter's per-source job, verification N2.)
 }
 
+/// One request's worth of ids a device named as no longer needed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Naming {
+    /// The store's own handle on this naming.
+    pub key: i64,
+    /// The device that named them.
+    pub device: [u8; 16],
+    /// The server's time then.
+    pub at_ms: i64,
+    /// What it named.
+    pub ids: Vec<BlobId>,
+}
+
 #[derive(Debug, Clone)]
 struct BlobRecord {
     bytes: Vec<u8>,
@@ -528,6 +589,10 @@ pub struct MemoryStore {
     /// The root each device holds back.
     roots: HashMap<(VaultId, [u8; 16]), BlobId>,
     pairing_polls: HashMap<(VaultId, PairingId, i64), u32>,
+    namings: Vec<(VaultId, Naming)>,
+    next_naming: i64,
+    heard: HashMap<(VaultId, [u8; 16]), i64>,
+    cleared: HashMap<VaultId, i64>,
 }
 
 /// Whether a blob of this envelope kind is a manifest: a delta, a snapshot or
@@ -603,6 +668,9 @@ impl Store for MemoryStore {
         self.rate.retain(|(v, _, _, _), _| v != vault_id);
         self.roots.retain(|(v, _), _| v != vault_id);
         self.pairing_polls.retain(|(v, _, _), _| v != vault_id);
+        self.namings.retain(|(v, _)| v != vault_id);
+        self.heard.retain(|(v, _), _| v != vault_id);
+        self.cleared.remove(vault_id);
     }
 
     fn device(&self, vault_id: &VaultId, fingerprint: &[u8; 16]) -> Option<DeviceRecord> {
@@ -642,6 +710,9 @@ impl Store for MemoryStore {
     ) -> Result<(), StoreError> {
         self.devices.remove(&(*vault_id, *fingerprint));
         self.revoked.insert((*vault_id, *fingerprint));
+        self.namings
+            .retain(|(vault, naming)| vault != vault_id || naming.device != *fingerprint);
+        self.heard.remove(&(*vault_id, *fingerprint));
         Ok(())
     }
 
@@ -862,6 +933,84 @@ impl Store for MemoryStore {
         page.truncate(limit);
         (page, has_more)
     }
+    fn add_naming(
+        &mut self,
+        vault_id: &VaultId,
+        device: &[u8; 16],
+        at_ms: i64,
+        ids: &[BlobId],
+    ) -> Result<(), StoreError> {
+        self.next_naming += 1;
+        let naming = Naming {
+            key: self.next_naming,
+            device: *device,
+            at_ms,
+            ids: ids.to_vec(),
+        };
+        self.namings.push((*vault_id, naming));
+        Ok(())
+    }
+
+    fn namings(&self, vault_id: &VaultId) -> Vec<Naming> {
+        self.namings
+            .iter()
+            .filter(|(vault, _)| vault == vault_id)
+            .map(|(_, naming)| naming.clone())
+            .collect()
+    }
+
+    fn delete_naming(&mut self, vault_id: &VaultId, key: i64) -> Result<(), StoreError> {
+        self.namings
+            .retain(|(vault, naming)| vault != vault_id || naming.key != key);
+        Ok(())
+    }
+
+    fn set_heard(
+        &mut self,
+        vault_id: &VaultId,
+        device: &[u8; 16],
+        day: i64,
+    ) -> Result<(), StoreError> {
+        let kept = self.heard.entry((*vault_id, *device)).or_insert(day);
+        *kept = (*kept).max(day);
+        Ok(())
+    }
+
+    fn heard_days(&self, vault_id: &VaultId) -> Vec<([u8; 16], i64)> {
+        self.heard
+            .iter()
+            .filter(|((vault, _), _)| vault == vault_id)
+            .map(|((_, device), day)| (*device, *day))
+            .collect()
+    }
+
+    fn cleared_at(&self, vault_id: &VaultId) -> Option<i64> {
+        self.cleared.get(vault_id).copied()
+    }
+
+    fn set_cleared_at(&mut self, vault_id: &VaultId, at_ms: i64) -> Result<(), StoreError> {
+        self.cleared.insert(*vault_id, at_ms);
+        Ok(())
+    }
+
+    fn stored_files(&self, vault_id: &VaultId) -> Vec<BlobId> {
+        let mut out: Vec<(u64, BlobId)> = self
+            .blobs
+            .iter()
+            .filter(|((vault, _), record)| {
+                vault == vault_id && record.stored && record.kind == Kind::DataBlob.byte()
+            })
+            .map(|((_, id), record)| (record.seq, *id))
+            .collect();
+        out.sort_by_key(|(seq, _)| *seq);
+        out.into_iter().map(|(_, id)| id).collect()
+    }
+
+    fn drop_file(&mut self, vault_id: &VaultId, blob_id: BlobId) -> Result<(), StoreError> {
+        self.blobs.remove(&(*vault_id, blob_id));
+        Ok(())
+    }
+
     fn pairing(&self, vault_id: &VaultId, pairing_id: &PairingId) -> Option<PairingRecord> {
         self.pairings.get(&(*vault_id, *pairing_id)).cloned()
     }

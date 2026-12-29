@@ -8,7 +8,7 @@
 // index 1) because the server never inspects beyond size/kind.
 
 import { Database } from "bun:sqlite";
-import { createHash, createPrivateKey, generateKeyPairSync, randomBytes, sign } from "node:crypto";
+import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, randomBytes, sign } from "node:crypto";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import http from "node:http";
 
@@ -50,8 +50,11 @@ function freshNonce() {
 }
 
 class Client {
-  constructor() {
-    const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+  // A new device, or one an earlier phase saved.
+  constructor(saved = null) {
+    const { publicKey, privateKey } = saved
+      ? { privateKey: createPrivateKey(saved), publicKey: createPublicKey(saved) }
+      : generateKeyPairSync("ed25519");
     this.privateKey = privateKey;
     const der = publicKey.export({ type: "spki", format: "der" });
     this.edPub = der.subarray(der.length - 32);
@@ -301,6 +304,85 @@ if (PHASE === "changed") {
   finish();
 }
 
+// Clearing old versions, in four runs: two devices name files and a list, which stays
+// (clear-name); with the server stopped the names are made eight days old, as no
+// request can move workerd's clock (clear-age); one request clears (clear-run);
+// and the database is smaller (clear-check).
+const signedBy = (by, method, path, body = Buffer.alloc(0), extra = {}) =>
+  call(method, path, { headers: by.signed(method, path, body, extra), body: method === "GET" ? null : body });
+const namingBody = (ids) => Buffer.from(JSON.stringify({ ids }));
+const bytesInUse = (db) =>
+  db
+    .query("SELECT (page_count - freelist_count) * page_size AS n FROM pragma_page_count, pragma_freelist_count, pragma_page_size")
+    .get().n;
+const FILE_BYTES = 16 * 1024;
+
+if (PHASE === "clear-name") {
+  const created = await signedBy(creator, "POST", "/v1/vaults", createBody, {
+    "X-Delu-Creation-Secret": b64url(Buffer.from(CREATION_SECRET)),
+  });
+  check("clear: create 201", created.status === 201, JSON.stringify(created.json));
+  const enrol = Buffer.from(JSON.stringify({ ed_pub: b64url(device.edPub), x25519_pub: b64url(device.xPub) }));
+  const enrolled = await signedBy(creator, "POST", vpath("/devices"), enrol);
+  check("clear: second device 201", enrolled.status === 201, JSON.stringify(enrolled.json));
+  const send = async (kind) => {
+    const id = encode128(randomBytes(16));
+    const bytes = randomBytes(FILE_BYTES);
+    bytes.set([1, kind, 0, 1]);
+    const sent = await signedBy(creator, "PUT", vpath(`/blobs/${id}`), bytes);
+    check("clear: sent", sent.status === 201, JSON.stringify(sent.json));
+    return id;
+  };
+  const files = [];
+  for (let i = 0; i < 100; i++) files.push(await send(1));
+  const oldList = await send(2);
+  const newestList = await send(2);
+  for (const by of [creator, device]) {
+    const named = await signedBy(by, "POST", vpath("/unneeded"), namingBody([...files, oldList]));
+    check("clear: named, nothing goes yet", named.status === 200 && named.json?.cleared === 0, JSON.stringify(named.json));
+  }
+  const key = creator.privateKey.export({ type: "pkcs8", format: "pem" });
+  writeFileSync(STATE_FILE, JSON.stringify({ vault: vaultId, key, files, oldList, newestList }));
+  finish();
+}
+
+if (PHASE === "clear-age") {
+  const left = JSON.parse(readFileSync(STATE_FILE, "utf8"));
+  const db = databaseOf(left.vault);
+  left.before = bytesInUse(db);
+  db.query("UPDATE unneeded SET at_ms = at_ms - ? WHERE vault_id = ?").run(8 * 24 * 60 * 60 * 1000, left.vault);
+  db.close();
+  writeFileSync(STATE_FILE, JSON.stringify(left));
+  finish();
+}
+
+if (PHASE === "clear-run") {
+  const left = JSON.parse(readFileSync(STATE_FILE, "utf8"));
+  const owner = new Client(left.key);
+  const path = (suffix) => `/v1/vaults/${left.vault}${suffix}`;
+  const run = await signedBy(owner, "POST", path("/unneeded"), namingBody([]));
+  check("clear: 100 files go", run.status === 200 && run.json?.cleared === 100, JSON.stringify(run.json));
+  const gone = await signedBy(owner, "GET", path(`/blobs/${left.files[0]}`));
+  check("clear: a cleared file is not found", gone.status === 404, `${gone.status}`);
+  const feed = await signedBy(owner, "GET", path("/changes?since=0"));
+  const ids = (feed.json?.changes ?? []).map((row) => row.blob_id);
+  check("clear: every row of the feed stays", ids.length === 102 && ids.includes(left.oldList), `${ids.length} rows`);
+  const list = await signedBy(owner, "GET", path(`/blobs/${left.oldList}`));
+  check("clear: a named list is still there", list.status === 200, `${list.status}`);
+  finish();
+}
+
+if (PHASE === "clear-check") {
+  const left = JSON.parse(readFileSync(STATE_FILE, "utf8"));
+  const db = databaseOf(left.vault);
+  const after = bytesInUse(db);
+  console.log(`clear: database ${left.before} bytes before, ${after} after`);
+  check("clear: the database is smaller", after + 100 * FILE_BYTES <= left.before, `${left.before} -> ${after}`);
+  check("clear: no piece of a cleared file is left", rows(db, "blob_parts", left.vault) === 2);
+  db.close();
+  finish();
+}
+
 // A library filled to the ceiling: workerd's own databaseSize stops the files,
 // and everything that cleans a full library up still works above it.
 if (PHASE === "full") {
@@ -410,9 +492,11 @@ if (PHASE === "full") {
   }
   check("full: removals landed past the files", landed >= 4, `landed=${landed}`);
   const [step, answer] = await round(thieves[1], 64, 16 * 1024);
+  // With the room used up to the last pages, which of the two requests finds
+  // none depends on where the pages fell.
   check(
     "full: a removal is refused for room",
-    step === "remove" && answer.status === 507 && code(answer) === "storage_full",
+    (step === "add" || step === "remove") && answer.status === 507 && code(answer) === "storage_full",
     `${step} ${answer.status} ${code(answer)}`,
   );
   for (const [name, method, path] of [

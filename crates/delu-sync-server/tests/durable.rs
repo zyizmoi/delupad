@@ -756,3 +756,53 @@ fn a_held_folder_is_refused_and_vaults_pin_the_secrets() {
         first
     );
 }
+
+/// The files of cleared objects go only once the rows are gone for good: a
+/// clearing cut off partway, as a kill cuts it, keeps every one.
+#[test]
+fn clearing_takes_the_files_with_it_or_nothing() {
+    let (_folder, folder) = scratch();
+    let mut owner = Device::new(1);
+    let mut data = created(&folder, &mut owner);
+    let vault_dir = folder.join("vaults").join(vault().to_string());
+    let mut ids = Vec::new();
+    // Three files, and a list that stays.
+    for (n, kind) in [(1u32, 1u8), (2, 1), (3, 1), (4, 2)] {
+        let mut bytes = blob_bytes(n, 100);
+        // Sealed for the first key, as a list has to be.
+        bytes[..4].copy_from_slice(&[1, kind, 0, 1]);
+        let put = owner.signed("PUT", &blob_path(n), &bytes, NOW);
+        assert_eq!(ask(&mut data, put, NOW).status, 201);
+        ids.push(blob_path(n).rsplit('/').next().unwrap().to_owned());
+    }
+    let body = serde_json::json!({ "ids": ids }).to_string();
+    let req = owner.signed("POST", &path("/unneeded"), body.as_bytes(), NOW);
+    assert_eq!(ask(&mut data, req, NOW).status, 200);
+    let database = vault_dir.join("vault.db");
+    let sql = |statement: &str| {
+        rusqlite::Connection::open(&database)
+            .unwrap()
+            .execute_batch(statement)
+            .unwrap();
+    };
+    let files = || std::fs::read_dir(vault_dir.join("blobs")).unwrap().count();
+    let later = NOW + 8 * 24 * 60 * 60 * 1000;
+    // Cut at the second file's row, with the first already gone.
+    sql(
+        "CREATE TRIGGER cut BEFORE DELETE ON blobs WHEN (SELECT COUNT(*) FROM blobs) < 4 \
+         BEGIN SELECT RAISE(ABORT, 'cut'); END",
+    );
+    let req = owner.signed("POST", &path("/unneeded"), br#"{"ids":[]}"#, later);
+    assert_eq!(ask(&mut data, req, later).status, 500);
+    assert_eq!(files(), 4);
+    let read = owner.signed("GET", &blob_path(1), b"", later);
+    assert_eq!(ask(&mut data, read, later).status, 200);
+
+    sql("DROP TRIGGER cut");
+    let req = owner.signed("POST", &path("/unneeded"), br#"{"ids":[]}"#, later);
+    let response = ask(&mut data, req, later);
+    assert_eq!(json(&response)["cleared"], 3, "{}", response.status);
+    assert_eq!(files(), 1);
+    let read = owner.signed("GET", &blob_path(1), b"", later);
+    assert_eq!(ask(&mut data, read, later).status, 404);
+}

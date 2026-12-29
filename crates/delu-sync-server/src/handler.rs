@@ -41,6 +41,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::adapter_support::is_creation_check;
+use crate::clearing::{self, MAX_UNNEEDED_IDS};
 use crate::store::{
     BlobState, ChangeEntry, DeviceRecord, PairingEnd, PairingRecord, PairingState, PutOutcome,
     RateClass, Store, StoreError, VaultRecord, VaultState, is_manifest_kind,
@@ -560,8 +561,8 @@ enum Call {
     Upload,
     /// A message on an invite already open.
     Invite,
-    /// Changes who is in: it needs room, is limited per device and is taken
-    /// once.
+    /// Changes who is in, or names what may go: it needs room, is limited per
+    /// device and is taken once.
     Change,
     /// Deletes the library or takes that back: never refused for room,
     /// limited per device and taken once.
@@ -1186,6 +1187,10 @@ fn handle_inner<S: Store, R: RandomSource>(
                 serde_json::json!({ "fingerprint": fingerprint }),
             ))
         }
+        ["unneeded"] if req.method == "POST" => {
+            let auth = authenticate(store, cfg, req, vault_id, now_ms, Call::Change)?;
+            unneeded(store, req, vault_id, &auth, now_ms)
+        }
         ["epochs"] if req.method == "POST" => {
             let auth = authenticate(store, cfg, req, vault_id, now_ms, Call::Change)?;
             start_epoch(store, req, vault_id, &auth)
@@ -1429,6 +1434,13 @@ fn handle_inner<S: Store, R: RandomSource>(
                 None => MAX_CHANGES_PAGE,
             };
             let limit = limit.clamp(1, MAX_CHANGES_PAGE);
+            // Who read, for clearing. The recovery key is no device, and a
+            // read never fails for want of room.
+            let device = &auth.record.fingerprint;
+            if store.device(&vault_id, device).is_some() && room_for(store, 0, ROOT_CEILING).is_ok()
+            {
+                clearing::heard(store, vault_id, device, now_ms).map_err(|_| internal())?;
+            }
             let (rows, has_more) = store.changes(&vault_id, since, limit);
             let next_cursor = rows.last().map_or(since, |row| row.seq);
             let changes: Vec<ChangeJson> = rows
@@ -1478,6 +1490,39 @@ fn handle_inner<S: Store, R: RandomSource>(
         }
         _ => Err(not_found()),
     }
+}
+
+#[derive(Debug, Deserialize)]
+struct UnneededBody {
+    ids: Vec<String>,
+}
+
+/// What a device no longer needs, and a run of clearing if one is due.
+fn unneeded<S: Store>(
+    store: &mut S,
+    req: &Request,
+    vault_id: VaultId,
+    auth: &Authed,
+    now_ms: i64,
+) -> ApiResult<Response> {
+    let body: UnneededBody = serde_json::from_slice(&req.body).map_err(|_| bad_request())?;
+    if body.ids.len() > MAX_UNNEEDED_IDS {
+        return Err(bad_request());
+    }
+    let ids = body
+        .ids
+        .iter()
+        .map(|id| id.parse().map_err(|_| bad_request()))
+        .collect::<ApiResult<Vec<BlobId>>>()?;
+    let device = &auth.record.fingerprint;
+    // Whoever asks is here, whether or not it names anything.
+    clearing::heard(store, vault_id, device, now_ms).map_err(|_| internal())?;
+    clearing::name(store, vault_id, device, ids, now_ms).map_err(|_| internal())?;
+    let cleared = clearing::clear(store, vault_id, now_ms).map_err(|_| internal())?;
+    Ok(Response::json(
+        200,
+        serde_json::json!({ "cleared": cleared }),
+    ))
 }
 
 fn cancel_delete<S: Store>(
