@@ -62,6 +62,10 @@ www.w3.org
 www.apple.com
 schemas.android.com
 
+# Android's own provider of the files on the phone (a content:// address, never a network one):
+# the folder picker is told to open in Documents. Owner-approved 29 Dec 2026.
+com.android.externalstorage.documents
+
 # Example addresses in sample data, never fetched
 example.com
 *.example.com
