@@ -3572,6 +3572,7 @@ pub(crate) mod test_server {
 mod flow_tests {
     use std::sync::{Arc, Mutex};
 
+    use crate::delu_sync::prefs;
     use delu_crypt::{
         PairContext, VaultId, b64_encode, canonical_request, device_fingerprint_text, nonce_text,
         sign_request,
