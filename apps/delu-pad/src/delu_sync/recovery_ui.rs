@@ -1077,11 +1077,12 @@ impl Workspace {
                         let _ = prefs::update(|q| q.delu_old_copy.clear());
                     }
                     // Where it is this library's copy, the round says it too. With
-                    // Delu Sync off no round runs, so the date is saved here.
+                    // Delu Sync off or stopped no round runs, so the date is saved here.
                     if p.delu_vault_id == gone {
-                        if p.delu_enabled {
+                        if p.delu_enabled && w.dsync_stop().is_none() {
                             w.dsync_run(cx);
                         } else {
+                            w.dsync_turn_off(cx);
                             let _ = prefs::update(|q| {
                                 q.delu_deleting = true;
                                 q.delu_delete_at = purge_after_ms;
