@@ -2,6 +2,43 @@
 
 What changed in Delupad for the people who write in it, newest first. The git history has every change to the code. The form of a section is written down in [changes/README.md](changes/README.md).
 
+## 0.4.0 - 2026-12-30
+
+Delu Sync, now in beta, keeps your notes the same on Mac, Linux and Android, encrypted, through your own server. You can also use your own Google or OpenRouter key. Every version before 1.0.0 is a beta, so the number no longer says it.
+
+### New
+
+- **Delu Sync, in beta.** Keep notes the same across devices, encrypted, via your own Cloudflare account or server. Keep a backup. With no Linux keyring, sync lasts until you quit. <!-- only: mac linux android -->
+- **Use your own Google or OpenRouter key.** Both are now in Settings › Delu AI. OpenRouter has many models, some of them free; the list says which may keep your text. <!-- only: mac linux windows android -->
+- **Android: your notes can be files in Documents.** A new install asks where they live. There they stay if you remove Delupad, and it says when a change has not reached the folder. <!-- only: android -->
+
+### Improved
+
+- **An added folder opens at once.** Its page takes the place of a note from another folder, which is saved first.
+- **Check me tells you when it has nothing to ask.** The top bar says "nothing new" until you change the note. Before, the words were gone after a few seconds.
+
+### Fixed
+
+- **Older text put back in an open note is no longer written over.** If another app or git restored what you last saved while the note was open, Delupad could save its newer view on top of it.
+- **Android: a letter typed right after a link closes is no longer lost.** Fast typing, or an attached keyboard, could drop it as the ]] turned into a link. <!-- only: android -->
+- **An open note you move to another main folder keeps its connections.** Before, Connections could say nothing was there, and the sidebar still named the old folder.
+- **The Graph draws a line between notes in two main folders.** A note elsewhere that a note here links to, or that links here, is a dot, its card and panel name its folder, and opening it takes you there.
+- **In a narrow window you can drag notes and folders again.** Open the sidebar and drag a row onto a folder with a mouse or trackpad. The sidebar stays open so you see where it went.
+- **Closing an old version shows the note as it is now.** A change made by another app while you were looking at History did not show until you touched the page.
+- **A note keeps the day it was made.** A note brought by git sync or by another tool that fills the folder could show the day it arrived as the day it was made, on every computer.
+- **A comment from a model on your computer stands only beside words it really quoted.** One that quotes words your note does not have is no longer shown.
+- **A card on a folder's page says when its note goes on.** A list that went on after the card's last line ended with no sign of it. It now ends in "…".
+- **Folders keep one order the first time you open a library.** Folders with pinned notes that have the same time on disk could stand in a chance order. They now stand by name.
+- **A screen reader keeps your note while Connections is open.** In a narrow window it used to lose the note until you clicked in it or closed Connections.
+- **On a phone on its side, Connections cuts no line in half.** The last line of the note you opened it from is shown whole, or not until you scroll to it.
+- **What's new names only what your device has.** The phone and the browser listed features of computers, such as AI on your own computer. <!-- only: android web -->
+
+### Technical
+
+- **Delupad no longer stops for a moment when you pause typing in a long note with comments.** Dropping words in a very long note stutters much less, too.
+
+Android is experimental. Its .apk is on the release page beside the Mac and Linux files, and the tester guide says how to install it.
+
 ## 0.3.0-beta.1 - 2026-12-26
 
 On Mac and Linux, Delu can now use AI on your own computer. You can also see which words connect two notes and share a note with a link, and moving, renaming and saving notes is much safer.
