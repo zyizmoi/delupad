@@ -499,6 +499,8 @@ A round runs on app start, focus return, edits settling (120 s), leaving the app
 
 ### 7.7 Not in v1
 
+Clearing old versions, and a new server that does not double a note, are designed in [sync-clearing.md](sync-clearing.md) and not built.
+
 Live notifications over a socket, change-log pruning, a server read cache, client-driven blob collection, changing the key without removing a device, finer device scopes, deduplication, and manifest sharding for vaults beyond about 20,000 files.
 
 ## 8. Rules for anyone writing another client
