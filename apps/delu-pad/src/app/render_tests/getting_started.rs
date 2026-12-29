@@ -1154,6 +1154,8 @@ fn a_phones_folder_page_has_three_answers_and_fits(cx: &mut TestAppContext) {
         ((320., 640.), 1.0),
         ((390., 844.), 1.0),
         ((320., 640.), 1.6),
+        ((320., 640.), 2.0),
+        ((412., 915.), 2.0),
     ] {
         for state in [
             PhoneState::Idle,
@@ -1173,6 +1175,22 @@ fn a_phones_folder_page_has_three_answers_and_fits(cx: &mut TestAppContext) {
                 cx.debug_bounds("gs-phone-problem").is_some(),
                 matches!(state, PhoneState::NoFolder | PhoneState::Failed(_))
             );
+            if let (Some(pick), Some(inside)) = (
+                cx.debug_bounds("gs-folder-pick"),
+                cx.debug_bounds("gs-folder-inside"),
+            ) {
+                assert!(
+                    inside.top() - pick.bottom() >= px(8.),
+                    "the two answers touch at {size:?}, text {text}: {pick:?} {inside:?}"
+                );
+                // The page's own margin is kept: nothing runs under the scroll bar.
+                for b in [pick, inside] {
+                    assert!(
+                        b.right() <= card.right() - (b.left() - card.left()) + px(0.5),
+                        "{size:?}, text {text}: {b:?} in {card:?}"
+                    );
+                }
+            }
             for id in ["gs-folder-pick", "gs-folder-inside", "gs-next"] {
                 let Some(b) = cx.debug_bounds(id) else {
                     assert!(busy && id != "gs-next", "{id} at {size:?}");
@@ -1233,6 +1251,26 @@ fn closing_a_phones_page_keeps_the_notes_inside_and_says_so(cx: &mut TestAppCont
     assert!(cx.debug_bounds("folder-line").is_some());
     click(cx, "folder-line-hide");
     assert!(!ws.read_with(cx, |w, _| w.inside_line));
+    let _ = std::fs::remove_dir_all(target.parent().expect("a parent"));
+    crate::design::motion::set_test_level(None);
+}
+
+#[gpui::test]
+fn back_on_a_phones_page_is_the_same_as_closing_it(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_note(cx);
+    let target = crate::store::Store::default_dir();
+    open_phone_page(&ws, cx);
+    draw(cx, &ws, (390., 844.));
+    cx.dispatch_action(crate::nav_history::GoBack);
+    cx.run_until_parked();
+    draw(cx, &ws, (390., 844.));
+    assert!(crate::store::Store::is_library(&target));
+    ws.read_with(cx, |w, _| {
+        assert!(!w.getting_started.open);
+        assert!(w.inside_line);
+    });
+    assert!(cx.debug_bounds("folder-line").is_some());
     let _ = std::fs::remove_dir_all(target.parent().expect("a parent"));
     crate::design::motion::set_test_level(None);
 }

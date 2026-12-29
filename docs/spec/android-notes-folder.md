@@ -95,7 +95,7 @@ B is not offered as a second choice either: two ways to store notes means two se
 | Android 8 to 10 | The second line reads: "Android asks first: make a folder in Documents, open it and allow it." The picker opens at Documents |
 | **Back or Cancel in the picker** | The page stays, with: "**No folder chosen yet.** Try again, or keep your notes inside Delupad." |
 | **Keep notes inside Delupad** | A library in private storage, as today, then page 2 |
-| **× on the page** | The same, and once: "Your notes are inside Delupad. Removing the app deletes them." with **Choose a folder** |
+| **× on the page**, or Android's Back on it | The same, and once: "Your notes are inside Delupad. Removing the app deletes them." with **Choose a folder** |
 
 Nothing is created before one of these. The app never opens the picker by itself.
 

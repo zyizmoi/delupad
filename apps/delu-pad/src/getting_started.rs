@@ -872,6 +872,16 @@ impl Workspace {
         );
     }
 
+    /// Back with nothing left to step back to. On a phone's folder page it is ×: the notes are
+    /// then inside Delupad, and nobody may be left there without having been told.
+    pub(crate) fn gs_back_out(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.getting_started.awaiting_create && self.getting_started.phone.is_some() {
+            self.gs_end(window, cx);
+        } else {
+            self.gs_end_back(cx);
+        }
+    }
+
     /// Ends the flow from the Back ladder (the app's Back button or ⌘[, Android
     /// system Back, the browser's popstate off the card's layer entry): closes
     /// without writing `seen`, and spends this window's auto-offer so the card
@@ -1629,6 +1639,11 @@ fn gs_button(
     } else {
         ButtonSize::Default
     });
+    // The folder answers are long: they wrap rather than leave a phone's page.
+    let wraps = id.starts_with("gs-folder-");
+    if wraps {
+        btn = btn.wrap();
+    }
     if autofocus && live {
         btn = btn.autofocus();
     }
@@ -1644,7 +1659,13 @@ fn gs_button(
     let sel = id.to_owned();
     let hit = div()
         .id(SharedString::from(format!("{bid}-hit")))
-        .h(px(h))
+        .map(|d| {
+            if wraps {
+                d.min_h(px(h)).max_w_full()
+            } else {
+                d.h(px(h))
+            }
+        })
         .flex()
         .items_center()
         .flex_none()
@@ -3740,6 +3761,7 @@ impl Workspace {
                     .flex()
                     .flex_col()
                     .items_start()
+                    .gap(px(8.))
                     .child(gs_button(
                         cx,
                         "gs-folder-pick",

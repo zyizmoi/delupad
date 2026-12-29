@@ -1613,8 +1613,8 @@ impl Workspace {
             }
             BackLayer::Shortcuts => self.shortcuts = false,
             // One Back closes it, without writing `seen` (only an explicit finish, Skip or
-            // close does that; `gs_end_back`).
-            BackLayer::GettingStarted => self.gs_end_back(cx),
+            // close does that; `gs_end_back`), except on a phone's folder page (`gs_back_out`).
+            BackLayer::GettingStarted => self.gs_back_out(window, cx),
             BackLayer::Drawer => self.mobile.drawer = false,
             BackLayer::Connections => {
                 self.close_connections_sheet(window, cx);
