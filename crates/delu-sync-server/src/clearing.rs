@@ -1,11 +1,11 @@
 //! Clearing old versions (`docs/spec/sync-clearing.md` section 3).
 //!
-//! An object goes when every device waited for has said it does not need it
+//! Only the bytes of files are ever cleared: never a list, a summary, a root or
+//! a key record, which pairing, recovery and a new device read however old they
+//! are. A file goes when every device waited for has said it does not need it
 //! and [`CLEAR_AFTER_MS`] has passed since the last of them first said so. A
-//! list waits for every device; a file waits for none that has named something
-//! before and was not heard from for [`AWAY_AFTER_MS`]. Whatever is unknown
-//! keeps the object. The server reads no list: what a device still needs is
-//! only what it has not named.
+//! device that has named something before and was not heard from for
+//! [`AWAY_AFTER_MS`] is not waited for. Whatever is unknown keeps the file.
 //!
 //! The rule is here once; a [`Store`] only keeps and drops rows.
 
@@ -13,16 +13,16 @@ use std::collections::{HashMap, HashSet};
 
 use delu_crypt::{BlobId, Kind, VaultId};
 
-use crate::store::{BlobState, Store, StoreError, StoredObject, is_manifest_kind};
+use crate::store::{BlobState, Store, StoreError};
 
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
-/// How long after the last device named an object it is kept.
+/// How long after the last device named a file it is kept.
 const CLEAR_AFTER_MS: i64 = 7 * DAY_MS;
-/// A device not heard from for longer is not waited for with files.
+/// A device not heard from for longer is not waited for.
 const AWAY_AFTER_MS: i64 = 30 * DAY_MS;
 /// The least time between two runs of clearing.
 const CLEAR_EVERY_MS: i64 = 60 * 60 * 1000;
-/// The most objects one run clears, so that a day's runs stay well inside
+/// The most files one run clears, so that a day's runs stay well inside
 /// Cloudflare's rows written.
 const MAX_CLEARED_AT_ONCE: usize = 500;
 /// The most ids one `POST …/unneeded` may name.
@@ -30,11 +30,11 @@ pub(crate) const MAX_UNNEEDED_IDS: usize = 2000;
 
 /// Whether an object of this envelope kind is ever cleared.
 fn may_go(kind: u8) -> bool {
-    kind == Kind::DataBlob.byte() || is_manifest_kind(kind)
+    kind == Kind::DataBlob.byte()
 }
 
-/// Keeps what `device` names as no longer needed. Ids the library does not hold
-/// are ignored, and a request left with none keeps nothing.
+/// Keeps what `device` names as no longer needed. Ids that are not of a file the
+/// library holds are ignored, and a request left with none keeps nothing.
 pub(crate) fn name<S: Store>(
     store: &mut S,
     vault: VaultId,
@@ -69,7 +69,7 @@ pub(crate) fn heard<S: Store>(
     store.set_heard(&vault, device, now_ms.div_euclid(DAY_MS))
 }
 
-/// Runs clearing when it is due, and returns how many objects went. The
+/// Runs clearing when it is due, and returns how many files went. The
 /// adapter's transaction around the request makes it all or nothing.
 pub(crate) fn clear<S: Store>(
     store: &mut S,
@@ -122,29 +122,27 @@ pub(crate) fn clear<S: Store>(
         .map(|last| last.is_some_and(|last| now_ms.saturating_sub(last) > AWAY_AFTER_MS))
         .collect();
 
-    let newest = store.last_seq(&vault);
-    let objects = store.stored_objects(&vault);
-    let mut held: HashSet<BlobId> = objects.iter().map(|object| object.id).collect();
-    let going = objects.iter().filter(|object| {
-        let list = is_manifest_kind(object.kind);
-        // The newest row of the feed stays: devices check that it still shows.
-        if !may_go(object.kind) || (list && object.seq == newest) {
-            return false;
-        }
+    let files = store.stored_files(&vault);
+    let mut held: HashSet<BlobId> = files.iter().copied().collect();
+    let due = |id: &BlobId| {
         let mut latest = None;
         for (at, named) in named.iter().enumerate() {
-            match named.get(&object.id) {
+            match named.get(id) {
                 Some(first) => latest = latest.max(Some(*first)),
-                None if !list && away[at] => {}
+                None if away[at] => {}
                 None => return false,
             }
         }
         latest.is_some_and(|latest| now_ms.saturating_sub(latest) >= CLEAR_AFTER_MS)
-    });
-    let going: Vec<StoredObject> = going.take(MAX_CLEARED_AT_ONCE).copied().collect();
-    for object in &going {
-        store.drop_object(&vault, object.id, is_manifest_kind(object.kind))?;
-        held.remove(&object.id);
+    };
+    let going: Vec<BlobId> = files
+        .into_iter()
+        .filter(due)
+        .take(MAX_CLEARED_AT_ONCE)
+        .collect();
+    for id in &going {
+        store.drop_file(&vault, *id)?;
+        held.remove(id);
     }
     // A row with nothing left to name goes, but for a device's newest: that one
     // says it has named something before.

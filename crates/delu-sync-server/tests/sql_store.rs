@@ -1613,6 +1613,7 @@ fn clearing_gives_the_room_back_and_keeps_no_row_of_what_went() {
         h.put(&mut a, numbered(51), &long_envelope(2, 64)).status,
         201
     );
+    // A list that is named stays.
     let mut ids = files.clone();
     ids.push(list);
     for client in [&mut a, &mut b] {
@@ -1621,15 +1622,15 @@ fn clearing_gives_the_room_back_and_keeps_no_row_of_what_went() {
     }
     let full = h.exec.database_size().unwrap();
     let req = unneeded_at(&h, &mut a, &[], NOW + 8 * DAY);
-    assert_eq!(json(&h.call_at(&req, NOW + 8 * DAY))["cleared"], 31);
+    assert_eq!(json(&h.call_at(&req, NOW + 8 * DAY))["cleared"], 30);
     let after = h.exec.database_size().unwrap();
     println!("database: {full} bytes before clearing, {after} after");
-    assert!(after + 31 * 16 * 1024 <= full, "{full} -> {after}");
+    assert!(after + 30 * 16 * 1024 <= full, "{full} -> {after}");
     assert_eq!(
         (count(&h.exec, "blobs"), count(&h.exec, "blob_parts")),
-        (1, 1)
+        (2, 2)
     );
-    assert_eq!(count(&h.exec, "changes"), 31, "a list leaves the feed");
+    assert_eq!(count(&h.exec, "changes"), 32, "every row of the feed stays");
     // Each device keeps its last row, which says that it has named something;
     // the third is the time of the last run.
     assert_eq!(count(&h.exec, "unneeded"), 3);

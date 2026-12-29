@@ -766,8 +766,8 @@ fn clearing_takes_the_files_with_it_or_nothing() {
     let mut data = created(&folder, &mut owner);
     let vault_dir = folder.join("vaults").join(vault().to_string());
     let mut ids = Vec::new();
-    // Two files and two lists, the second list newest in the feed.
-    for (n, kind) in [(1u32, 1u8), (2, 1), (3, 2), (4, 2)] {
+    // Three files, and a list that stays.
+    for (n, kind) in [(1u32, 1u8), (2, 1), (3, 1), (4, 2)] {
         let mut bytes = blob_bytes(n, 100);
         // Sealed for the first key, as a list has to be.
         bytes[..4].copy_from_slice(&[1, kind, 0, 1]);
@@ -787,8 +787,11 @@ fn clearing_takes_the_files_with_it_or_nothing() {
     };
     let files = || std::fs::read_dir(vault_dir.join("blobs")).unwrap().count();
     let later = NOW + 8 * 24 * 60 * 60 * 1000;
-    // The list's row in the feed goes after the files' rows.
-    sql("CREATE TRIGGER cut BEFORE DELETE ON changes BEGIN SELECT RAISE(ABORT, 'cut'); END");
+    // Cut at the second file's row, with the first already gone.
+    sql(
+        "CREATE TRIGGER cut BEFORE DELETE ON blobs WHEN (SELECT COUNT(*) FROM blobs) < 4 \
+         BEGIN SELECT RAISE(ABORT, 'cut'); END",
+    );
     let req = owner.signed("POST", &path("/unneeded"), br#"{"ids":[]}"#, later);
     assert_eq!(ask(&mut data, req, later).status, 500);
     assert_eq!(files(), 4);

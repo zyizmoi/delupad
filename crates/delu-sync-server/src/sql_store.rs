@@ -22,11 +22,11 @@ use std::cell::Cell;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use delu_crypt::{BlobId, PairingId, VaultId, content_hash};
+use delu_crypt::{BlobId, Kind, PairingId, VaultId, content_hash};
 
 use crate::{
     BlobState, ChangeEntry, DeviceRecord, Naming, PairingEnd, PairingRecord, PairingState,
-    PutOutcome, RateClass, Store, StoreError, StoredObject, VaultRecord, VaultState,
+    PutOutcome, RateClass, Store, StoreError, VaultRecord, VaultState,
 };
 
 /// One SQL value (the subset these tables use).
@@ -1085,57 +1085,25 @@ impl<E: SqlExec> Store for SqlStore<E> {
         Ok(())
     }
 
-    fn last_seq(&self, vault_id: &VaultId) -> u64 {
-        if !self.schema_ready.get() {
-            return 0;
-        }
-        self.one(
-            "SELECT last_seq FROM seq_counter WHERE vault_id = ?",
-            vec![text(&vault_id.to_string())],
-        )
-        .and_then(|row| u64::try_from(as_int(col(&row, 0)?)?).ok())
-        .unwrap_or(0)
-    }
-
-    fn stored_objects(&self, vault_id: &VaultId) -> Vec<StoredObject> {
+    fn stored_files(&self, vault_id: &VaultId) -> Vec<BlobId> {
         if !self.schema_ready.get() {
             return Vec::new();
         }
         self.run(
-            "SELECT blob_id, kind, seq FROM blobs WHERE vault_id = ? AND state = 'stored' ORDER BY seq",
-            vec![text(&vault_id.to_string())],
+            "SELECT blob_id FROM blobs WHERE vault_id = ? AND state = 'stored' AND kind = ? ORDER BY seq",
+            vec![
+                text(&vault_id.to_string()),
+                int(i64::from(Kind::DataBlob.byte())),
+            ],
         )
         .unwrap_or_default()
         .iter()
-        .filter_map(|row| {
-            Some(StoredObject {
-                id: as_text(col(row, 0)?)?.parse().ok()?,
-                kind: u8::try_from(as_int(col(row, 1)?)?).ok()?,
-                seq: u64::try_from(as_int(col(row, 2)?)?).ok()?,
-            })
-        })
+        .filter_map(|row| as_text(col(row, 0)?)?.parse().ok())
         .collect()
     }
 
-    fn drop_object(
-        &mut self,
-        vault_id: &VaultId,
-        blob_id: BlobId,
-        from_feed: bool,
-    ) -> Result<(), StoreError> {
+    fn drop_file(&mut self, vault_id: &VaultId, blob_id: BlobId) -> Result<(), StoreError> {
         let params = || vec![text(&vault_id.to_string()), text(&blob_id.to_string())];
-        // The feed has no index by id: its row is found by the object's number.
-        if from_feed {
-            self.run(
-                "DELETE FROM changes WHERE vault_id = ? AND seq = \
-                 (SELECT seq FROM blobs WHERE vault_id = ? AND blob_id = ?)",
-                vec![
-                    text(&vault_id.to_string()),
-                    text(&vault_id.to_string()),
-                    text(&blob_id.to_string()),
-                ],
-            )?;
-        }
         self.run(
             "DELETE FROM blob_parts WHERE vault_id = ? AND blob_id = ?",
             params(),

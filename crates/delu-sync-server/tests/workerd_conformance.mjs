@@ -304,7 +304,7 @@ if (PHASE === "changed") {
   finish();
 }
 
-// Clearing old versions, in four runs: two devices name files and a list
+// Clearing old versions, in four runs: two devices name files and a list, which stays
 // (clear-name); with the server stopped the names are made eight days old, as no
 // request can move workerd's clock (clear-age); one request clears (clear-run);
 // and the database is smaller (clear-check).
@@ -361,16 +361,14 @@ if (PHASE === "clear-run") {
   const owner = new Client(left.key);
   const path = (suffix) => `/v1/vaults/${left.vault}${suffix}`;
   const run = await signedBy(owner, "POST", path("/unneeded"), namingBody([]));
-  check("clear: 101 objects go", run.status === 200 && run.json?.cleared === 101, JSON.stringify(run.json));
+  check("clear: 100 files go", run.status === 200 && run.json?.cleared === 100, JSON.stringify(run.json));
   const gone = await signedBy(owner, "GET", path(`/blobs/${left.files[0]}`));
   check("clear: a cleared file is not found", gone.status === 404, `${gone.status}`);
   const feed = await signedBy(owner, "GET", path("/changes?since=0"));
   const ids = (feed.json?.changes ?? []).map((row) => row.blob_id);
-  check(
-    "clear: files keep their rows, the old list leaves the feed",
-    ids.length === 101 && !ids.includes(left.oldList) && ids.includes(left.newestList),
-    `${ids.length} rows`,
-  );
+  check("clear: every row of the feed stays", ids.length === 102 && ids.includes(left.oldList), `${ids.length} rows`);
+  const list = await signedBy(owner, "GET", path(`/blobs/${left.oldList}`));
+  check("clear: a named list is still there", list.status === 200, `${list.status}`);
   finish();
 }
 
@@ -379,8 +377,8 @@ if (PHASE === "clear-check") {
   const db = databaseOf(left.vault);
   const after = bytesInUse(db);
   console.log(`clear: database ${left.before} bytes before, ${after} after`);
-  check("clear: the database is smaller", after + 101 * FILE_BYTES <= left.before, `${left.before} -> ${after}`);
-  check("clear: no piece of a cleared file is left", rows(db, "blob_parts", left.vault) === 1);
+  check("clear: the database is smaller", after + 100 * FILE_BYTES <= left.before, `${left.before} -> ${after}`);
+  check("clear: no piece of a cleared file is left", rows(db, "blob_parts", left.vault) === 2);
   db.close();
   finish();
 }

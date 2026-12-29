@@ -3620,19 +3620,18 @@ fn library<S: TestServer>(others: u8) -> (Harness<S>, Client, Vec<Client>) {
 fn nothing_goes_until_every_device_named_it_impl<S: TestServer>() {
     let (mut h, mut a, mut others) = library::<S>(2);
     let x = file(&mut h, &mut a, 1);
-    let l = list(&mut h, &mut a, 2);
-    list(&mut h, &mut a, 3);
-    name(&mut h, &mut a, &[x, l]);
+    let y = file(&mut h, &mut a, 2);
+    name(&mut h, &mut a, &[x, y]);
     h.now_ms += 8 * DAY;
     assert_eq!(name(&mut h, &mut a, &[]), 0);
-    name(&mut h, &mut others[0], &[x, l]);
+    name(&mut h, &mut others[0], &[x, y]);
     h.now_ms += 8 * DAY;
     assert_eq!(name(&mut h, &mut a, &[]), 0, "the third has not said");
-    assert!(there(&mut h, &mut a, x) && there(&mut h, &mut a, l));
-    name(&mut h, &mut others[1], &[x, l]);
+    assert!(there(&mut h, &mut a, x) && there(&mut h, &mut a, y));
+    name(&mut h, &mut others[1], &[x, y]);
     h.now_ms += 8 * DAY;
     assert_eq!(name(&mut h, &mut a, &[]), 2);
-    assert!(!there(&mut h, &mut a, x) && !there(&mut h, &mut a, l));
+    assert!(!there(&mut h, &mut a, x) && !there(&mut h, &mut a, y));
 }
 
 fn and_not_before_seven_days_impl<S: TestServer>() {
@@ -3661,22 +3660,19 @@ fn naming_again_does_not_start_the_seven_days_again_impl<S: TestServer>() {
     assert_eq!(name(&mut h, &mut a, &[]), 1);
 }
 
-fn content_does_not_wait_for_a_device_away_for_30_days_and_a_list_does_impl<S: TestServer>() {
+fn content_does_not_wait_for_a_device_away_for_30_days_impl<S: TestServer>() {
     let (mut h, mut a, mut others) = library::<S>(1);
     let early = file(&mut h, &mut a, 1);
     // It has named something before, and is then not heard from.
     name(&mut h, &mut others[0], &[early]);
     let x = file(&mut h, &mut a, 2);
-    let l = list(&mut h, &mut a, 3);
-    list(&mut h, &mut a, 4);
-    name(&mut h, &mut a, &[x, l]);
+    name(&mut h, &mut a, &[x]);
     h.now_ms += 29 * DAY;
     assert_eq!(name(&mut h, &mut a, &[]), 0);
     assert!(there(&mut h, &mut a, x));
     h.now_ms += 2 * DAY;
     assert_eq!(name(&mut h, &mut a, &[]), 1);
     assert!(!there(&mut h, &mut a, x));
-    assert!(there(&mut h, &mut a, l), "a list waits however long");
     assert!(
         there(&mut h, &mut a, early),
         "nobody but the absent one named it"
@@ -3763,114 +3759,42 @@ fn recover_forgets_what_a_thief_named_impl<S: TestServer>() {
     assert_eq!(name(&mut h, &mut fresh, &[]), 1);
 }
 
-fn a_cleared_list_leaves_the_feed_and_the_last_row_seen_stays_impl<S: TestServer>() {
+/// Clearing takes file bytes only: whatever else is named stays, however long
+/// ago, and the feed is as it was.
+fn only_file_contents_are_ever_cleared_impl<S: TestServer>() {
     let (mut h, mut a, _) = library::<S>(0);
-    let x = file(&mut h, &mut a, 1);
-    let old = list(&mut h, &mut a, 2);
-    let newest = list(&mut h, &mut a, 3);
-    name(&mut h, &mut a, &[x, old, newest]);
-    h.now_ms += 8 * DAY;
-    assert_eq!(name(&mut h, &mut a, &[]), 2);
-    // A file keeps its number, a list does not, and the newest row stays
-    // whatever was said about it: a device checks that it still shows.
-    assert_eq!(feed(&mut h, &mut a), [x.to_string(), newest.to_string()]);
-    let seen = json(&h.changes(&mut a, "since=2"));
-    assert_eq!(seen["changes"][0]["seq"], 3);
-    assert_eq!(seen["changes"][0]["blob_id"], newest.to_string());
-    assert!(!there(&mut h, &mut a, x) && there(&mut h, &mut a, newest));
-    // Numbers are not used again, and what is no longer newest can go.
-    let next = list(&mut h, &mut a, 4);
-    assert_eq!(json(&h.changes(&mut a, "since=3"))["changes"][0]["seq"], 4);
-    h.now_ms += HOUR;
-    assert_eq!(name(&mut h, &mut a, &[]), 1);
-    assert_eq!(feed(&mut h, &mut a), [x.to_string(), next.to_string()]);
-}
-
-fn only_files_and_lists_ever_go_impl<S: TestServer>() {
-    let (mut h, mut a, _) = library::<S>(0);
-    let bundle = put_kind(&mut h, &mut a, 1, Kind::SecretBundle);
-    let snapshot = put_kind(&mut h, &mut a, 2, Kind::SnapshotManifest);
-    let root = h.hold_root(&mut a, 200, 2);
-    list(&mut h, &mut a, 3);
+    let gone = file(&mut h, &mut a, 1);
+    let delta = list(&mut h, &mut a, 2);
+    let summary = put_kind(&mut h, &mut a, 3, Kind::SnapshotManifest);
+    let bundle = put_kind(&mut h, &mut a, 4, Kind::SecretBundle);
+    let landed = h.hold_root(&mut a, 200, 2);
+    assert_eq!(remove(&mut h, &mut a, &epoch_body(2, &[], landed)).0, 201);
+    let held = h.hold_root(&mut a, 201, 3);
+    let before = feed(&mut h, &mut a);
     let unknown = BlobId::from_bytes([123; 16]);
-    name(&mut h, &mut a, &[bundle, snapshot, root, unknown]);
-    h.now_ms += 8 * DAY;
+    name(
+        &mut h,
+        &mut a,
+        &[gone, delta, summary, bundle, landed, held, unknown],
+    );
+    h.now_ms += 40 * DAY;
     assert_eq!(name(&mut h, &mut a, &[]), 1);
-    assert!(
-        there(&mut h, &mut a, bundle),
-        "a kind the rule does not know"
-    );
-    assert!(!there(&mut h, &mut a, snapshot));
-    // The held root is still there for its removal.
-    let body = epoch_body(2, &[], root);
-    assert_eq!(remove(&mut h, &mut a, &body).0, 201);
-}
-
-/// Puts a summary or a list sealed under the key of `epoch`.
-fn sent_under<S: TestServer>(
-    h: &mut Harness<S>,
-    client: &mut Client,
-    id: u8,
-    kind: Kind,
-    epoch: u16,
-) -> BlobId {
-    let (blob, _, resp) = put_at(h, client, id, kind, epoch);
-    assert_eq!(resp.status, 201, "{}", error_code(&resp));
-    blob
-}
-
-fn no_root_goes_and_older_histories_keep_each_senders_newest_summary_impl<S: TestServer>() {
-    let (mut h, mut a, mut others) = library::<S>(1);
-    let mut b = others.remove(0);
-    let summary = Kind::SnapshotManifest;
-    // The first history: two devices send summaries, then a removal.
-    let first_a = sent_under(&mut h, &mut a, 1, summary, 1);
-    let first_b = sent_under(&mut h, &mut b, 2, summary, 1);
-    let second_a = sent_under(&mut h, &mut a, 3, summary, 1);
-    let first_root = h.hold_root(&mut a, 201, 2);
-    assert_eq!(
-        remove(&mut h, &mut a, &epoch_body(2, &[], first_root)).0,
-        201
-    );
-    // The second: one device, two summaries, then another removal.
-    let old = sent_under(&mut h, &mut a, 4, summary, 2);
-    let kept = sent_under(&mut h, &mut a, 5, summary, 2);
-    let second_root = h.hold_root(&mut a, 202, 3);
-    assert_eq!(
-        remove(&mut h, &mut a, &epoch_body(3, &[], second_root)).0,
-        201
-    );
-    // The current one.
-    let early = sent_under(&mut h, &mut a, 6, summary, 3);
-    let later = sent_under(&mut h, &mut a, 7, summary, 3);
-    sent_under(&mut h, &mut a, 8, Kind::Manifest, 3);
-    let all = [
-        first_a,
-        first_b,
-        second_a,
-        first_root,
-        old,
-        kept,
-        second_root,
-        early,
-        later,
-    ];
-    name(&mut h, &mut a, &all);
-    name(&mut h, &mut b, &all);
-    h.now_ms += 8 * DAY;
-    assert_eq!(name(&mut h, &mut a, &[]), 4);
-    for (blob, what) in [
-        (first_root, "a root a newer one replaced"),
-        (second_root, "the newest root"),
-        (first_b, "the newest of the second device"),
-        (second_a, "the newest of the first device"),
-        (kept, "the newest of the second history"),
+    assert!(!there(&mut h, &mut a, gone));
+    for (blob, kind) in [
+        (delta, "a list"),
+        (summary, "a summary"),
+        (bundle, "a secret bundle"),
+        (landed, "a root"),
     ] {
-        assert!(there(&mut h, &mut a, blob), "{what}");
+        assert!(there(&mut h, &mut a, blob), "{kind}");
     }
-    for gone in [first_a, old, early, later] {
-        assert!(!there(&mut h, &mut a, gone));
-    }
+    assert_eq!(feed(&mut h, &mut a), before, "a file keeps its number too");
+    let records = h.vpath("/epochs?since=1");
+    let req = a.signed_at("GET", &records, b"", h.now_ms);
+    let page = json(&h.call(&req));
+    assert_eq!(page["records"].as_array().map(Vec::len), Some(1), "{page}");
+    // The held root is still there for its removal.
+    assert_eq!(remove(&mut h, &mut a, &epoch_body(3, &[], held)).0, 201);
 }
 
 fn clearing_stops_at_500_objects_and_runs_once_an_hour_impl<S: TestServer>() {
@@ -4006,14 +3930,12 @@ conformance! {
     nothing_goes_until_every_device_named_it: nothing_goes_until_every_device_named_it_impl,
     and_not_before_seven_days: and_not_before_seven_days_impl,
     naming_again_does_not_start_the_seven_days_again: naming_again_does_not_start_the_seven_days_again_impl,
-    content_does_not_wait_for_a_device_away_for_30_days_and_a_list_does: content_does_not_wait_for_a_device_away_for_30_days_and_a_list_does_impl,
+    content_does_not_wait_for_a_device_away_for_30_days: content_does_not_wait_for_a_device_away_for_30_days_impl,
     a_device_that_reads_the_feed_is_waited_for: a_device_that_reads_the_feed_is_waited_for_impl,
     a_device_that_never_named_anything_is_always_waited_for: a_device_that_never_named_anything_is_always_waited_for_impl,
     a_removed_devices_names_are_forgotten: a_removed_devices_names_are_forgotten_impl,
-    no_root_goes_and_older_histories_keep_each_senders_newest_summary: no_root_goes_and_older_histories_keep_each_senders_newest_summary_impl,
+    only_file_contents_are_ever_cleared: only_file_contents_are_ever_cleared_impl,
     recover_forgets_what_a_thief_named: recover_forgets_what_a_thief_named_impl,
-    a_cleared_list_leaves_the_feed_and_the_last_row_seen_stays: a_cleared_list_leaves_the_feed_and_the_last_row_seen_stays_impl,
-    only_files_and_lists_ever_go: only_files_and_lists_ever_go_impl,
     clearing_stops_at_500_objects_and_runs_once_an_hour: clearing_stops_at_500_objects_and_runs_once_an_hour_impl,
     a_clock_that_went_back_clears_nothing: a_clock_that_went_back_clears_nothing_impl,
     ids_of_another_library_name_nothing: ids_of_another_library_name_nothing_impl,

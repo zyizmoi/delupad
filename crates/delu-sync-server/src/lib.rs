@@ -59,5 +59,5 @@ pub use handler::{
 };
 pub use store::{
     BlobState, ChangeEntry, DeviceRecord, MemoryStore, Naming, PairingEnd, PairingRecord,
-    PairingState, PutOutcome, RateClass, Store, StoreError, StoredObject, VaultRecord, VaultState,
+    PairingState, PutOutcome, RateClass, Store, StoreError, VaultRecord, VaultState,
 };

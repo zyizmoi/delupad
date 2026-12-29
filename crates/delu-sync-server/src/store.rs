@@ -21,7 +21,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use delu_crypt::{BlobId, PairingId, VaultId, content_hash};
+use delu_crypt::{BlobId, Kind, PairingId, VaultId, content_hash};
 
 /// Why a store operation failed. The handler maps these to protocol codes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -435,20 +435,13 @@ pub trait Store {
     /// # Errors
     /// [`StoreError`] if it was not written.
     fn set_cleared_at(&mut self, vault_id: &VaultId, at_ms: i64) -> Result<(), StoreError>;
-    /// The number of the feed's newest row, 0 before the first.
-    fn last_seq(&self, vault_id: &VaultId) -> u64;
-    /// Every object in the feed that still has its bytes, oldest first.
-    fn stored_objects(&self, vault_id: &VaultId) -> Vec<StoredObject>;
-    /// Deletes one stored object, and its feed row too when `from_feed`.
+    /// The id of every stored object that is a file's bytes, oldest first.
+    fn stored_files(&self, vault_id: &VaultId) -> Vec<BlobId>;
+    /// Deletes one file's bytes. Its row in the feed stays.
     ///
     /// # Errors
     /// [`StoreError`] if it was not written.
-    fn drop_object(
-        &mut self,
-        vault_id: &VaultId,
-        blob_id: BlobId,
-        from_feed: bool,
-    ) -> Result<(), StoreError>;
+    fn drop_file(&mut self, vault_id: &VaultId, blob_id: BlobId) -> Result<(), StoreError>;
 
     /// Whether any store operation recorded a storage failure during
     /// this request. Adapters roll the whole request back and answer
@@ -561,17 +554,6 @@ pub struct Naming {
     pub at_ms: i64,
     /// What it named.
     pub ids: Vec<BlobId>,
-}
-
-/// An object in the feed whose bytes the server holds.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct StoredObject {
-    /// Its id.
-    pub id: BlobId,
-    /// Its envelope kind.
-    pub kind: u8,
-    /// Its number in the feed.
-    pub seq: u64,
 }
 
 #[derive(Debug, Clone)]
@@ -1011,35 +993,21 @@ impl Store for MemoryStore {
         Ok(())
     }
 
-    fn last_seq(&self, vault_id: &VaultId) -> u64 {
-        self.last_seq.get(vault_id).copied().unwrap_or(0)
-    }
-
-    fn stored_objects(&self, vault_id: &VaultId) -> Vec<StoredObject> {
-        let mut out: Vec<StoredObject> = self
+    fn stored_files(&self, vault_id: &VaultId) -> Vec<BlobId> {
+        let mut out: Vec<(u64, BlobId)> = self
             .blobs
             .iter()
-            .filter(|((vault, _), record)| vault == vault_id && record.stored)
-            .map(|((_, id), record)| StoredObject {
-                id: *id,
-                kind: record.kind,
-                seq: record.seq,
+            .filter(|((vault, _), record)| {
+                vault == vault_id && record.stored && record.kind == Kind::DataBlob.byte()
             })
+            .map(|((_, id), record)| (record.seq, *id))
             .collect();
-        out.sort_by_key(|object| object.seq);
-        out
+        out.sort_by_key(|(seq, _)| *seq);
+        out.into_iter().map(|(_, id)| id).collect()
     }
 
-    fn drop_object(
-        &mut self,
-        vault_id: &VaultId,
-        blob_id: BlobId,
-        from_feed: bool,
-    ) -> Result<(), StoreError> {
+    fn drop_file(&mut self, vault_id: &VaultId, blob_id: BlobId) -> Result<(), StoreError> {
         self.blobs.remove(&(*vault_id, blob_id));
-        if from_feed && let Some(rows) = self.changes.get_mut(vault_id) {
-            rows.retain(|row| row.blob_id != blob_id);
-        }
         Ok(())
     }
 
