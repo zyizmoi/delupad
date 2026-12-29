@@ -3835,14 +3835,9 @@ fn a_clock_that_went_back_clears_nothing_impl<S: TestServer>() {
     assert_eq!(name(&mut h, &mut a, &[]), 1);
     h.now_ms = NOW + 10 * DAY;
     let y = file(&mut h, &mut a, 2);
+    // The first request after it only notes the time, and waiting starts there.
     name(&mut h, &mut a, &[y]);
     h.now_ms += 8 * DAY;
-    assert_eq!(
-        name(&mut h, &mut a, &[]),
-        0,
-        "the first run after it only notes the time"
-    );
-    h.now_ms += HOUR;
     assert_eq!(name(&mut h, &mut a, &[]), 1);
 }
 

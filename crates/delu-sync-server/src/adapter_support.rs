@@ -111,7 +111,7 @@ pub fn signed_route(method: &str, path: &str) -> bool {
     let rest = &segments[4..];
     match rest {
         ["devices" | "epochs"] => method == "GET" || method == "POST",
-        ["cancel-delete" | "pairings" | "blobs:get"]
+        ["cancel-delete" | "pairings" | "blobs:get" | "unneeded"]
         | ["pairings", _, "approve" | "end"]
         | ["pairings", _, "join-status", "ack"] => method == "POST",
         ["pairings", _] | ["changes"] => method == "GET",
@@ -597,6 +597,7 @@ mod tests {
             ("POST", "devices"),
             ("GET", "epochs"),
             ("POST", "epochs"),
+            ("POST", "unneeded"),
             ("POST", "pairings"),
             ("GET", "pairings/p"),
             ("POST", "pairings/p/approve"),

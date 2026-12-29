@@ -25,8 +25,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use delu_crypt::{BlobId, PairingId, VaultId, content_hash};
 
 use crate::{
-    BlobState, ChangeEntry, DeviceRecord, PairingEnd, PairingRecord, PairingState, PutOutcome,
-    RateClass, Store, StoreError, VaultRecord, VaultState,
+    BlobState, ChangeEntry, DeviceRecord, Naming, PairingEnd, PairingRecord, PairingState,
+    PutOutcome, RateClass, Store, StoreError, StoredObject, VaultRecord, VaultState,
 };
 
 /// One SQL value (the subset these tables use).
@@ -142,6 +142,14 @@ const RECOVERING_TABLE: &str = "CREATE TABLE IF NOT EXISTS recovering (vault_id 
 /// rows this large (<https://sqlite.org/withoutrowid.html>).
 const PARTS_TABLE: &str = "CREATE TABLE IF NOT EXISTS blob_parts (vault_id TEXT NOT NULL, blob_id TEXT NOT NULL, part INTEGER NOT NULL, bytes BLOB NOT NULL, PRIMARY KEY (vault_id, blob_id, part))";
 
+/// What devices named as no longer needed, one row for each request, the ids
+/// packed 16 bytes each. No key and no index, so that a row costs one write.
+/// The row of an empty `device` holds when clearing last ran.
+const UNNEEDED_TABLE: &str = "CREATE TABLE IF NOT EXISTS unneeded (vault_id TEXT NOT NULL, device BLOB NOT NULL, at_ms INTEGER NOT NULL, ids BLOB NOT NULL)";
+
+/// The last day each device was heard from.
+const HEARD_TABLE: &str = "CREATE TABLE IF NOT EXISTS heard (vault_id TEXT NOT NULL, device BLOB NOT NULL, day INTEGER NOT NULL, PRIMARY KEY (vault_id, device)) WITHOUT ROWID";
+
 /// The root each device holds back; the key lets it have only one.
 const ROOTS_TABLE: &str = "CREATE TABLE IF NOT EXISTS roots (vault_id TEXT NOT NULL, fingerprint BLOB NOT NULL, blob_id TEXT NOT NULL, PRIMARY KEY (vault_id, fingerprint)) WITHOUT ROWID";
 
@@ -154,6 +162,8 @@ const SCHEMA: &[&str] = &[
     RECOVERING_TABLE,
     ROOTS_TABLE,
     PARTS_TABLE,
+    UNNEEDED_TABLE,
+    HEARD_TABLE,
     "CREATE TABLE IF NOT EXISTS blobs (vault_id TEXT NOT NULL, blob_id TEXT NOT NULL, sha256 BLOB NOT NULL, size INTEGER NOT NULL, kind INTEGER NOT NULL, state TEXT NOT NULL, seq INTEGER, PRIMARY KEY (vault_id, blob_id)) WITHOUT ROWID",
     "CREATE TABLE IF NOT EXISTS changes (vault_id TEXT NOT NULL, seq INTEGER NOT NULL, blob_id TEXT NOT NULL, size INTEGER NOT NULL, kind INTEGER NOT NULL, sender BLOB NOT NULL, PRIMARY KEY (vault_id, seq)) WITHOUT ROWID",
     "CREATE TABLE IF NOT EXISTS seq_counter (vault_id TEXT PRIMARY KEY, last_seq INTEGER NOT NULL) WITHOUT ROWID",
@@ -244,6 +254,8 @@ impl<E: SqlExec> SqlStore<E> {
                 RECOVERING_TABLE,
                 ROOTS_TABLE,
                 PARTS_TABLE,
+                UNNEEDED_TABLE,
+                HEARD_TABLE,
             ]
             .iter()
             .any(|table| exec.exec(table, &[]).is_err())
@@ -646,6 +658,8 @@ impl<E: SqlExec> Store for SqlStore<E> {
             "pairings",
             "used_challenges",
             "replay",
+            "unneeded",
+            "heard",
         ] {
             let query = format!("DELETE FROM {table} WHERE vault_id = ?");
             let _ = self.run(&query, vec![text(&vault)]);
@@ -720,6 +734,12 @@ impl<E: SqlExec> Store for SqlStore<E> {
             "INSERT OR IGNORE INTO revoked (vault_id, fingerprint) VALUES (?, ?)",
             vec![text(&vault), blob(fingerprint)],
         )?;
+        for query in [
+            "DELETE FROM unneeded WHERE vault_id = ? AND device = ?",
+            "DELETE FROM heard WHERE vault_id = ? AND device = ?",
+        ] {
+            self.run(query, vec![text(&vault), blob(fingerprint)])?;
+        }
         Ok(())
     }
 
@@ -954,6 +974,176 @@ impl<E: SqlExec> Store for SqlStore<E> {
             // answers 500 — never a 409 for a storage fault (M1).
             Err(_) => PutOutcome::Conflict,
         }
+    }
+
+    fn add_naming(
+        &mut self,
+        vault_id: &VaultId,
+        device: &[u8; 16],
+        at_ms: i64,
+        ids: &[BlobId],
+    ) -> Result<(), StoreError> {
+        let packed: Vec<u8> = ids.iter().flat_map(BlobId::as_bytes).collect();
+        self.run(
+            "INSERT INTO unneeded (vault_id, device, at_ms, ids) VALUES (?, ?, ?, ?)",
+            vec![
+                text(&vault_id.to_string()),
+                blob(device),
+                int(at_ms),
+                SqlValue::Blob(packed),
+            ],
+        )?;
+        Ok(())
+    }
+
+    fn namings(&self, vault_id: &VaultId) -> Vec<Naming> {
+        if !self.schema_ready.get() {
+            return Vec::new();
+        }
+        self.run(
+            "SELECT rowid, device, at_ms, ids FROM unneeded \
+             WHERE vault_id = ? AND length(device) > 0 ORDER BY rowid",
+            vec![text(&vault_id.to_string())],
+        )
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|row| {
+            Some(Naming {
+                key: as_int(col(row, 0)?)?,
+                device: <[u8; 16]>::try_from(as_bytes(col(row, 1)?)?).ok()?,
+                at_ms: as_int(col(row, 2)?)?,
+                ids: as_bytes(col(row, 3)?)?
+                    .chunks_exact(16)
+                    .filter_map(|id| Some(BlobId::from_bytes(id.try_into().ok()?)))
+                    .collect(),
+            })
+        })
+        .collect()
+    }
+
+    fn delete_naming(&mut self, vault_id: &VaultId, key: i64) -> Result<(), StoreError> {
+        self.run(
+            "DELETE FROM unneeded WHERE vault_id = ? AND rowid = ?",
+            vec![text(&vault_id.to_string()), int(key)],
+        )?;
+        Ok(())
+    }
+
+    fn set_heard(
+        &mut self,
+        vault_id: &VaultId,
+        device: &[u8; 16],
+        day: i64,
+    ) -> Result<(), StoreError> {
+        self.run(
+            "INSERT INTO heard (vault_id, device, day) VALUES (?, ?, ?) \
+             ON CONFLICT(vault_id, device) DO UPDATE SET day = excluded.day \
+             WHERE excluded.day > heard.day",
+            vec![text(&vault_id.to_string()), blob(device), int(day)],
+        )?;
+        Ok(())
+    }
+
+    fn heard_days(&self, vault_id: &VaultId) -> Vec<([u8; 16], i64)> {
+        if !self.schema_ready.get() {
+            return Vec::new();
+        }
+        self.run(
+            "SELECT device, day FROM heard WHERE vault_id = ?",
+            vec![text(&vault_id.to_string())],
+        )
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|row| {
+            let device = <[u8; 16]>::try_from(as_bytes(col(row, 0)?)?).ok()?;
+            Some((device, as_int(col(row, 1)?)?))
+        })
+        .collect()
+    }
+
+    fn cleared_at(&self, vault_id: &VaultId) -> Option<i64> {
+        if !self.schema_ready.get() {
+            return None;
+        }
+        let row = self.one(
+            "SELECT at_ms FROM unneeded WHERE vault_id = ? AND length(device) = 0",
+            vec![text(&vault_id.to_string())],
+        )?;
+        as_int(col(&row, 0)?)
+    }
+
+    fn set_cleared_at(&mut self, vault_id: &VaultId, at_ms: i64) -> Result<(), StoreError> {
+        let vault = vault_id.to_string();
+        let query = if self.cleared_at(vault_id).is_some() {
+            "UPDATE unneeded SET at_ms = ? WHERE vault_id = ? AND length(device) = 0"
+        } else {
+            "INSERT INTO unneeded (at_ms, vault_id, device, ids) VALUES (?, ?, x'', x'')"
+        };
+        self.run(query, vec![int(at_ms), text(&vault)])?;
+        Ok(())
+    }
+
+    fn last_seq(&self, vault_id: &VaultId) -> u64 {
+        if !self.schema_ready.get() {
+            return 0;
+        }
+        self.one(
+            "SELECT last_seq FROM seq_counter WHERE vault_id = ?",
+            vec![text(&vault_id.to_string())],
+        )
+        .and_then(|row| u64::try_from(as_int(col(&row, 0)?)?).ok())
+        .unwrap_or(0)
+    }
+
+    fn stored_objects(&self, vault_id: &VaultId) -> Vec<StoredObject> {
+        if !self.schema_ready.get() {
+            return Vec::new();
+        }
+        self.run(
+            "SELECT blob_id, kind, seq FROM blobs WHERE vault_id = ? AND state = 'stored' ORDER BY seq",
+            vec![text(&vault_id.to_string())],
+        )
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|row| {
+            Some(StoredObject {
+                id: as_text(col(row, 0)?)?.parse().ok()?,
+                kind: u8::try_from(as_int(col(row, 1)?)?).ok()?,
+                seq: u64::try_from(as_int(col(row, 2)?)?).ok()?,
+            })
+        })
+        .collect()
+    }
+
+    fn drop_object(
+        &mut self,
+        vault_id: &VaultId,
+        blob_id: BlobId,
+        from_feed: bool,
+    ) -> Result<(), StoreError> {
+        let params = || vec![text(&vault_id.to_string()), text(&blob_id.to_string())];
+        // The feed has no index by id: its row is found by the object's number.
+        if from_feed {
+            self.run(
+                "DELETE FROM changes WHERE vault_id = ? AND seq = \
+                 (SELECT seq FROM blobs WHERE vault_id = ? AND blob_id = ?)",
+                vec![
+                    text(&vault_id.to_string()),
+                    text(&vault_id.to_string()),
+                    text(&blob_id.to_string()),
+                ],
+            )?;
+        }
+        self.run(
+            "DELETE FROM blob_parts WHERE vault_id = ? AND blob_id = ?",
+            params(),
+        )?;
+        self.run(
+            "DELETE FROM blobs WHERE vault_id = ? AND blob_id = ?",
+            params(),
+        )?;
+        self.dropped.push(blob_id);
+        Ok(())
     }
 
     fn database_size(&self) -> u64 {

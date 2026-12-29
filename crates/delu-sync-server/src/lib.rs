@@ -36,6 +36,7 @@
 #![warn(missing_docs)]
 
 pub mod adapter_support;
+mod clearing;
 mod handler;
 pub mod sql_store;
 mod store;
@@ -57,6 +58,6 @@ pub use handler::{
     STORAGE_CEILING, ServerConfig, VERSION_HEADER, creation_allowed, handle, purge_if_due,
 };
 pub use store::{
-    BlobState, ChangeEntry, DeviceRecord, MemoryStore, PairingEnd, PairingRecord, PairingState,
-    PutOutcome, RateClass, Store, StoreError, VaultRecord, VaultState,
+    BlobState, ChangeEntry, DeviceRecord, MemoryStore, Naming, PairingEnd, PairingRecord,
+    PairingState, PutOutcome, RateClass, Store, StoreError, StoredObject, VaultRecord, VaultState,
 };
