@@ -6959,6 +6959,43 @@ mod restored_server {
     }
 }
 
+/// The page is left open: its times move on by themselves, and stand still with nobody looking.
+#[gpui::test]
+fn the_sync_pages_times_keep_up(cx: &mut TestAppContext) {
+    let _serial = serial_guard();
+    let (ws, cx) = on_the_sync_page(cx);
+    let _ = crate::delu_sync::prefs::update(|p| {
+        p.delu_last_sync_secs = crate::clock::unix_ms() / 1000;
+    });
+    listen(cx, &ws, (1100., TALL));
+    let says = |cx: &mut VisualTestContext, words: &str| {
+        let heard: Vec<String> = said(cx).into_iter().map(|node| node.name).collect();
+        assert!(
+            heard.iter().any(|name| name == words),
+            "{words}: {heard:#?}"
+        );
+    };
+    // Nothing is pressed or drawn from here on but what the page asks for itself.
+    let wait = |cx: &mut VisualTestContext, secs| {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(secs));
+        cx.run_until_parked();
+    };
+    says(cx, "Synced just now");
+    wait(cx, 60);
+    says(cx, "Synced 1 min ago");
+    wait(cx, 60);
+    says(cx, "Synced 2 min ago");
+
+    let window = cx.update(|window, _| window.window_handle());
+    cx.simulate_window_visibility_change(window, gpui::WindowVisibility::Hidden);
+    wait(cx, 600);
+    says(cx, "Synced 2 min ago");
+    cx.simulate_window_visibility_change(window, gpui::WindowVisibility::Visible);
+    cx.run_until_parked();
+    says(cx, "Synced 12 min ago");
+}
+
 /// Every sheet, by the number `dsync_show_for_test` knows it by.
 const SHEETS: [u8; 23] = [
     0, 1, 3, 4, 5, 6, 7, 9, 10, 12, 13, 14, 15, 16, 18, 19, 20, 21, 23, 24, 27, 28, 29,
