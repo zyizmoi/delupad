@@ -1529,3 +1529,248 @@ fn removal_body_with(
     .to_string()
     .into_bytes()
 }
+
+// Clearing old versions (docs/spec/sync-clearing.md).
+
+const DAY: i64 = 24 * 60 * 60 * 1000;
+
+fn unneeded_at(h: &Harness<impl SqlExec>, a: &mut Client, ids: &[BlobId], at: i64) -> Request {
+    let ids: Vec<String> = ids.iter().map(ToString::to_string).collect();
+    let body = serde_json::json!({ "ids": ids }).to_string();
+    a.signed_at("POST", &h.vpath("/unneeded"), body.as_bytes(), at)
+}
+
+impl<E: SqlExec> Harness<E> {
+    fn call_at(&mut self, req: &Request, now: i64) -> Response {
+        let resp = handle(
+            &mut self.store,
+            &self.config,
+            req.clone(),
+            now,
+            &mut self.rng,
+        );
+        assert!(!self.store.has_error(), "SQL error flagged during call");
+        resp
+    }
+}
+
+/// How many rows `table` holds.
+fn count(exec: &RusqliteExec, table: &str) -> i64 {
+    let rows = exec
+        .exec(&format!("SELECT COUNT(*) FROM {table}"), &[])
+        .unwrap();
+    match rows[0].as_slice() {
+        [SqlValue::Integer(rows)] => *rows,
+        other => panic!("{other:?}"),
+    }
+}
+
+fn numbered(n: u8) -> BlobId {
+    BlobId::from_bytes([n; 16])
+}
+
+#[test]
+fn a_database_of_version_1_opens() {
+    let mut h = Harness::new();
+    let mut a = Client::new(1);
+    h.create_open(&mut a);
+    assert_eq!(
+        h.put(&mut a, numbered(10), &long_envelope(1, 4096)).status,
+        201
+    );
+    // What a server of version 1 left has neither table.
+    for table in ["unneeded", "heard"] {
+        h.exec
+            .exec(&format!("DROP TABLE IF EXISTS {table}"), &[])
+            .unwrap();
+    }
+    h.store = SqlStore::new(h.exec.clone());
+    let req = unneeded_at(&h, &mut a, &[numbered(10)], NOW);
+    assert_eq!(h.call_at(&req, NOW).status, 200);
+    let req = unneeded_at(&h, &mut a, &[], NOW + 8 * DAY);
+    let resp = h.call_at(&req, NOW + 8 * DAY);
+    assert_eq!(json(&resp)["cleared"], 1);
+}
+
+#[test]
+fn clearing_gives_the_room_back_and_keeps_no_row_of_what_went() {
+    let mut h = Harness::new();
+    let mut a = Client::new(1);
+    h.create_open(&mut a);
+    let mut b = Client::new(2);
+    let req = a.signed_at("POST", &h.vpath("/devices"), &enrol_body(&b), NOW);
+    assert_eq!(h.call(&req).status, 201);
+    let files: Vec<BlobId> = (10..40).map(numbered).collect();
+    for x in &files {
+        assert_eq!(h.put(&mut a, *x, &long_envelope(1, 16 * 1024)).status, 201);
+    }
+    let list = numbered(50);
+    assert_eq!(
+        h.put(&mut a, list, &long_envelope(2, 16 * 1024)).status,
+        201
+    );
+    assert_eq!(
+        h.put(&mut a, numbered(51), &long_envelope(2, 64)).status,
+        201
+    );
+    let mut ids = files.clone();
+    ids.push(list);
+    for client in [&mut a, &mut b] {
+        let req = unneeded_at(&h, client, &ids, NOW);
+        assert_eq!(h.call_at(&req, NOW).status, 200);
+    }
+    let full = h.exec.database_size().unwrap();
+    let req = unneeded_at(&h, &mut a, &[], NOW + 8 * DAY);
+    assert_eq!(json(&h.call_at(&req, NOW + 8 * DAY))["cleared"], 31);
+    let after = h.exec.database_size().unwrap();
+    println!("database: {full} bytes before clearing, {after} after");
+    assert!(after + 31 * 16 * 1024 <= full, "{full} -> {after}");
+    assert_eq!(
+        (count(&h.exec, "blobs"), count(&h.exec, "blob_parts")),
+        (1, 1)
+    );
+    assert_eq!(count(&h.exec, "changes"), 31, "a list leaves the feed");
+    // Each device keeps its last row, which says that it has named something;
+    // the third is the time of the last run.
+    assert_eq!(count(&h.exec, "unneeded"), 3);
+}
+
+#[test]
+fn a_full_library_clears_and_takes_files_again() {
+    // Room for four files of 1 MiB below the ceiling.
+    let filled = STORAGE_CEILING - 4 * MIB as u64 - MIB as u64 / 2;
+    let full = Arc::new(AtomicBool::new(false));
+    let mut h = Harness::over(|db| FreePlan {
+        db,
+        filled,
+        full: full.clone(),
+    });
+    let mut a = Client::new(1);
+    h.create_open(&mut a);
+    let file = long_envelope(1, MIB);
+    let mut taken = Vec::new();
+    let refused = loop {
+        let blob = numbered(u8::try_from(10 + taken.len()).unwrap());
+        let resp = h.put(&mut a, blob, &file);
+        if resp.status != 201 {
+            break resp;
+        }
+        taken.push(blob);
+    };
+    assert_eq!(refused.status, 507);
+    let req = unneeded_at(&h, &mut a, &taken, NOW);
+    assert_eq!(h.call_at(&req, NOW).status, 200);
+    let later = NOW + 8 * DAY;
+    let req = unneeded_at(&h, &mut a, &[], later);
+    assert_eq!(
+        json(&h.call_at(&req, later))["cleared"],
+        u64::try_from(taken.len()).unwrap()
+    );
+    let path = h.vpath(&format!("/blobs/{}", numbered(200)));
+    let req = a.signed_at("PUT", &path, &file, later);
+    assert_eq!(h.call_at(&req, later).status, 201);
+}
+
+/// Naming is what makes room, so it is taken past the ceiling for files, as
+/// far as a removal is, and no further.
+#[test]
+fn naming_is_taken_up_to_980_mb() {
+    let full = Arc::new(AtomicBool::new(false));
+    let plan = |db, filled| FreePlan {
+        db,
+        filled,
+        full: full.clone(),
+    };
+    let mut h = Harness::over(|db| plan(db, 0));
+    let mut a = Client::new(1);
+    h.create_open(&mut a);
+    assert_eq!(
+        h.put(&mut a, numbered(10), &long_envelope(1, 4096)).status,
+        201
+    );
+    for (filled, status) in [(ROOT_CEILING - MIB as u64, 200), (ROOT_CEILING, 507)] {
+        h.store = SqlStore::new(plan(h.exec.clone(), filled));
+        let req = unneeded_at(&h, &mut a, &[numbered(10)], NOW);
+        assert_eq!(h.call_at(&req, NOW).status, status);
+    }
+    // A read still answers there, and writes nothing about who read.
+    let req = a.signed_at("GET", &h.vpath("/changes?since=0"), b"", NOW);
+    assert_eq!(h.call_at(&req, NOW).status, 200);
+    assert_eq!(count(&h.exec, "heard"), 0);
+}
+
+#[test]
+fn who_read_is_written_once_a_day() {
+    let mut h = Harness::new();
+    let mut a = Client::new(1);
+    h.create_open(&mut a);
+    let writes = |h: &Harness| {
+        let rows = h.exec.exec("SELECT total_changes()", &[]).unwrap();
+        match rows[0].as_slice() {
+            [SqlValue::Integer(n)] => *n,
+            other => panic!("{other:?}"),
+        }
+    };
+    let mut read = |h: &mut Harness, at: i64| {
+        let req = a.signed_at("GET", &h.vpath("/changes?since=0"), b"", at);
+        assert_eq!(h.call_at(&req, at).status, 200);
+    };
+    let day = (NOW / DAY + 1) * DAY;
+    let before = writes(&h);
+    read(&mut h, day);
+    read(&mut h, day + DAY - 1);
+    assert_eq!(writes(&h) - before, 1);
+    read(&mut h, day + DAY);
+    assert_eq!(writes(&h) - before, 2);
+}
+
+/// Fails on the second file row it is asked to delete, once armed.
+struct FailsSecondDelete {
+    db: RusqliteExec,
+    deletes: Arc<AtomicUsize>,
+}
+impl SqlExec for FailsSecondDelete {
+    fn exec(&self, query: &str, params: &[SqlValue]) -> Result<Vec<Vec<SqlValue>>, SqlExecError> {
+        if query.starts_with("DELETE FROM blobs ")
+            && self.deletes.fetch_add(1, Ordering::SeqCst) == 1
+        {
+            return Err(SqlExecError);
+        }
+        self.db.exec(query, params)
+    }
+}
+
+#[test]
+fn a_clearing_that_stops_half_way_leaves_everything() {
+    let deletes = Arc::new(AtomicUsize::new(0));
+    let mut h = Harness::over(|db| FailsSecondDelete {
+        db,
+        deletes: deletes.clone(),
+    });
+    let mut a = Client::new(1);
+    h.create_open(&mut a);
+    let files: Vec<BlobId> = (10..13).map(numbered).collect();
+    for x in &files {
+        assert_eq!(h.put(&mut a, *x, &long_envelope(1, 4096)).status, 201);
+    }
+    let req = unneeded_at(&h, &mut a, &files, NOW);
+    assert_eq!(h.call_at(&req, NOW).status, 200);
+    let later = NOW + 8 * DAY;
+    let req = unneeded_at(&h, &mut a, &[], later);
+    // One transaction around the request, as both adapters run it.
+    h.exec.exec("BEGIN", &[]).unwrap();
+    handle(&mut h.store, &h.config, req, later, &mut h.rng);
+    assert!(h.store.has_error(), "so the adapter rolls back");
+    h.exec.exec("ROLLBACK", &[]).unwrap();
+    assert_eq!(
+        (count(&h.exec, "blobs"), count(&h.exec, "blob_parts")),
+        (3, 3)
+    );
+    // The next request starts over, and finishes.
+    h.store = SqlStore::new(FailsSecondDelete {
+        db: h.exec.clone(),
+        deletes: deletes.clone(),
+    });
+    let req = unneeded_at(&h, &mut a, &[], later);
+    assert_eq!(json(&h.call_at(&req, later))["cleared"], 3);
+}
