@@ -839,10 +839,45 @@ fn a_new_password_the_keychain_refuses_is_not_sent(cx: &mut TestAppContext) {
     );
 }
 
+/// The library `delu_prefs` ties the device to, and one of another server.
+const LIBRARY: &str = "7K2Q4M9X8T3A6BPDK5R92W7C9H";
+const OTHER_LIBRARY: &str = "01J8QZ4M9X8T3A6BPDK5R92W7C";
+
+/// Everything a device may keep for a synced library.
+const PARTS: [&str; 8] = [
+    "identity",
+    "vault-key",
+    "roster",
+    "removed",
+    "head",
+    "pending",
+    "kept",
+    "recovering",
+];
+
+fn keep_keys(app: &App<'_>, library: &str) {
+    for part in PARTS {
+        let key = format!("delu-sync/{library}/{part}");
+        block_on(app.secrets.set(&key, SecretValue::new("made-up"))).expect("store");
+    }
+}
+
+fn kept(app: &App<'_>, library: &str) -> Vec<&'static str> {
+    PARTS
+        .into_iter()
+        .filter(|part| {
+            let key = format!("delu-sync/{library}/{part}");
+            block_on(app.secrets.get(&key)).expect("store").is_some()
+        })
+        .collect()
+}
+
 #[gpui::test]
 fn a_server_is_removed_after_the_typed_word_and_sync_is_off(cx: &mut TestAppContext) {
     let _serial = serial_guard();
     let mut app = on_a_made_server(cx, true, |w| w.workers.push("delupad-sync-2".into()));
+    keep_keys(&app, LIBRARY);
+    keep_keys(&app, OTHER_LIBRARY);
     app.until("Your sync server");
     app.press("delu-cf-remove");
     app.press("delu-cf-remove-go");
@@ -863,6 +898,74 @@ fn a_server_is_removed_after_the_typed_word_and_sync_is_off(cx: &mut TestAppCont
     assert!(p.delu_server_own.is_empty() && p.delu_vault_origin.is_empty());
     assert_eq!(app.password(), None);
     assert_eq!(app.fake.workers(), ["personal-site", "delupad-sync-2"]);
+    // A restore with another server may be writing that one.
+    assert_eq!(kept(&app, LIBRARY), ["recovering"]);
+    assert_eq!(kept(&app, OTHER_LIBRARY), PARTS);
+}
+
+#[gpui::test]
+fn a_server_can_be_set_up_again_after_a_removal(cx: &mut TestAppContext) {
+    let _serial = serial_guard();
+    let mut app = on_a_made_server(cx, true, |_| {});
+    app.until("Your sync server");
+    app.press("delu-cf-remove");
+    app.type_word("REMOVE");
+    app.press("delu-cf-remove-go");
+    app.until("Continue in your browser");
+    app.back_allowed();
+    app.closed();
+    app.allow();
+    app.until("Your sync server is ready");
+}
+
+#[gpui::test]
+fn a_removal_keeps_the_keys_of_a_library_on_another_server_by_now(cx: &mut TestAppContext) {
+    let _serial = serial_guard();
+    let mut app = on_a_made_server(cx, true, |_| {});
+    keep_keys(&app, LIBRARY);
+    app.until("Your sync server");
+    app.press("delu-cf-remove");
+    app.type_word("REMOVE");
+    app.press("delu-cf-remove-go");
+    app.until("Continue in your browser");
+    let _ = prefs::update(|p| p.delu_vault_origin = "https://sync.example.com".into());
+    app.back_allowed();
+    app.closed();
+    assert_eq!(prefs::get().delu_vault_id, LIBRARY);
+    assert_eq!(kept(&app, LIBRARY), PARTS);
+}
+
+/// The change is lost on the way, as when the request times out.
+#[gpui::test]
+fn a_removal_with_no_answer_keeps_the_keys(cx: &mut TestAppContext) {
+    let _serial = serial_guard();
+    let mut app = on_a_made_server(cx, true, |w| w.cut_write = Some(false));
+    keep_keys(&app, LIBRARY);
+    app.until("Your sync server");
+    app.press("delu-cf-remove");
+    app.type_word("REMOVE");
+    app.press("delu-cf-remove-go");
+    app.until("Continue in your browser");
+    app.back_allowed();
+    app.until("Removal didn\u{2019}t finish");
+    assert_eq!(kept(&app, LIBRARY), PARTS);
+    assert_eq!(prefs::get().delu_vault_id, LIBRARY);
+}
+
+#[gpui::test]
+fn a_removal_the_server_refuses_keeps_the_keys(cx: &mut TestAppContext) {
+    let _serial = serial_guard();
+    let mut app = on_a_made_server(cx, true, |w| w.write_status = Some(403));
+    keep_keys(&app, LIBRARY);
+    app.until("Your sync server");
+    app.press("delu-cf-remove");
+    app.type_word("REMOVE");
+    app.press("delu-cf-remove-go");
+    app.until("Continue in your browser");
+    app.back_allowed();
+    app.until("Removal didn\u{2019}t finish");
+    assert_eq!(kept(&app, LIBRARY), PARTS);
+    assert_eq!(prefs::get().delu_vault_id, LIBRARY);
 }
 
 /// Also the second try after a removal whose answer was lost, and after a crash between the
