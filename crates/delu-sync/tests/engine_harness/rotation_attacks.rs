@@ -394,7 +394,8 @@ fn a_device_that_hands_over_its_own_recovery_key_gets_no_new_key() {
     w.round(new).expect("joins");
     let refused = w.remove(new, 0);
     assert!(
-        matches!(&refused, Err(EngineError::RecoveryKeyDiffers { added_by }) if added_by == "Laptop"),
+        // The adder's name as its own rounds give it (`World::with`).
+        matches!(&refused, Err(EngineError::RecoveryKeyDiffers { added_by }) if added_by == "Device"),
         "{refused:?}"
     );
     assert_eq!(w.server_epoch(), 1, "nothing was removed");
