@@ -622,7 +622,8 @@ fn a_conflict_sends_ours_once_theirs_is_in_the_folder() {
     }
 }
 
-/// At a first sync nothing says ours was typed since: it may be old text, so theirs stays.
+/// At a first sync nothing says ours was typed since: it may be old text, so theirs has the name
+/// on both sides and ours is beside it on both.
 #[test]
 fn a_first_sync_conflict_sends_nothing_over_theirs() {
     let (mut w, ours, theirs) = both_changed();
@@ -630,7 +631,11 @@ fn a_first_sync_conflict_sends_nothing_over_theirs() {
     w.rescan(None, &[]);
     w.write_back(None, &[]);
     assert_eq!(words(&w.shared, "a.md"), theirs);
-    assert_eq!(in_mirror(&w, "a.md"), ours);
+    assert_eq!(in_mirror(&w, "a.md"), theirs);
+    assert_eq!(w.shared.len(), 2);
+    assert!(shared_holds(&w, &ours), "ours is in the folder too");
+    let mirror = w.mirror.as_ref().expect("a mirror");
+    assert!(mirror.values().any(|f| f.words == ours), "and still here");
 }
 
 #[test]
@@ -864,8 +869,10 @@ fn a_mirror_made_again_removes_nothing() {
     }
     assert_eq!(words(&w.shared, "a.md"), words(&there, "a.md"));
     assert_eq!(words(&w.shared, "b.md"), words(&there, "b.md"));
-    assert_eq!(in_mirror(&w, "b.md"), [900]);
+    assert_eq!(in_mirror(&w, "b.md"), words(&there, "b.md"));
+    assert!(shared_holds(&w, &[900]), "what differed is in the folder");
     let mirror = w.mirror.as_ref().expect("a mirror");
+    assert!(mirror.values().any(|f| f.words == [900]), "and here");
     assert_eq!(mirror.len(), 3, "{:?}", names(mirror));
     assert_eq!(w.trash, [] as [u32; 0]);
 }
