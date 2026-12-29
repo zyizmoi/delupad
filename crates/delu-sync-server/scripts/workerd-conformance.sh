@@ -129,6 +129,19 @@ stop
 rm -rf "$PERSIST_DIR"
 PERSIST_DIR="$(mktemp -d -t delu-sync-workerd-state.XXXXXX)"
 
+# Clearing old versions, on storage of its own. The server is stopped between
+# the naming and the run, to make the names old.
+serve "$SECRET"
+client clear-name "$SECRET"
+stop
+client clear-age "$SECRET"
+serve "$SECRET"
+client clear-run "$SECRET"
+stop
+client clear-check "$SECRET"
+rm -rf "$PERSIST_DIR"
+PERSIST_DIR="$(mktemp -d -t delu-sync-workerd-state.XXXXXX)"
+
 # No secret, then a short one and a long one a person made up: nothing is served.
 for weak in "" "slice5-test-secret" "workerd-setup-secret-7Kq2mZx9"; do
   serve "$weak"

@@ -1013,8 +1013,10 @@ impl<E: SqlExec> Store for SqlStore<E> {
                 device: <[u8; 16]>::try_from(as_bytes(col(row, 1)?)?).ok()?,
                 at_ms: as_int(col(row, 2)?)?,
                 ids: as_bytes(col(row, 3)?)?
-                    .chunks_exact(16)
-                    .filter_map(|id| Some(BlobId::from_bytes(id.try_into().ok()?)))
+                    .as_chunks::<16>()
+                    .0
+                    .iter()
+                    .map(|id| BlobId::from_bytes(*id))
                     .collect(),
             })
         })
