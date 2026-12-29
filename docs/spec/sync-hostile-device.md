@@ -63,6 +63,8 @@ It cannot be had in full. What stays outside it:
 | Feed | grows with files | none beyond the files |
 | Epoch number | 65,535 | a thief making removals without pause uses them up in some days, and nothing can be removed after that (read). Delete is not affected |
 
+A list of changes is padded to 1 KiB, so its size tells the server roughly how many files one change names, in steps of about five, also for a change that sends no file (a rename, a move or a delete of many notes). Names and text stay hidden.
+
 ### Cloudflare's daily allowance
 
 [100,000 Worker requests](https://developers.cloudflare.com/workers/platform/limits/#daily-requests) and [100,000 rows written](https://developers.cloudflare.com/durable-objects/platform/pricing/) a day on the free plan, deletes counted as writes. Past the rows, Cloudflare says objects "cannot start until the limits reset", so even a read fails. Today 200 refused removals (512 rows each) spend the rows. Without the hold it takes many thousands of requests, but refused requests count too, so **no code of ours stops a flood.**
