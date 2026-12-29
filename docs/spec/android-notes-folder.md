@@ -1,6 +1,6 @@
 # Notes on Android are files of their own
 
-Status: design, 29 December 2026. Nothing here is built. It changes the Android row of [BRIEF 3.4](BRIEF.md#34-sync-no-account-any-tool) when slice 1 lands.
+Status: approved by the owner, 29 December 2026. Slices 1 and 2 are being built. It changes the Android row of [BRIEF 3.4](BRIEF.md#34-sync-no-account-any-tool).
 
 **The aim.** A new person's notes are ordinary `.md` files in `Documents`, seen by the Files app and
 other apps, still there after an uninstall, and found again by a new install.
@@ -179,8 +179,8 @@ anything special for Android 8 to 10 beyond its line of text.
 **Not known yet:** whether every maker's picker opens inside the folder; the time to copy 1,000 notes out
 (500 in took 9.9 s, and out takes more steps for each file). Slices 1 and 3 measure both.
 
-## 6. Questions for the owner
+## 6. The owner's answers, 29 December 2026
 
-1. **The folder's name.** `Documents/Delupad/notes`, the same as on a computer, or `Documents/Delupad`? *Suggestion: the same as on a computer. Other libraries then sit beside it, and a sync app can pair the two.*
-2. **Comments in the folder.** May comments, highlights and the Trash also go there, in the hidden `.delu` folder, as on a computer? They would survive an uninstall, and apps you give the folder to could read them. *Suggestion: yes, as slice 4.*
-3. **No "all files" permission.** Its gain is seeing another app's change at once; ours shows it when you come back to Delupad. Its price is a warning about every file, and a review by Google if we go on Play. *Suggestion: do without it.*
+1. **The folder** is `Documents/Delupad/notes`, the same as on a computer.
+2. **Comments, highlights and the Trash** go into the folder later (slice 4).
+3. **No "all files" permission.**
