@@ -22,6 +22,8 @@ use std::path::{Path, PathBuf};
 use delu_ports::VaultPath;
 use delu_sync::shared::Stamp;
 
+use crate::phone_notes::real;
+
 /// One remembered shared folder: its tree URI and its mirror folder.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Entry {
@@ -70,6 +72,45 @@ pub(crate) fn mirror_path(files: &Path, tree: &str, name: &str) -> PathBuf {
         .join("shared")
         .join(format!("{tag:016x}"))
         .join(safe_name(name))
+}
+
+/// The mirror for a tree new to the list: [`mirror_path`], or one beside it while a listed
+/// folder has that (the person chose another folder for it, and it kept its mirror).
+pub(crate) fn new_mirror(entries: &[Entry], files: &Path, tree: &str, name: &str) -> PathBuf {
+    let tag = tree_tag(tree);
+    let mut path = mirror_path(files, tree, name);
+    let mut n = 2;
+    while entries.iter().any(|e| e.mirror == path) {
+        path = files
+            .join("shared")
+            .join(format!("{tag:016x}-{n}"))
+            .join(safe_name(name));
+        n += 1;
+    }
+    path
+}
+
+/// The list with `mirror` going to the folder `tree` from now on: the mirror and what is in it
+/// stay where they are. `None` while another mirror has that folder.
+pub(crate) fn repoint(entries: &[Entry], mirror: &Path, tree: &str) -> Option<Vec<Entry>> {
+    let at = entries.iter().position(|e| real(&e.mirror) == real(mirror));
+    if entries
+        .iter()
+        .enumerate()
+        .any(|(i, e)| e.tree == tree && Some(i) != at)
+    {
+        return None;
+    }
+    let mut out = entries.to_vec();
+    match at.and_then(|i| out.get_mut(i)) {
+        // The listed name of the mirror stays.
+        Some(e) => tree.clone_into(&mut e.tree),
+        None => out.push(Entry {
+            tree: tree.to_owned(),
+            mirror: mirror.to_path_buf(),
+        }),
+    }
+    Some(out)
 }
 
 /// The record of the last sync, in the mirror's own app data: neither listed nor sent (`.delu/`
@@ -253,6 +294,51 @@ mod tests {
         let (again, migrated) = parse_trees(&format_trees(&e), files);
         assert!(!migrated);
         assert_eq!(again, e);
+    }
+
+    #[test]
+    fn a_folder_chosen_for_a_mirror_keeps_the_mirror_to_itself() {
+        let files = Path::new("/f");
+        let a = Entry {
+            tree: "content://A".to_owned(),
+            mirror: mirror_path(files, "content://A", "notes"),
+        };
+        let inside = files.join("shared/inside/Notes");
+        let entries = repoint(std::slice::from_ref(&a), &a.mirror, "content://B").unwrap();
+        assert_eq!(
+            (entries.len(), entries[0].tree.as_str()),
+            (1, "content://B")
+        );
+        assert_eq!(entries[0].mirror, a.mirror);
+        // The first folder added again does not share the mirror that moved on.
+        let again = new_mirror(&entries, files, "content://A", "notes");
+        assert_ne!(again, a.mirror);
+        assert_eq!(again.file_name(), a.mirror.file_name());
+        // A library inside the app gets its first folder; a folder in use is not given twice.
+        assert_eq!(repoint(&entries, &inside, "content://C").unwrap().len(), 2);
+        assert_eq!(repoint(&entries, &inside, "content://B"), None);
+    }
+
+    /// A library's path is the real one, the list's may go through a link (Android's
+    /// `/data/user/0`): they are one mirror.
+    #[cfg(unix)]
+    #[test]
+    fn a_mirror_reached_through_a_link_is_the_same_mirror() {
+        let dir = delu_doc::test_dir::test_dir("delu-mirror-link");
+        std::fs::create_dir_all(dir.join("data/notes")).unwrap();
+        std::os::unix::fs::symlink(dir.join("data"), dir.join("user")).unwrap();
+        let listed = Entry {
+            tree: "content://A".to_owned(),
+            mirror: dir.join("user/notes"),
+        };
+        let entries = repoint(
+            std::slice::from_ref(&listed),
+            &dir.join("data/notes"),
+            "content://B",
+        )
+        .unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].mirror, listed.mirror);
     }
 
     #[test]

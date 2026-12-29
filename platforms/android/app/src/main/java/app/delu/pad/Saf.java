@@ -9,6 +9,7 @@ import android.content.Context;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Environment;
 import android.provider.OpenableColumns;
 import android.provider.DocumentsContract;
 
@@ -35,6 +36,31 @@ final class Saf {
     };
     /** Folders other tools keep in a synced folder; they are not notes. */
     private static final Set<String> SKIP = new HashSet<>(Arrays.asList(".delu", ".git", ".stfolder", ".stversions", ".trash", ".thumbnails"));
+
+    /**
+     * Makes Documents/Delupad/notes, which needs no permission from Android 11: an app may make
+     * folders in shared storage below the top level. False on older versions and when refused.
+     */
+    static boolean makeNotesFolder() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return false;
+        try {
+            File notes = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS), "Delupad/notes");
+            return notes.mkdirs() || notes.isDirectory();
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    /** Whether the picked folder itself still answers. */
+    static boolean reachable(Context c, String treeUri) {
+        try {
+            Uri tree = Uri.parse(treeUri);
+            Uri doc = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree));
+            return stat(c.getContentResolver(), doc) != null;
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
 
     /** Keeps access to the picked tree across restarts (read and write). */
     static void persist(Context c, Uri tree) {

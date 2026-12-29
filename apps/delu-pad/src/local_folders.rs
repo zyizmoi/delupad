@@ -238,12 +238,14 @@ impl Workspace {
             match self.store.add_folder(d) {
                 Ok(key) => {
                     self.folder_added(&key, window, cx);
-                    // 打开 is not 导入: say that nothing was copied.
-                    let msg = crate::localized_format!(
-                        "已原位打开「{}」",
-                        "Opened “{}” in place",
-                        self.folder_name(&key)
-                    );
+                    // 打开 is not 导入: a computer says that nothing was copied. A phone
+                    // copies the folder into the app, and says only that it opened.
+                    let name = self.folder_name(&key);
+                    let msg = if crate::phone_notes::on_phone() {
+                        crate::localized_format!("已打开「{}」", "Opened “{}”", name)
+                    } else {
+                        crate::localized_format!("已原位打开「{}」", "Opened “{}” in place", name)
+                    };
                     self.show_toast(&msg, cx);
                 }
                 Err(e) => self.add_failed(e, cx),

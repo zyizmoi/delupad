@@ -83,7 +83,7 @@ The [GitHub releases page](https://github.com/zyizmoi/delupad/releases) has an `
 
 **If you used the beta 5 app,** replace any AI key you typed in it, with your provider. That app wrote what you typed to the phone's system log.
 
-Your notes are kept inside the app, so **uninstalling Delupad on Android deletes them**. To work with a folder that stays on the device, use **Add folder**.
+On a new install the first page asks where your notes live. In `Documents/Delupad/notes`, or a folder you pick, they stay on the phone when you remove Delupad. If you chose **Keep notes inside Delupad**, or you installed an earlier version, they are kept inside the app, so **uninstalling Delupad deletes them**. To work with a folder that stays on the device, use **Add folder**.
 
 ## What this beta does not do
 
