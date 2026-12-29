@@ -24,19 +24,18 @@ stub_server() {
   cat >"$1/scripts/sync-worker-build.sh" <<'EOF'
 #!/bin/sh
 [ -z "${NO_WORKER_BUILD:-}" ] || exit 1
-out=$(cd "$(dirname "$0")/.." && pwd)/crates/delu-sync-server/build
-mkdir -p "$out" && cd "$out" && echo s >index.js && echo w >index_bg.wasm || exit 1
-if command -v shasum >/dev/null; then shasum -a 256 index.js index_bg.wasm >SHA256SUMS; else /usr/bin/sha256sum index.js index_bg.wasm >SHA256SUMS; fi
+root=$(cd "$(dirname "$0")/.." && pwd)
+. "$root/scripts/lib/sync-server.sh"
+out=$root/crates/delu-sync-server/build
+mkdir -p "$out" && cd "$out" && echo s >index.js && echo w >index_bg.wasm && delu_sync_commit "$root" >COMMIT || exit 1
+if command -v shasum >/dev/null; then shasum -a 256 COMMIT index.js index_bg.wasm >SHA256SUMS; else /usr/bin/sha256sum COMMIT index.js index_bg.wasm >SHA256SUMS; fi
 EOF
   chmod +x "$1/scripts/sync-worker-build.sh"
 }
-# server FILE: every build recorded in FILE got a server, or (with `none`) none did.
+# server FILE WHAT FOLDER: every build recorded in FILE got the server in FOLDER.
 server() {
   [ -s "$1" ] || fail "$2: no build was recorded"
-  case $3 in
-    none) if grep -vqx none "$1"; then fail "$2: a sync server in: $(cat "$1")"; fi ;;
-    *) if grep -vqx -- ".*/$3" "$1"; then fail "$2: no sync server in: $(cat "$1")"; fi ;;
-  esac
+  if grep -vqx -- ".*/$3" "$1"; then fail "$2: no sync server in: $(cat "$1")"; fi
 }
 # Nothing a caller exported may change what the scripts decide.
 unset DELU_SYNC_SERVER_DIR DELU_APP_FEATURES DELU_PRERELEASE DELU_STAMP DELU_BUILD_ID DELU_BUILD_NUMBER \
@@ -131,11 +130,10 @@ built NO_WORKER_BUILD=1 -- scripts/linux-build.sh
 hasnt . "a server that cannot be built"
 grep -q 'could not be built' "$work/out.log" || fail "no reason for the stop: $(tail -3 "$work/out.log")"
 version 0.2.0-beta.3
-built DELU_SYNC_SERVER_DIR="$work/handed" NO_WORKER_BUILD=1 -- scripts/linux-build.sh
+built -- scripts/linux-build.sh
 has DELU_APP_FEATURES=beta "a beta Linux build"
-hasnt sync-server "a beta Linux build"
-hasnt SYNC_SERVER "a beta Linux build"
-pass "linux-build.sh mounts a checked sync server into a normal build, none into a beta, and stops without one"
+has DELU_SYNC_SERVER_DIR=/sync-server "a beta Linux build"
+pass "linux-build.sh mounts a checked sync server into a build, betas too, and stops without one"
 
 # --- --reuse-binary: only a tarball of this build, and a numbered beta's with the beta feature ----
 # The real package-linux.sh makes the tarballs, with stand-ins for the Linux tools around it.
@@ -172,8 +170,8 @@ tarball 0.2.0 abc1234
 server "$CALLS.server" "package-linux.sh" crates/delu-sync-server/build
 : >"$CALLS.server"
 tarball 0.2.0-beta.3 abc1234 DELU_APP_FEATURES=beta
-server "$CALLS.server" "package-linux.sh, beta" none
-pass "package-linux.sh builds with a sync server, and a beta without one"
+server "$CALLS.server" "package-linux.sh, beta" crates/delu-sync-server/build
+pass "package-linux.sh builds with a sync server, a beta too"
 rm -rf "$repo/target/dist/linux"
 version 0.2.0-beta.3
 mkdir -p "$repo/target/dist/linux"
@@ -215,6 +213,8 @@ EOF
 chmod +x "$work/machome/.cargo/bin/cargo"
 stub_server "$mac"
 cp "$root/scripts/mac-app.sh" "$mac/scripts/"
+# The built server is git-ignored, as in the real checkout: it does not make the tree dirty.
+echo crates/delu-sync-server/build >"$mac/.gitignore"
 # tagged VERSION: the checkout committed at that version and its tag.
 tagged() {
   printf '[workspace.package]\nversion = "%s"\n' "$1" >"$mac/Cargo.toml"
@@ -247,20 +247,30 @@ plain_build "a nightly from a beta tree"
 tagged 0.2.0
 release -
 plain_build "a plain version"
-pass "release.sh builds a numbered beta with the beta feature, sync greyed out"
+pass "release.sh builds a numbered beta with the beta feature"
 release -
 server "$CALLS.server" "release.sh" crates/delu-sync-server/build
 release "Developer ID Application: nobody"
 server "$CALLS.server" "release.sh, signed" crates/delu-sync-server/build
+# A beta carries the server, built from its own commit: one left over from another commit is refused.
+(cd "$mac" && scripts/sync-worker-build.sh)
+mv "$mac/crates/delu-sync-server/build" "$work/older"
 tagged 0.2.0-beta.4
-release - DELU_SYNC_SERVER_DIR=/elsewhere
-server "$CALLS.server" "release.sh, beta" none
+release -
+server "$CALLS.server" "release.sh, beta" crates/delu-sync-server/build
+[ "$(cat "$mac/crates/delu-sync-server/build/COMMIT")" = "$(git -C "$mac" rev-parse HEAD)" ] \
+  || fail "release.sh: the server in the package is not of the commit it was built from"
+: >"$CALLS"
+if (cd "$mac" && env DELU_SYNC_SERVER_DIR="$work/older" SIGNING_IDENTITY=- HOME="$work/machome" DELU_NO_QUEUE=1 \
+  MACOS_TARGET=aarch64-apple-darwin bash scripts/release.sh >"$work/out.log" 2>&1); then fail "release.sh took a server of another commit"; fi
+[ ! -s "$CALLS" ] || fail "release.sh built with a server of another commit: $(cat "$CALLS")"
+grep -q 'was not built from this commit' "$work/out.log" || fail "no reason for the refusal: $(tail -3 "$work/out.log")"
 : >"$CALLS"
 if (cd "$mac" && env NO_WORKER_BUILD=1 SIGNING_IDENTITY=- DELU_PRERELEASE=nightly.20260102 HOME="$work/machome" DELU_NO_QUEUE=1 \
   MACOS_TARGET=aarch64-apple-darwin bash scripts/release.sh >"$work/out.log" 2>&1); then fail "release.sh went on without a sync server"; fi
 [ ! -s "$CALLS" ] || fail "release.sh built without a sync server: $(cat "$CALLS")"
 grep -q 'could not be built' "$work/out.log" || fail "no reason for the stop: $(tail -3 "$work/out.log")"
-pass "release.sh builds with a sync server, a beta without one, and stops when it cannot have one"
+pass "release.sh builds with a sync server of its own commit, a beta too, and stops when it cannot have one"
 : >"$CALLS.server"
 (cd "$mac" && env HOME="$work/machome" DELU_NO_QUEUE=1 zsh scripts/mac-app.sh >"$work/out.log" 2>&1) || true
 server "$CALLS.server" "mac-app.sh" crates/delu-sync-server/build
@@ -397,6 +407,35 @@ if scan "$gate/planted.txt"; then fail "the build-path scan passed a planted /Us
 if scan; then fail "the build-path scan passed with no file to scan"; fi
 if scan "$gate/missing.txt"; then fail "the build-path scan passed a file that does not exist"; fi
 pass "the build-path scan fails on a planted path, on no file and on a missing file, and passes a clean one"
+
+# The real sync-worker-build.sh, with a stand-in worker-build: a server that names a path of the build machine gets
+# no checksum list, so no package takes it (the app holds the files compressed, where no later scan reads them).
+made=$work/worker
+mkdir -p "$made/scripts/lib" "$made/crates/delu-sync-server" "$made/target/debug" "$work/workerhome/.cargo/bin"
+cp "$root/scripts/sync-worker-build.sh" "$made/scripts/"
+cp "$root/scripts/lib/sync-server.sh" "$root/scripts/lib/build-paths.sh" "$made/scripts/lib/"
+printf 'delu_run_queued() { return 0; }\n' >"$made/scripts/local-env.sh"
+printf '#!/bin/sh\nexec "%s" "$@"\n' "$root/scripts/xtask.sh" >"$made/scripts/xtask.sh"
+: >"$made/target/debug/xtask"
+printf '[[package]]\nname = "worker"\nversion = "1.0.0"\n' >"$made/Cargo.lock"
+chmod +x "$made"/scripts/*.sh "$made/target/debug/xtask"
+cat >"$work/workerhome/.cargo/bin/worker-build" <<'EOF'
+#!/bin/sh
+[ "$1" != --version ] || { echo 'worker-build 1.0.0'; exit 0; }
+mkdir -p build && echo "$PAYLOAD" >build/index.js && echo w >build/index_bg.wasm
+EOF
+chmod +x "$work/workerhome/.cargo/bin/worker-build"
+printf '#!/bin/sh\nexit 0\n' >"$work/workerhome/.cargo/bin/cargo"
+chmod +x "$work/workerhome/.cargo/bin/cargo"
+worker() {
+  (cd "$made" && env -u CARGO_TARGET_DIR PAYLOAD="$1" HOME="$work/workerhome" DELU_NO_QUEUE=1 \
+    sh scripts/sync-worker-build.sh >"$work/out.log" 2>&1)
+}
+worker 'panic at /delupad/crates/x/src/lib.rs' || fail "sync-worker-build.sh refused a clean server: $(tail -5 "$work/out.log")"
+grep -q ' COMMIT$' "$made/crates/delu-sync-server/build/SHA256SUMS" || fail "sync-worker-build.sh does not list the commit"
+if worker 'panic at /Users/someone/.cargo/registry/src/y/src/z.rs'; then fail "sync-worker-build.sh passed a server with a /Users path"; fi
+[ ! -e "$made/crates/delu-sync-server/build/SHA256SUMS" ] || fail "sync-worker-build.sh listed a server with a /Users path"
+pass "sync-worker-build.sh records the commit and lists no server that names a build-machine path"
 
 # --- beta packages keep the number ----------------------------------------------------------------
 for pair in "0.2.0-beta.3 0.2.0-beta.3 none" "0.1.0 0.1.0-beta beta"; do
@@ -558,7 +597,7 @@ appimage clean && packed || fail "a clean AppImage did not package: $(tail -5 "$
 server "$CALLS.server" "package-appimage.sh" crates/delu-sync-server/build
 : >"$CALLS.server"
 appimage clean DELU_APP_FEATURES=beta && packed || fail "a beta AppImage did not package: $(tail -5 "$work/out.log")"
-server "$CALLS.server" "package-appimage.sh, beta" none
+server "$CALLS.server" "package-appimage.sh, beta" crates/delu-sync-server/build
 if appimage delu-personal-build-marker; then fail "an AppImage with a personal-build marker passed"; fi
 if packed; then fail "the AppImage that failed the check was left behind"; fi
 if appimage find-generic-password DELU_APP_FEATURES=beta; then fail "a beta AppImage with the dev-key reader passed"; fi

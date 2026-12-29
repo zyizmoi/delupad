@@ -218,7 +218,7 @@ pub(super) fn enabled_for_root(p: &prefs::SyncPrefs, root: &std::path::Path) -> 
 }
 
 pub(super) fn git_on_for(p: &prefs::SyncPrefs, root: &std::path::Path) -> bool {
-    p.enabled && !p.root.is_empty() && p.root == root.to_string_lossy()
+    !super::gate::git_off() && p.enabled && !p.root.is_empty() && p.root == root.to_string_lossy()
 }
 
 /// What "Start over" found before anything was changed.
@@ -308,7 +308,7 @@ impl Workspace {
     /// The library Delu Sync effectively runs for now: on for it, not paused,
     /// and not still undecided at the git-on warning. `None` while off here.
     pub(crate) fn dsync_effective_root(&self) -> Option<PathBuf> {
-        if super::gate::sync_off() {
+        if super::gate::dsync_off() {
             return None;
         }
         let root = self.sync_library_root()?;
@@ -1043,7 +1043,7 @@ impl Workspace {
     fn pending_epoch_prompt(
         &mut self,
     ) -> Option<(PathBuf, delu_annot::Epoch, delu_annot::Epoch, u64)> {
-        if super::gate::sync_off() {
+        if super::gate::dsync_off() {
             return None;
         }
         let root = self.sync_library_root()?;

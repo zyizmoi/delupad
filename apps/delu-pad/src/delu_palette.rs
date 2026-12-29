@@ -835,7 +835,10 @@ pub(crate) fn matching_commands_in(q: &str, ctx: CmdCtx) -> Vec<usize> {
             ctx.offers(c)
                 && (c.act != Act::OnTop || crate::on_top::SUPPORTED)
                 && (c.act != Act::Print || crate::printing::SUPPORTED)
-                && (c.act != Act::ReviewMerge || !crate::delu_sync::gate::sync_off())
+                // Either kind of sync leaves clashes to review.
+                && (c.act != Act::ReviewMerge
+                    || !crate::delu_sync::gate::dsync_off()
+                    || !crate::delu_sync::gate::git_off())
                 && (c.act != Act::Window || crate::quick_note::NEW_WINDOWS)
                 && (c.act != Act::CopyPath || crate::local_folders::paths_readable())
                 && (q.is_empty()

@@ -1,6 +1,6 @@
 #!/bin/sh
 # The finished Cloudflare sync server (docs/spec/sync-server-button.md): the files a Worker upload is made
-# of, in crates/delu-sync-server/build, with the SHA-256 of each, printed and kept in SHA256SUMS there
+# of, in crates/delu-sync-server/build, with the commit in COMMIT and the SHA-256 of each file, printed and kept in SHA256SUMS there
 # (scripts/lib/sync-server.sh checks it). Nothing is deployed.
 #
 # The same commit gives the same files from any folder: the toolchain (rust-toolchain.toml), the crates
@@ -19,6 +19,8 @@ cd "$root"
 export PATH="$HOME/.cargo/bin:$PATH"
 # shellcheck source=lib/build-paths.sh
 . "$root/scripts/lib/build-paths.sh"
+# shellcheck source=lib/sync-server.sh
+. "$root/scripts/lib/sync-server.sh"
 
 # worker-build and the worker crate are released together, so Cargo.lock names the version.
 want=$(grep -A1 '^name = "worker"$' Cargo.lock | sed -n 's/version = "\(.*\)"/\1/p')
@@ -38,6 +40,8 @@ rm -rf "$out"
 delu_remap_paths "$root"
 (cd crates/delu-sync-server && worker-build --release --features worker --locked)
 delu_build_paths_scan "$root" "$out"
+# The commit these files are of: a package takes them only into a build of the same one.
+delu_sync_commit "$root" >"$out/COMMIT"
 
 sum='shasum -a 256'
 command -v shasum >/dev/null || sum=sha256sum

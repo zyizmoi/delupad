@@ -87,7 +87,7 @@ dark at 1280 and 390, and at 320 for overflow.
 
 1. **The page.** `Page::Sync` after Delu AI, with every sync row moved from General.
    - General has no sync row. Search and links to sync settings open the new page.
-   - While sync is off in a release, the page shows git sync and the "Coming soon" row.
+   - Where a build has Delu Sync off (the web), the page shows git sync and the "Coming soon" row; a beta shows git sync's row as "Coming soon".
 2. **The sheet.** One frame with the rules above, used by all sync sheets.
    - No box or button passes the edge at 320. A three-line sheet is not taller than its content.
 3. **Set up.** Three steps in one sheet; step 1 asks the server (`GET /v1/creation`).

@@ -109,11 +109,11 @@ if [ -n "${DELU_APP_FEATURES:-}" ]; then
   esac
   echo "release.sh: DELU_APP_FEATURES=$DELU_APP_FEATURES (beta tester package, ad-hoc signed)"
 fi
-# A numbered beta (X.Y.Z-beta.N) is the beta package whoever builds it, signed or not: sync is greyed
-# out (scripts/lib/channel.sh), as in the Linux and Android builds.
+# A numbered beta (X.Y.Z-beta.N) is the beta package whoever builds it, signed or not: git sync is
+# locked and Delu Sync is marked Beta (scripts/lib/channel.sh), as in the Linux and Android builds.
 if [ -z "${DELU_APP_FEATURES:-}" ] && numbered_beta "$root"; then
   export DELU_APP_FEATURES=beta
-  echo "release.sh: DELU_APP_FEATURES=beta (numbered beta: sync greyed out)"
+  echo "release.sh: DELU_APP_FEATURES=beta (numbered beta: git sync locked)"
 fi
 if [ -n "${DELU_APP_FEATURES:-}" ]; then
   feature_args=(--features "$DELU_APP_FEATURES")
@@ -128,9 +128,9 @@ if [ "$with_updater" = 1 ]; then
     feature_args[1]="${feature_args[1]},updater"
   fi
 fi
-# The finished sync server for Set up with Cloudflare, unless this is a beta (scripts/lib/sync-server.sh).
+# The finished sync server for Set up with Cloudflare (scripts/lib/sync-server.sh).
 # Before the remapping, which its own build sets up.
-delu_sync_server "$root" "${DELU_APP_FEATURES:-}"
+delu_sync_server "$root"
 # No build-machine path in a shipped file: the workspace, CARGO_HOME, the sysroot and the target directory are
 # remapped for rustc and the C compilers (scripts/lib/build-paths.sh), and everything handed out is scanned.
 delu_remap_paths "$root"

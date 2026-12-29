@@ -2,7 +2,7 @@
 
 Everything Delupad syncs is a plain file. Any tool that copies files between devices (Syncthing, iCloud, Dropbox, OneDrive, git you run yourself) works, and none needs a Delu account. This document is the contract that makes that safe: what the files are, what may be copied, and how two diverged copies are put back together. The built-in git sync and the later Delu Sync server follow the same rules, so a note ends up the same whichever way it travels.
 
-Sections 1 to 6 are the contract every method follows. Section 7 summarises Delu Sync, the optional end-to-end encrypted sync, which is built (`delu-crypt`, `delu-sync`, `delu-sync-server`, the app's `delu_sync/`) and switched off in beta builds.
+Sections 1 to 6 are the contract every method follows. Section 7 summarises Delu Sync, the optional end-to-end encrypted sync, which is built (`delu-crypt`, `delu-sync`, `delu-sync-server`, the app's `delu_sync/`), in beta and off in the web build.
 
 Sources of truth in code: merge rules in [`crates/delu-sync`](../../crates/delu-sync), event log in [`crates/delu-annot`](../../crates/delu-annot), git sync in [`crates/delu-git`](../../crates/delu-git), folder watcher in [`crates/delu-native/src/watch.rs`](../../crates/delu-native/src/watch.rs). See also the [brief](BRIEF.md).
 
@@ -296,7 +296,7 @@ With Syncthing, iCloud, Dropbox and the like, the app does not merge anything it
 
 ## 7. Delu Sync
 
-Optional end-to-end encrypted sync of **whole encrypted files**. It carries the same files with the same merge rules (sections 1 to 6), and the merge happens on the devices, never on the server. The server is a deliberately dumb store: encrypted blobs in, sequenced change list out. Anyone can write one, and the reference server (`crates/delu-sync-server`) is MIT and self-hostable ([how to run it](../sync-server.md)). The app has no built-in server: the person types the address in Settings › Sync, as for a git remote. A beta build shows the sync rows greyed out. The code is the reference for every detail below: `delu-crypt` (envelopes, keys, pairing, slot), `delu-sync` (manifests, planner, engine), `delu-sync-server` (the handler and its stores) and `apps/delu-pad/src/delu_sync/`.
+Optional end-to-end encrypted sync of **whole encrypted files**. It carries the same files with the same merge rules (sections 1 to 6), and the merge happens on the devices, never on the server. The server is a deliberately dumb store: encrypted blobs in, sequenced change list out. Anyone can write one, and the reference server (`crates/delu-sync-server`) is MIT and self-hostable ([how to run it](../sync-server.md)). The app has no built-in server: the person types the address in Settings › Sync, as for a git remote. The web build, and a beta build on a system where Delu Sync has not been tried (today Windows), show its row greyed out; so does a beta build for git sync. `apps/delu-pad/src/delu_sync/gate.rs` decides both. The code is the reference for every detail below: `delu-crypt` (envelopes, keys, pairing, slot), `delu-sync` (manifests, planner, engine), `delu-sync-server` (the handler and its stores) and `apps/delu-pad/src/delu_sync/`.
 
 ### 7.1 What it promises
 

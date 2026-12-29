@@ -52,7 +52,7 @@ Bugs and questions: [open an issue](https://github.com/zyizmoi/delupad/issues). 
 
 ## Status
 
-Delupad is in beta. The beta has no sync, and the AI features stay off until you add an AI provider, or choose a model on your own computer, in Settings › Delu AI. Changes are listed in the [CHANGELOG](CHANGELOG.md).
+Delupad is in beta. Delu Sync, encrypted sync between your devices, is marked Beta: keep a backup of your notes while you use it. Git sync is not in the beta builds. The AI features stay off until you add an AI provider, or choose a model on your own computer, in Settings › Delu AI. Changes are listed in the [CHANGELOG](CHANGELOG.md).
 
 ## Features
 
@@ -88,14 +88,14 @@ Delupad is in beta. The beta has no sync, and the AI features stay off until you
 - Dictate with your keyboard's voice typing where your device offers it.
 - Screen readers such as VoiceOver read your notes and what you type.
 - Choose light or dark, a page style and a text size. Focus mode hides everything but your writing.
-- Sync your notes through your own git repository from desktop and Android (not in the beta yet), or keep the folder in a sync service you already use.
+- Sync your notes between your devices, encrypted, with Delu Sync (Beta) through a [server of your own](docs/sync-server.md), or keep the folder in a sync service you already use. Sync with your own git repository is not in the beta builds yet.
 
 ## Privacy and network
 
 Delupad has no account, no telemetry, no crash reporting, no update check and no analytics. Keys live in the OS keychain (on the web, and on Linux with no keyring, only in memory). Nothing leaves the device unless you turn it on:
 
 - **The AI** sends the paragraphs it reads to the AI provider you pick, or to the AI app on your computer that you choose, plus up to five short passages from earlier notes when it checks whether you contradict yourself. Before it reads for the first time, Delupad shows you where the text will go.
-- **Sync** sends the notes folder, including its hidden `.delu/` folder, to a git repository you choose, or encrypted to a Delu Sync server you choose (Delupad runs no server of its own). Both are off by default and not available in the beta. Git sync is not in the web build.
+- **Sync** sends the notes folder, including its hidden `.delu/` folder, to a git repository you choose, or encrypted to a Delu Sync server you choose (Delupad runs no server of its own). Both are off by default. Delu Sync is in beta; git sync is not in the beta builds. Neither is in the web build.
 - **Share links** send a note you choose, locked on your device, to a server you run, and its later changes until you stop the link. Not in the web build.
 - **Finding related notes** uses a 30 MB model, downloaded once from huggingface.co, that then runs on your device. Passages it finds can be sent along when the AI reads.
 - **Images from the web** in your notes stay unloaded until you click one.

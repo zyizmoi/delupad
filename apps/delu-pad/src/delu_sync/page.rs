@@ -232,7 +232,7 @@ impl Workspace {
     /// Whether the devices of a synced copy are listed for this library: the box for this
     /// device's name is then the first of them.
     pub(super) fn dsync_names_device(&self) -> bool {
-        if super::gate::sync_off() {
+        if super::gate::dsync_off() {
             return false;
         }
         let p = prefs::get();
@@ -243,7 +243,7 @@ impl Workspace {
     }
 
     pub(crate) fn dsync_group(&self, cx: &mut Context<Self>) -> AnyElement {
-        if super::gate::sync_off() {
+        if super::gate::dsync_off() {
             // No live control is built while the gate holds.
             let row = super::ui::coming_soon_row("Delu Sync", super::ui::DELU_SYNC_SOON_DESC);
             return crate::settings::group("group-delu-sync", Some("Delu Sync"), vec![row])

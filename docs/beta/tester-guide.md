@@ -85,9 +85,34 @@ The [GitHub releases page](https://github.com/zyizmoi/delupad/releases) has an `
 
 On a new install the first page asks where your notes live. In `Documents/Delupad/notes`, or a folder you pick, they stay on the phone when you remove Delupad. If you chose **Keep notes inside Delupad**, or you installed an earlier version, they are kept inside the app, so **uninstalling Delupad deletes them**. To work with a folder that stays on the device, use **Add folder**.
 
+## Delu Sync (Beta)
+
+Delu Sync keeps your notes the same on your devices. They are encrypted on your device first. It is off until you turn it on, and it is in beta: **keep a backup of your notes** while you try it.
+
+It has been tried on a Mac and on a Pixel.
+
+**What it costs:** nothing on Cloudflare's free plan, and no card is needed. You can also [run your own server](../sync-server.md#your-own-server).
+
+**Try it** with a copy of a notes folder:
+
+1. On a Mac or Linux computer, open **Settings → Sync** and press **Connect**.
+2. Press **Continue to Cloudflare**. In the browser, choose your account and allow it.
+3. Save your recovery key, then press **Turn on sync**.
+4. Press **Add…** and follow the steps to add your phone or another computer. An Android phone joins by invite: press **Join…** on the phone.
+
+The [sync server guide](../sync-server.md) says more.
+
+**Known:**
+
+- On Linux, an edit still unsent when you quit goes out at the next start.
+- The server keeps old versions of your notes, so it fills up over months. When it is full, your notes stay on your devices and Delupad offers a new copy.
+- After you move to a new server or a new copy, a note changed on two devices can come twice in one note. Both texts are there; delete the one you do not want.
+
+**Please report:** any text that is lost, changed or doubled, anything that stays "Syncing…" or "Not syncing", and any step you could not follow. Say which devices you used. Never send your recovery key, setup password or an invite.
+
 ## What this beta does not do
 
-- **No sync.** **Settings → General → Sync** shows the rows greyed out with a "Coming soon" tag. There is no account, and your notes stay on your device.
+- **No sync with a git host.** **Settings → Sync** shows "Send to a git host" greyed out with a "Coming soon" tag.
 - **No voice notes.** Your system's own dictation still types into a note.
 - **Delu does nothing until you connect an AI.** The beta carries no API keys. In **Settings → Delu AI**, add your own key, sign in, or choose a model on your computer (below). Delupad asks once before anything is sent. After that, what goes to your service is: the paragraphs Delu reads, with the note's title; up to five short passages from earlier notes when it looks for contradictions; your reply and Delu's comment when you **Argue back**; and passages from pairs of notes when Delu suggests how they are linked. That is the only way Delupad sends note text anywhere.
 - **A model on your own computer (Mac and Linux).** Start Ollama, LM Studio, llama.cpp or a similar app with a model downloaded, then in **Settings → Delu AI** choose **On this computer**. No key is needed, and what Delu reads goes to that app, not to a service. Models that Ollama runs online are not offered. An app can still pass text on by itself (LM Studio with LM Link on uses your other devices): that is set in the app. A model on your computer asks questions; it doesn't look for tensions between notes yet.

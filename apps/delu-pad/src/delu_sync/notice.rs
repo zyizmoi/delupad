@@ -112,7 +112,7 @@ pub(crate) fn banner_button(id: &'static str, label: &'static str, height: f32) 
 impl Workspace {
     /// Why this library's Delu Sync waits for the person, if it does.
     pub(crate) fn dsync_stop(&self) -> Option<DeluFailure> {
-        if super::gate::sync_off() {
+        if super::gate::dsync_off() {
             return None;
         }
         let stop = prefs::delu_stop()?;

@@ -4512,12 +4512,20 @@ impl Workspace {
                                                 .text_size(px(28.))
                                                 .line_height(px(31.))
                                                 .font_weight(FontWeight(750.))
+                                                .when(page == Page::Sync, |d| {
+                                                    d.flex().items_center().gap(px(10.))
+                                                })
                                                 .child(
                                                     div()
                                                         .debug_selector(|| {
                                                             "settings-title-text".into()
                                                         })
                                                         .child(page.title_en()),
+                                                )
+                                                .children(
+                                                    (page == Page::Sync)
+                                                        .then(crate::delu_sync::ui::beta_mark)
+                                                        .flatten(),
                                                 ),
                                         )
                                         .when(page == Page::Shortcuts, |d| {
