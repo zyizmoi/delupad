@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Flatpak bundle (Linux x86_64 or aarch64), packed from the tarball a Linux build produced: same
 # binary, same stamp. With no flag it is the release bundle, with no key in it, like the other
-# packaging scripts; a numbered beta carries the `beta` feature (scripts/linux-build.sh).
+# packaging scripts; a beta carries the `beta` feature (scripts/linux-build.sh).
 # A personal bundle (a provider key baked in) is packed only with --personal, from a personal x86_64
 # tarball that something else built (the key never touches this script, a file or a log). Never run a
 # personal bundle in a VM guest: the guest would hold the key. VM behaviour tests use --test-arm64
@@ -14,7 +14,7 @@
 #   scripts/linux-flatpak.sh --test-arm64    non-personal aarch64 test bundle for an arm64 VM
 #   scripts/linux-flatpak.sh --reuse-binary  skip the binary build, pack the newest tarball of this
 #                                            checkout's build (same version and commit, and for a
-#                                            numbered beta the beta feature)
+#                                            beta the beta feature)
 #
 # Packaging runs in the debian + flatpak-builder image
 # (platforms/linux/Dockerfile.flatpak, --privileged for bubblewrap) under
@@ -107,12 +107,12 @@ if (( reuse )); then
   done | head -1 || true)
   [ -n "$tarball" ] && [ -f "$tarball" ] \
     || die "no tarball of this build under $out, like $want (run without --reuse-binary)"
-  # A numbered beta ships with git sync locked; package-linux.sh records the features it built with.
-  if [ "$mode" != personal ] && numbered_beta "$root"; then
+  # A beta ships with git sync locked; package-linux.sh records the features it built with.
+  if [ "$mode" != personal ] && is_beta "$root"; then
     name=${tarball##*/}
     tar -xzOf "$tarball" "${name%.tar.gz}/share/applications/app.delu.pad.desktop" 2>/dev/null \
       | grep -qx 'X-Delu-Features=beta' \
-      || die "$tarball was built without the beta feature, which a numbered beta ships with (run without --reuse-binary)"
+      || die "$tarball was built without the beta feature, which a beta ships with (run without --reuse-binary)"
   fi
   echo "linux-flatpak: reusing binary tarball $tarball (expected $want)"
 else

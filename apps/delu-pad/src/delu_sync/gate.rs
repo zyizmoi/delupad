@@ -4,7 +4,7 @@
 //!
 //! * the web build (`wasm32`): both kinds, until the browser-held-key rewrite (no rounds,
 //!   no secret saved in the browser);
-//! * the `beta` Cargo feature (numbered betas): git sync (“Send to a git host”) always,
+//! * the `beta` Cargo feature (every 0.x release): git sync (“Send to a git host”) always,
 //!   and Delu Sync only on the systems in [`DSYNC_CLOSED_IN_BETA`].
 //!
 //! The gate is consulted at every sync round-starter (git sync's root, Delu Sync's effective

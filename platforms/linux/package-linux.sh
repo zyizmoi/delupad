@@ -42,7 +42,7 @@ install -m755 "$target_dir/delu-pad" "$stage/$name/bin/delu-pad"
 install -m755 "$target_dir/delu" "$stage/$name/bin/delu"
 # The desktop entry with the build stamp in it (X-Delu-Version: a private key, ignored by desktops),
 # so the installed entry says which build it came from (docs/development/versioning.md). The features
-# are there too: linux-flatpak.sh --reuse-binary packs a numbered beta only with `beta`.
+# are there too: linux-flatpak.sh --reuse-binary packs a beta only with `beta`.
 desktop="$stage/$name/share/applications/app.delu.pad.desktop"
 awk -v v="$stamp" -v p="$profile_name" -v f="${DELU_APP_FEATURES:-}" '/^Terminal=/ { print "X-Delu-Version=" v; print "X-Delu-Build-Profile=" p; if (f != "") print "X-Delu-Features=" f } { print }' platforms/linux/app.delu.pad.desktop > "$desktop"
 chmod 644 "$desktop"

@@ -58,7 +58,7 @@ One summary paragraph.
 Android is experimental. One line on where to get it and how to install it.
 ```
 
-- `<version>` is `X.Y.Z` or `X.Y.Z-beta.N`, and `<date>` is `YYYY-MM-DD`. A section ends at the next `## ` line. The text above the first one is the file's header. The newest section is first.
+- `<version>` is `X.Y.Z` (`X.Y.Z-beta.N` up to 0.3.0-beta.1), and `<date>` is `YYYY-MM-DD`. A section ends at the next `## ` line. The text above the first one is the file's header. The newest section is first.
 - Every paragraph and every entry is one line. Blank lines carry no meaning.
 - The summary paragraph is required and is at most 300 characters. A small release is this sentence and its entries. With one fix, the sentence is enough.
 - The groups are `New`, `Improved`, `Fixed` and `Technical`, each at most once, in this order. An empty group is left out.
@@ -83,8 +83,7 @@ used: share-link.md
 left out: toggles.md (few writers meet it)
 ```
 
-Over 25 entries, the ones that fewest writers meet go. When `0.2.0` ships, its section is written from the beta sections of CHANGELOG.md, joined as if the betas did not exist.
-
+Over 25 entries, the ones that fewest writers meet go.
 ## The check
 
 `cargo xtask guard changes` reads every file here and the newest section of CHANGELOG.md. In the release commit it also proves that every file was listed and deleted. It does not ask for a file: a branch without one passes.

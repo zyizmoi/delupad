@@ -2,7 +2,7 @@
 
 Thank you for testing Delupad. The beta runs on **macOS and Linux**. Android is experimental: it has an [`.apk` to install](#android-experimental). The Mac and Linux files are tester builds from outside the app stores (ad-hoc signed on Mac, not notarized), so your computer may ask you to confirm the first launch. That is expected.
 
-Your build stamp looks like `0.2.0-beta.3+20261217T0600Z`: the version, then the build time. It is in **Settings → About**. Include it in every bug report.
+Your build stamp looks like `0.4.0+20261230T0600Z`: the version, then the build time. Every version before 1.0.0 is a beta. It is in **Settings → About**. Include it in every bug report.
 
 ## Before you start
 
@@ -20,7 +20,7 @@ curl -fsSL https://delupad.app/install.sh | sh
 
 It downloads the current beta for your computer's chip from the latest GitHub release, checks the download against that release's `SHA256SUMS` file, refuses to run while Delupad is open, and installs it. It stops and installs nothing if any check fails. A curl download carries no quarantine flag, so macOS does not block the first launch. The build is still ad-hoc signed and not notarized.
 
-To install a particular release instead of the latest, set `DELU_BETA_TAG` to its tag (for example `v0.2.0-beta.3`) just before `sh`.
+To install a particular release instead of the latest, set `DELU_BETA_TAG` to its tag (for example `v0.4.0`) just before `sh`.
 
 **On macOS** the app goes into your Applications folder.
 

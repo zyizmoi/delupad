@@ -5,7 +5,7 @@
 #
 #   scripts/linux-build.sh                     x86_64 tarball and AppImage (the release download)
 #   scripts/linux-build.sh --arch aarch64      the same for arm64 Linux (native on this Mac)
-# A numbered beta (X.Y.Z-beta.N) is built with the app's `beta` feature (git sync locked) unless
+# A beta (every 0.x version) is built with the app's `beta` feature (git sync locked) unless
 # DELU_APP_FEATURES says otherwise (scripts/lib/channel.sh).
 #   scripts/linux-build.sh --profile test      fast no-LTO build; artefacts carry -test, never release
 #   scripts/linux-build.sh --preflight         image, free space and a cargo check; no artefacts
@@ -45,7 +45,7 @@ export PATH="$HOME/.cargo/bin:$PATH"
 . "$root/scripts/lib/build-paths.sh"
 # shellcheck source=lib/sync-server.sh
 . "$root/scripts/lib/sync-server.sh"
-if [ -z "${DELU_APP_FEATURES:-}" ] && numbered_beta "$root"; then
+if [ -z "${DELU_APP_FEATURES:-}" ] && is_beta "$root"; then
   export DELU_APP_FEATURES=beta
 fi
 
