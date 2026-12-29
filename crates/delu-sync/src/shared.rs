@@ -551,7 +551,10 @@ fn keep_theirs(
     if !phone.place(theirs, rel, Some(mine)) {
         // Saved here meanwhile: the next rescan looks at that text.
         phone.discard(theirs);
-        phone.discard(copy);
+        // Unless typed into already: then it is a note like any other.
+        if phone.stamp(copy) == Some(kept) {
+            phone.discard(copy);
+        }
         rep.kept += 1;
         return false;
     }
