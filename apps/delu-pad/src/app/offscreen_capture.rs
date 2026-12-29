@@ -901,7 +901,8 @@ fn grace_ahead() -> i64 {
 /// delu-ai, the page's neighbours; a `gated-` before a page draws it as a release does, with
 /// sync off; `-second-folder` after `join`, `recover-pasted` or `recovery` draws the sheet
 /// while another folder syncs),
-/// `DSYNC_SIZE` WxH (default 1100x820), `DSYNC_LOOK` light|dark (default dark).
+/// `DSYNC_SIZE` WxH (default 1100x820), `DSYNC_LOOK` light|dark (default dark), `DSYNC_TEXT`
+/// the system's text scale (default 1).
 #[test]
 #[ignore = "a picture tool, not a check: run it with cargo xtask shot dsync"]
 fn dsync_offscreen() {
@@ -932,6 +933,11 @@ fn dsync_offscreen() {
         })
         .unwrap_or((1100., 820.));
     let dark = std::env::var("DSYNC_LOOK").unwrap_or_else(|_| "dark".into()) != "light";
+    let text_scale: f32 = std::env::var("DSYNC_TEXT")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(1.);
+    crate::themes::set_system_text_scale(text_scale);
 
     let lib = delu_doc::test_dir::test_dir("delu-dsync-shot");
     std::fs::write(
@@ -980,6 +986,7 @@ fn dsync_offscreen() {
     });
     handle
         .update(&mut cx, |_, window, cx| {
+            window.debug_set_text_scale(text_scale);
             window.refresh();
             cx.notify();
         })

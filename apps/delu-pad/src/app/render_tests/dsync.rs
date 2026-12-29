@@ -2103,6 +2103,31 @@ mod restored_server {
         app.cx.run_until_parked();
     }
 
+    /// Large text stands the three drawings under each other: beside each other no column holds
+    /// the longest word, and it would break inside.
+    #[gpui::test]
+    fn the_drawing_on_a_phone_keeps_its_words_whole_at_large_text(cx: &mut TestAppContext) {
+        let _serial = serial_guard();
+        let mut app = App::open(cx);
+        open_sync_page(&mut app);
+        let names = ["delu-scene-This device", "delu-scene-Your sync server"];
+        for (scale, stacked) in [(1.0, false), (1.3, true), (2.0, true)] {
+            crate::themes::set_system_text_scale(scale);
+            app.cx
+                .update(|window, _| window.debug_set_text_scale(scale));
+            draw(app.cx, &app.ws, (411., 900.));
+            draw(app.cx, &app.ws, (411., 900.));
+            let [device, server] = names.map(|name| {
+                app.cx
+                    .debug_bounds(name)
+                    .unwrap_or_else(|| panic!("{scale}: {name} is drawn"))
+            });
+            assert_eq!(server.top() > device.bottom(), stacked, "{scale}");
+        }
+        crate::themes::set_system_text_scale(1.0);
+        app.cx.update(|window, _| window.debug_set_text_scale(1.0));
+    }
+
     #[gpui::test]
     fn the_first_input_after_a_minute_looks_for_changes(cx: &mut TestAppContext) {
         let _serial = serial_guard();

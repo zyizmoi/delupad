@@ -82,7 +82,28 @@ pub(super) fn scene(mode: Scene, phone: bool) -> AnyElement {
         }
         Scene::In(_) => "Your computer and your phone hold the same note",
     };
+    // Under three narrow columns large text would break inside its words: a phone then
+    // stands them under each other, the words beside each drawing.
+    let stacked = compact() && crate::themes::system_text_scale() > 1.1;
     let thing = |drawn: Div, name: SharedString, small: Option<&'static str>| {
+        let name = div()
+            .max_w_full()
+            .font_weight(FontWeight(650.))
+            .text_color(delu::color(Token::Ink))
+            .debug_selector(|| format!("delu-scene-{name}"))
+            .child(name);
+        let small = small.map(|words| div().text_color(delu::color(Token::Ink3)).child(words));
+        if stacked {
+            return div()
+                .w_full()
+                .flex()
+                .items_center()
+                .gap(px(14.))
+                .text_size(px(13.5))
+                .line_height(px(17.))
+                .child(drawn)
+                .child(div().flex_1().min_w_0().child(name).children(small));
+        }
         div()
             .flex_shrink_1()
             // A phone gives the server, whose small print has the longest word, the most.
@@ -100,22 +121,21 @@ pub(super) fn scene(mode: Scene, phone: bool) -> AnyElement {
             .text_size(px(if compact() { 13.5 } else { 12.5 }))
             .line_height(px(17.))
             .child(drawn.mb(px(8.)))
-            .child(
-                div()
-                    .max_w_full()
-                    .font_weight(FontWeight(650.))
-                    .text_color(delu::color(Token::Ink))
-                    .child(name),
-            )
-            .children(small.map(|words| div().text_color(delu::color(Token::Ink3)).child(words)))
+            .child(name)
+            .children(small)
     };
     let line = |open: bool| {
-        div()
-            .flex_1()
-            .min_w(px(8.))
-            .mt(px(if compact() { 24. } else { 34. }))
-            .border_t(px(1.66))
-            .border_color(delu::color(if open { Token::Rule3 } else { Token::Ink3 }))
+        let line = if stacked {
+            // Down the middle of the drawings.
+            div().h(px(20.)).my(px(6.)).ml(px(34.)).border_l(px(1.66))
+        } else {
+            div()
+                .flex_1()
+                .min_w(px(8.))
+                .mt(px(if compact() { 24. } else { 34. }))
+                .border_t(px(1.66))
+        };
+        line.border_color(delu::color(if open { Token::Rule3 } else { Token::Ink3 }))
             .when(open, |d| d.border_dashed())
     };
     let creating = mode == Scene::Creating;
@@ -153,6 +173,7 @@ pub(super) fn scene(mode: Scene, phone: bool) -> AnyElement {
         .w_full()
         .flex()
         .items_start()
+        .when(stacked, |d| d.flex_col())
         .py(px(8.))
         .when(asleep, |d| d.pt(px(28.)))
         .child(thing(drawing("laptop", false), mine.into(), None))
