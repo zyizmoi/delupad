@@ -4,40 +4,40 @@ What changed in Delupad for the people who write in it, newest first. The git hi
 
 ## 0.4.0 - 2026-12-30
 
-Delu Sync, now in beta, keeps your notes the same on Mac, Linux and Android, encrypted, through your own server. You can also use your own Google or OpenRouter key. Every version before 1.0.0 is a beta, so the number no longer says it.
+Delu Sync is here, in beta. It keeps your notes the same on Mac, Linux and Android, encrypted, through your own server. You can also use your own Google or OpenRouter key.
 
 ### New
 
-- **Delu Sync, in beta.** Keep notes the same across devices, encrypted, via your own Cloudflare account or server. Keep a backup. With no Linux keyring, sync lasts until you quit. <!-- only: mac linux android -->
-- **Use your own Google or OpenRouter key.** Both are now in Settings › Delu AI. OpenRouter has many models, some of them free; the list says which may keep your text. <!-- only: mac linux windows android -->
-- **Android: your notes can be files in Documents.** A new install asks where they live. There they stay if you remove Delupad, and it says when a change has not reached the folder. <!-- only: android -->
+- **Sync your notes between devices.** Delu Sync encrypts them, then keeps them in your Cloudflare account or on your own server. Keep a backup. On Linux without a keyring, it stops when you quit. <!-- only: mac linux android -->
+- **Use your own Google or OpenRouter key.** Add it in Settings › Delu AI. OpenRouter has many models, some free, and the list says which may keep your text. <!-- only: mac linux windows android -->
+- **Android: keep your notes in Documents.** A new install asks where they should live. In Documents they stay if you remove Delupad, which also tells you if a change hasn't reached the folder. <!-- only: android -->
 
 ### Improved
 
-- **An added folder opens at once.** Its page takes the place of a note from another folder, which is saved first.
-- **Check me tells you when it has nothing to ask.** The top bar says "nothing new" until you change the note. Before, the words were gone after a few seconds.
+- **A folder you add opens right away.** If a note from another folder is open, Delupad saves it first.
+- **Check me says when it has nothing to ask.** "Nothing new" stays in the top bar until you change the note. It used to vanish after a few seconds.
 
 ### Fixed
 
-- **Older text put back in an open note is no longer written over.** If another app or git restored what you last saved while the note was open, Delupad could save its newer view on top of it.
-- **Android: a letter typed right after a link closes is no longer lost.** Fast typing, or an attached keyboard, could drop it as the ]] turned into a link. <!-- only: android -->
-- **An open note you move to another main folder keeps its connections.** Before, Connections could say nothing was there, and the sidebar still named the old folder.
-- **The Graph draws a line between notes in two main folders.** A note elsewhere that a note here links to, or that links here, is a dot, its card and panel name its folder, and opening it takes you there.
-- **In a narrow window you can drag notes and folders again.** Open the sidebar and drag a row onto a folder with a mouse or trackpad. The sidebar stays open so you see where it went.
-- **Closing an old version shows the note as it is now.** A change made by another app while you were looking at History did not show until you touched the page.
-- **A note keeps the day it was made.** A note brought by git sync or by another tool that fills the folder could show the day it arrived as the day it was made, on every computer.
-- **A comment from a model on your computer stands only beside words it really quoted.** One that quotes words your note does not have is no longer shown.
-- **A card on a folder's page says when its note goes on.** A list that went on after the card's last line ended with no sign of it. It now ends in "…".
-- **Folders keep one order the first time you open a library.** Folders with pinned notes that have the same time on disk could stand in a chance order. They now stand by name.
-- **A screen reader keeps your note while Connections is open.** In a narrow window it used to lose the note until you clicked in it or closed Connections.
-- **On a phone on its side, Connections cuts no line in half.** The last line of the note you opened it from is shown whole, or not until you scroll to it.
-- **What's new names only what your device has.** The phone and the browser listed features of computers, such as AI on your own computer. <!-- only: android web -->
+- **Delupad no longer overwrites text another app brought back.** If another app or git restored the last saved version of an open note, Delupad could save its newer copy over it.
+- **Android: typing right after a link keeps every letter.** Fast typing, or a keyboard attached to the phone, could lose the letter after the ]]. <!-- only: android -->
+- **An open note keeps its connections when you move it to another main folder.** Connections could come up empty, and the sidebar still showed the old folder.
+- **The Graph shows links between main folders.** A linked note from another folder is now a dot, and its card names the folder. Open it to go there.
+- **You can drag notes and folders in a narrow window again.** Open the sidebar and drag a row onto a folder with a mouse or trackpad.
+- **Closing an old version shows the latest text.** If another app changed the note while you were in History, you didn't see it until you touched the page.
+- **Notes keep the day they were made.** A note that came in through git sync or another tool could show the day it arrived instead.
+- **Delu drops comments with made-up quotes.** If a model on your computer quotes words your note doesn't have, you no longer see that comment.
+- **Cards show when a list goes on.** A list that is cut off at the end of a card now ends in "…".
+- **Folders open in the same order every time.** On first opening a library, folders with pinned notes could come in a random order if their times matched. Now they sort by name.
+- **Screen readers stay on your note while Connections is open.** In a narrow window they lost it until you clicked in the note or closed Connections.
+- **Connections no longer cuts a line in half on a sideways phone.** It happened to the last visible line of the note you opened it from.
+- **What's new lists only what your device has.** Phones and browsers were shown computer features, such as AI on your own computer. <!-- only: android web -->
 
 ### Technical
 
-- **Delupad no longer stops for a moment when you pause typing in a long note with comments.** Dropping words in a very long note stutters much less, too.
+- **Long notes with comments no longer hang for a moment when you pause typing.** Dragging words around a very long note stutters much less, too.
 
-Android is experimental. Its .apk is on the release page beside the Mac and Linux files, and the tester guide says how to install it.
+Android is experimental. Download the .apk from the release page. The tester guide says how to install it.
 
 ## 0.3.0-beta.1 - 2026-12-26
 
