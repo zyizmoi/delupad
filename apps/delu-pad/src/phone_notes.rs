@@ -316,6 +316,7 @@ impl Workspace {
                 true,
             ),
         };
+        let new = found.is_none();
         let dir = if found.is_some() {
             dir
         } else {
@@ -338,7 +339,7 @@ impl Workspace {
                 )
                 .on_click(cx.listener(move |w, _, window, cx| {
                     if choose {
-                        w.choose_folder_for(dir.clone(), window, cx);
+                        w.choose_folder_for(dir.clone(), new, window, cx);
                     } else {
                         platform::retry();
                     }
@@ -363,9 +364,21 @@ impl Workspace {
         Some(strip.into_any_element())
     }
 
-    /// Gives the library whose mirror is `mirror` the folder the person picks now.
-    fn choose_folder_for(&mut self, mirror: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
-        platform::start_picker_at(DOCUMENTS_START);
+    /// Gives the library whose mirror is `mirror` the folder the person picks now. Notes that never
+    /// had one are offered `Documents/Delupad/notes`, as on the first page; one that was lost is
+    /// looked for from Documents.
+    fn choose_folder_for(
+        &mut self,
+        mirror: PathBuf,
+        new: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        platform::start_picker_at(if new && platform::make_notes_folder() {
+            NOTES_START
+        } else {
+            DOCUMENTS_START
+        });
         let asked = pick_tree(cx);
         let bg = cx.background_executor().clone();
         cx.spawn_in(window, async move |this, cx| {
