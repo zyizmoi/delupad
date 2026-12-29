@@ -26,6 +26,12 @@ new device sends anything. Pairing is by typed digits, not by QR.
 | Lost key | The same row, then Join, Use key or Turn off |
 | Remove, turn off, delete | What stops, what stays. Deleting can be undone for 7 days |
 
+## While sync runs
+
+- A server that has synced before and does not answer is said so ("Can't reach …") after one
+  try. Only an address that no round has finished against is asked again for a minute: a new
+  Cloudflare address can answer "not found" at first.
+
 ## Words
 
 "Synced copy", "added", "invite", "8 digits", "safety code", "setup password", "recovery key".

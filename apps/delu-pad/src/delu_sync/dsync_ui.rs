@@ -161,6 +161,7 @@ fn bind_copy(
         }
         q.delu_vault_id = vault_id.to_string();
         q.delu_vault_origin = origin;
+        q.delu_last_sync_secs = 0;
         half = super::setup_ui::end_half(q);
     });
     half
@@ -178,6 +179,7 @@ pub(super) fn unbind(q: &mut prefs::SyncPrefs) {
     q.delu_vault_id = String::new();
     q.delu_root = String::new();
     q.delu_vault_origin = String::new();
+    q.delu_last_sync_secs = 0;
 }
 
 /// A server the sheet is for and the person cannot change.
@@ -3884,6 +3886,7 @@ impl Workspace {
                                 }
                                 q.delu_vault_id = vault_id.to_string();
                                 q.delu_vault_origin = origin;
+                                q.delu_last_sync_secs = 0;
                                 q.delu_enabled = false;
                                 q.delu_consent_pending = 1;
                                 q.delu_starting_over.clear();

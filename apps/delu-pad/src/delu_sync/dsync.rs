@@ -1175,7 +1175,7 @@ pub(crate) struct Ports {
 impl Default for Ports {
     fn default() -> Self {
         #[cfg(not(target_family = "wasm"))]
-        let http = crate::delu_egress::sync_http();
+        let http = crate::delu_egress::sync_http(address_is_new);
         #[cfg(target_family = "wasm")]
         let http = crate::delu_egress::sync_http_web();
         Self {
@@ -1826,6 +1826,7 @@ pub(crate) fn clear_dead_vault_binding(p: &mut prefs::SyncPrefs) {
     p.delu_root = String::new();
     p.delu_vault_origin = String::new();
     p.delu_line = None;
+    p.delu_last_sync_secs = 0;
 }
 
 /// Deletes every sync-state key belonging to `vault_id` (cursor, scan,
@@ -1888,6 +1889,12 @@ impl From<&RoundError> for DeluFailure {
             RoundError::Engine(e) => failure_of_engine(e),
         }
     }
+}
+
+/// Only a server no round has finished against may be a Cloudflare address that is still
+/// starting. One that has worked and does not answer now is said so after one try.
+pub(crate) fn address_is_new() -> bool {
+    prefs::get().delu_last_sync_secs == 0
 }
 
 /// One sync round over the library at `root`: pull and merge under the
@@ -3767,6 +3774,32 @@ mod flow_tests {
         }
     }
 
+    /// Only an address that has never answered is waited for: once a round has finished, a
+    /// server that does not answer is asked once, and turning sync off or losing the copy makes
+    /// the next address new again.
+    #[test]
+    fn a_server_that_has_synced_here_is_not_waited_for() {
+        let h = Harness::new(CreationGate::Open);
+        let starting = Arc::new(StillStarting {
+            server: h.http.clone(),
+            asked: Mutex::new(0),
+        });
+        let http =
+            crate::delu_egress::waits_for_the_address(starting.clone(), super::address_is_new);
+        let ask = || {
+            *starting.asked.lock().unwrap() = 0;
+            let request = HttpRequest::new(delu_ports::HttpMethod::Get, "https://a.test/v1/x");
+            let answer = futures::executor::block_on(http.send(request)).expect("answer");
+            (answer.status, *starting.asked.lock().unwrap())
+        };
+        prefs::update(|p| p.delu_last_sync_secs = 0).expect("save");
+        assert_eq!(ask().1, 3, "a new address is asked again");
+        prefs::update(|p| p.delu_last_sync_secs = 1).expect("save");
+        assert_eq!(ask(), (404, 1), "one that has worked is asked once");
+        prefs::update(super::clear_dead_vault_binding).expect("save");
+        assert_eq!(ask().1, 3, "what follows it is a new one");
+    }
+
     /// What follows "Done" on a new server: the library is made, the first files go up and a
     /// second device joins.
     #[test]
@@ -3796,7 +3829,7 @@ mod flow_tests {
         assert_eq!(failure_of_client(&error, false), DeluFailure::Unreachable);
 
         // Through the app's wait, nothing fails.
-        let http = crate::delu_egress::waits_for_the_address(Arc::new(starting()));
+        let http = crate::delu_egress::waits_for_the_address(Arc::new(starting()), || true);
         let http = http.as_ref();
         {
             let mut client = a.client_via(http, &h.clock, &mut rng_a, None, "alpha");

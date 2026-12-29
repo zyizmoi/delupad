@@ -172,8 +172,8 @@ impl LlmClient for NoProvider {
 /// own consent sheet and sends only encrypted envelopes after the person
 /// turns it on — the AI draft gate does not apply to it.
 #[cfg(not(target_family = "wasm"))]
-pub(crate) fn sync_http() -> HttpArc {
-    waits_for_the_address(lazy_http())
+pub(crate) fn sync_http(address_is_new: fn() -> bool) -> HttpArc {
+    waits_for_the_address(lazy_http(), address_is_new)
 }
 
 /// `inner`, for a sync server whose address may still be starting. Cloudflare answers a new
@@ -181,14 +181,16 @@ pub(crate) fn sync_http() -> HttpArc {
 /// minute after it first answered well. Nothing reached the server then, so the same request
 /// goes again after a growing pause, about a minute in all. A server that is gone answers the
 /// same page, so the requests are few. Any other answer, our server's own 404 too, is passed on.
+/// It waits only while `address_is_new` says so: a server that has worked and is gone now is
+/// said to be gone after one request.
 /// Not on the web: the browser keeps a page without CORS headers from the app.
 #[cfg(not(target_family = "wasm"))]
-pub(crate) fn waits_for_the_address(inner: HttpArc) -> HttpArc {
-    Arc::new(WaitsForTheAddress(inner))
+pub(crate) fn waits_for_the_address(inner: HttpArc, address_is_new: fn() -> bool) -> HttpArc {
+    Arc::new(WaitsForTheAddress(inner, address_is_new))
 }
 
 #[cfg(not(target_family = "wasm"))]
-struct WaitsForTheAddress(HttpArc);
+struct WaitsForTheAddress(HttpArc, fn() -> bool);
 
 /// The pauses before a new sync server is asked again, in seconds. A request the address does
 /// not serve yet waits them here (milliseconds in tests); "Turn on sync" waits them for the
@@ -214,6 +216,9 @@ fn not_served_yet(response: &HttpResponse) -> bool {
 impl HttpClient for WaitsForTheAddress {
     fn send(&self, request: HttpRequest) -> PortFuture<'_, Result<HttpResponse, PortError>> {
         Box::pin(async move {
+            if !(self.1)() {
+                return self.0.send(request).await;
+            }
             for pause in ADDRESS_PAUSES {
                 let response = self.0.send(request.clone()).await?;
                 if !not_served_yet(&response) {
@@ -230,6 +235,9 @@ impl HttpClient for WaitsForTheAddress {
         progress: delu_ports::ProgressReporter,
     ) -> PortFuture<'_, Result<HttpResponse, PortError>> {
         Box::pin(async move {
+            if !(self.1)() {
+                return self.0.send_with_progress(request, progress).await;
+            }
             for pause in ADDRESS_PAUSES {
                 let response = self
                     .0
@@ -818,7 +826,8 @@ mod tests {
         let ask = |pages| {
             let (url, asked) = starting_server(pages);
             let request = HttpRequest::new(delu_ports::HttpMethod::Get, url);
-            let answer = futures::executor::block_on(sync_http().send(request)).expect("answer");
+            let answer =
+                futures::executor::block_on(sync_http(|| true).send(request)).expect("answer");
             let body = String::from_utf8_lossy(&answer.body).into_owned();
             (body, asked.load(Ordering::SeqCst))
         };
@@ -895,7 +904,7 @@ mod tests {
             ("model lists and update check", models_http()),
             ("sign-in", oauth_http()),
             ("model download", model_http()),
-            ("sync", sync_http()),
+            ("sync", sync_http(|| true)),
         ]
     }
 
