@@ -106,6 +106,7 @@ The [sync server guide](../sync-server.md) says more.
 
 **Known:**
 
+- An edit goes out two minutes after you stop writing, or when you leave the app. The other device takes it in when you come back to it. **Sync now** does both at once.
 - On Linux, an edit still unsent when you quit goes out at the next start.
 - The server keeps old versions of your notes, so it fills up over months. When it is full, your notes stay on your devices and Delupad offers a new copy.
 - After you move to a new server or a new copy, a note changed on two devices can come twice in one note. Both texts are there; delete the one you do not want.
