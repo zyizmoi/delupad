@@ -20,14 +20,15 @@ The data format has its own number, the epoch in `.delu/format.json` (`crates/de
 
 ## Channels
 
+Every 0.x version is a beta. 1.0.0 is the first stable release, so a 0.x number carries no `-beta` (up to `0.3.0-beta.1` it did).
+
 | Channel | Version | Key inside | Distribution |
 | --- | --- | --- | --- |
-| stable | `0.2.0` | none | the tag `v0.2.0`; a GitHub release is made by hand |
-| alpha | `0.2.0-alpha.1` | a personal provider key | local only: never uploaded, hosted or put in a feed |
-| beta | `0.2.0-beta.1` | none, ever | the only hosted channel: macOS and Linux builds as one GitHub Release, installed with the [tester guide](../beta/tester-guide.md)'s one-line installer |
-| nightly | `0.2.0-nightly.20261204` | none | a scheduled build of the web app and the macOS bundle; it publishes nothing |
+| beta | `0.4.0` | none, ever | the only hosted channel: macOS, Linux and Android builds as one GitHub Release, installed with the [tester guide](../beta/tester-guide.md)'s one-line installer |
+| alpha | `0.5.0-alpha.1` | a personal provider key | local only: never uploaded, hosted or put in a feed |
+| nightly | `0.4.0-nightly.20261204` | none | a scheduled build of the web app and the macOS bundle; it publishes nothing |
 
-Alpha and beta are numbered pre-releases of the next minor with separate counters, so `alpha.9` < `beta.1` < `0.2.0`. A build with the embedded key is alpha and stays off every host. Test builds installed on a device are no channel: they keep the plain build stamp and no tag.
+The packaging scripts give every 0.x build the app's `beta` feature, which keeps unfinished parts off (`scripts/lib/channel.sh`). An alpha is a numbered pre-release of the next minor. A build with the embedded key is alpha and stays off every host. Test builds installed on a device are no channel: they keep the plain build stamp and no tag.
 
 ## The build stamp
 

@@ -21,9 +21,7 @@
 #                                       alias --format apk|aab --variant debug|release [--personal] [--unsigned]
 #   scripts/version.sh validate V       refuse a version a release cannot take
 #   scripts/version.sh set X.Y.Z[-alpha.N|-beta.N]   rewrite every copy of the version, then run check
-#   scripts/version.sh owner-next [--alpha|--beta]
-#                                       the next owner-release version on a channel (alpha by
-#                                       default): the next minor's next numbered pre-release,
+#   scripts/version.sh owner-next       the next alpha: the next minor's next numbered pre-release,
 #                                       computed from the v* tags (0.2.0-alpha.1)
 #                                       (docs/development/versioning.md)
 #   scripts/version.sh check            fail if any copy differs from the source (cargo xtask guard version, the CI drift check)
@@ -346,23 +344,16 @@ core_gt() {
 }
 
 # The next owner-release version on a channel (docs/development/versioning.md, "Owner releases"):
-# every build delivered for the owner or to beta testers is a numbered pre-release of the
-# next minor, so the tags alone decide it. Two channels share the minor line with separate
-# counters: alpha (the owner's own devices, embedded key; the default) and beta (beta
-# testers, no key). SemVer orders them alpha.N < beta.N < the stable core. A pre-release line
-# whose core already has a stable tag is finished and never reused; within a live line the
-# existing tags win over the source version, except a hand-set source version of the requested
-# channel ahead of every tag, which is used as it is. With no live line the base is the higher of
+# an alpha (the owner's own devices, embedded key) is a numbered pre-release of the next minor, so
+# the tags alone decide it. What testers get has a plain version, which the maintainer picks. A
+# pre-release line whose core already has a plain tag is finished and never reused; within a live
+# line the existing tags win over the source version, except a hand-set alpha source version
+# ahead of every tag, which is used as it is. With no live line the base is the higher of
 # the latest stable tag and a hand-set untagged stable source, and its minor grows.
 owner_next() {
   local channel=alpha src src_core stable='' live_core='' chan_core='' chan_n=0
   local tag ver tcore suffix chan bn n=0 target='' base major minor _
-  if (( $# > 1 )); then die "usage: version.sh owner-next [--alpha|--beta]"; fi
-  case ${1:-} in
-    '' | --alpha) channel=alpha ;;
-    --beta) channel=beta ;;
-    *) die "owner-next: unknown channel '${1:-}' (want --alpha or --beta)" ;;
-  esac
+  if (( $# > 0 )); then die "usage: version.sh owner-next"; fi
   src=$(source_version)
   validate "$src"
   src_core=$(core_of "$src")

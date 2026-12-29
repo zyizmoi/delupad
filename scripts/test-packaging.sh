@@ -91,29 +91,29 @@ hasnt() { if grep -q -- "$1" "$CALLS"; then fail "$2: '$1' in: $(tr '\n' ' ' < "
 stamp() { echo "DELU_STAMP=$1+20260102T0304Z.abc1234"; }
 
 # --- the Linux release build and the Flatpak -----------------------------------------------------
-version 0.2.0-beta.3
+version 0.4.0
 for args in "" "--release"; do
   # shellcheck disable=SC2086 # no argument, or one word
   built -- scripts/linux-flatpak.sh $args
-  has "$(stamp 0.2.0-beta.3)" "linux-flatpak.sh $args"
-  has DELU_APP_FEATURES=beta "linux-flatpak.sh $args on a numbered beta"
+  has "$(stamp 0.4.0)" "linux-flatpak.sh $args"
+  has DELU_APP_FEATURES=beta "linux-flatpak.sh $args on a beta"
 done
 pass "linux-flatpak.sh with no flag or --release builds the release bundle, with the beta feature"
 built -- scripts/linux-build.sh
-has DELU_APP_FEATURES=beta "linux-build.sh on a numbered beta"
+has DELU_APP_FEATURES=beta "linux-build.sh on a beta"
 built DELU_APP_FEATURES=dev-proxy -- scripts/linux-build.sh
 has DELU_APP_FEATURES=dev-proxy "a caller's features"
-for v in 0.2.0 0.2.0-alpha.1; do
+for v in 1.0.0 0.2.0-alpha.1; do
   version $v
   built -- scripts/linux-build.sh
   has "$(stamp $v)" "linux-build.sh $v"
   hasnt DELU_APP_FEATURES "linux-build.sh $v"
 done
-version 0.2.0-beta.3
+version 0.4.0
 built DELU_PRERELEASE=nightly.20260102 -- scripts/linux-build.sh
 hasnt DELU_APP_FEATURES "a nightly from a beta tree"
-pass "linux-build.sh adds the beta feature to a numbered beta only, and keeps a caller's"
-version 0.2.0
+pass "linux-build.sh adds the beta feature to a beta only, and keeps a caller's"
+version 1.0.0
 built -- scripts/linux-build.sh
 has DELU_SYNC_SERVER_DIR=/sync-server "a normal Linux build"
 grep -q '/crates/delu-sync-server/build:/sync-server:ro$' "$CALLS" || fail "linux-build.sh does not mount the server it built: $(cat "$CALLS")"
@@ -129,13 +129,13 @@ grep -q 'do not match its SHA256SUMS' "$work/out.log" || fail "no reason for the
 built NO_WORKER_BUILD=1 -- scripts/linux-build.sh
 hasnt . "a server that cannot be built"
 grep -q 'could not be built' "$work/out.log" || fail "no reason for the stop: $(tail -3 "$work/out.log")"
-version 0.2.0-beta.3
+version 0.4.0
 built -- scripts/linux-build.sh
 has DELU_APP_FEATURES=beta "a beta Linux build"
 has DELU_SYNC_SERVER_DIR=/sync-server "a beta Linux build"
 pass "linux-build.sh mounts a checked sync server into a build, betas too, and stops without one"
 
-# --- --reuse-binary: only a tarball of this build, and a numbered beta's with the beta feature ----
+# --- --reuse-binary: only a tarball of this build, and a beta's with the beta feature ----
 # The real package-linux.sh makes the tarballs, with stand-ins for the Linux tools around it.
 pack=$work/pack
 mkdir -p "$pack/platforms/linux" "$pack/scripts" "$pack/target/dist" "$pack/bin" "$pack/apps/delu-pad/assets/branding"
@@ -166,33 +166,33 @@ refused() {
   grep -q -- "$2" "$work/out.log" || fail "$1: no '$2' in: $(tail -3 "$work/out.log")"
 }
 : >"$CALLS.server"
-tarball 0.2.0 abc1234
+tarball 1.0.0 abc1234
 server "$CALLS.server" "package-linux.sh" crates/delu-sync-server/build
 : >"$CALLS.server"
-tarball 0.2.0-beta.3 abc1234 DELU_APP_FEATURES=beta
+tarball 0.4.0 abc1234 DELU_APP_FEATURES=beta
 server "$CALLS.server" "package-linux.sh, beta" crates/delu-sync-server/build
 pass "package-linux.sh builds with a sync server, a beta too"
 rm -rf "$repo/target/dist/linux"
-version 0.2.0-beta.3
+version 0.4.0
 mkdir -p "$repo/target/dist/linux"
-tarball 0.2.0-beta.2 abc1234 DELU_APP_FEATURES=beta
-tarball 0.2.0-beta.3 0ld5678 DELU_APP_FEATURES=beta
+tarball 0.3.9 abc1234 DELU_APP_FEATURES=beta
+tarball 0.4.0 0ld5678 DELU_APP_FEATURES=beta
 built -- scripts/linux-flatpak.sh --reuse-binary
 refused "a tarball of another version or commit" "no tarball of this build"
-tarball 0.2.0-beta.3 abc1234
+tarball 0.4.0 abc1234
 built -- scripts/linux-flatpak.sh --reuse-binary
-refused "a numbered beta's tarball without the beta feature" "without the beta feature"
-tarball 0.2.0-beta.3 abc1234 DELU_APP_FEATURES=beta
+refused "a beta's tarball without the beta feature" "without the beta feature"
+tarball 0.4.0 abc1234 DELU_APP_FEATURES=beta
 built -- scripts/linux-flatpak.sh --reuse-binary
-reused '0.2.0-beta.3+20260101T0000Z.abc1234-x86_64' || fail "this build's beta tarball was not reused: $(tail -3 "$work/out.log")"
+reused '0.4.0+20260101T0000Z.abc1234-x86_64' || fail "this build's beta tarball was not reused: $(tail -3 "$work/out.log")"
 rm -rf "$repo/target/dist/linux"
 mkdir -p "$repo/target/dist/linux"
-version 0.2.0
-tarball 0.2.0 abc1234
+version 1.0.0
+tarball 1.0.0 abc1234
 built -- scripts/linux-flatpak.sh --reuse-binary
-reused '0.2.0+20260101T0000Z.abc1234-x86_64' || fail "a plain version's tarball was not reused: $(tail -3 "$work/out.log")"
+reused '1.0.0+20260101T0000Z.abc1234-x86_64' || fail "a plain version's tarball was not reused: $(tail -3 "$work/out.log")"
 rm -rf "$repo/target/dist/linux"
-pass "linux-flatpak.sh --reuse-binary takes only this build's tarball, with the beta feature on a numbered beta"
+pass "linux-flatpak.sh --reuse-binary takes only this build's tarball, with the beta feature on a beta"
 
 # --- the Mac package (scripts/release.sh) ---------------------------------------------------------
 # A checkout of its own, tagged, so the signed path runs too. cargo records the build and stops it.
@@ -237,17 +237,17 @@ release() {
 }
 beta_build() { grep -q -- '--features beta$' "$CALLS" || fail "$1: no beta feature in: $(cat "$CALLS")"; }
 plain_build() { if grep -q -- '--features' "$CALLS"; then fail "$1: $(cat "$CALLS")"; fi; }
-tagged 0.2.0-beta.3
+tagged 0.4.0
 release -
-beta_build "release.sh, ad-hoc, on a numbered beta"
+beta_build "release.sh, ad-hoc, on a beta"
 release "Developer ID Application: nobody"
-beta_build "release.sh, signed, on a numbered beta"
+beta_build "release.sh, signed, on a beta"
 release - DELU_PRERELEASE=nightly.20260102
 plain_build "a nightly from a beta tree"
-tagged 0.2.0
+tagged 1.0.0
 release -
 plain_build "a plain version"
-pass "release.sh builds a numbered beta with the beta feature"
+pass "release.sh builds a beta with the beta feature"
 release -
 server "$CALLS.server" "release.sh" crates/delu-sync-server/build
 release "Developer ID Application: nobody"
@@ -255,7 +255,7 @@ server "$CALLS.server" "release.sh, signed" crates/delu-sync-server/build
 # A beta carries the server, built from its own commit: one left over from another commit is refused.
 (cd "$mac" && scripts/sync-worker-build.sh)
 mv "$mac/crates/delu-sync-server/build" "$work/older"
-tagged 0.2.0-beta.4
+tagged 0.4.1
 release -
 server "$CALLS.server" "release.sh, beta" crates/delu-sync-server/build
 [ "$(cat "$mac/crates/delu-sync-server/build/COMMIT")" = "$(git -C "$mac" rev-parse HEAD)" ] \
@@ -437,17 +437,14 @@ if worker 'panic at /Users/someone/.cargo/registry/src/y/src/z.rs'; then fail "s
 [ ! -e "$made/crates/delu-sync-server/build/SHA256SUMS" ] || fail "sync-worker-build.sh listed a server with a /Users path"
 pass "sync-worker-build.sh records the commit and lists no server that names a build-machine path"
 
-# --- beta packages keep the number ----------------------------------------------------------------
-for pair in "0.2.0-beta.3 0.2.0-beta.3 none" "0.1.0 0.1.0-beta beta"; do
-  read -r source named prerelease <<<"$pair"
-  version "$source"
-  built -- scripts/beta-linux.sh
-  has "$(stamp "$named")" "beta-linux.sh at $source"
-  has DELU_APP_FEATURES=beta "beta-linux.sh at $source"
-  built -- scripts/beta-mac.sh
-  has "prerelease=$prerelease" "beta-mac.sh at $source"
-done
-pass "beta-linux.sh and beta-mac.sh keep a numbered beta's number and mark a plain version"
+# --- beta packages carry the plain version ---------------------------------------------------------
+version 0.4.0
+built -- scripts/beta-linux.sh
+has "$(stamp 0.4.0)" "beta-linux.sh"
+has DELU_APP_FEATURES=beta "beta-linux.sh"
+built -- scripts/beta-mac.sh
+has "prerelease=none" "beta-mac.sh"
+pass "beta-linux.sh and beta-mac.sh stamp a beta with its plain version"
 
 # --- the Mac binary's linked libraries ------------------------------------------------------------
 # release.sh runs mac_links_ok on the app and the delu tool before signing; the check runs here with a
@@ -503,22 +500,22 @@ apk() {
     zsh "$repo/scripts/android-build.sh" --preflight >"$work/out.log" 2>&1 || true
 }
 runs() { grep -q -- "$1\$" "$CALLS" || fail "$2: no '$1' in: $(cat "$CALLS") / $(tail -3 "$work/out.log")"; }
-version 0.2.0-beta.3
+version 0.4.0
 apk release
-runs "--features beta" "a numbered beta's release APK"
+runs "--features beta" "a beta's release APK"
 apk debug
-hasnt beta "a numbered beta's debug APK"
+hasnt beta "a beta's debug APK"
 apk debug DELU_APP_FEATURES=beta
 runs ",beta" "a debug APK asked for the beta feature, beside its own"
 apk release DELU_APP_FEATURES=nonsense
 hasnt ndk "a feature the APK does not take"
-version 0.2.0
+version 1.0.0
 apk release
 runs "--locked" "a plain release APK"
 hasnt -features "a plain release APK"
 apk release DELU_APP_FEATURES=beta
 runs "--features beta" "a plain version asked for the beta feature"
-pass "android-build.sh takes the beta feature, and a numbered beta's release APK has it"
+pass "android-build.sh takes the beta feature, and a beta's release APK has it"
 : > "$CALLS.flags"
 apk release
 tr '\037' '\n' < "$CALLS.flags" | grep -q -- "--remap-path-prefix=$(cd "$repo" && pwd -P)=/delupad" || fail "android-build.sh does not remap the workspace: $(cat "$CALLS.flags")"
@@ -545,7 +542,7 @@ cp "$root/platforms/linux/package-appimage.sh" "$root/platforms/linux/app.delu.p
   "$root/platforms/linux/AppRun" "$img/platforms/linux/"
 cp "$root/scripts/lib/no-key-scan.sh" "$root/scripts/lib/build-paths.sh" "$img/scripts/lib/"
 cp "$root/scripts/version.sh" "$img/scripts/"
-printf '[workspace.package]\nversion = "0.2.0-beta.3"\n' > "$img/Cargo.toml"
+printf '[workspace.package]\nversion = "0.4.0"\n' > "$img/Cargo.toml"
 : > "$img/LICENSE"; : > "$img/THIRD_PARTY_NOTICES.md"; : > "$img/THIRD_PARTY.md"
 printf '#!/bin/sh\nexec "%s" "$@"\n' "$root/scripts/xtask.sh" > "$img/scripts/xtask.sh"
 : > "$img/target/debug/xtask"

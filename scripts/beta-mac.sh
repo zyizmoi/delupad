@@ -10,10 +10,6 @@
 # SIGNING_IDENTITY must stay unset or "-": a real identity would notarize and publish-track a
 # package that is meant to stay an unsigned tester build.
 set -euo pipefail
-# A plain version is stamped X.Y.Z-beta, so the artefacts
-# (delu-pad-0.1.0-beta+<stamp>-macos-<arch>-unsigned.dmg) and the About stamp can never be
-# mistaken for a plain ad-hoc CI package built from the same commit; a numbered beta keeps its
-# number. Same rule as beta-linux.sh (lib/channel.sh).
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 if [ -n "${SIGNING_IDENTITY:-}" ] && [ "$SIGNING_IDENTITY" != - ]; then
   echo "beta-mac.sh: SIGNING_IDENTITY is set to a real identity; the beta package is ad-hoc signed only (unset it, or set it to -)" >&2
@@ -28,7 +24,4 @@ if [ "${WITH_UPDATER:-0}" = 1 ]; then
 fi
 export WITH_UPDATER=0
 export DELU_APP_FEATURES=beta
-# shellcheck source=lib/channel.sh
-. scripts/lib/channel.sh
-mark_beta .
 exec scripts/release.sh

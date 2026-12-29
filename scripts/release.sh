@@ -109,11 +109,11 @@ if [ -n "${DELU_APP_FEATURES:-}" ]; then
   esac
   echo "release.sh: DELU_APP_FEATURES=$DELU_APP_FEATURES (beta tester package, ad-hoc signed)"
 fi
-# A numbered beta (X.Y.Z-beta.N) is the beta package whoever builds it, signed or not: git sync is
+# A beta (every 0.x version) is the beta package whoever builds it, signed or not: git sync is
 # locked and Delu Sync is marked Beta (scripts/lib/channel.sh), as in the Linux and Android builds.
-if [ -z "${DELU_APP_FEATURES:-}" ] && numbered_beta "$root"; then
+if [ -z "${DELU_APP_FEATURES:-}" ] && is_beta "$root"; then
   export DELU_APP_FEATURES=beta
-  echo "release.sh: DELU_APP_FEATURES=beta (numbered beta: git sync locked)"
+  echo "release.sh: DELU_APP_FEATURES=beta (beta: git sync locked)"
 fi
 if [ -n "${DELU_APP_FEATURES:-}" ]; then
   feature_args=(--features "$DELU_APP_FEATURES")
