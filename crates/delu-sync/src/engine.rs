@@ -1020,6 +1020,40 @@ pub async fn listed_devices(
     Ok(state.roster)
 }
 
+/// The head a device signs into the invite of the next one (sync-clearing.md
+/// §5): the newest it has pinned, which the new device then has to be shown.
+/// One that has synced nothing yet gives the one it has. A head saved of a
+/// history from before the last removal is left behind with it, and a new
+/// device may not be able to tell: then the root of the new one.
+///
+/// # Errors
+/// [`ClientError::NotSyncedYet`] when this device has none of them (one back by
+/// the recovery key, before its first round), [`ClientError::Port`] when the
+/// state store does not answer, [`ClientError::BadResponse`] for saved state
+/// that does not decode.
+pub async fn approver_head(
+    state_store: &(dyn SyncStateStore + Send + Sync),
+    session: &VaultSession,
+) -> Result<BlobId, ClientError> {
+    let saved = match state_store.get(&state_key(session.vault_id)).await? {
+        Some(bytes) => {
+            let state: SyncState =
+                serde_json::from_slice(&bytes).map_err(|_| ClientError::BadResponse)?;
+            (state.version == STATE_VERSION)
+                .then_some(state)
+                .and_then(|state| Some((state.head?, state.history)))
+        }
+        None => None,
+    };
+    let Some((head, history)) = saved else {
+        return session.head_manifest_id.ok_or(ClientError::NotSyncedYet);
+    };
+    match session.trust.history {
+        Some(start) if history < start.epoch => Ok(start.root.blob_id),
+        _ => head.parse().map_err(|_| ClientError::BadResponse),
+    }
+}
+
 /// The one key that is not a vault's: see `SyncEngine::mark_path`.
 const MARK_NAME_KEY: &str = "folder-mark-name";
 
@@ -2808,11 +2842,12 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
     /// has not seen stops being a base for every file that differs in it, so
     /// those are treated as when joining: both kept, nothing deleted. What
     /// this device had written under a removed device's change is put back
-    /// first (§7.2).
+    /// first (§7.2). `older` is what was read of the old history.
     async fn switch_history(
         &mut self,
         state: &mut SyncState,
         graph: &BTreeMap<String, GraphManifest>,
+        older: &[String],
         root: &GraphManifest,
     ) -> Result<(), EngineError> {
         let Some(start) = self.session.trust.history else {
@@ -2838,7 +2873,11 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         state.unread_in_a_row = 0;
         state.manifest_ids.retain(|id| graph.contains_key(id));
         state.history = start.epoch;
-        state.head = Some(start.root.blob_id.to_string());
+        // A pin of the new history stays, also one newer than the root: a
+        // server that does not show it has gone back (sync-clearing.md §5).
+        if state.head.as_ref().is_none_or(|pin| older.contains(pin)) {
+            state.head = Some(start.root.blob_id.to_string());
+        }
         state.since_snapshot = 0;
         self.save_state(state).await
     }
@@ -5208,7 +5247,8 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         // A removal started a new history: what was taken from the old one
         // stays in the notes, and is this device's to merge or send.
         if let Some(root) = &new_history {
-            self.switch_history(&mut state, &graph, root).await?;
+            self.switch_history(&mut state, &graph, &behind, root)
+                .await?;
             old_snapshot.clone_from(&state.snapshot);
         }
         report.pulled = new_rows;

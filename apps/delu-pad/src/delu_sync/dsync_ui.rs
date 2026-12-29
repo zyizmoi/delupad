@@ -3095,16 +3095,17 @@ impl Workspace {
                     .load_session(vault_id)
                     .await?
                     .ok_or(delu_sync::client::ClientError::BadResponse)?;
-                let head = super::dsync::approver_head(&session)?;
+                let state = super::dsync::platform_state_store();
+                let head = delu_sync::engine::approver_head(&state, &session).await?;
                 let invite = client.open_pairing(&session).await?;
                 let (_hello, approver) = client
                     .start_manual_approver(&session, invite.pairing_id, head, &code)
                     .await?;
-                Ok::<_, delu_sync::client::ClientError>((invite, code, approver))
+                Ok::<_, delu_sync::client::ClientError>((invite, code, approver, head))
             })
             .await;
             match opened {
-                Ok((invite, code, approver)) => {
+                Ok((invite, code, approver, head)) => {
                     let cut = 4.min(code.len());
                     let display = format!("{} {}", &code[..cut], &code[cut..]);
                     let _ = this.update(cx, |w, cx| {
@@ -3126,6 +3127,7 @@ impl Workspace {
                         ui.approve_unsure = false;
                         ui.pairing_id_text = invite.pairing_id.to_string();
                         ui.manual_ctx = Some(ctx);
+                        ui.invite_head = Some(head);
                         ui.invite = Some(invite);
                         ui.manual_code = display;
                         ui.manual_approver = Some(approver);
@@ -3387,6 +3389,8 @@ impl Workspace {
         };
         let invite = ui.invite.take();
         let manual_key = ui.manual_key.clone();
+        // The one the new device was shown: a round since may have moved on.
+        let head = ui.invite_head;
         let manual_ctx = ui
             .manual_ctx
             .or_else(|| ui.manual_approver.as_ref().map(|a| a.ctx()));
@@ -3412,8 +3416,7 @@ impl Workspace {
                         .load_session(vault_id)
                         .await?
                         .ok_or(delu_sync::client::ClientError::BadResponse)?;
-                    let head = super::dsync::approver_head(&session)?;
-                    if let (Some(key), Some(ctx)) = (&manual_key, manual_ctx) {
+                    if let (Some(key), Some(ctx), Some(head)) = (&manual_key, manual_ctx, head) {
                         let mut arr = [0u8; 32];
                         if key.len() == 32 {
                             arr.copy_from_slice(key);

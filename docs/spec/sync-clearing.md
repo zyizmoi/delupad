@@ -1,6 +1,6 @@
 # Clearing old versions, and a new server that does not double a note
 
-Status: design, second round, 29 December 2026. The server's side (slice 1) is built; the app does not call it yet, and the server still says version 1. Nothing else here is built. It adds to [sync-protocol.md](sync-protocol.md) §7. What a stolen device can do is in [sync-hostile-device.md](sync-hostile-device.md).
+Status: design, second round, 29 December 2026. The server's side (slice 1) and what comes before the first beta with sync (slice 0 and section 5) are built; the app does not clear yet, and the server still says version 1. Nothing else here is built. It adds to [sync-protocol.md](sync-protocol.md) §7. What a stolen device can do is in [sync-hostile-device.md](sync-hostile-device.md).
 
 **Content**: the encrypted bytes of a file. **List**: a manifest, the encrypted note of what changed. **Summary**: a snapshot manifest, the whole list of files, sent once in 100 changes. **Root**: the first list after a removal. **Old**: replaced or deleted before the newest summary.
 
@@ -10,12 +10,12 @@ Status: design, second round, 29 December 2026. The server's side (slice 1) is b
 
 **One small format change has to go in first: a list is padded to 1 KiB, not 16.** An app refuses any other padding (`open_as` in `envelope.rs`), so once a beta is out, lists could not shrink while one such app is in use. A list usually holds about 0.6 KB.
 
-- Only the list of changes (`Kind::Manifest`). Files, summaries and roots keep 16 KiB.
-- A reader takes both sizes for that kind, for the trial libraries we have. A writer uses 1 KiB. The server checks no size.
+- Only the list of changes (`Kind::Manifest`) is written in 1 KiB. Files, summaries, roots and secret bundles are still written in 16 KiB.
+- A reader takes both sizes for every vault kind, so that a later build can write the others finer. Share links are out already and stay at 16 KiB. A writer of lists uses 1 KiB. The server checks no size.
 - A cut or lengthened list is refused as before: the encryption tag and the signature cover every byte. The length check only allows one way to pad.
 - **What the server learns:** roughly how many files a change names, in steps of about five. It already sees how many files were sent just before, and by whom. New is the size of a rename or a delete of many notes.
 
-**Good to have at the same time, no format change:** the approving device gives its current head (section 5).
+**Built at the same time, no format change:** the approving device gives its current head (section 5).
 
 Everything else can follow:
 
@@ -106,10 +106,9 @@ The first design missed three, and more stand in the table. With lists kept, non
 
 **The rule stays: a pin is met only by following names, each with its hash, from the newest lists back to it.** A summary never stands for what is before it. As the server deletes no list, a missing one is always a fault.
 
-**What is weak today.** The approving device gives the first head it ever had (`keep_anchor` sets it once). A server can show a new device any state since then. Two changes, both only in the app:
+**What was weak.** The approving device gave the first head it ever had (`keep_anchor` sets it once), and a server could show a new device any state since then. Two changes, both only in the app:
 
-1. **Give the current head.** `approver_head` reads the pin of the saved sync state, and the first one only where nothing was synced yet. The head is taken once, when the invite is made, and used again at the approval: the new device refuses a wrap whose head is not the one it was shown.
-2. **Keep it across a removal.** `switch_history` sets the pin to the root, also when the given head is newer. It keeps the head where the new history has it.
+1. **Give the current head.** `approver_head` reads the pin of the saved sync state, and the first one only where nothing was synced yet. The head is taken once, when the invite is made, and used again at the approval: the new device refuses a wrap whose head is not the one it was shown. A saved pin from before the last removal gives the root of the new history.2. **Keep it across a removal.** `switch_history` moves the pin to the root only when the pin is of the older history (what was read of it, so signed by a device). Else it stays: a server that does not show it has gone back.
 
 Turned down: a summary that stands for all before it (the first proposal for the fault). Any device still added can sign a summary of an old state, and with a dishonest server a new device could not tell.
 
@@ -192,8 +191,8 @@ It is safe because the text named is an ancestor of both files, which is all a t
 
 Tests come first and are shown failing.
 
-**0. Before the beta** (`delu-crypt`; the head in `delu-sync` and the app).
-- `a_list_of_changes_is_padded_to_1_kib`, `one_of_16_kib_still_opens`, `any_other_length_is_refused`, `a_cut_or_lengthened_one_is_refused`, `a_file_or_summary_of_1_kib_is_refused`
+**0. Before the beta** (`delu-crypt`; the head in `delu-sync` and the app). Built.
+- `a_list_of_changes_is_padded_to_1_kib`, `one_of_16_kib_still_opens`, `every_vault_object_opens_at_either_length`, `any_other_length_is_refused`, `a_cut_or_lengthened_one_is_refused`, `a_share_object_of_1_kib_is_refused`
 - `a_new_device_is_not_shown_a_state_from_before_it_was_added`, with and without a removal; `a_round_between_invite_and_approval_does_not_stop_it`
 
 **1. The server can clear** (`delu-sync-server`, built; `SERVER_VERSION` is raised to 2 by slice 2). Against what was asked for first:

@@ -11,7 +11,7 @@
 //! so a transplanted, relabelled or cross-epoch blob fails authentication.
 //! The plaintext fed to the cipher is `original_length u64 LE || content ||
 //! zero padding`, to a multiple of 16 KiB, or of 1 KiB for a list of changes
-//! ([`Kind::Manifest`]).
+//! ([`Kind::Manifest`]). A vault object is read at either length.
 //!
 //! Sealing is **seal-once**: [`seal`] draws a fresh nonce from the caller's
 //! [`RandomSource`] and takes no nonce argument, so a nonce can never be
@@ -41,9 +41,11 @@ pub const TAG_LEN: usize = 16;
 /// Plaintext padding bucket: padded plaintext is a multiple of this (§7.3),
 /// except in a list of changes.
 pub const PAD_BUCKET_LEN: usize = 16 * 1024;
-/// The bucket of a list of changes ([`Kind::Manifest`]). One is written for
-/// every sync, holds well under 1 KiB and is kept by the server for good.
-const CHANGE_LIST_BUCKET_LEN: usize = 1024;
+/// The finer bucket. A list of changes ([`Kind::Manifest`]) is written in it:
+/// one is written for every sync, holds well under 1 KiB and is kept by the
+/// server for good. The other vault kinds are only read in it, so that a later
+/// build can write them finer.
+const FINE_BUCKET_LEN: usize = 1024;
 /// AAD/domain label for vault objects (§7.3 registry).
 pub const SYNC_LABEL: &[u8] = b"delu-sync-blob-v1";
 /// AAD/domain label for share objects (§7.3 registry).
@@ -216,7 +218,7 @@ fn cipher(key: &[u8; 32]) -> Result<XChaCha20Poly1305, Error> {
 /// The bucket a writer of `kind` pads to.
 const fn bucket_len(kind: Kind) -> usize {
     match kind {
-        Kind::Manifest => CHANGE_LIST_BUCKET_LEN,
+        Kind::Manifest => FINE_BUCKET_LEN,
         _ => PAD_BUCKET_LEN,
     }
 }
@@ -395,9 +397,15 @@ fn open_as(
     if content_end > body.len() {
         return Err(Error::LengthOutOfRange);
     }
-    // The kind's own bucket, or 16 KiB: lists of changes were written that way
-    // before theirs was finer, and a server keeps them.
-    if ![bucket_len(kind), PAD_BUCKET_LEN]
+    // Two lengths for a content of a vault object: an app that is out refuses
+    // any other for good, so the finer one is taken before it is written. Share
+    // links are out already, and keep one.
+    let finer = if kind.is_share() {
+        PAD_BUCKET_LEN
+    } else {
+        FINE_BUCKET_LEN
+    };
+    if ![finer, PAD_BUCKET_LEN]
         .iter()
         .any(|&bucket| padded_len(orig_len, bucket) == Some(body.len()))
     {
@@ -784,50 +792,62 @@ mod tests {
         }
     }
 
-    #[test]
-    fn any_other_length_is_refused() {
+    const VAULT_KINDS: [Kind; 5] = [
+        Kind::DataBlob,
+        Kind::Manifest,
+        Kind::SnapshotManifest,
+        Kind::SecretBundle,
+        Kind::RootManifest,
+    ];
+
+    fn open_padded(kind: Kind, len: usize) -> Result<Vec<u8>, Error> {
         let (key, vault, blob) = setup();
-        let open_as = |kind: Kind, len: usize| {
-            let body = body_with(3, b"abc", len);
-            open(&key, kind, vault, blob, &seal_raw(kind, &body)).map(|o| o.plaintext.to_vec())
-        };
-        for len in [1024, 16 * 1024] {
-            assert_eq!(open_as(Kind::Manifest, len), Ok(b"abc".to_vec()), "{len}");
-        }
-        for len in [512, 1025, 2048, 15 * 1024, 17 * 1024, 32 * 1024] {
-            assert_eq!(
-                open_as(Kind::Manifest, len),
-                Err(Error::BadPadding),
-                "{len}"
-            );
-        }
-        let mut dirty = body_with(3, b"abc", 1024);
-        dirty[1023] = 1;
-        assert_eq!(
-            open(
-                &key,
-                Kind::Manifest,
-                vault,
-                blob,
-                &seal_raw(Kind::Manifest, &dirty)
-            ),
-            Err(Error::BadPadding)
-        );
+        let body = body_with(3, b"abc", len);
+        open(&key, kind, vault, blob, &seal_raw(kind, &body)).map(|o| o.plaintext.to_vec())
     }
 
     #[test]
-    fn a_file_or_summary_of_1_kib_is_refused() {
-        let (key, vault, blob) = setup();
-        for kind in [
-            Kind::DataBlob,
-            Kind::SnapshotManifest,
-            Kind::RootManifest,
-            Kind::ShareManifest,
-        ] {
-            let sealed = seal_raw(kind, &body_with(3, b"abc", 1024));
+    fn every_vault_object_opens_at_either_length() {
+        for kind in VAULT_KINDS {
+            for len in [1024, 16 * 1024] {
+                assert_eq!(
+                    open_padded(kind, len),
+                    Ok(b"abc".to_vec()),
+                    "{kind:?} {len}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn any_other_length_is_refused() {
+        for kind in VAULT_KINDS {
+            for len in [512, 1025, 2048, 15 * 1024, 17 * 1024, 32 * 1024] {
+                assert_eq!(
+                    open_padded(kind, len),
+                    Err(Error::BadPadding),
+                    "{kind:?} {len}"
+                );
+            }
+            let (key, vault, blob) = setup();
+            let mut dirty = body_with(3, b"abc", 1024);
+            dirty[1023] = 1;
             assert_eq!(
-                open(&key, kind, vault, blob, &sealed),
+                open(&key, kind, vault, blob, &seal_raw(kind, &dirty)),
                 Err(Error::BadPadding),
+                "{kind:?}"
+            );
+        }
+    }
+
+    /// Share links are out in apps that take 16 KiB only.
+    #[test]
+    fn a_share_object_of_1_kib_is_refused() {
+        for kind in [Kind::ShareData, Kind::ShareManifest] {
+            assert_eq!(open_padded(kind, 1024), Err(Error::BadPadding), "{kind:?}");
+            assert_eq!(
+                open_padded(kind, 16 * 1024),
+                Ok(b"abc".to_vec()),
                 "{kind:?}"
             );
         }
