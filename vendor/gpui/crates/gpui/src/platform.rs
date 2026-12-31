@@ -3278,6 +3278,11 @@ pub struct PathPromptOptions {
     /// delu: file extensions (without the dot) the prompt lets the user
     /// pick; `None` allows any file. Only honoured on macOS.
     pub extensions: Option<Vec<SharedString>>,
+    /// delu: the folder the prompt opens in; `None` is the system's choice. Only honoured on
+    /// macOS.
+    pub directory: Option<PathBuf>,
+    /// delu: a sentence the prompt shows above its files. Only honoured on macOS.
+    pub message: Option<SharedString>,
 }
 
 /// What kind of prompt styling to show

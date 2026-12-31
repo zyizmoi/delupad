@@ -1440,6 +1440,8 @@ impl Editor {
                 multiple: true,
                 prompt: Some(crate::settings::text("插入视频或文件").into()),
                 extensions: None,
+                directory: None,
+                message: None,
             },
             ATTACHMENT_MAX,
             cx,

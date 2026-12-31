@@ -7,7 +7,7 @@ Your build stamp looks like `0.4.0+20261230T0600Z`: the version, then the build 
 ## Before you start
 
 - Test with a **copy** of a notes folder, or a fresh folder. Keep your original backed up until you trust the build.
-- A new install suggests a `Documents/Delupad/notes` folder. On a Mac that is inside the app's own space (`~/Library/Containers/app.delu.pad/Data/Documents/Delupad/notes`), not the Documents folder you see in Finder. The first screen lets you **Choose another place…** or **Use a folder I already have…**.
+- A new install suggests a `Documents/Delupad/notes` folder. On a Mac, **Continue** opens a folder panel on your Documents: press **Use This Folder** once to let Delupad in. The first screen also lets you **Choose another place…** or **Use a folder I already have…**. If an earlier beta already keeps your notes, they stay where they are, shown as **Inside Delupad** (in Finder: `~/Library/Containers/app.delu.pad/Data/Documents/Delupad/notes`).
 - On a Mac or on Linux, use the one-line installer below. For Android, see [Android](#android-experimental).
 
 ## Install on macOS or Linux (one line, recommended)

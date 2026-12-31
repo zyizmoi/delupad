@@ -696,6 +696,8 @@ impl Workspace {
                 multiple: false,
                 prompt: Some("Use This Key".into()),
                 extensions: None,
+                directory: None,
+                message: None,
             },
             SSH_KEY_MAX,
             cx,

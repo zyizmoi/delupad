@@ -914,6 +914,14 @@ impl Platform for MacPlatform {
                 if let Some(prompt) = options.prompt {
                     panel.setPrompt(Some(&NSString::from_str(prompt.as_str())));
                 }
+                // delu: where it stands and what it says. A sandboxed app's panel is run by
+                // the system, so a folder the app itself cannot read is fine here.
+                if let Some(directory) = &options.directory {
+                    panel.setDirectoryURL(NSURL::from_directory_path(directory).as_deref());
+                }
+                if let Some(message) = &options.message {
+                    panel.setMessage(Some(&NSString::from_str(message.as_str())));
+                }
                 if let Some(exts) = &options.extensions {
                     let types: Vec<Retained<NSString>> = exts.iter().map(|e| NSString::from_str(e)).collect();
                     let types = NSArray::from_retained_slice(&types);

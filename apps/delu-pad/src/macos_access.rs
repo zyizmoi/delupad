@@ -27,6 +27,29 @@ const RESOLVE_WITH_SCOPE: usize = 1 << 10;
 /// The system's bookmarks.
 pub(crate) struct Bookmarks;
 
+/// The person's home from the system's user record: `$HOME` is the container when sandboxed.
+pub(crate) fn real_home() -> Option<PathBuf> {
+    let mut entry = std::mem::MaybeUninit::<libc::passwd>::uninit();
+    let mut buf = [0 as c_char; 4096];
+    let mut found: *mut libc::passwd = std::ptr::null_mut();
+    // SAFETY: `getpwuid_r` writes only into `entry`, `buf` (with its length) and `found`; the
+    // record is read only when `found` points at it, and its string is copied while `buf` lives.
+    unsafe {
+        let status = libc::getpwuid_r(
+            libc::getuid(),
+            entry.as_mut_ptr(),
+            buf.as_mut_ptr(),
+            buf.len(),
+            &mut found,
+        );
+        if status != 0 || found.is_null() {
+            return None;
+        }
+        let dir = (*found).pw_dir;
+        (!dir.is_null()).then(|| PathBuf::from(CStr::from_ptr(dir).to_string_lossy().into_owned()))
+    }
+}
+
 /// An `NSString` of `s` (autoreleased into the caller's pool).
 ///
 /// # Safety

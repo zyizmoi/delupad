@@ -277,6 +277,8 @@ pub(crate) fn pick_tree(
             multiple: false,
             prompt: None,
             extensions: None,
+            directory: None,
+            message: None,
         },
         cx,
     )

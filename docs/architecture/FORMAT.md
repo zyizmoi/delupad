@@ -4,7 +4,7 @@ How a Delupad library is laid out on disk, and what the app promises about the f
 
 ## The library directory (FORMAT 6)
 
-The default library is `~/Documents/Delupad/notes` (`Store::default_in`). A library saved under an earlier default name stays the default, and a folder at that path that is not a Delupad library is never adopted or written into. The first launch of a non-beta build seeds a Demo library from `apps/delu-pad/demo/demo.qmdb`; beta builds ship no demo. The chosen location is kept in `delu-pad/library.json` in the local application data folder. `DELU_HOME` overrides it, and tests always use it.
+The default library is `~/Documents/Delupad/notes` (`Store::default_in`); a sandboxed Mac build gets there through the system's folder panel ([SANDBOX.md](SANDBOX.md)). A library saved under an earlier default name stays the default, and a folder at that path that is not a Delupad library is never adopted or written into. The first launch of a non-beta build seeds a Demo library from `apps/delu-pad/demo/demo.qmdb`; beta builds ship no demo. The chosen location is kept in `delu-pad/library.json` in the local application data folder. `DELU_HOME` overrides it, and tests always use it.
 
 The sidebar mirrors the filesystem. Folders are directories and each page is a file named after its title (`layout::file_name_for`). A duplicate gets a suffix such as ` (2)`.
 

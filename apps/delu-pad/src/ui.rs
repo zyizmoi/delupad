@@ -1375,7 +1375,16 @@ impl Element for UiPara {
 
 /// A path as people read it: the home folder as "~".
 pub(crate) fn tilde(p: &std::path::Path) -> String {
-    match dirs::home_dir().and_then(|h| p.strip_prefix(&h).ok().map(|r| r.to_path_buf())) {
+    // A sandboxed Mac's own storage: under `$HOME`, yet nowhere the person can look.
+    if let Some(words) = crate::app_sandbox::inside_words(p) {
+        return match p.strip_prefix(crate::store::Store::default_dir()) {
+            Ok(rest) if !rest.as_os_str().is_empty() => format!("{words}/{}", rest.display()),
+            _ => words.to_owned(),
+        };
+    }
+    match crate::app_sandbox::user_home()
+        .and_then(|h| p.strip_prefix(&h).ok().map(|r| r.to_path_buf()))
+    {
         Some(r) => format!("~/{}", r.display()),
         None => p.display().to_string(),
     }
