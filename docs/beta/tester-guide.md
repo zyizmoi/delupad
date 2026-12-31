@@ -42,7 +42,7 @@ There is no in-app updater, so updating means installing the new build over the 
 - **Mac and Linux:** run the one-line installer again.
 - **Android:** download the new `.apk` and install it over the old one (see [Android](#android-experimental)). If Android refuses, [open an issue](https://github.com/zyizmoi/delupad/issues) and wait for an answer **before** you uninstall anything, because uninstalling deletes the notes kept inside the app.
 
-On a Mac, the first start after an update may ask for your password to use the keys Delupad saved. Enter it and press **Always Allow**: macOS then asks once per update. With **Allow** it asks again at each start.
+On a Mac, an update makes macOS ask for your password before Delupad can use a key it saved. With sync on, Delupad first says so: press **Continue**, enter your password and press **Always Allow**, and macOS asks once per update. With **Allow** it asks again at each start, twice. If you close the message, sync waits until you press **Try now** in **Settings → Sync**. A saved AI key is asked for when Delupad first uses it.
 
 Then check the stamp in **Settings → About**.
 

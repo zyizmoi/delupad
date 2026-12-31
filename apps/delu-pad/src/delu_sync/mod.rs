@@ -37,6 +37,7 @@ macro_rules! off_ui {
     }};
 }
 
+pub(crate) mod after_update;
 pub(crate) mod capability;
 #[cfg(not(any(target_family = "wasm", target_os = "android")))]
 pub(crate) mod cloudflare;
