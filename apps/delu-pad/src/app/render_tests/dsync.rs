@@ -1089,6 +1089,32 @@ mod restored_server {
         assert_eq!(keyring.read().get(&password), None);
     }
 
+    /// Without a keyring a password lasts until the app quits; the note of it does not make
+    /// the page say it is stored.
+    #[gpui::test]
+    fn a_password_that_goes_at_quit_is_not_called_stored(cx: &mut TestAppContext) {
+        let _serial = serial_guard();
+        let (app, _peer) = synced_pair(cx);
+        let server = crate::delu_sync::prefs::server_name(
+            &crate::delu_sync::prefs::get().delu_server_origin(),
+        )
+        .expect("a server");
+        crate::delu_sync::prefs::update(|p| p.note_password(&server, true)).expect("saved");
+        app.ws
+            .update(app.cx, |_, cx| Secrets::set_memory_for_test(cx));
+        open_page(&app.ws, app.cx, "sync", false);
+        app.cx.run_until_parked();
+        listen(app.cx, &app.ws, (1100., TALL));
+        let tree = said(app.cx);
+        assert!(tree.iter().any(|node| node.name.contains("Address")));
+        assert!(
+            !tree
+                .iter()
+                .any(|node| node.name.contains("Stored on this device")),
+            "{tree:#?}"
+        );
+    }
+
     /// Another device removes this one: what was read for the copy is dropped.
     #[gpui::test]
     fn a_removed_device_drops_the_keys_it_read(cx: &mut TestAppContext) {

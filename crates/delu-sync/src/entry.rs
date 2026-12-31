@@ -217,6 +217,55 @@ mod tests {
         }
     }
 
+    fn device(seed: char) -> DeviceIdentity {
+        let seed = seed.to_string().repeat(42) + "A";
+        DeviceIdentity::from_stored(&format!("{seed}.{seed}")).expect("an identity")
+    }
+
+    /// A device that joined again has a new identity: a late writer of the old one changes
+    /// nothing.
+    #[test]
+    fn a_late_write_of_an_old_identity_changes_nothing() {
+        let secrets = MemorySecretStore::new();
+        let vault_id: VaultId = "6QKMD3M72YN42T1KZWNSEVERH8".parse().expect("an id");
+        let (old, new) = (device('A'), device('B'));
+        futures::executor::block_on(async {
+            create(&secrets, vault_id, |_| {
+                DeviceEntry::new(&new, StoredKeys::default())
+            })
+            .await
+            .expect("made");
+            let late = edit(&secrets, vault_id, &old, |e| e.pending = true).await;
+            assert!(matches!(late, Err(ClientError::WrongState(_))));
+            let kept = read(&secrets, vault_id)
+                .await
+                .expect("reads")
+                .expect("is there");
+            assert!(!kept.pending);
+            assert_eq!(kept.identity().expect("reads").ed_pub(), new.ed_pub());
+        });
+    }
+
+    #[test]
+    fn an_entry_that_does_not_read_is_not_replaced() {
+        let secrets = MemorySecretStore::new();
+        let vault_id: VaultId = "6QKMD3M72YN42T1KZWNSEVERH8".parse().expect("an id");
+        let key = name(vault_id, "device");
+        futures::executor::block_on(async {
+            secrets
+                .set(&key, SecretValue::new("cut off"))
+                .await
+                .expect("stored");
+            let made = create(&secrets, vault_id, |_| {
+                DeviceEntry::new(&device('A'), StoredKeys::default())
+            })
+            .await;
+            assert!(made.is_err());
+            let kept = secrets.get(&key).await.expect("reads").expect("is there");
+            assert_eq!(kept.expose(), "cut off");
+        });
+    }
+
     #[test]
     fn two_writes_at_once_keep_both() {
         let secrets = Slow(MemorySecretStore::new());

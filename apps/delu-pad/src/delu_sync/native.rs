@@ -123,6 +123,12 @@ impl Secrets {
     pub(crate) fn set_for_test(keychain: Keychain, cx: &mut App) {
         cx.set_global(SharedSecrets(Self::over_keychain(keychain)));
     }
+
+    /// The app's secrets as on a machine without a keyring.
+    #[cfg(test)]
+    pub(crate) fn set_memory_for_test(cx: &mut App) {
+        cx.set_global(SharedSecrets(Self::memory()));
+    }
 }
 
 struct SharedSecrets(Secrets);
