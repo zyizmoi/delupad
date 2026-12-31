@@ -10,6 +10,10 @@ use crate::store::{DEFAULT_NAME, DEFAULT_PARENT_NAME, Store};
 
 /// The two homes of a sandboxed run.
 #[derive(Clone, Debug)]
+#[cfg_attr(
+    not(any(test, target_os = "macos")),
+    allow(dead_code, reason = "only a Mac build is ever sandboxed")
+)]
 pub(crate) struct Sandbox {
     /// The app's own home: what `$HOME` says.
     pub container: PathBuf,
