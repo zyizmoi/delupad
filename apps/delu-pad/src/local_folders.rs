@@ -62,6 +62,8 @@ fn pick_with(
             multiple: true,
             prompt: Some(prompt_text.into()),
             extensions: None,
+            directory: None,
+            message: None,
         },
         cx,
     );
@@ -97,6 +99,32 @@ pub(crate) fn pick_gs_folder(
             "选择包含 Markdown 笔记的文件夹",
             "Choose a folder with Markdown (.md) notes",
         ),
+    )
+}
+
+/// Getting started's Continue on a sandboxed Mac: the panel stands in the person's Documents,
+/// so one press lets the app make its notes folder there.
+pub(crate) fn pick_gs_documents(
+    documents: PathBuf,
+    cx: &mut App,
+) -> impl Future<Output = Option<crate::picked::Picked>> + use<> {
+    crate::picked::paths(
+        PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some(tr("使用此文件夹", "Use This Folder").into()),
+            extensions: None,
+            directory: Some(documents),
+            message: Some(
+                tr(
+                    "笔记会放在这里的 Delupad 文件夹中。请点按“使用此文件夹”以允许。",
+                    "Your notes go in a Delupad folder here. Press Use This Folder to allow it.",
+                )
+                .into(),
+            ),
+        },
+        cx,
     )
 }
 

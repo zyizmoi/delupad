@@ -53,6 +53,8 @@ impl Workspace {
                 multiple: true,
                 prompt: Some(tr("打开", "Open").into()),
                 extensions,
+                directory: None,
+                message: None,
             },
             cx,
         );

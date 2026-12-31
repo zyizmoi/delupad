@@ -24,9 +24,18 @@ The logic and its tests are in `crates/delu-doc/src/folder_access.rs`, with the 
 
 ## Paths in the container
 
-A sandboxed app's `$HOME` is `~/Library/Containers/app.delu.pad/Data`. `dirs` follows `$HOME`, so `folders.json`, the app's settings, the logs and the default library `Documents/Delupad/notes` move there with no code change. The `.delu/` folder inside a library moves with the library. `DELU_HOME`, `DELU_FOLDERS` and `DELU_LOG_DIR` still work for a build run unsandboxed (tests, `cargo run`): the sandbox applies only to a package signed with the entitlements, and `platforms/macos/self-test-macos.sh` re-signs its copy without them.
+A sandboxed app's `$HOME` is `~/Library/Containers/app.delu.pad/Data`. `dirs` follows `$HOME`, so `folders.json`, the app's settings and the logs move there with no code change. A new person's notes do not: see below. The `.delu/` folder inside a library moves with the library. `DELU_HOME`, `DELU_FOLDERS` and `DELU_LOG_DIR` still work for a build run unsandboxed (tests, `cargo run`): the sandbox applies only to a package signed with the entitlements, and `platforms/macos/self-test-macos.sh` re-signs its copy without them.
 
 The keychain is per app and works in the sandbox. Keys saved by an unsandboxed build are not shared with it.
+
+## The first notes folder
+
+Notes live in the person's own `Documents/Delupad/notes`, which the sandbox lets the app write only once the person has picked a folder in the system's panel (`apps/delu-pad/src/app_sandbox.rs`, `gs_ask_documents`).
+
+- **Continue** on the first page, or closing the introduction, with nothing picked opens the panel on the real Documents (the home comes from the system's user record, not `$HOME`). Its button is "Use This Folder".
+- **What is picked:** Documents itself gives `Delupad/notes` in it (`Store::default_in`); a `Delupad` folder or its `notes` folder is never nested in another; any other folder holds a new notes folder, as "Choose another place…" makes one. The new folder is bookmarked like any added folder.
+- **Cancel** makes nothing and leaves the page.
+- **Notes already in the container** stay there, with nothing asked and no migration. The app calls that place "Inside Delupad" wherever it would show its path.
 
 ## Upgrading from an unsandboxed build
 
@@ -49,7 +58,7 @@ The sandboxed app cannot see the old `~/Library/Application Support/delu-pad` or
 Do not run these against a real library on a developer Mac; use a macOS virtual machine or a scratch `DELU_HOME`.
 
 1. `SIGNING_IDENTITY=- scripts/release.sh`, then `codesign -d --entitlements - <Delupad.app>` shows the entitlements above, and `Contents/Resources` has `container-migration.plist`.
-2. First launch: the default library appears under `~/Library/Containers/app.delu.pad/Data/Documents/Delupad/notes`.
+2. First launch: Continue opens the folder panel on Documents. Cancel leaves the page. Continue again and press Use This Folder: `~/Documents/Delupad/notes` appears in Finder with the tour note, and after a restart it opens with no panel.
 3. Add Folder on a folder in Documents, quit, start again: it opens with no panel and its `folders.json` entry has a `bookmark`. Rename it in Finder and start again: it follows. Delete and recreate it: a toast asks for it, and Add Folder opens it.
 4. Upgrade over an old build with one folder under Documents and one elsewhere (back up the old Application Support folder first, and delete any existing container so the migration runs): both folders are listed with the first-grant line, and Add Folder opens each.
 5. A reminder a minute ahead asks for notification permission on the first one, then shows a banner.

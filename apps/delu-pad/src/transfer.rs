@@ -666,6 +666,8 @@ fn open_paths(
             multiple: true,
             prompt: Some(crate::settings::text("导入").into()),
             extensions,
+            directory: None,
+            message: None,
         },
         IMPORT_FILE_LIMIT,
         cx,
@@ -1364,6 +1366,8 @@ impl Workspace {
             ),
             extensions: (!extensions.is_empty())
                 .then(|| extensions.iter().map(|e| SharedString::from(*e)).collect()),
+            directory: None,
+            message: None,
         };
         let picked = crate::picked::files(options, IMPORT_FILE_LIMIT, cx);
         cx.spawn_in(window, async move |this, cx| {
