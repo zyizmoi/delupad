@@ -98,6 +98,7 @@ mod tests {
         );
         assert_eq!(notes_root(&notes, &docs), notes, "the notes folder");
         std::fs::create_dir_all(notes.join(".delu")).unwrap();
+        std::fs::write(notes.join(".delu").join("format.json"), "{}").unwrap();
         assert_eq!(notes_root(&docs.join("Delupad"), &docs), notes, "ours");
         assert_eq!(notes_root(&docs, &docs), notes);
         let other = docs.join("Writing");
