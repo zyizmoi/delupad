@@ -42,7 +42,7 @@ There is no in-app updater, so updating means installing the new build over the 
 - **Mac and Linux:** run the one-line installer again.
 - **Android:** download the new `.apk` and install it over the old one (see [Android](#android-experimental)). If Android refuses, [open an issue](https://github.com/zyizmoi/delupad/issues) and wait for an answer **before** you uninstall anything, because uninstalling deletes the notes kept inside the app.
 
-On a Mac, the first start after an update may ask for your password to use the keys Delupad saved. Enter it and press **Always Allow**: with **Allow**, macOS asks again and again.
+On a Mac, the first start after an update may ask for your password to use the keys Delupad saved. Enter it and press **Always Allow**: with **Allow**, macOS asks again after each start.
 
 Then check the stamp in **Settings → About**.
 
@@ -99,7 +99,7 @@ It has been tried on a Mac, on a Pixel and on Linux (Linux with a server of our 
 
 1. On a Mac or Linux computer, open **Settings → Sync** and press **Connect**.
 2. Press **Continue to Cloudflare**. In the browser, choose your account and allow it.
-3. Save your recovery key, then press **Turn on sync**.
+3. Save your recovery key, then press **Turn on sync**. Lose every device and the key, and the synced copy can't be opened again.
 4. Press **Add…** and follow the steps to add your phone or another computer. An Android phone joins by invite: press **Join…** on the phone.
 
 The [sync server guide](../sync-server.md) says more.
