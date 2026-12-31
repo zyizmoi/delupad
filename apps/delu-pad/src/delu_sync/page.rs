@@ -796,7 +796,9 @@ impl Workspace {
         // What Delupad made at Cloudflare it can also change, in a build that signs in there.
         let made = super::setup_ui::cloudflare_offered() && prefs::get().made().is_some();
         let ui = cx.global::<SyncUi>();
-        let (stored, newer) = (ui.password_stored, made && ui.server_update);
+        let newer = made && ui.server_update;
+        // Without a keyring the password goes when the app quits, and the note of it stays.
+        let stored = prefs::get().password_stored() && !Self::dsync_until_quit(cx);
         let mut rows = Vec::new();
         if newer {
             rows.push(super::ui::row_pub(

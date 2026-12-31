@@ -836,12 +836,7 @@ fn pair_device(
 ) -> VaultSession {
     let mut a = h.client(secrets_a, rng_a, "Laptop");
     let invite = futures::executor::block_on(a.open_pairing(session_a)).expect("open pairing");
-    let identity_x = futures::executor::block_on(DeviceIdentity::load_or_create(
-        secrets_x,
-        rng_x,
-        session_a.vault_id,
-    ))
-    .expect("identity x");
+    let identity_x = DeviceIdentity::generate(rng_x).expect("identity x");
     let mut x = h.client(secrets_x, rng_x, name);
     let progress =
         futures::executor::block_on(x.join_pairing(&invite, &identity_x, name)).expect("join");

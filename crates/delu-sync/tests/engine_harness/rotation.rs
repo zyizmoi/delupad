@@ -33,6 +33,8 @@ mod deletions;
 mod history;
 #[path = "left_out.rs"]
 mod left_out;
+#[path = "one_entry.rs"]
+mod one_entry;
 #[path = "pin.rs"]
 mod pin;
 #[path = "recover_attacks.rs"]
@@ -72,6 +74,27 @@ impl Kept {
             history,
         }
     }
+}
+
+fn entry_name(vault_id: VaultId) -> String {
+    format!("delu-sync/{vault_id}/device")
+}
+
+fn stored_entry(secrets: &MemorySecretStore, vault_id: VaultId) -> Option<String> {
+    let found = futures::executor::block_on(secrets.get(&entry_name(vault_id)));
+    found.expect("reads").map(|v| v.expose().to_owned())
+}
+
+/// What a Restore leaves when it dies before its one write: the identity
+/// waiting, and no entry.
+fn lose_the_entry(secrets: &MemorySecretStore, vault_id: VaultId) {
+    let entry: serde_json::Value =
+        serde_json::from_str(&stored_entry(secrets, vault_id).expect("an entry")).expect("JSON");
+    let identity = entry["identity"].as_str().expect("an identity");
+    let spare = format!("delu-sync/{vault_id}/recovering");
+    futures::executor::block_on(secrets.set(&spare, SecretValue::new(identity)))
+        .expect("kept beside");
+    futures::executor::block_on(secrets.delete(&entry_name(vault_id))).expect("forgets");
 }
 
 /// A vault and its devices. Each step loads what the device kept and makes a
@@ -224,6 +247,25 @@ impl World {
 
     fn server_epoch(&self) -> u16 {
         self.h.server.lock().unwrap().store.epoch(&self.vault_id)
+    }
+
+    fn entry_name(&self) -> String {
+        entry_name(self.vault_id)
+    }
+
+    fn stored(&self, device: usize) -> Option<String> {
+        stored_entry(&self.devices[device].secrets, self.vault_id)
+    }
+
+    /// What a device keeps in the secret store.
+    fn entry(&self, device: usize) -> serde_json::Value {
+        serde_json::from_str(&self.stored(device).expect("an entry")).expect("JSON")
+    }
+
+    fn put_entry(&self, device: usize, entry: &serde_json::Value) {
+        let value = SecretValue::new(entry.to_string());
+        let secrets = &self.devices[device].secrets;
+        futures::executor::block_on(secrets.set(&self.entry_name(), value)).expect("saved");
     }
 
     /// What a device saved of its syncing.
@@ -624,7 +666,7 @@ fn removing_a_device_twice_changes_the_key_once() {
     assert_eq!(w.read(0, "a.md"), "still in step\n");
 }
 
-/// A secret store that will not save the vault keys.
+/// A secret store that will not save the entry.
 struct NoRoom<'a>(&'a MemorySecretStore);
 
 impl SecretStore for NoRoom<'_> {
@@ -637,7 +679,7 @@ impl SecretStore for NoRoom<'_> {
         key: &'a str,
         value: SecretValue,
     ) -> PortFuture<'a, Result<(), PortError>> {
-        if key.ends_with("/vault-key") {
+        if key.ends_with("/device") {
             return Box::pin(async { Err(PortError::Io("keychain full".into())) });
         }
         self.0.set(key, value)
@@ -858,8 +900,7 @@ fn a_recovery_asked_twice_still_changes_the_key() {
     let held = w.keys_of(1);
     let kept = Kept::new();
     let first = recover_keeping(&mut w, &kept, &[]);
-    let lost = format!("delu-sync/{}/vault-key", w.vault_id);
-    futures::executor::block_on(kept.secrets.delete(&lost)).expect("forgets");
+    lose_the_entry(&kept.secrets, w.vault_id);
     w.h.wait_a_minute();
     let again = recover_keeping(&mut w, &kept, &[]);
     assert_eq!(first.identity.ed_pub(), again.identity.ed_pub());

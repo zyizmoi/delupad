@@ -3911,10 +3911,7 @@ mod flow_tests {
                 .start_manual_approver(&session_a, invite.pairing_id, head, &code),
         )
         .expect("hello");
-        let identity_b = futures::executor::block_on(DeviceIdentity::load_or_create(
-            &b.secrets, &mut rng_b, vault_id,
-        ))
-        .expect("identity b");
+        let identity_b = DeviceIdentity::generate(&mut rng_b).expect("identity b");
         let progress_b = futures::executor::block_on(
             b.client_via(http, &h.clock, &mut rng_b, None, "bravo")
                 .join_manual(vault_id, invite.pairing_id, &code, &identity_b, "bravo"),
@@ -4063,10 +4060,7 @@ mod flow_tests {
             .expect("hello");
             approver
         };
-        let identity_b = futures::executor::block_on(DeviceIdentity::load_or_create(
-            &b.secrets, &mut rng_b, vault_id,
-        ))
-        .expect("identity b");
+        let identity_b = DeviceIdentity::generate(&mut rng_b).expect("identity b");
         let progress_b = {
             let mut client = b.client(&h, &mut rng_b, None, "bravo");
             futures::executor::block_on(client.join_manual(
@@ -4558,10 +4552,7 @@ mod flow_tests {
             vault_id,
             pairing_id: invite.pairing_id,
         };
-        let identity_b = futures::executor::block_on(DeviceIdentity::load_or_create(
-            &b.secrets, &mut rng_b, vault_id,
-        ))
-        .expect("id b");
+        let identity_b = DeviceIdentity::generate(&mut rng_b).expect("id b");
         // Wrong code: the joiner's sealed message still posts (the server cannot
         // read it), but the approver cannot open it — PAKE keys differ. That is
         // the fail-closed point, and no device is enrolled.
@@ -4760,10 +4751,7 @@ mod flow_tests {
             .expect("hello");
             approver
         };
-        let identity_b = futures::executor::block_on(DeviceIdentity::load_or_create(
-            &b.secrets, &mut rng_b, vault_id,
-        ))
-        .expect("identity b");
+        let identity_b = DeviceIdentity::generate(&mut rng_b).expect("identity b");
         let progress_b = {
             let mut client = Client::try_new(
                 ports.http.as_ref(),
@@ -5214,10 +5202,7 @@ mod flow_tests {
             );
             futures::executor::block_on(engine.sync_round()).expect("round")
         }
-        let identity = futures::executor::block_on(DeviceIdentity::load_or_create(
-            &a.secrets, &mut rng_a, vault_id,
-        ))
-        .expect("identity");
+        let identity = DeviceIdentity::generate(&mut rng_a).expect("identity");
         let progress = {
             let mut client = Client::try_new(
                 ports.http.as_ref(),
@@ -5557,10 +5542,7 @@ mod flow_tests {
             .expect("hello");
             approver
         };
-        let identity_b = futures::executor::block_on(DeviceIdentity::load_or_create(
-            &b.secrets, &mut rng_b, vault_id,
-        ))
-        .expect("identity b");
+        let identity_b = DeviceIdentity::generate(&mut rng_b).expect("identity b");
         let progress_b = {
             let mut client = b.client_via(&throttle, &h.clock, &mut rng_b, None, "bravo");
             futures::executor::block_on(client.join_manual(
@@ -5700,10 +5682,7 @@ mod flow_tests {
             .expect("hello");
             approver
         };
-        let identity_b = futures::executor::block_on(DeviceIdentity::load_or_create(
-            &b.secrets, &mut rng_b, vault_id,
-        ))
-        .expect("identity b");
+        let identity_b = DeviceIdentity::generate(&mut rng_b).expect("identity b");
         let progress_b = {
             let mut client = b.client(&h, &mut rng_b, None, "bravo");
             futures::executor::block_on(client.join_manual(

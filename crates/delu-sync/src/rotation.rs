@@ -20,6 +20,7 @@ use delu_ports::{HttpMethod, RandomSource};
 use x25519_dalek::StaticSecret;
 
 use crate::client::{Client, ClientError, RemovedDevice, VaultSession, b64_decode, decode_array};
+use crate::entry;
 use crate::graph::{KeyTrust, add_listed};
 use crate::manifest::{RosterEntry, SnapshotManifest};
 
@@ -59,6 +60,41 @@ pub(crate) struct Keys {
     pub self_named: Vec<(String, String)>,
     /// See [`VaultSession::newer_missing`].
     pub newer_missing: bool,
+}
+
+impl Keys {
+    /// The keys `session` holds, with nothing newly read.
+    pub(crate) fn of(session: &VaultSession) -> Self {
+        Self {
+            epoch: session.epoch,
+            key: session.vault_key.clone(),
+            links: session.links.clone(),
+            record: session.record.clone(),
+            removed: Vec::new(),
+            listed: Vec::new(),
+            trust: session.trust.clone(),
+            retracted: Vec::new(),
+            self_named: Vec::new(),
+            newer_missing: session.newer_missing,
+        }
+    }
+
+    /// The removals the records name, under the names the lists gave them.
+    pub(crate) fn removed_names(&self, session: &VaultSession) -> Vec<RemovedDevice> {
+        self.removed
+            .iter()
+            .map(|fingerprint| RemovedDevice {
+                fingerprint: fingerprint.clone(),
+                name: self
+                    .listed
+                    .iter()
+                    .chain(&session.roster)
+                    .rev()
+                    .find(|r| r.fingerprint == *fingerprint)
+                    .map_or_else(String::new, |r| r.name.clone()),
+            })
+            .collect()
+    }
 }
 
 /// A device list as stored: a sealed snapshot manifest, its id and who
@@ -452,9 +488,10 @@ impl<R: RandomSource + Send> Client<'_, R> {
         }))
     }
 
-    /// Saves `keys` as this device's and applies them to `session`. The keys
-    /// are written last and in one entry, so a failure leaves the old ones in
-    /// place and the next round follows again.
+    /// Saves `keys` as this device's and applies them to `session`, with the
+    /// removals they record and those in `seen`, under the names the person
+    /// saw, all in one write. A failure leaves the old ones in place and the
+    /// next round follows again.
     ///
     /// # Errors
     /// [`ClientError::Transport`] when the secret store fails.
@@ -462,48 +499,35 @@ impl<R: RandomSource + Send> Client<'_, R> {
         &mut self,
         session: &mut VaultSession,
         keys: Keys,
+        mut seen: Vec<RemovedDevice>,
     ) -> Result<(), ClientError> {
-        let names: Vec<RemovedDevice> = keys
-            .removed
-            .iter()
-            .map(|fingerprint| RemovedDevice {
-                fingerprint: fingerprint.clone(),
-                name: keys
-                    .listed
-                    .iter()
-                    .chain(&session.roster)
-                    .rev()
-                    .find(|r| r.fingerprint == *fingerprint)
-                    .map_or_else(String::new, |r| r.name.clone()),
-            })
-            .collect();
-        self.note_removed(session, names).await?;
+        seen.extend(keys.removed_names(session));
         // The next key ends what a Recover owes, in the same write.
         let recover = session
             .recover
             .clone()
             .filter(|choice| keys.epoch <= choice.from);
-        self.save_keys(
+        let stored = self.seal_keys(
             session.vault_id,
             &session.identity,
-            keys.epoch,
-            &keys.key,
+            &keys,
             &session.recovery_public,
             session.recovery_from.as_deref(),
-            &keys.links,
-            keys.record.as_deref(),
-            &keys.trust,
-            keys.newer_missing,
             recover.as_ref(),
-        )
+        )?;
+        let secrets = self.secrets();
+        let removed = entry::edit(secrets, session.vault_id, &session.identity, |entry| {
+            entry.keys = stored;
+            entry.note_removed(seen);
+            entry.removed.clone()
+        })
         .await?;
+        session
+            .roster
+            .retain(|r| !removed.iter().any(|d| d.fingerprint == r.fingerprint));
         session.recover = recover;
-        session.epoch = keys.epoch;
-        session.vault_key = keys.key;
-        session.links = keys.links;
-        session.record = keys.record;
-        session.trust = keys.trust;
         session.newer_missing = keys.newer_missing;
+        session.swap_keys(&keys);
         Ok(())
     }
 

@@ -3984,8 +3984,9 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         let mut signed_out = Vec::new();
         // Before a returned device is removed again: these are not returned.
         let vault_id = self.session.vault_id;
+        let own = self.session.identity.cloned();
         self.client()?
-            .unhear_removed(vault_id, &keys.retracted)
+            .unhear_removed(vault_id, &own, &keys.retracted)
             .await?;
         // While a Recover's key change waits, only it wraps a key: to the
         // devices the person kept.
@@ -4013,7 +4014,9 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
             self.config.clone(),
             self.rng,
         )?;
-        client.adopt_keys(&mut self.session, keys).await?;
+        client
+            .adopt_keys(&mut self.session, keys, Vec::new())
+            .await?;
         self.blob_cache.clear();
         let mut state = self.load_state().await?;
         let journal = self.load_journal().await?;
@@ -4341,7 +4344,9 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
         let (keys, signed_out) = client
             .post_key_record(&self.session, key, root, &recipients, &remove, after)
             .await?;
-        client.adopt_keys(&mut self.session, keys).await?;
+        client
+            .adopt_keys(&mut self.session, keys, Vec::new())
+            .await?;
         Ok(signed_out.into_iter().chain(gone_before).collect())
     }
 
@@ -4503,11 +4508,12 @@ impl<V: Vault + Sync, R: RandomSource + Send, H: HistoryHook> SyncEngine<'_, V, 
                         self.rng,
                     )?;
                     // Under the names the person saw, before the record's
-                    // own are noted.
-                    client.note_removed(&mut self.session, gone).await?;
+                    // own are noted. One write with the new key.
                     if let Some((keys, went)) = removed {
-                        client.adopt_keys(&mut self.session, keys).await?;
+                        client.adopt_keys(&mut self.session, keys, gone).await?;
                         signed_out.extend(went);
+                    } else {
+                        client.note_removed(&mut self.session, gone).await?;
                     }
                     return Ok(signed_out);
                 }

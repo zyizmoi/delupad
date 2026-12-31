@@ -2,7 +2,6 @@
 //! restored server try, alone and together.
 
 use delu_crypt::b64_encode;
-use delu_ports::{SecretStore, SecretValue};
 
 use super::*;
 
@@ -23,10 +22,10 @@ impl World {
 
     /// The fingerprints a device has noted as removed.
     pub(super) fn noted_removed(&self, device: usize) -> String {
-        let key = format!("delu-sync/{}/removed", self.vault_id);
-        futures::executor::block_on(self.devices[device].secrets.get(&key))
-            .expect("read")
-            .map_or_else(String::new, |value| value.expose().to_owned())
+        match &self.entry(device)["removed"] {
+            serde_json::Value::Array(removed) if removed.is_empty() => String::new(),
+            removed => removed.to_string(),
+        }
     }
 
     fn fingerprint_bytes(&mut self, device: usize) -> [u8; 16] {
@@ -38,21 +37,15 @@ impl World {
     fn poison_list(&mut self, device: usize, victim: usize) {
         let own = b64_encode(&self.session(device).identity.x_pub());
         let victim = self.fingerprint(victim);
-        let key = format!("delu-sync/{}/roster", self.vault_id);
-        let secrets = &self.devices[device].secrets;
-        let stored = futures::executor::block_on(secrets.get(&key))
-            .expect("read")
-            .expect("a list");
-        let mut list: serde_json::Value = serde_json::from_str(stored.expose()).expect("list");
-        let entry = list
+        let mut entry = self.entry(device);
+        let listed = entry["roster"]
             .as_array_mut()
-            .expect("entries")
+            .expect("a list")
             .iter_mut()
             .find(|e| e["fingerprint"] == victim.as_str())
             .expect("the victim is listed");
-        entry["x25519_pub"] = own.into();
-        futures::executor::block_on(secrets.set(&key, SecretValue::new(list.to_string())))
-            .expect("poisoned");
+        listed["x25519_pub"] = own.into();
+        self.put_entry(device, &entry);
     }
 
     /// The removal as the app makes it: the devices it names before the
@@ -369,15 +362,9 @@ impl World {
     /// Rewrites the recovery public key a device holds: what a changed client
     /// does to the copy it hands to the next device.
     fn swap_recovery_copy(&mut self, device: usize, public: [u8; 32]) {
-        let key = format!("delu-sync/{}/vault-key", self.vault_id);
-        let secrets = &self.devices[device].secrets;
-        let stored = futures::executor::block_on(secrets.get(&key))
-            .expect("read")
-            .expect("stored");
-        let mut keys: serde_json::Value = serde_json::from_str(stored.expose()).unwrap();
-        keys["recovery"] = b64_encode(&public).into();
-        futures::executor::block_on(secrets.set(&key, SecretValue::new(keys.to_string())))
-            .expect("swapped");
+        let mut entry = self.entry(device);
+        entry["keys"]["recovery"] = b64_encode(&public).into();
+        self.put_entry(device, &entry);
     }
 }
 
