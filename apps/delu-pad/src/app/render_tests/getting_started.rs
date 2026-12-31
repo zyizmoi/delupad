@@ -1121,6 +1121,55 @@ fn the_question_about_an_empty_folder_is_in_view(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(None);
 }
 
+/// A folder is in the sidebar only after it was looked through: the page must then name it, not
+/// the default one, and a note of it must be open behind the page.
+#[gpui::test]
+fn a_picked_folder_is_named_and_opened(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_note(cx);
+    let empty = delu_doc::test_dir::test_dir("delu-gs-own-empty");
+    let notes = delu_doc::test_dir::test_dir("delu-gs-own-notes");
+    std::fs::write(notes.join("Mine.md"), "My words.\n").unwrap();
+    for (dir, note) in [
+        (&empty, "Delupad Welcome/A short tour of the editor.md"),
+        (&notes, "Mine.md"),
+    ] {
+        open_flow(&ws, cx, 1);
+        ws.update_in(cx, |w, window, cx| {
+            w.getting_started.awaiting_create = true;
+            w.gs_refresh_folder_line();
+            if note == "Mine.md" {
+                w.gs_add_folder(dir.clone(), None, window, cx);
+            } else {
+                w.gs_ask_about_folder(dir.clone());
+                w.gs_keep_folder(window, cx);
+            }
+        });
+        cx.run_until_parked();
+        draw(cx, &ws, (984., 615.));
+        let name = dir.file_name().unwrap().to_string_lossy().into_owned();
+        ws.read_with(cx, |w, _| {
+            let f = &w.getting_started;
+            assert!(!f.awaiting_create && !f.folder_will_be);
+            assert!(
+                f.folder_path.ends_with(&name),
+                "the page names {}",
+                f.folder_path
+            );
+            let open = w.entries.iter().find(|e| Some(&e.id) == w.current.as_ref());
+            assert_eq!(
+                open.map(|e| e.meta.rel.as_str()),
+                Some(note),
+                "the note behind the page"
+            );
+        });
+    }
+    for dir in [empty, notes] {
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    crate::design::motion::set_test_level(None);
+}
+
 #[gpui::test]
 fn beta_first_run_creates_the_default_only_on_continue(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
