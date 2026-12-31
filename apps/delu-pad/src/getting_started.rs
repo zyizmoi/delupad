@@ -278,6 +278,10 @@ pub(crate) struct Flow {
     pub pending_parent: Option<std::path::PathBuf>,
     /// A picked folder with no Markdown notes in its top two levels, awaiting Keep / Pick again.
     pub pending_folder: Option<std::path::PathBuf>,
+    /// A picked folder is on its way into the sidebar (`add_folders` looks through it first):
+    /// `gs_folder_added` then names it on screen 1 and opens `tour`, or its first note.
+    pub adding: bool,
+    pub tour: Option<String>,
     /// Creating the notes folder failed (screen 1's error note); the flow stays up
     /// on Try again / Choose another place instead of stranding the app library-less.
     pub create_error: Option<String>,
@@ -329,6 +333,8 @@ impl Flow {
         self.reopened = !first_run;
         self.sample_end = SampleEnd::Open;
         self.pending_folder = None;
+        self.adding = false;
+        self.tour = None;
         self.awaiting_create = false;
         self.materializing = false;
         self.pending_parent = None;
@@ -1278,10 +1284,7 @@ impl Workspace {
             let _ = this.update_in(cx, |w, window, cx| {
                 if has_md {
                     w.getting_started.pending_folder = None;
-                    w.getting_started.awaiting_create = false;
-                    w.getting_started.materializing = true;
-                    w.add_folders(&[dir], window, cx);
-                    w.gs_refresh_folder_line();
+                    w.gs_add_folder(dir, None, window, cx);
                 } else {
                     w.gs_ask_about_folder(dir);
                 }
@@ -1320,20 +1323,40 @@ impl Workspace {
         };
         #[cfg(target_family = "wasm")]
         let seeded: Option<String> = None;
-        self.add_folders(std::slice::from_ref(&dir), window, cx);
+        self.gs_add_folder(dir, seeded, window, cx);
+        cx.notify();
+    }
+
+    /// Adds the folder picked on screen 1. It is in the sidebar only later (`add_folders`), so
+    /// what follows from it waits for `gs_folder_added`; one that is refused changes nothing.
+    pub(crate) fn gs_add_folder(
+        &mut self,
+        dir: std::path::PathBuf,
+        tour: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.getting_started.adding = true;
+        self.getting_started.tour = tour;
+        self.add_folders(&[dir], window, cx);
+    }
+
+    /// The folder picked on screen 1 is open, as `key`: the page names it, and the tour or its
+    /// first note opens behind.
+    pub(crate) fn gs_folder_added(
+        &mut self,
+        key: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !std::mem::take(&mut self.getting_started.adding) {
+            return;
+        }
         self.getting_started.awaiting_create = false;
         self.getting_started.materializing = true;
         self.gs_refresh_folder_line();
-        if let Some(id) = seeded.as_deref() {
-            let top = self.store.folder_of_path(&dir);
-            self.gs_open_in(top.as_deref(), Some(id), window, cx);
-        }
-        #[cfg(target_family = "wasm")]
-        if seeded.is_none() {
-            let top = self.store.folder_of_path(&dir);
-            self.gs_open_in(top.as_deref(), None, window, cx);
-        }
-        cx.notify();
+        let tour = self.getting_started.tour.take();
+        self.gs_open_in(Some(key), tour.as_deref(), window, cx);
     }
 
     /// Pick again: forget the pending folder and open the picker anew.

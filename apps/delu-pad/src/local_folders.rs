@@ -269,11 +269,13 @@ impl Workspace {
         self.give_way_to(key, window, cx);
         self.graph_soon(cx);
         self.show_store_warnings_from(&self.store.take_warnings(), cx);
+        self.gs_folder_added(key, window, cx);
         cx.notify();
     }
 
     /// A folder that is already open: shown there instead.
     pub(crate) fn add_failed(&mut self, e: AddError, cx: &mut Context<Self>) {
+        self.getting_started.adding = false;
         match e {
             AddError::Open(key) => {
                 self.folded_tops.remove(&key);
