@@ -13,6 +13,7 @@ compile_error!("the `hotpatch` feature is for debug builds only (dx serve --hotp
 pub(crate) const APP_ID: &str = "app.delu.pad";
 
 mod app;
+mod app_sandbox;
 #[cfg(unix)]
 mod big_alloc;
 mod shell;

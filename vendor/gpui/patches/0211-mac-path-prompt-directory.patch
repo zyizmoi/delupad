@@ -1,0 +1,59 @@
+delu: PathPromptOptions.directory and .message: where the macOS open panel stands and what it says (NSOpenPanel directoryURL, message). A sandboxed Delupad asks for the person's Documents with them. Zed sets directoryURL on its save panel only (zed:crates/gpui_macos/src/platform.rs, prompt_for_new_path). Other platforms ignore both.
+
+diff --git a/crates/gpui/src/app/test_context.rs b/crates/gpui/src/app/test_context.rs
+index 9547eed52b77b09daac5fc4b33386962300012ac..0d5eff828325873dd0ee725fb51d15cfff1774c8 100644
+--- a/crates/gpui/src/app/test_context.rs
++++ b/crates/gpui/src/app/test_context.rs
+@@ -1567,6 +1567,8 @@ mod tests {
+                 multiple: true,
+                 prompt: None,
+                 extensions: None,
++                directory: None,
++                message: None,
+             })
+         });
+         assert!(cx.did_prompt_for_paths());
+@@ -1594,6 +1596,8 @@ mod tests {
+                 multiple: false,
+                 prompt: None,
+                 extensions: None,
++                directory: None,
++                message: None,
+             })
+         });
+ 
+diff --git a/crates/gpui/src/platform.rs b/crates/gpui/src/platform.rs
+index 9cfb2d3bcc6cef4cec1512ed8aa80149647fbcb4..9b95b3b4570ffaf1a25f8c155f2e3e443648e2ae 100644
+--- a/crates/gpui/src/platform.rs
++++ b/crates/gpui/src/platform.rs
+@@ -3278,6 +3278,11 @@ pub struct PathPromptOptions {
+     /// delu: file extensions (without the dot) the prompt lets the user
+     /// pick; `None` allows any file. Only honoured on macOS.
+     pub extensions: Option<Vec<SharedString>>,
++    /// delu: the folder the prompt opens in; `None` is the system's choice. Only honoured on
++    /// macOS.
++    pub directory: Option<PathBuf>,
++    /// delu: a sentence the prompt shows above its files. Only honoured on macOS.
++    pub message: Option<SharedString>,
+ }
+ 
+ /// What kind of prompt styling to show
+diff --git a/crates/gpui_platform_macos/src/platform.rs b/crates/gpui_platform_macos/src/platform.rs
+index 69de832d11b9581066201b971c560b3eafd79bab..f61ee668446578856e585094614458fd1800953f 100644
+--- a/crates/gpui_platform_macos/src/platform.rs
++++ b/crates/gpui_platform_macos/src/platform.rs
+@@ -914,6 +914,14 @@ impl Platform for MacPlatform {
+                 if let Some(prompt) = options.prompt {
+                     panel.setPrompt(Some(&NSString::from_str(prompt.as_str())));
+                 }
++                // delu: where it stands and what it says. A sandboxed app's panel is run by
++                // the system, so a folder the app itself cannot read is fine here.
++                if let Some(directory) = &options.directory {
++                    panel.setDirectoryURL(NSURL::from_directory_path(directory).as_deref());
++                }
++                if let Some(message) = &options.message {
++                    panel.setMessage(Some(&NSString::from_str(message.as_str())));
++                }
+                 if let Some(exts) = &options.extensions {
+                     let types: Vec<Retained<NSString>> = exts.iter().map(|e| NSString::from_str(e)).collect();
+                     let types = NSArray::from_retained_slice(&types);

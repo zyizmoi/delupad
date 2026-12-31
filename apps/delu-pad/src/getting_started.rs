@@ -287,6 +287,10 @@ pub(crate) struct Flow {
     pub create_error: Option<String>,
     /// Screen 1 on a phone with no library yet (`phone_notes`): its three choices.
     pub phone: Option<PhonePage>,
+    /// The folder is in the app's own storage: the line says so in words, not with a path.
+    pub folder_inside: bool,
+    /// A sandboxed Mac's folder panel is up, asking for Documents.
+    asking: bool,
 }
 
 /// Screen 1 on a phone.
@@ -593,6 +597,10 @@ pub(crate) fn step_frame(
     }
 }
 
+/// Below this window height screen 1 drops its example files: with them the folder's two
+/// buttons start under the footer.
+const LOW_WINDOW: f32 = 600.;
+
 /// The frame `flight` paints now, on the motion clock.
 fn frame_of(flight: &Flight, level: crate::design::motion::Level) -> StepFrame {
     let from_h = flight.from_h.unwrap_or_else(|| flight.to_h.unwrap_or(0.));
@@ -717,21 +725,79 @@ impl Workspace {
     /// Screen 1's folder chip: where the notes folder is, or where it will be created
     /// on a beta first run that has chosen nothing yet.
     pub(crate) fn gs_refresh_folder_line(&mut self) {
-        let home = dirs::home_dir();
+        use crate::store::{DEFAULT_NAME, DEFAULT_PARENT_NAME, Store};
+        let sandbox = self.gs_needs_documents();
         let f = &mut self.getting_started;
-        if f.awaiting_create {
-            let target = match &f.pending_parent {
-                Some(parent) => crate::store::Store::notes_in(parent),
-                None => crate::store::Store::default_dir(),
+        let (dir, place) = if f.awaiting_create {
+            let target = match (&f.pending_parent, sandbox) {
+                (Some(parent), _) => Store::notes_in(parent),
+                // Where the panel will put them; the app cannot look in there yet.
+                (None, Some(s)) => s.documents().join(DEFAULT_PARENT_NAME).join(DEFAULT_NAME),
+                (None, None) => Store::default_dir(),
             };
-            f.folder_path = short_dir(&target, home.as_deref());
-            f.folder_will_be = true;
+            (target, None)
         } else {
-            let dir = crate::store::Store::active_dir();
-            f.folder_path = crate::phone_notes::platform::folder_place(&dir)
-                .unwrap_or_else(|| short_dir(&dir, home.as_deref()));
-            f.folder_will_be = false;
+            let dir = Store::active_dir();
+            let place = crate::phone_notes::platform::folder_place(&dir);
+            (dir, place)
+        };
+        let inside = crate::app_sandbox::inside_words(&dir);
+        f.folder_inside = inside.is_some();
+        f.folder_path = place
+            .or_else(|| inside.map(str::to_owned))
+            .unwrap_or_else(|| short_dir(&dir, crate::app_sandbox::user_home().as_deref()));
+        f.folder_will_be = f.awaiting_create;
+    }
+
+    /// The sandbox, when going on needs the person's Documents first: a first run on a
+    /// sandboxed Mac with nothing picked, and no library already in the app's own storage.
+    fn gs_needs_documents(&self) -> Option<crate::app_sandbox::Sandbox> {
+        use crate::store::Store;
+        let f = &self.getting_started;
+        if !f.awaiting_create || f.materializing || f.phone.is_some() || f.pending_parent.is_some()
+        {
+            return None;
         }
+        crate::app_sandbox::current().filter(|_| !Store::is_library(&Store::default_dir()))
+    }
+
+    /// Opens the system's folder panel on the person's Documents. The folder picked gets the
+    /// notes folder, and `then` goes on; Cancel leaves the page as it was, with nothing made.
+    fn gs_ask_documents(
+        &mut self,
+        sandbox: crate::app_sandbox::Sandbox,
+        then: fn(&mut Self, &mut Window, &mut Context<Self>),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.still_loading(cx) || self.getting_started.asking {
+            return;
+        }
+        self.getting_started.asking = true;
+        let documents = sandbox.documents();
+        let asked = crate::local_folders::pick_gs_documents(documents.clone(), cx);
+        cx.spawn_in(window, async move |this, cx| {
+            let picked = asked.await;
+            let _ = this.update_in(cx, |w, window, cx| {
+                w.getting_started.asking = false;
+                // Answered some other way while the panel was up.
+                if !w.getting_started.open || !w.getting_started.awaiting_create {
+                    return;
+                }
+                let Some(picked) = picked else { return };
+                let Some(dir) = picked.paths().first() else {
+                    if let Some(problem) = picked.problem() {
+                        w.show_toast_kind(crate::ui::ToastKind::Error, &problem, cx);
+                    }
+                    return;
+                };
+                let root = crate::app_sandbox::notes_root(dir, &documents);
+                if w.gs_create_library(root, window, cx) {
+                    then(w, window, cx);
+                }
+            });
+        })
+        .detach();
     }
 
     /// Stamps the Graph screen's settle on its first entry in this opening (spec §12.2):
@@ -833,6 +899,10 @@ impl Workspace {
         }
         // Notes are being copied in: the page stays until they are.
         if self.getting_started.phone.is_some_and(PhonePage::busy) {
+            return;
+        }
+        if let Some(sandbox) = self.gs_needs_documents() {
+            self.gs_ask_documents(sandbox, Self::gs_end, window, cx);
             return;
         }
         let inside = self.getting_started.awaiting_create && self.getting_started.phone.is_some();
@@ -1032,6 +1102,10 @@ impl Workspace {
         {
             if self.getting_started.phone.is_some() {
                 self.gs_phone_continue(window, cx);
+                return;
+            }
+            if let Some(sandbox) = self.gs_needs_documents() {
+                self.gs_ask_documents(sandbox, Self::gs_next, window, cx);
                 return;
             }
             if !self.gs_materialize(window, cx) {
@@ -1428,7 +1502,6 @@ impl Workspace {
         if self.getting_started.materializing {
             return true;
         }
-        self.getting_started.materializing = true;
         let root = match &self.getting_started.pending_parent {
             Some(parent) => crate::store::Store::notes_in(parent),
             None if self.getting_started.phone.is_some() => {
@@ -1436,6 +1509,17 @@ impl Workspace {
             }
             None => crate::store::Store::default_dir(),
         };
+        self.gs_create_library(root, window, cx)
+    }
+
+    /// Makes the first library at `root` and opens it: see `gs_materialize`.
+    fn gs_create_library(
+        &mut self,
+        root: std::path::PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.getting_started.materializing = true;
         #[cfg(not(target_family = "wasm"))]
         let mut seeded: Option<String> = None;
         #[cfg(not(target_family = "wasm"))]
@@ -3470,7 +3554,7 @@ impl Workspace {
         &self,
         compact: bool,
         live: bool,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
         let line = div()
@@ -3539,13 +3623,19 @@ impl Workspace {
                     .child(name.to_string()),
             );
         }
-        let grid = files;
+        // In a low window the example gives way: the folder line and its buttons come first.
+        let grid = (window.viewport_size().height >= px(LOW_WINDOW)).then_some(files);
         // Where notes live: one plain line, one link-style button, no gate on Begin.
         let mut folder = folder_block();
-        let prefix = if self.getting_started.folder_will_be {
-            tr("你的笔记将保存在", "Your notes will be saved in")
-        } else {
-            tr("你的笔记保存在", "Your notes are saved in")
+        let prefix = match (
+            self.getting_started.folder_will_be,
+            self.getting_started.folder_inside,
+        ) {
+            (true, false) => tr("你的笔记将保存在", "Your notes will be saved in"),
+            (true, true) => tr("你的笔记将保存在", "Your notes will be saved"),
+            (false, false) => tr("你的笔记保存在", "Your notes are saved in"),
+            // "Inside Delupad" carries its own preposition.
+            (false, true) => tr("你的笔记保存在", "Your notes are saved"),
         };
         folder = folder.child(folder_path_row(prefix, &self.getting_started.folder_path));
         if live {
@@ -3712,7 +3802,7 @@ impl Workspace {
             .flex()
             .flex_col()
             .child(line)
-            .child(grid)
+            .children(grid)
             .child(folder)
     }
 

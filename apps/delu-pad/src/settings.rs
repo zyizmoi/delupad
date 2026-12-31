@@ -5268,13 +5268,7 @@ impl Workspace {
             if cfg!(target_os = "windows") {
                 root.display().to_string()
             } else {
-                dirs::home_dir()
-                    .and_then(|h| {
-                        root.strip_prefix(h)
-                            .ok()
-                            .map(|r| format!("~/{}", r.display()))
-                    })
-                    .unwrap_or_else(|| root.display().to_string())
+                crate::ui::tilde(root)
             }
         };
         // Every top-level folder alike, each with its own 回收站 and history.

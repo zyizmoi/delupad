@@ -1567,6 +1567,8 @@ mod tests {
                 multiple: true,
                 prompt: None,
                 extensions: None,
+                directory: None,
+                message: None,
             })
         });
         assert!(cx.did_prompt_for_paths());
@@ -1594,6 +1596,8 @@ mod tests {
                 multiple: false,
                 prompt: None,
                 extensions: None,
+                directory: None,
+                message: None,
             })
         });
 

@@ -5941,3 +5941,207 @@ fn tab_from_an_open_provider_card_reaches_its_key_field(cx: &mut TestAppContext)
     );
     crate::design::motion::set_test_level(None);
 }
+
+/// Sandboxed Mac, a first run: the sandbox of these tests, whose Documents is a folder of
+/// its own, apart from the app's storage.
+fn sandboxed_first_run(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+) -> crate::app_sandbox::Sandbox {
+    let home = delu_doc::test_dir::test_dir("delu-gs-sandbox-home");
+    std::fs::create_dir_all(home.join("Documents")).unwrap();
+    let sandbox = crate::app_sandbox::Sandbox {
+        container: delu_doc::app_dirs::data_dir(),
+        home,
+    };
+    crate::app_sandbox::set_for_test(Some(sandbox.clone()));
+    open_flow(ws, cx, 1);
+    ws.update(cx, |w, cx| {
+        w.getting_started.awaiting_create = true;
+        w.gs_refresh_folder_line();
+        cx.notify();
+    });
+    draw(cx, ws, (1440., 900.));
+    sandbox
+}
+
+fn end_sandbox(sandbox: crate::app_sandbox::Sandbox) {
+    crate::app_sandbox::set_for_test(None);
+    crate::design::motion::set_test_level(None);
+    let _ = std::fs::remove_dir_all(sandbox.home);
+}
+
+#[gpui::test]
+fn continue_asks_when_sandboxed_and_nothing_is_picked(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_note(cx);
+    let sandbox = sandboxed_first_run(&ws, cx);
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.getting_started.folder_path, "Documents/Delupad/notes");
+    });
+    click(cx, "gs-next");
+    let documents = sandbox.documents();
+    cx.simulate_path_prompt_response(|options| {
+        assert!(options.directories && !options.files && !options.multiple);
+        assert_eq!(options.directory.as_ref(), Some(&documents));
+        assert_eq!(options.prompt.as_deref(), Some("Use This Folder"));
+        assert_eq!(
+            options.message.as_deref(),
+            Some("Your notes go in a Delupad folder here. Press Use This Folder to allow it.")
+        );
+        None
+    });
+    cx.run_until_parked();
+    end_sandbox(sandbox);
+}
+
+#[gpui::test]
+fn cancel_makes_nothing_and_stays(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_note(cx);
+    let sandbox = sandboxed_first_run(&ws, cx);
+    let inside = crate::store::Store::default_dir();
+    // Continue, again, and then closing the page: the same panel each time.
+    for close in [false, false, true] {
+        ws.update_in(cx, |w, window, cx| {
+            if close {
+                w.gs_end(window, cx);
+            } else {
+                w.gs_next(window, cx);
+            }
+        });
+        cx.simulate_path_prompt_response(|_| None);
+        cx.run_until_parked();
+        ws.read_with(cx, |w, _| {
+            let f = &w.getting_started;
+            assert!(f.open && f.awaiting_create && f.step == 1);
+        });
+        assert!(!seen());
+        assert!(!inside.exists());
+        assert!(!sandbox.documents().join("Delupad").exists());
+    }
+    end_sandbox(sandbox);
+}
+
+#[gpui::test]
+fn the_picked_documents_gives_delupad_notes(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_note(cx);
+    let sandbox = sandboxed_first_run(&ws, cx);
+    click(cx, "gs-next");
+    let documents = sandbox.documents();
+    cx.simulate_path_prompt_response(|_| Some(vec![documents.clone()]));
+    cx.run_until_parked();
+    let notes = documents.join("Delupad").join("notes");
+    assert!(crate::store::Store::is_library(&notes));
+    assert!(!crate::store::Store::default_dir().exists());
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.getting_started.step, 2);
+        assert!(!w.getting_started.awaiting_create);
+        let open = w.entries.iter().find(|e| Some(&e.id) == w.current.as_ref());
+        assert_eq!(
+            open.map(|e| e.title.as_str()),
+            Some(delu_doc::welcome::TOUR)
+        );
+    });
+    end_sandbox(sandbox);
+}
+
+#[gpui::test]
+fn closing_with_a_picked_delupad_folder_nests_nothing(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_note(cx);
+    let sandbox = sandboxed_first_run(&ws, cx);
+    let parent = sandbox.documents().join("Delupad");
+    std::fs::create_dir_all(&parent).unwrap();
+    ws.update_in(cx, |w, window, cx| w.gs_end(window, cx));
+    cx.simulate_path_prompt_response(|_| Some(vec![parent.clone()]));
+    cx.run_until_parked();
+    assert!(crate::store::Store::is_library(&parent.join("notes")));
+    assert!(!parent.join("Delupad").exists());
+    assert!(seen());
+    assert!(!ws.read_with(cx, |w, _| w.getting_started.open));
+    end_sandbox(sandbox);
+}
+
+#[gpui::test]
+fn a_library_in_the_container_is_named_inside_delupad(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_note(cx);
+    let library = crate::store::Store::active_dir();
+    let home = delu_doc::test_dir::test_dir("delu-gs-sandbox-home");
+    let sandbox = crate::app_sandbox::Sandbox {
+        container: library.clone(),
+        home: home.clone(),
+    };
+    crate::app_sandbox::set_for_test(Some(sandbox.clone()));
+    open_flow(&ws, cx, 1);
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.getting_started.folder_path, "Inside Delupad");
+        assert!(w.getting_started.folder_inside);
+    });
+    assert_eq!(crate::ui::tilde(&library), "Inside Delupad");
+    assert_eq!(
+        crate::ui::tilde(&home.join("Documents/a.md")),
+        "~/Documents/a.md",
+        "the person's own home, not the container"
+    );
+    // Nothing is asked of someone whose notes are there.
+    ws.update_in(cx, |w, window, cx| w.gs_next(window, cx));
+    cx.run_until_parked();
+    assert!(!cx.did_prompt_for_paths());
+    end_sandbox(sandbox);
+}
+
+#[gpui::test]
+fn an_unsandboxed_continue_asks_nothing(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_note(cx);
+    let target = crate::store::Store::default_dir();
+    open_flow(&ws, cx, 1);
+    ws.update(cx, |w, cx| {
+        w.getting_started.awaiting_create = true;
+        w.gs_refresh_folder_line();
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    click(cx, "gs-next");
+    assert!(!cx.did_prompt_for_paths());
+    assert!(crate::store::Store::is_library(&target));
+    let _ = std::fs::remove_dir_all(target.parent().expect("a parent"));
+    crate::design::motion::set_test_level(None);
+}
+
+#[gpui::test]
+fn a_low_window_shows_both_folder_buttons_whole(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_note(cx);
+    open_flow(&ws, cx, 1);
+    ws.update(cx, |w, cx| {
+        w.getting_started.awaiting_create = true;
+        w.gs_refresh_folder_line();
+        cx.notify();
+    });
+    for (size, sample) in [
+        ((984., 560.), false),
+        ((984., 615.), true),
+        ((984., 900.), true),
+    ] {
+        draw(cx, &ws, size);
+        draw(cx, &ws, size);
+        assert_eq!(
+            cx.debug_bounds("gs-files-sample").is_some(),
+            sample,
+            "{size:?}"
+        );
+        let next = cx.debug_bounds("gs-next").expect("the footer is drawn");
+        for id in ["gs-folder-place", "gs-folder-pick"] {
+            let button = cx.debug_bounds(id).expect("offered");
+            assert!(
+                button.bottom() <= next.top(),
+                "{id} at {size:?}: {button:?}"
+            );
+        }
+    }
+    crate::design::motion::set_test_level(None);
+}

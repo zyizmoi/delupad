@@ -2472,6 +2472,8 @@ impl Editor {
                         .map(SharedString::from)
                         .collect(),
                 ),
+                directory: None,
+                message: None,
             },
             super::image::MAX_BYTES,
             cx,
