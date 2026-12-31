@@ -2,7 +2,7 @@
 
 What changed in Delupad for the people who write in it, newest first. The git history has every change to the code. The form of a section is written down in [changes/README.md](changes/README.md).
 
-## 0.4.0 - 2026-12-31
+## 0.4.0 - 2027-01-01
 
 Delu Sync is here, in beta. It keeps your notes the same on Mac, Linux and Android, encrypted, through your own server. You can also use your own Google or OpenRouter key.
 
@@ -20,6 +20,7 @@ Delu Sync is here, in beta. It keeps your notes the same on Mac, Linux and Andro
 ### Fixed
 
 - **Delupad no longer overwrites text another app brought back.** If another app or git restored the last saved version of an open note, Delupad could save its newer copy over it.
+- **On a Mac, new notes really go into your Documents folder.** They were kept inside the app. Press Use This Folder once. Notes you already have stay where they are, shown as Inside Delupad. <!-- only: mac -->
 - **Picking your own folder works from the first start.** The page named another folder and Delupad opened on an empty page. In a low window, the question about an empty folder was out of view.
 - **Android: typing right after a link keeps every letter.** Fast typing, or a keyboard attached to the phone, could lose the letter after the ]]. <!-- only: android -->
 - **An open note keeps its connections when you move it to another main folder.** Connections could come up empty, and the sidebar still showed the old folder.

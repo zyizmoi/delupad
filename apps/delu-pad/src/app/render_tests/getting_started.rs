@@ -6122,7 +6122,11 @@ fn a_low_window_shows_both_folder_buttons_whole(cx: &mut TestAppContext) {
         w.gs_refresh_folder_line();
         cx.notify();
     });
-    for (size, sample) in [((984., 560.), false), ((984., 900.), true)] {
+    for (size, sample) in [
+        ((984., 560.), false),
+        ((984., 615.), true),
+        ((984., 900.), true),
+    ] {
         draw(cx, &ws, size);
         draw(cx, &ws, size);
         assert_eq!(

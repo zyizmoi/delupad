@@ -599,7 +599,7 @@ pub(crate) fn step_frame(
 
 /// Below this window height screen 1 drops its example files: with them the folder's two
 /// buttons start under the footer.
-const LOW_WINDOW: f32 = 680.;
+const LOW_WINDOW: f32 = 600.;
 
 /// The frame `flight` paints now, on the motion clock.
 fn frame_of(flight: &Flight, level: crate::design::motion::Level) -> StepFrame {
