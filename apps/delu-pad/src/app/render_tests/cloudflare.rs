@@ -849,16 +849,7 @@ const LIBRARY: &str = "7K2Q4M9X8T3A6BPDK5R92W7C9H";
 const OTHER_LIBRARY: &str = "01J8QZ4M9X8T3A6BPDK5R92W7C";
 
 /// Everything a device may keep for a synced library.
-const PARTS: [&str; 8] = [
-    "identity",
-    "vault-key",
-    "roster",
-    "removed",
-    "head",
-    "pending",
-    "kept",
-    "recovering",
-];
+const PARTS: [&str; 3] = ["device", "kept", "recovering"];
 
 fn keep_keys(app: &App<'_>, library: &str) {
     for part in PARTS {

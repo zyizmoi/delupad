@@ -266,10 +266,9 @@ fn a_thiefs_list_cannot_sign_out_a_kept_device() {
     // running, so nothing puts it back. The thief forges it here by taking
     // device 1 for removed in its own store.
     let left_out = vec![w.removed(1)];
-    let key = format!("delu-sync/{}/removed", w.vault_id);
-    let text = serde_json::to_string(&left_out).expect("serialises");
-    futures::executor::block_on(w.devices[2].secrets.set(&key, SecretValue::new(text)))
-        .expect("saved");
+    let mut entry = w.entry(2);
+    entry["removed"] = serde_json::to_value(&left_out).expect("serialises");
+    w.put_entry(2, &entry);
     w.round(2).expect("publishes its list");
 
     let new = w.recover_staying(&[1]).expect("recovered");

@@ -55,6 +55,7 @@ pub mod client;
 mod detect;
 mod diff3;
 pub mod engine;
+mod entry;
 mod error;
 mod frontmatter;
 pub mod graph;

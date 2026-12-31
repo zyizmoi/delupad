@@ -920,12 +920,7 @@ fn pair_b_with_head(
 ) -> VaultSession {
     let mut a = h.client(secrets_a, rng_a, "Laptop");
     let invite = futures::executor::block_on(a.open_pairing(session_a)).expect("open pairing");
-    let identity_b = futures::executor::block_on(DeviceIdentity::load_or_create(
-        secrets_b,
-        rng_b,
-        session_a.vault_id,
-    ))
-    .expect("identity b");
+    let identity_b = DeviceIdentity::generate(rng_b).expect("identity b");
     let mut b = h.client(secrets_b, rng_b, "Phone");
     let progress =
         futures::executor::block_on(b.join_pairing(&invite, &identity_b, "Phone")).expect("join");

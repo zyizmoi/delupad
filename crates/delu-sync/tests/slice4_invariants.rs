@@ -1110,12 +1110,7 @@ fn pair_device(
 ) -> VaultSession {
     let mut a = h.client(secrets_a, rng_a, "Laptop");
     let invite = futures::executor::block_on(a.open_pairing(session_a)).expect("open pairing");
-    let identity_x = futures::executor::block_on(DeviceIdentity::load_or_create(
-        secrets_x,
-        rng_x,
-        session_a.vault_id,
-    ))
-    .expect("identity x");
+    let identity_x = DeviceIdentity::generate(rng_x).expect("identity x");
     let mut x = h.client(secrets_x, rng_x, name);
     let progress =
         futures::executor::block_on(x.join_pairing(&invite, &identity_x, name)).expect("join");
@@ -3759,8 +3754,8 @@ fn fm7_permanent_resend_refusal_surfaces() {
         "Phone",
     );
     let _ = session_b;
-    let identity_a = ea_identity(&secrets_a, &mut rng_a, vault_id);
-    let identity_b = ea_identity(&secrets_b, &mut rng_b, vault_id);
+    let identity_a = ea_identity(&h, &secrets_a, &mut rng_a, vault_id);
+    let identity_b = ea_identity(&h, &secrets_b, &mut rng_b, vault_id);
     let mut ea = eng(
         &h,
         &secrets_a,
@@ -3789,12 +3784,16 @@ fn fm7_permanent_resend_refusal_surfaces() {
 /// Loads the device identity a session was enrolled with (test helper
 /// for FM7's raw revocation).
 fn ea_identity(
+    h: &Harness,
     secrets: &MemorySecretStore,
     rng: &mut LcgRandom,
     vault_id: VaultId,
 ) -> DeviceIdentity {
-    futures::executor::block_on(DeviceIdentity::load_or_create(secrets, rng, vault_id))
-        .expect("identity loads")
+    let mut client = h.client(secrets, rng, "Device");
+    futures::executor::block_on(client.load_session(vault_id))
+        .expect("loads")
+        .expect("enrolled")
+        .identity
 }
 
 /// FM2/X12: an unparseable journal record (and a bad counter) are

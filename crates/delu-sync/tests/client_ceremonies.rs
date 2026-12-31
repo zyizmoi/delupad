@@ -243,10 +243,7 @@ fn qr_pair_converges() {
     let decoded = PairingInvite::decode(&qr).expect("decode qr");
     assert_eq!(decoded, invite);
 
-    let identity_b = futures::executor::block_on(DeviceIdentity::load_or_create(
-        &secrets_b, &mut rng_b, vault_id,
-    ))
-    .expect("identity b");
+    let identity_b = DeviceIdentity::generate(&mut rng_b).expect("identity b");
     let mut b = h.client(&secrets_b, &mut rng_b, "Phone");
     let progress =
         futures::executor::block_on(b.join_pairing(&decoded, &identity_b, "Phone")).expect("join");
@@ -432,7 +429,17 @@ fn recover_from_empty_converges_and_wrong_key_fails() {
     assert_eq!(h.device_count(&vault_id), 1);
     // A retry after a lost enrolment reply (the identity is saved, the keys
     // are not) still finishes (I3).
-    let stored = format!("delu-sync/{vault_id}/vault-key");
+    let stored = format!("delu-sync/{vault_id}/device");
+    let entry = futures::executor::block_on(secrets_b.get(&stored))
+        .expect("reads")
+        .expect("an entry");
+    let entry: serde_json::Value = serde_json::from_str(entry.expose()).expect("JSON");
+    let identity = entry["identity"].as_str().expect("an identity");
+    futures::executor::block_on(secrets_b.set(
+        &format!("delu-sync/{vault_id}/recovering"),
+        delu_ports::SecretValue::new(identity),
+    ))
+    .expect("kept beside");
     futures::executor::block_on(secrets_b.delete(&stored)).expect("forget the keys");
     *h.clock.now.lock().unwrap() += 1000;
     let session2 =
@@ -629,10 +636,7 @@ fn manual_pairing_over_http_and_wrong_code_fails() {
     assert_eq!(hello.head_manifest_id, head);
     let ctx = approver_state.ctx();
 
-    let identity_b = futures::executor::block_on(DeviceIdentity::load_or_create(
-        &secrets_b, &mut rng_b, vault_id,
-    ))
-    .expect("identity b");
+    let identity_b = DeviceIdentity::generate(&mut rng_b).expect("identity b");
     let mut b = h.client(&secrets_b, &mut rng_b, "Phone");
     // The joiner types the code with display spacing.
     let progress = futures::executor::block_on(b.join_manual(
@@ -726,12 +730,8 @@ fn an_ended_invite_is_told_to_the_other_side_and_gives_no_key() {
     let (h, secrets_a, secrets_b, mut rng_a, mut rng_b) = setup();
     let mut a = h.client(&secrets_a, &mut rng_a, "Laptop");
     let mut created = create_sync(&mut a);
-    let vault_id = created.session.vault_id;
     let head = created.session.head_manifest_id.expect("head");
-    let identity_b = block_on(DeviceIdentity::load_or_create(
-        &secrets_b, &mut rng_b, vault_id,
-    ))
-    .expect("identity b");
+    let identity_b = DeviceIdentity::generate(&mut rng_b).expect("identity b");
     let mut b = h.client(&secrets_b, &mut rng_b, "Phone");
     let ended = |result: Result<VaultSession, ClientError>| match result {
         Err(ClientError::Ended(why)) => Some(why),
@@ -789,10 +789,7 @@ fn forged_wrap_is_refused_by_joiner() {
     let vault_id = created.session.vault_id;
     let invite = futures::executor::block_on(a.open_pairing(&created.session)).expect("open");
 
-    let identity_b = futures::executor::block_on(DeviceIdentity::load_or_create(
-        &secrets_b, &mut rng_b, vault_id,
-    ))
-    .expect("identity b");
+    let identity_b = DeviceIdentity::generate(&mut rng_b).expect("identity b");
     let mut b = h.client(&secrets_b, &mut rng_b, "Phone");
     let progress =
         futures::executor::block_on(b.join_pairing(&invite, &identity_b, "Phone")).expect("join");
@@ -917,11 +914,7 @@ fn pending_vault_never_loads_and_finish_pending_resolves() {
             .is_none()
     );
     drop(a);
-    let fresh = futures::executor::block_on(DeviceIdentity::load_or_create(
-        &secrets_a, &mut rng_a, vault_id,
-    ))
-    .unwrap();
-    assert_ne!(fresh.ed_pub(), prepared.session.identity.ed_pub());
+    assert_eq!(secrets_a.keys().expect("names"), Vec::<String>::new());
     // Prepare + commit again (new keys): loads fine afterwards.
     let mut a = h.client(&secrets_a, &mut rng_a, "Laptop");
     let mut prepared2 = futures::executor::block_on(a.prepare_vault()).expect("prepare2");
@@ -937,10 +930,15 @@ fn pending_vault_never_loads_and_finish_pending_resolves() {
     );
     // Simulate crash-after-commit (marker still present): finish_pending
     // asks the server, finds the vault, clears the marker, loads.
-    futures::executor::block_on(secrets_a.set(
-        &format!("delu-sync/{}/pending", prepared2.session.vault_id),
-        delu_ports::SecretValue::new("1"),
-    ))
+    let name = format!("delu-sync/{}/device", prepared2.session.vault_id);
+    let entry = futures::executor::block_on(secrets_a.get(&name))
+        .unwrap()
+        .expect("an entry");
+    let mut entry: serde_json::Value = serde_json::from_str(entry.expose()).unwrap();
+    entry["pending"] = true.into();
+    futures::executor::block_on(
+        secrets_a.set(&name, delu_ports::SecretValue::new(entry.to_string())),
+    )
     .unwrap();
     assert!(
         futures::executor::block_on(a.load_session(prepared2.session.vault_id))

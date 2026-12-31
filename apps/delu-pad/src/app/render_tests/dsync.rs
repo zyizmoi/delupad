@@ -746,12 +746,7 @@ mod restored_server {
         let invite = with_client(http, secrets_a, "Laptop", |a| {
             block_on(a.open_pairing(approver)).expect("pairing")
         });
-        let identity = block_on(DeviceIdentity::load_or_create(
-            secrets_b,
-            &mut platform_random(),
-            approver.vault_id,
-        ))
-        .expect("identity");
+        let identity = DeviceIdentity::generate(&mut platform_random()).expect("identity");
         let progress = with_client(http, secrets_b, name, |b| {
             block_on(b.join_pairing(&invite, &identity, name)).expect("join")
         });
@@ -930,6 +925,8 @@ mod restored_server {
         app.sync();
         app.assert_synced();
         keyring.refuse(true);
+        // As after a restart, with nothing read yet.
+        keep_keys_in(&mut app, &keyring);
         let before = keyring.asked();
         app.write("Other.md", "written while locked\n");
         app.sync();
@@ -1025,6 +1022,19 @@ mod restored_server {
         let _serial = serial_guard();
         let mut app = App::open(cx);
         let session = create(&app.http, &app.secrets);
+        // With a device removed once, which is one more thing to keep.
+        let entry = format!("delu-sync/{}/device", session.vault_id);
+        let stored = block_on(app.secrets.get(&entry))
+            .expect("store")
+            .expect("an entry");
+        let mut stored: serde_json::Value = serde_json::from_str(stored.expose()).expect("JSON");
+        stored["removed"] =
+            serde_json::json!([{ "fingerprint": "AAAAAAAAAAAAAAAAAAAAAA", "name": "Old" }]);
+        block_on(
+            app.secrets
+                .set(&entry, SecretValue::new(stored.to_string())),
+        )
+        .expect("store");
         let keyring = keyring_of(&app);
         keep_keys_in(&mut app, &keyring);
         app.bind(session.vault_id);
@@ -1033,8 +1043,11 @@ mod restored_server {
         }
         app.assert_synced();
         let read = keyring.read();
-        assert!(read.len() >= 3, "{read:?}");
-        assert!(read.values().all(|times| *times == 1), "{read:?}");
+        assert_eq!(
+            read.iter().collect::<Vec<_>>(),
+            [(&entry, &1)],
+            "one entry, one read"
+        );
 
         app.ws.update(app.cx, |w, cx| w.dsync_turn_off(cx));
         let _ = crate::delu_sync::prefs::update(|p| p.delu_enabled = true);
@@ -1076,7 +1089,7 @@ mod restored_server {
         app.cx.run_until_parked();
         let identity = |read: &std::collections::BTreeMap<String, usize>| {
             read.iter()
-                .find(|(name, _)| name.contains("identity"))
+                .find(|(name, _)| name.ends_with("/device"))
                 .map(|(_, times)| *times)
         };
         assert_eq!(identity(&keyring.read()), identity(&read).map(|n| n + 1));
@@ -5214,11 +5227,9 @@ mod restored_server {
             app.press("delu-start-again");
             assert!(prefs::get().delu_half.is_none());
             assert!(!kept(&app, &vault), "the key is still kept");
-            let identity = format!("delu-sync/{vault}/identity");
+            let entry = format!("delu-sync/{vault}/device");
             assert!(
-                block_on(app.secrets.get(&identity))
-                    .expect("store")
-                    .is_some(),
+                block_on(app.secrets.get(&entry)).expect("store").is_some(),
                 "the copy in use was discarded"
             );
             let toasts = app.cx.update(|_, cx| crate::design::toast::titles(cx));
@@ -6953,12 +6964,7 @@ mod restored_server {
             let code = code.replace(' ', "");
             let pairing = parse_pairing_id(&pairing).expect("a pairing id");
             let phone = MemorySecretStore::new();
-            let identity = block_on(DeviceIdentity::load_or_create(
-                &phone,
-                &mut platform_random(),
-                first,
-            ))
-            .expect("identity");
+            let identity = DeviceIdentity::generate(&mut platform_random()).expect("identity");
             let progress = with_client(&app.http, &phone, "Pixel 9", |c| {
                 block_on(c.join_manual(first, pairing, &code, &identity, "Pixel 9")).expect("join")
             });
