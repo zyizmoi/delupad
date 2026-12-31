@@ -74,10 +74,11 @@ mod gate {
     /// This build has read or written the entry: the Mac knows it now, or has been asked.
     fn remember() {
         let build = crate::buildinfo::display();
-        if asks() && prefs::get().delu_key_build != build {
-            if let Err(e) = prefs::update(|p| p.delu_key_build = build) {
-                crate::logging::write(&format!("[delu-sync] build not remembered: {e}"));
-            }
+        if asks()
+            && prefs::get().delu_key_build != build
+            && let Err(e) = prefs::update(|p| p.delu_key_build = build)
+        {
+            crate::logging::write(&format!("[delu-sync] build not remembered: {e}"));
         }
     }
 
