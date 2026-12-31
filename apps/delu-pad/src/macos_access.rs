@@ -148,3 +148,11 @@ impl FolderAccess for Bookmarks {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_home_comes_from_the_user_record() {
+        assert!(super::real_home().is_some_and(|h| h.is_absolute()));
+    }
+}
