@@ -1072,7 +1072,7 @@ mod restored_server {
         crate::delu_sync::after_update::set_for_test(true);
         let _ = crate::delu_sync::prefs::update(|p| p.delu_key_build = "0.3.0".into());
         app.bind(session.vault_id);
-        app.ws.update(app.cx, |w, cx| w.show_view(View::Doc, cx));
+        open_page(&app.ws, app.cx, "note", true);
         restart(&mut app, &keyring);
         let entry = format!("delu-sync/{}/device", session.vault_id);
         (app, keyring, entry)
@@ -1100,7 +1100,7 @@ mod restored_server {
         let _serial = serial_guard();
         let (mut app, keyring, entry) = updated_build(cx);
         use_sync_every_way(&mut app, 0);
-        app.ws.update(app.cx, |w, cx| w.show_view(View::Doc, cx));
+        open_page(&app.ws, app.cx, "note", true);
         assert!(keyring.read().is_empty(), "{:?}", keyring.read());
         assert!(card(&mut app));
         assert!(!remembered());
@@ -1183,8 +1183,14 @@ mod restored_server {
             p.delu_vault_id.clear();
             p.delu_key_build.clear();
         });
-        let keyring = keyring_of(&app);
-        keep_keys_in(&mut app, &keyring);
+        let keychain = |app: &mut App<'_>| {
+            let store = app.secrets.clone();
+            app.ws.update(app.cx, |w, cx| {
+                Secrets::set_for_test(Keychain::for_sync_over(store), cx);
+                w.sync.native.delu_secrets = None;
+            });
+        };
+        keychain(&mut app);
         let secrets = app.ws.update(app.cx, |w, cx| w.dsync_secrets_arc(cx));
         let clock = PlatformClock::default();
         let mut rng = platform_random();
@@ -1201,8 +1207,10 @@ mod restored_server {
         assert!(remembered());
 
         app.bind(prepared.session.vault_id);
-        app.ws.update(app.cx, |w, cx| w.show_view(View::Doc, cx));
-        restart(&mut app, &keyring);
+        open_page(&app.ws, app.cx, "note", true);
+        // A new keychain, as after a restart.
+        keychain(&mut app);
+        app.sync();
         assert!(!card(&mut app));
         app.assert_synced();
     }
