@@ -1063,6 +1063,32 @@ mod restored_server {
         }
     }
 
+    /// Saying that the setup password is stored asks the keychain nothing.
+    #[gpui::test]
+    fn the_sync_page_reads_no_setup_password(cx: &mut TestAppContext) {
+        let _serial = serial_guard();
+        let (mut app, _peer) = synced_pair(cx);
+        let server = crate::delu_sync::prefs::server_name(
+            &crate::delu_sync::prefs::get().delu_server_origin(),
+        )
+        .expect("a server");
+        let password = format!("delu-creation-secret:{server}");
+        block_on(app.secrets.set(&password, SecretValue::new("made-up"))).expect("store");
+        crate::delu_sync::prefs::update(|p| p.note_password(&server, true)).expect("saved");
+        let keyring = keyring_of(&app);
+        keep_keys_in(&mut app, &keyring);
+        open_page(&app.ws, app.cx, "sync", false);
+        app.cx.run_until_parked();
+        listen(app.cx, &app.ws, (1100., TALL));
+        let tree = said(app.cx);
+        assert!(
+            tree.iter()
+                .any(|node| node.name.contains("Stored on this device")),
+            "{tree:#?}"
+        );
+        assert_eq!(keyring.read().get(&password), None);
+    }
+
     /// Another device removes this one: what was read for the copy is dropped.
     #[gpui::test]
     fn a_removed_device_drops_the_keys_it_read(cx: &mut TestAppContext) {

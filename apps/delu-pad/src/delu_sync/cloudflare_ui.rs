@@ -1098,10 +1098,7 @@ fn changed(releaser: Releaser, cx: &mut App) {
             ui.server_update = false;
             "Server updated"
         }
-        Some(Change::ResetPassword) => {
-            ui.password_stored = true;
-            "New setup password saved"
-        }
+        Some(Change::ResetPassword) => "New setup password saved",
         Some(Change::Remove) => {
             let Some(made) = made else {
                 return;
@@ -1149,7 +1146,7 @@ fn keep(secrets: Secrets, cx: &mut App) {
             let before = store.get(&key).await.ok()?;
             keep_password(store.as_ref(), &address, password)
                 .await
-                .then_some((key, before))
+                .then_some((server, before))
         })
         .await;
         cx.update(|cx| {
@@ -1182,9 +1179,13 @@ fn keep(secrets: Secrets, cx: &mut App) {
 }
 
 /// The keychain as it was before [`keep`].
-fn put_back(secrets: Secrets, (key, before): (String, Option<SecretValue>), cx: &mut App) {
+fn put_back(secrets: Secrets, (server, before): (String, Option<SecretValue>), cx: &mut App) {
+    if before.is_none() {
+        let _ = prefs::update(|p| p.note_password(&server, false));
+    }
     cx.spawn(async move |cx| {
         off_ui!(cx, async move {
+            let key = creation_secret_key(&server);
             match before {
                 Some(before) => {
                     let _ = secrets.set(&key, before).await;

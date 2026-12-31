@@ -268,9 +268,12 @@ fn picture(screen: &str, (w, h): (f32, f32), look: &str, to: &std::path::Path) {
         });
     }
     if changes {
+        let origin = prefs::get().delu_server_origin();
+        if let Some(server) = prefs::server_name(&origin) {
+            let _ = prefs::update(|p| p.note_password(&server, true));
+        }
         cx.update(|cx| {
             let ui = cx.global_mut::<SyncUi>();
-            ui.password_stored = true;
             // The row is gone once it is updated; the fake server is this build's own.
             ui.server_update = screen != "updated";
         });

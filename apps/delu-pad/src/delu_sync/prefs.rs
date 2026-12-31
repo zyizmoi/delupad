@@ -145,6 +145,9 @@ pub(crate) struct SyncPrefs {
     pub(crate) delu_key_owed: String,
     /// The server Delupad made at Cloudflare, for later changes to it (`None`: none known).
     pub(crate) delu_made: Option<Made>,
+    /// The servers ([`server_name`]) whose setup password was saved, so that saying so
+    /// reads no key.
+    pub(crate) delu_password_servers: Vec<String>,
 }
 
 /// A server Delupad made: what names it in the person's account. No secret is here, and the
@@ -236,6 +239,7 @@ impl SyncPrefs {
             delu_half: None,
             delu_key_owed: String::new(),
             delu_made: None,
+            delu_password_servers: Vec::new(),
         }
     }
 }
@@ -311,6 +315,20 @@ impl SyncPrefs {
             && !made.libraries.contains(&root)
         {
             made.libraries.push(root);
+        }
+    }
+
+    /// Whether this device saved the setup password of the server in use.
+    pub(crate) fn password_stored(&self) -> bool {
+        server_name(&self.delu_server_origin())
+            .is_some_and(|server| self.delu_password_servers.contains(&server))
+    }
+
+    /// Notes that the setup password of `server` was saved, or is gone.
+    pub(crate) fn note_password(&mut self, server: &str, stored: bool) {
+        self.delu_password_servers.retain(|s| s != server);
+        if stored {
+            self.delu_password_servers.push(server.to_owned());
         }
     }
 
@@ -547,8 +565,13 @@ pub(crate) fn put(next: &SyncPrefs) -> std::io::Result<()> {
     delu_doc::vfs::write_private(&path, bytes)
 }
 
-/// Changes the settings with `f` and saves them.
+/// Changes the settings with `f` and saves them. One change at a time: the background
+/// notes a saved password while the window changes other settings.
 pub(crate) fn update(f: impl FnOnce(&mut SyncPrefs)) -> std::io::Result<SyncPrefs> {
+    static CHANGING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _changing = CHANGING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut p = get();
     f(&mut p);
     put(&p)?;

@@ -1940,7 +1940,6 @@ impl Workspace {
         self.sync.native.delu_failures = 0;
         cx.global_mut::<SyncUi>().devices.clear();
         self.dsync_refresh_devices(cx);
-        self.dsync_read_password_stored(cx);
         self.dsync_run(cx);
     }
 
@@ -2913,40 +2912,12 @@ impl Workspace {
         });
     }
 
-    /// Whether this device has the server's setup password, for the page that says so. Read
-    /// when that page is opened, never at start.
-    fn dsync_read_password_stored(&mut self, cx: &mut Context<Self>) {
-        let Some(server) = super::prefs::server_name(&prefs::get().delu_server_origin()) else {
-            return;
-        };
-        let secrets = self.dsync_secrets_arc(cx);
-        cx.spawn(async move |this, cx| {
-            let stored = off_ui!(cx, async move {
-                secrets
-                    .get(&super::dsync::creation_secret_key(&server))
-                    .await
-                    .is_ok_and(|password| password.is_some())
-            })
-            .await;
-            let _ = this.update(cx, |_, cx| {
-                if cx.has_global::<SyncUi>() {
-                    cx.global_mut::<SyncUi>().password_stored = stored;
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
-    }
-
     /// The Sync page was opened: what was only for the last visit is put away.
     pub(crate) fn dsync_page_opened(&mut self, cx: &mut Context<Self>) {
         if cx.has_global::<SyncUi>() {
             let ui = cx.global_mut::<SyncUi>();
             ui.just_in = None;
             ui.server_shown = false;
-        }
-        if !prefs::get().delu_vault_id.is_empty() {
-            self.dsync_read_password_stored(cx);
         }
         // A kept key the keychain would not delete is tried again.
         let p = prefs::get();

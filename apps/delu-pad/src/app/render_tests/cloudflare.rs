@@ -205,6 +205,7 @@ fn a_server_is_made_saved_and_its_key_shown(cx: &mut TestAppContext) {
         .expect("store")
         .expect("saved");
     assert_eq!(password.expose(), app.fake.world.lock().unwrap().secret);
+    assert_eq!(p.delu_password_servers, [server]);
     app.press("delu-cf-next");
     app.until("Save your recovery key");
     let key = app
@@ -893,6 +894,7 @@ fn a_server_is_removed_after_the_typed_word_and_sync_is_off(cx: &mut TestAppCont
     assert!(!p.delu_enabled && p.delu_vault_id.is_empty() && p.delu_made.is_none());
     assert!(p.delu_server_own.is_empty() && p.delu_vault_origin.is_empty());
     assert_eq!(app.password(), None);
+    assert!(p.delu_password_servers.is_empty());
     assert_eq!(app.fake.workers(), ["personal-site", "delupad-sync-2"]);
     // A restore with another server may be writing that one.
     assert_eq!(kept(&app, LIBRARY), ["recovering"]);

@@ -141,13 +141,17 @@ pub(super) async fn keep_password(
     origin: &str,
     typed: String,
 ) -> bool {
-    match prefs::server_name(origin) {
-        Some(server) => secrets
-            .set(&creation_secret_key(&server), SecretValue::new(typed))
-            .await
-            .is_ok(),
-        None => false,
+    let Some(server) = prefs::server_name(origin) else {
+        return false;
+    };
+    let kept = secrets
+        .set(&creation_secret_key(&server), SecretValue::new(typed))
+        .await
+        .is_ok();
+    if kept {
+        let _ = prefs::update(|p| p.note_password(&server, true));
     }
+    kept
 }
 
 /// The server refused: the open sheet asks for its password.
@@ -429,6 +433,9 @@ impl Releaser {
             if same(&p.delu_server_own) {
                 p.delu_server_own.clear();
             }
+            if let Some(server) = prefs::server_name(address) {
+                p.note_password(&server, false);
+            }
             // Another server's record stays.
             if p.made_at(address).is_some() {
                 forget_cloudflare(p);
@@ -437,7 +444,6 @@ impl Releaser {
         if cx.has_global::<SyncUi>() {
             let ui = cx.global_mut::<SyncUi>();
             ui.devices.clear();
-            ui.password_stored = false;
             ui.server_update = false;
             ui.delu_error = None;
             let field = ui.delu_server_own.clone();
