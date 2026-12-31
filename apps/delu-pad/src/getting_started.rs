@@ -1283,12 +1283,19 @@ impl Workspace {
                     w.add_folders(&[dir], window, cx);
                     w.gs_refresh_folder_line();
                 } else {
-                    w.getting_started.pending_folder = Some(dir);
+                    w.gs_ask_about_folder(dir);
                 }
                 cx.notify();
             });
         })
         .detach();
+    }
+
+    /// Asks Keep / Pick again about `dir`, in view: in a low window the question is below the
+    /// fold, and Continue would put the notes in the default folder.
+    pub(crate) fn gs_ask_about_folder(&mut self, dir: std::path::PathBuf) {
+        self.getting_started.pending_folder = Some(dir);
+        crate::design::scroll::handle("gs-scroll").scroll_to_bottom();
     }
 
     /// Keep this folder: the no-Markdown folder the user kept anyway opens in place.
@@ -3638,12 +3645,9 @@ impl Workspace {
                     .line_height(px(18.))
                     .text_color(c(Token::Ink2))
                     .child(format!(
-                        "{}: {}",
-                        tr(
-                            "你可以保留这个文件夹，或重新选择。",
-                            "You can keep this folder, or pick again."
-                        ),
-                        name
+                        "{}{name}{}",
+                        tr("你可以保留“", "You can keep \u{201c}"),
+                        tr("”，或重新选择。", "\u{201d}, or pick again."),
                     )),
             );
             if live {
