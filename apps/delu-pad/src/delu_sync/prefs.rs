@@ -148,6 +148,8 @@ pub(crate) struct SyncPrefs {
     /// The servers ([`server_name`]) whose setup password was saved, so that saying so
     /// reads no key.
     pub(crate) delu_password_servers: Vec<String>,
+    /// The build that last read or wrote the sync keys on a Mac (`after_update`).
+    pub(crate) delu_key_build: String,
 }
 
 /// A server Delupad made: what names it in the person's account. No secret is here, and the
@@ -240,6 +242,7 @@ impl SyncPrefs {
             delu_key_owed: String::new(),
             delu_made: None,
             delu_password_servers: Vec::new(),
+            delu_key_build: String::new(),
         }
     }
 }

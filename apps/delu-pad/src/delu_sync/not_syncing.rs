@@ -184,6 +184,7 @@ fn words(why: &DeluFailure, host: &str, synced: Option<&str>, back: &[&str]) -> 
             "This device no longer has its key to the synced copy. Your notes here are unchanged."
                 .to_owned()
         }
+        F::KeyLocked if super::after_update::owed() => super::after_update::ROW.to_owned(),
         F::KeyLocked => format!(
             "Your {KEY_STORE} did not open, so sync is waiting. Your changes are saved here and go out after Try now."
         ),

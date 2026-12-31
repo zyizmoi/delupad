@@ -1063,6 +1063,150 @@ mod restored_server {
         }
     }
 
+    /// A Mac, a library that syncs, and a build that has not read its keys: the state after
+    /// an update. The window is on a note, where the card stands in the sidebar.
+    fn updated_build<'a>(cx: &'a mut TestAppContext) -> (App<'a>, Arc<Keyring>, String) {
+        let mut app = App::open(cx);
+        let session = create(&app.http, &app.secrets);
+        let keyring = keyring_of(&app);
+        crate::delu_sync::after_update::set_for_test(true);
+        let _ = crate::delu_sync::prefs::update(|p| p.delu_key_build = "0.3.0".into());
+        app.bind(session.vault_id);
+        app.ws.update(app.cx, |w, cx| w.show_view(View::Doc, cx));
+        restart(&mut app, &keyring);
+        let entry = format!("delu-sync/{}/device", session.vault_id);
+        (app, keyring, entry)
+    }
+
+    /// A new keychain, as after a restart: nothing read yet.
+    fn restart(app: &mut App<'_>, keyring: &Arc<Keyring>) {
+        keep_keys_in(app, keyring);
+        app.sync();
+        draw(app.cx, &app.ws, (1100., 820.));
+    }
+
+    fn card(app: &mut App<'_>) -> bool {
+        draw(app.cx, &app.ws, (1100., 820.));
+        app.cx.debug_bounds("delu-updated-card").is_some()
+    }
+
+    fn remembered() -> bool {
+        crate::delu_sync::prefs::get().delu_key_build == crate::buildinfo::display()
+    }
+
+    /// What waits until a press, and what one press does: one read, and the build is kept.
+    #[gpui::test]
+    fn an_updated_build_reads_no_key_until_continue(cx: &mut TestAppContext) {
+        let _serial = serial_guard();
+        let (mut app, keyring, entry) = updated_build(cx);
+        use_sync_every_way(&mut app, 0);
+        app.ws.update(app.cx, |w, cx| w.show_view(View::Doc, cx));
+        assert!(keyring.read().is_empty(), "{:?}", keyring.read());
+        assert!(card(&mut app));
+        assert!(!remembered());
+
+        app.press("delu-updated-continue");
+        assert_eq!(keyring.read().into_iter().collect::<Vec<_>>(), [(entry, 1)]);
+        app.assert_synced();
+        assert!(remembered());
+        assert!(!card(&mut app));
+    }
+
+    /// Once read, the same build reads as before; the next build asks first again.
+    #[gpui::test]
+    fn the_same_build_reads_with_no_message(cx: &mut TestAppContext) {
+        let _serial = serial_guard();
+        let (mut app, keyring, entry) = updated_build(cx);
+        app.press("delu-updated-continue");
+
+        restart(&mut app, &keyring);
+        assert!(!card(&mut app));
+        assert_eq!(keyring.read().get(&entry), Some(&2));
+        app.assert_synced();
+
+        crate::buildinfo::set_display_for_test(Some("0.4.0+20270102T0000Z"));
+        restart(&mut app, &keyring);
+        assert!(card(&mut app));
+        assert_eq!(keyring.read().get(&entry), Some(&2), "not read by itself");
+        crate::buildinfo::set_display_for_test(None);
+    }
+
+    /// Closing the card changes nothing but the card; Try now says why and does the read.
+    #[gpui::test]
+    fn not_now_leaves_notes_and_keys_alone(cx: &mut TestAppContext) {
+        let _serial = serial_guard();
+        let (mut app, keyring, entry) = updated_build(cx);
+        let key = || {
+            block_on(app.secrets.get(&entry))
+                .expect("store")
+                .map(|v| v.expose().to_owned())
+        };
+        let (kept, note) = (
+            key(),
+            std::fs::read(app.root.join("Plan.md")).expect("note"),
+        );
+
+        app.press("delu-updated-close");
+        app.sync();
+        assert!(!card(&mut app));
+        assert!(keyring.read().is_empty());
+        let why = app.ws.read_with(app.cx, |w, _| w.dsync_stop());
+        assert_eq!(why, Some(DeluFailure::KeyLocked));
+        open_page(&app.ws, app.cx, "sync", false);
+        app.cx.run_until_parked();
+        listen(app.cx, &app.ws, (1100., TALL));
+        let tree = said(app.cx);
+        assert!(
+            tree.iter().any(|node| node.name.contains("Always Allow")),
+            "{tree:#?}"
+        );
+        assert!(keyring.read().is_empty());
+        let after = block_on(app.secrets.get(&entry))
+            .expect("store")
+            .map(|v| v.expose().to_owned());
+        assert_eq!(after, kept);
+        assert_eq!(std::fs::read(app.root.join("Plan.md")).expect("note"), note);
+
+        app.press("delu-sync-now");
+        assert_eq!(keyring.read().get(&entry), Some(&1));
+        app.assert_synced();
+        assert!(remembered());
+    }
+
+    /// Setting up writes the entry itself: no message then, or at the next start.
+    #[gpui::test]
+    fn a_fresh_set_up_shows_nothing(cx: &mut TestAppContext) {
+        let _serial = serial_guard();
+        let mut app = App::open(cx);
+        crate::delu_sync::after_update::set_for_test(true);
+        let _ = crate::delu_sync::prefs::update(|p| {
+            p.delu_vault_id.clear();
+            p.delu_key_build.clear();
+        });
+        let keyring = keyring_of(&app);
+        keep_keys_in(&mut app, &keyring);
+        let secrets = app.ws.update(app.cx, |w, cx| w.dsync_secrets_arc(cx));
+        let clock = PlatformClock::default();
+        let mut rng = platform_random();
+        let mut client = Client::try_new(
+            &app.http,
+            secrets.as_ref(),
+            &clock,
+            config("Laptop"),
+            &mut rng,
+        )
+        .expect("client");
+        let mut prepared = block_on(client.prepare_vault()).expect("prepare");
+        block_on(client.commit_create(&mut prepared)).expect("commit");
+        assert!(remembered());
+
+        app.bind(prepared.session.vault_id);
+        app.ws.update(app.cx, |w, cx| w.show_view(View::Doc, cx));
+        restart(&mut app, &keyring);
+        assert!(!card(&mut app));
+        app.assert_synced();
+    }
+
     /// Saying that the setup password is stored asks the keychain nothing.
     #[gpui::test]
     fn the_sync_page_reads_no_setup_password(cx: &mut TestAppContext) {

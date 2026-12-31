@@ -408,6 +408,17 @@ impl Workspace {
         let _ = cx;
     }
 
+    /// The person pressed something that reads the keys: an update's hold on them ends
+    /// (`after_update`).
+    fn dsync_release_keys(cx: &mut App) {
+        #[cfg(not(target_family = "wasm"))]
+        if let Some(gate) = shared_secrets(cx).gate() {
+            gate.release();
+        }
+        #[cfg(target_family = "wasm")]
+        let _ = cx;
+    }
+
     /// This device's hold on a copy ended: the keys read for it are dropped from memory.
     pub(crate) fn dsync_forget_keys(cx: &App) {
         #[cfg(not(target_family = "wasm"))]
@@ -425,6 +436,7 @@ impl Workspace {
         cx: &mut App,
     ) -> std::sync::Arc<dyn delu_ports::SecretStore + Send + Sync> {
         Self::dsync_ask_again(cx);
+        Self::dsync_release_keys(cx);
         self.dsync_secrets_arc(cx)
     }
 
@@ -1236,6 +1248,7 @@ impl Workspace {
     /// "Resume": sync again after the person paused it for the folder's other sync.
     pub(super) fn dsync_resume(&mut self, cx: &mut Context<Self>) {
         Self::dsync_ask_again(cx);
+        Self::dsync_release_keys(cx);
         let _ = prefs::update(|q| {
             q.delu_paused = false;
             q.delu_keep_both = true;
@@ -1249,6 +1262,7 @@ impl Workspace {
     /// "Sync now": a round at once.
     pub(super) fn dsync_run_now(&mut self, cx: &mut Context<Self>) {
         Self::dsync_ask_again(cx);
+        Self::dsync_release_keys(cx);
         // An unchecked key or copy, or a key store that did not open, stops the rounds Delupad
         // starts itself; the person may have seen to it.
         if matches!(
@@ -1262,6 +1276,7 @@ impl Workspace {
 
     pub(crate) fn dsync_turn_on_begin(&mut self, cx: &mut Context<Self>) {
         Self::dsync_ask_again(cx);
+        Self::dsync_release_keys(cx);
         let Some(root) = self.sync_library_root() else {
             self.show_toast("Open a library first, then turn Delu Sync on", cx);
             return;

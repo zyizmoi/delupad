@@ -55,6 +55,8 @@ pub(crate) struct Secrets {
     store: std::sync::Arc<dyn SecretStore + Send + Sync>,
     /// None when secrets are only ever kept in memory.
     keychain: Option<std::sync::Arc<Keychain>>,
+    /// Holds the keys back after an update (`after_update`).
+    gate: Option<std::sync::Arc<super::after_update::Gate>>,
 }
 
 impl Secrets {
@@ -76,10 +78,16 @@ impl Secrets {
 
     fn over_keychain(keychain: Keychain) -> Self {
         let keychain = std::sync::Arc::new(keychain);
+        let gate = std::sync::Arc::new(super::after_update::Gate::new(keychain.clone()));
         Self {
-            store: keychain.clone(),
+            store: gate.clone(),
             keychain: Some(keychain),
+            gate: Some(gate),
         }
+    }
+
+    pub(super) fn gate(&self) -> Option<&super::after_update::Gate> {
+        self.gate.as_deref()
     }
 
     /// Secrets kept in memory (tests, and machines without a keychain).
@@ -87,6 +95,7 @@ impl Secrets {
         Self {
             store: std::sync::Arc::new(MemorySecretStore::new()),
             keychain: None,
+            gate: None,
         }
     }
 
