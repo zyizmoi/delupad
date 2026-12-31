@@ -9,7 +9,9 @@ use gpui::*;
 
 use super::prefs;
 use crate::app::Workspace;
+#[cfg(not(target_family = "wasm"))]
 use crate::delu_theme::{self as delu, Token};
+#[cfg(not(target_family = "wasm"))]
 use crate::design::{Button, ButtonSize};
 
 /// The row's words beside Try now while this build still has to ask.
