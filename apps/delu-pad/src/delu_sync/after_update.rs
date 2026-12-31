@@ -162,10 +162,15 @@ impl Workspace {
         #[cfg(not(target_family = "wasm"))]
         {
             let secrets = super::native::shared_secrets_if_opened(cx)?;
-            if !secrets.gate().is_some_and(Gate::asking)
-                || self.dsync_effective_root().is_none()
-                || prefs::get().delu_paused
-            {
+            // Not `dsync_effective_root`: the round this hold refused has stopped sync.
+            let p = prefs::get();
+            let on = !super::gate::dsync_off()
+                && !p.delu_paused
+                && !p.delu_vault_id.trim().is_empty()
+                && self
+                    .sync_library_root()
+                    .is_some_and(|root| super::dsync_ui::enabled_for_root(&p, &root));
+            if !on || !secrets.gate().is_some_and(Gate::asking) {
                 return None;
             }
             let close = Button::ghost("delu-updated-close")
