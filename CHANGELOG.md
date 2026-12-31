@@ -2,7 +2,7 @@
 
 What changed in Delupad for the people who write in it, newest first. The git history has every change to the code. The form of a section is written down in [changes/README.md](changes/README.md).
 
-## 0.4.0 - 2026-12-30
+## 0.4.0 - 2026-12-31
 
 Delu Sync is here, in beta. It keeps your notes the same on Mac, Linux and Android, encrypted, through your own server. You can also use your own Google or OpenRouter key.
 
