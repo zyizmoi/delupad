@@ -2532,12 +2532,13 @@ pub(crate) fn pairing_text(server: &str, vault: &str, pairing: &str) -> String {
     format!("{PAIRING_TAG} {server} {vault} {pairing}")
 }
 
-/// Reads [`pairing_text`] out of whatever was pasted around it. An address the
-/// app would not sync with is not read.
+/// Reads [`pairing_text`] out of whatever was pasted around it. A phone's keyboard makes
+/// the first letter a capital, so the tag's case does not count. An address the app would
+/// not sync with is not read.
 pub(crate) fn parse_pairing_text(text: &str) -> Option<(String, VaultId, delu_crypt::PairingId)> {
     let mut words = text
         .split_whitespace()
-        .skip_while(|word| *word != PAIRING_TAG)
+        .skip_while(|word| !word.eq_ignore_ascii_case(PAIRING_TAG))
         .skip(1);
     let server = words.next()?;
     delu_sync::qr::validate_server_origin(server).ok()?;
@@ -2575,6 +2576,17 @@ pub(crate) fn format_fingerprint(bytes: &[u8; 16]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A phone's keyboard starts a typed line with a capital.
+    #[test]
+    fn an_invite_typed_with_a_capital_is_read() {
+        let id = VaultId::from_bytes([7; 16]).to_string();
+        let line = pairing_text("https://sync.example.com", &id, &id);
+        let typed = line.replacen('d', "D", 1);
+        assert!(typed.starts_with("Delupad-pair"));
+        assert!(parse_pairing_text(&line).is_some());
+        assert_eq!(parse_pairing_text(&typed), parse_pairing_text(&line));
+    }
 
     /// An earlier build saved this reason without its date. Refusing it would
     /// set aside every sync setting with it.
