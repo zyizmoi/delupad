@@ -20,6 +20,7 @@ Delu Sync is here, in beta. It keeps your notes the same on Mac, Linux and Andro
 ### Fixed
 
 - **Delupad no longer overwrites text another app brought back.** If another app or git restored the last saved version of an open note, Delupad could save its newer copy over it.
+- **Your own empty folder is no longer missed at the start.** In a low window the question about it was out of view, and your notes went to the suggested folder.
 - **Android: typing right after a link keeps every letter.** Fast typing, or a keyboard attached to the phone, could lose the letter after the ]]. <!-- only: android -->
 - **An open note keeps its connections when you move it to another main folder.** Connections could come up empty, and the sidebar still showed the old folder.
 - **The Graph shows links between main folders.** A linked note from another folder is now a dot, and its card names the folder. Open it to go there.
