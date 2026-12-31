@@ -1094,6 +1094,33 @@ fn folder_step_shows_keep_for_a_folder_without_markdown(cx: &mut TestAppContext)
     crate::design::motion::set_test_level(None);
 }
 
+/// The size a small laptop gives the window: the question about an empty folder must not wait
+/// below the fold, where Continue would put the notes elsewhere.
+#[gpui::test]
+fn the_question_about_an_empty_folder_is_in_view(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_note(cx);
+    let dir = delu_doc::test_dir::test_dir("delu-gs-in-view");
+    open_flow(&ws, cx, 1);
+    draw(cx, &ws, (984., 615.));
+    ws.update(cx, |w, cx| {
+        w.gs_ask_about_folder(dir.clone());
+        cx.notify();
+    });
+    draw(cx, &ws, (984., 615.));
+    draw(cx, &ws, (984., 615.));
+    let keep = cx.debug_bounds("gs-folder-keep").expect("Keep is offered");
+    let next = cx.debug_bounds("gs-next").expect("the footer is drawn");
+    assert!(
+        keep.bottom() <= next.top(),
+        "Keep ends at {:?}, the footer's button starts at {:?}",
+        keep.bottom(),
+        next.top()
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+    crate::design::motion::set_test_level(None);
+}
+
 #[gpui::test]
 fn beta_first_run_creates_the_default_only_on_continue(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
